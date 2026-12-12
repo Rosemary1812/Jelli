@@ -49,8 +49,91 @@
     }
   },
   {
+    "name": "routine_create",
+    "description": "为自己建立例行任务。用户交代重复执行的工作时调用，成功后根据结果确认计划。缺少执行内容或具体时间时先询问用户。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "活动列表中显示的简短名称"
+        },
+        "prompt": {
+          "type": "string",
+          "description": "每次到期交给此 Agent 执行的完整工作要求"
+        },
+        "frequency": {
+          "type": "string",
+          "enum": [
+            "daily",
+            "weekly"
+          ]
+        },
+        "time": {
+          "type": "string",
+          "description": "计划时区内的 24 小时制时间，格式 HH:mm"
+        },
+        "weekdays": {
+          "type": "array",
+          "description": "每周计划必填。周一为 1，周日为 7。例如工作日填 [1,2,3,4,5]。每天计划省略。",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 7
+          },
+          "minItems": 1,
+          "maxItems": 7,
+          "uniqueItems": true
+        },
+        "timezone": {
+          "type": "string",
+          "description": "IANA 时区，如 Asia/Shanghai。用户使用本机时间时省略。"
+        }
+      },
+      "required": [
+        "title",
+        "prompt",
+        "frequency",
+        "time"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "routine_list",
+    "description": "查看自己的例行任务、计划及启停状态。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "routine_set_enabled",
+    "description": "暂停或恢复自己的例行任务。用 routine_list 查到的 id 指定任务。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "例行任务 ID"
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "true 恢复，false 暂停"
+        }
+      },
+      "required": [
+        "id",
+        "enabled"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "task_start",
-    "description": "委派事项给已有 Agent 的 ID，结果自动交回；不等待或轮询",
+    "description": "并行派发独立后台任务。省略 target_id 或指定自己即可在同一 Agent 的新会话执行；指定其他 Agent 则交给该身份。结果自动交回，不等待或轮询。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -62,10 +145,13 @@
         },
         "goal": {
           "type": "string"
+        },
+        "worktree": {
+          "type": "string",
+          "description": "同一 Agent 的后台任务可指定当前项目目录或同一个 Git 仓库的已有 worktree 绝对路径；默认由后台选择。"
         }
       },
       "required": [
-        "target_id",
         "title",
         "goal"
       ],
@@ -88,7 +174,7 @@
   },
   {
     "name": "task_continue",
-    "description": "向自己原先委派的 Agent 追加要求",
+    "description": "按任务 ID 补充要求，排队或运行中的任务在同一执行上下文接续，已结束的事项可继续。",
     "inputSchema": {
       "type": "object",
       "properties": {

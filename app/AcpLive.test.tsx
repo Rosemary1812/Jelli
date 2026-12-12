@@ -6,9 +6,8 @@ test("choose Devin, approve a workspace tool and receive a delegated Claude repl
   await app.waitFor("id:agent-小满");
   await app.press("id:avatar");
   await app.press("id:engine-settings");
-  await app.press("选择 Agent 内核");
-  await app.press("Devin");
-  await app.press("保存");
+  await app.press("id:engine-choice-devin");
+  await app.press("id:engine-apply");
   await app.waitUntil(() => !app.shows("id:engine-dialog"));
   await app.press("关闭事项面板");
   await app.type("id:composer", "请调用 tidepool 的 agent_list 工具列出工作空间成员，最后单独回复 SPORE_OK。");

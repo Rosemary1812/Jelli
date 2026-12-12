@@ -12,6 +12,7 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
 BINARY = ROOT / 'target/debug/personal-daemon'
+LOCAL_RPC = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 FAKE_CODEX = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys
@@ -81,7 +82,8 @@ class Recovery(unittest.TestCase):
  def rpc(self,method,args=None):
   ep=json.loads((self.home/'endpoint.json').read_text())
   req=urllib.request.Request('http://'+ep['address']+'/rpc',data=json.dumps({'method':method,'args':args or {}}).encode(),headers={'Authorization':'Bearer '+ep['token']})
-  body=json.load(urllib.request.urlopen(req,timeout=3))
+  with LOCAL_RPC.open(req,timeout=3) as response:
+   body=json.load(response)
   if 'error' in body: raise RuntimeError(body['error'])
   return body['result']
  def wait(self,predicate,timeout=5):

@@ -28,16 +28,111 @@ fn file_kind(path: &std::path::Path) -> &'static str {
         _ => "file",
     }
 }
+// The member owns its conversation. A file presented during a delegated turn also
+// belongs in the direct requester's library, even after the task has finished.
+impl Workspace {
+    pub(crate) fn delegated_files(&self, requester: &str) -> Vec<Message> {
+        use std::collections::HashSet;
+        let mut tasks_by_worker: HashMap<&str, HashSet<&str>> = HashMap::new();
+        for task in self
+            .tasks
+            .iter()
+            .filter(|t| t.requester_id == requester && self.executor(t) != requester)
+        {
+            tasks_by_worker
+                .entry(self.executor(task))
+                .or_default()
+                .insert(&task.id);
+        }
+        let mut deliveries = Vec::new();
+        for (worker, tasks) in tasks_by_worker {
+            let Some(member) = self.members.get(worker) else {
+                continue;
+            };
+            for message in &member.messages {
+                if message.role != "assistant" || !tasks.contains(message.related_task_id.as_str())
+                {
+                    continue;
+                }
+                let content: Vec<_> = message
+                    .content
+                    .iter()
+                    .filter(|p| {
+                        p.kind == "files" && (p.agent_id.is_empty() || p.agent_id == worker)
+                    })
+                    .cloned()
+                    .collect();
+                if !content.is_empty() {
+                    deliveries.push(Message {
+                        id: message.id.clone(),
+                        at: message.at.clone(),
+                        content,
+                        related_agent_id: worker.to_owned(),
+                        related_task_id: message.related_task_id.clone(),
+                        role: if member.identity() == requester { "assistant" } else { "agent" }.into(),
+                        ..Default::default()
+                    });
+                }
+            }
+        }
+        deliveries
+    }
+}
+
+fn attachment_data(root: &std::path::Path, text: &str) -> Value {
+    let root = root.join("attachments");
+    let files: Vec<Value> = text.lines().filter_map(|line| {
+        let path = PathBuf::from(line.strip_prefix("- `")?.strip_suffix('`')?);
+        if !path.starts_with(&root) || path.components().any(|p| matches!(p, std::path::Component::ParentDir)) { return None; }
+        let size = match path.canonicalize() {
+            Ok(resolved) => {
+                if !resolved.starts_with(root.canonicalize().ok()?) { return None; }
+                let metadata = fs::metadata(resolved).ok()?;
+                if !metadata.is_file() { return None; }
+                metadata.len()
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(_) => return None,
+        };
+        let stored_name = path.file_name()?.to_string_lossy();
+        let name = stored_name.split_once('-').filter(|(index, _)| index.parse::<usize>().is_ok())
+            .map_or(stored_name.as_ref(), |(_, name)| name);
+        Some(json!({"id":path.to_string_lossy(),"name":name,"kind":file_kind(&path),"size":size,"path":path}))
+    }).take(10).collect();
+    json!({"files":files,"caption":"附件"})
+}
+
+pub(crate) fn restore_legacy_attachments(root: &std::path::Path, workspace: &mut Workspace) {
+    for member in workspace.members.values_mut() {
+        for message in &mut member.messages {
+            if message.role != "user" || !message.content.is_empty() {
+                continue;
+            }
+            let Some((_, picker_list)) = message.text.split_once("请让执行助手读取这些附件：\n")
+            else {
+                continue;
+            };
+            let data = attachment_data(root, picker_list);
+            if data["files"]
+                .as_array()
+                .is_some_and(|files| !files.is_empty())
+            {
+                message.content.push(Presentation {
+                    id: format!("attachments:{}", message.id),
+                    kind: "files".into(),
+                    version: 1,
+                    agent_id: member.id.clone(),
+                    data: data.to_string(),
+                    ..Default::default()
+                });
+            }
+        }
+    }
+}
+
 impl App {
     pub(crate) fn attachment_data(&self, text: &str) -> Value {
-        let root = self.root.join("attachments");
-        let files: Vec<Value> = text.lines().filter_map(|line| {
-            let path = PathBuf::from(line.strip_prefix("- `")?.strip_suffix('`')?);
-            if !path.starts_with(&root) || path.components().any(|p| matches!(p, std::path::Component::ParentDir)) { return None; }
-            let name = path.file_name()?.to_string_lossy().into_owned();
-            Some(json!({"id":path.to_string_lossy(),"name":name,"kind":file_kind(&path),"size":fs::metadata(&path).map(|m| m.len()).unwrap_or(0),"path":path}))
-        }).take(10).collect();
-        json!({"files":files,"caption":"附件"})
+        attachment_data(&self.root, text)
     }
 
     pub(crate) fn append_presentation(
@@ -49,7 +144,7 @@ impl App {
         self.edit(|w| {
             let member = w.member_mut(aid)?;
             content.agent_id = aid.into();
-            content.session = member.session.clone();
+            content.session = member.running_engine().1.to_owned();
             let active = member.queue.iter().find(|q| q.status == "sending");
             let reply_to = active
                 .and_then(|q| member.messages.iter().find(|m| m.id == q.id))

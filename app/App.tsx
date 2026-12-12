@@ -1,12 +1,21 @@
-import { Canvas, Path2D, mount, cleanup, colorScheme, setColorScheme, Storage, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
+import { Canvas, Path2D, mount, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
 import { Button, Dialog, Input, TextView, Tooltip } from "nsh/base";
 import { currentWindow, Tray } from "nsh/desktop";
 import { Personal } from "personal/native";
 import { AttachmentPreview, Media } from "./Media";
+import { gear16, markGithub16 } from "./vendor/octicons/paths";
 import avatar from "./assets/avatar.svg";
 import { mascotForAgent, type Mascot } from "./sea-mascots";
 import { GenUI } from "./GenUI";
+import { RoutinesSection } from "./RoutinesSection";
+import { GlobalSettings, createGlobalSettings } from "./GlobalSettings";
+import { kernelLabels } from "./engine-labels";
+import { c, dark, row } from "./palette";
 import { Avatar } from "./Avatar";
+import { AgentEngineEditor, engineSummary } from "./AgentEngineEditor";
+import { AgentActivity } from "./AgentActivity";
+import { AgentLibrary } from "./AgentLibrary";
+import { RunningSessionCount } from "./RunningSessionCount";
 import { avatarState, type AvatarState } from "./avatar-state";
 
 type State = Awaited<ReturnType<typeof Personal.snapshot>>;
@@ -15,19 +24,7 @@ type Message = State["messages"][number];
 type Task = State["tasks"][number];
 type Settings = State["settings"];
 type Panel = "closed" | "profile" | "identity";
-const dark = () => colorScheme() === "dark";
-const c = {
-  get paper() { return dark() ? "#19191c" : "#faf9f7"; },
-  get sidebar() { return dark() ? "#202023" : "#f3f3f3"; },
-  get card() { return dark() ? "#242428" : "#ffffff"; },
-  get text() { return dark() ? "#eeeeee" : "#262529"; },
-  get muted() { return dark() ? "#a3a0aa" : "#89838b"; },
-  get line() { return dark() ? "#38363d" : "#e9e6e8"; },
-  get bubble() { return dark() ? "#303034" : "#eeedeb"; },
-  accent: "#3566f0",
-};
-const row: ViewStyle = { flexDirection: "row", alignItems: "center", gap: 8 };
-const defaultSettings: Settings = { acpName: "", acpCommand: "", acpArgs: [], acpModel: "", name: "", duty: "", kernel: "", workspace: "", piPath: "pi", codexPath: "codex", provider: "", model: "" };
+const defaultSettings: Settings = { thinkingEffort: "", codexModel: "", acpName: "", acpCommand: "", acpArgs: [], acpModel: "", name: "", duty: "", kernel: "", workspace: "", piPath: "pi", codexPath: "codex", provider: "", model: "" };
 const permissionChoices = [
   { mode: "ask", label: "需要确认" },
   { mode: "auto", label: "自动审批" },
@@ -36,28 +33,23 @@ const permissionChoices = [
 const permissionLabel = (mode: string | undefined) => permissionChoices.find(choice => choice.mode === mode)?.label ?? "待确认";
 const statuses: Record<string, string> = { waiting: "等待协作结果", idle: "随时在这里", connecting: "正在连接", running: "正在处理", starting: "准备执行", approval: "需要你确认", stopping: "正在停止", review: "等待检查", completed: "已完成", failed: "执行失败", error: "连接有问题", cancelled: "已停止", unknown: "需要核查", queued: "等待发送", sent: "已发送", sending: "正在发送", interrupted: "已中断" };
 const status = (value: string) => statuses[value] ?? value;
-const activeTask = (t: Task) => ["queued", "starting", "running", "approval", "stopping"].includes(t.status);
+const canStopTask = (status: string) => ["queued", "starting", "running", "approval", "waiting"].includes(status);
+const activeTask = (t: Task) => canStopTask(t.status) || t.status === "stopping";
 
 function Action(p: { label: string; onPress: () => void; primary?: boolean; disabled?: boolean; id?: string; icon?: string }) {
   return <Button testID={p.id} accessibilityLabel={p.label} disabled={p.disabled} onPress={p.onPress}
-    tooltip={<Tooltip style={{ padding: 7, borderRadius: 7, backgroundColor: c.text }}><Text style={{ fontSize: 12, color: c.paper }}>{p.label}</Text></Tooltip>}
+    tooltip={p.icon ? <Tooltip style={{ padding: 7, borderRadius: 7, backgroundColor: c.text }}><Text style={{ fontSize: 12, color: c.paper }}>{p.label}</Text></Tooltip> : undefined}
     hoverStyle={{ backgroundColor: p.primary ? "#2956d6" : c.bubble }} focusVisibleStyle={{ borderColor: c.accent, borderWidth: 2 }}
     style={{ paddingHorizontal: p.icon ? 0 : 12, paddingVertical: p.icon ? 0 : 7, width: p.icon ? 32 : undefined, height: p.icon ? 32 : undefined, justifyContent: "center", alignItems: "center", borderRadius: 16, backgroundColor: p.primary ? c.accent : "transparent", opacity: p.disabled ? 0.35 : 1 }}>
     <Text style={{ fontSize: p.icon ? 20 : 13, color: p.primary ? "#ffffff" : c.muted }}>{p.icon ?? p.label}</Text>
   </Button>;
 }
-function Field(p: { label: string; value: string; onChange: (v: string) => void; placeholder?: string; focus?: boolean }) {
+function Field(p: { id?: string; label: string; value: string; onChange: (v: string) => void; placeholder?: string; focus?: boolean }) {
   return <View style={{ gap: 6 }}><Text style={{ fontSize: 12, color: c.muted }}>{p.label}</Text>
-    <Input accessibilityLabel={p.label} autoFocus={p.focus} value={p.value} onChange={e => p.onChange(e.value)} placeholder={p.placeholder}
+    <Input testID={p.id} accessibilityLabel={p.label} autoFocus={p.focus} value={p.value} onChange={e => p.onChange(e.value)} placeholder={p.placeholder}
       style={{ height: 38, paddingHorizontal: 10, fontSize: 14, color: c.text, backgroundColor: c.bubble, borderRadius: 9 }} />
   </View>;
 }
-const kernelLabels: Record<string, string> = {
-  pi: "Pi", claude: "Claude Code", codex: "Codex", devin: "Devin", cursor: "Cursor", opencode: "OpenCode",
-  gemini: "Gemini CLI", copilot: "GitHub Copilot", kimi: "Kimi CLI", qwen: "Qwen Code",
-  dsh: "DeepSeek Harness", grok: "Grok", goose: "Goose", antigravity: "Antigravity",
-  kiro: "Kiro", amp: "Amp", qoder: "Qoder", custom: "自定义 ACP",
-};
 type ConnectionStep = { kind: "choose" } | { kind: "connecting" } | { kind: "connected"; settings: Settings; proof: string };
 function AgentSetup(p: { agentId: string; initial: Settings; migration: boolean; mascot: Mascot; refresh: () => Promise<void>; history: () => void }) {
   const id = p.agentId, initial = p.initial;
@@ -148,77 +140,54 @@ function AgentSetup(p: { agentId: string; initial: Settings; migration: boolean;
     </View>
   </Scroll>;
 }
-function SettingsPanel(p: { value: Settings; mascot: Mascot; identity: boolean; save: (s: Settings) => Promise<void>; close: () => void }) {
-  const engineOpen = signal(false);
-  if (p.identity) return <SettingsEditor {...p} />;
-  return <View testID="settings-panel" style={{ gap: 18 }}>
-    <Button testID="engine-settings" accessibilityLabel="运行引擎" onPress={() => engineOpen.set(true)} style={{ ...row, paddingVertical: 12 }}>
-      <Text style={{ flex: 1, fontSize: 15, fontWeight: "600", color: c.text }}>运行引擎</Text>
-      <Text style={{ fontSize: 13, color: c.muted }}>{`${p.value.kernel === "custom" && p.value.acpName ? p.value.acpName : kernelLabels[p.value.kernel] ?? p.value.kernel} · ${!["pi", "claude", "codex"].includes(p.value.kernel) ? p.value.acpModel || "默认模型" : p.value.kernel === "pi" ? p.value.model || "默认模型" : "默认模型"}  ›`}</Text>
+type WindowSize = { width: number; height: number };
+function centeredDialog(viewport: WindowSize, preferredWidth: number, preferredHeight: number): ViewStyle {
+  const width = Math.min(preferredWidth, viewport.width - 32);
+  const height = Math.min(preferredHeight, viewport.height - 32);
+  return { position: "absolute", left: (viewport.width - width) / 2, top: (viewport.height - height) / 2, width, height, padding: 24, gap: 18, borderRadius: 24, backgroundColor: c.card };
+}
+function EngineSummary(p: { value: Settings; open: () => void }) {
+  return <View testID="settings-panel" style={{ alignItems: "center", maxWidth: "100%" }}>
+    <Button testID="engine-settings" accessibilityLabel={`运行引擎 · ${engineSummary(p.value)}`} onPress={p.open}
+      hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
+      style={{ ...row, maxWidth: "100%", minHeight: 28, paddingHorizontal: 10, borderRadius: 8 }}>
+      <Text style={{ flexShrink: 1, fontSize: 13, color: c.muted, numberOfLines: 1 }}>{engineSummary(p.value)}</Text>
+      <Text style={{ fontSize: 16, color: c.muted }}>›</Text>
     </Button>
-    <If when={engineOpen()}><SettingsEditor {...p} close={() => engineOpen.set(false)} /></If>
   </View>;
 }
-function SettingsEditor(p: { value: Settings; mascot: Mascot; identity: boolean; save: (s: Settings) => Promise<void>; close: () => void }) {
-  const name = signal(p.value.name), pi = signal(p.value.piPath), codex = signal(p.value.codexPath), provider = signal(p.value.provider), model = signal(p.value.model);
-  const kernel = signal(p.value.kernel);
-  const acpName = signal(p.value.acpName), acpCommand = signal(p.value.acpCommand);
-  const acpArgs = signal(JSON.stringify(p.value.acpArgs)), acpModel = signal(p.value.acpModel);
-  const isAcp = () => !["pi", "claude", "codex"].includes(kernel());
-  const advanced = signal(true), choosingKernel = signal(false), saving = signal(false), saved = signal(false), error = signal("");
+function IdentityEditor(p: { viewport: WindowSize; value: Settings; mascot: Mascot; save: (name: string) => Promise<void>; close: () => void }) {
+  const name = signal(p.value.name), saving = signal(false), error = signal("");
   async function save() {
-    saving.set(true); error.set(""); saved.set(false);
-    try {
-      const args: unknown = kernel() === "custom" ? JSON.parse(acpArgs()) : p.value.acpArgs;
-      if (!Array.isArray(args) || !args.every((arg: unknown) => typeof arg === "string")) throw new Error("参数需要填写 JSON 字符串数组");
-      await p.save({ ...p.value, acpArgs: args, acpName: acpName(), acpCommand: acpCommand().trim(), acpModel: acpModel().trim(), name: name().trim() || p.value.name, kernel: kernel(), workspace: p.value.workspace, piPath: pi(), codexPath: codex(), provider: provider(), model: model() }); saved.set(true); p.close(); }
+    if (saving()) return;
+    saving.set(true); error.set("");
+    try { await p.save(name().trim() || p.value.name); p.close(); }
     catch (e) { error.set(String(e)); } finally { saving.set(false); }
   }
-  const content = <>
-    <If when={p.identity}><View style={row}><Text style={{ flex: 1, fontSize: 18, fontWeight: "600", color: c.text }}>Agent 身份</Text><Action label="关闭设置" icon="×" onPress={p.close} /></View></If>
-    <View style={{ gap: 16 }}>
-      <If when={p.identity} else={<View style={{ gap: 14 }}>
-        <View style={row}><Text style={{ flex: 1, fontSize: 18, fontWeight: "600", color: c.text }}>运行引擎</Text><Action label="关闭设置" icon="×" onPress={p.close} /></View>
-        <If when={advanced()}><View style={{ gap: 14 }}>
-        <Button accessibilityLabel="选择 Agent 内核" onPress={() => choosingKernel.set(!choosingKernel())} style={{ ...row, paddingVertical: 8 }}><Text style={{ flex: 1, fontSize: 13, color: c.text }}>Agent 内核</Text><Text style={{ fontSize: 13, color: c.muted }}>{`${kernelLabels[kernel()] ?? kernel()}  ${choosingKernel() ? "⌄" : "›"}`}</Text></Button>
-        <If when={choosingKernel()}><View style={{ ...row, flexWrap: "wrap" }}><Each of={Object.keys(kernelLabels)}>{k => <Action label={k() === "custom" && acpName() ? acpName() : kernelLabels[k()] ?? k()} primary={kernel() === k()} onPress={() => { if (kernel() !== k()) acpModel.set(""); kernel.set(k()); choosingKernel.set(false); saved.set(false); }} />}</Each></View></If>
-        <If when={kernel() === "custom"}><View style={{ gap: 8 }}>
-          <Field label="ACP 名称" value={acpName()} onChange={v => { acpName.set(v); saved.set(false); }} />
-          <Field label="可执行文件" value={acpCommand()} onChange={v => { acpCommand.set(v); saved.set(false); }} />
-          <Field label="启动参数（JSON 数组）" value={acpArgs()} onChange={v => { acpArgs.set(v); saved.set(false); }} />
-        </View></If>
-          <If when={isAcp()}><Field label="ACP 模型 ID" placeholder="留空使用 CLI 默认模型" value={acpModel()} onChange={v => { acpModel.set(v); saved.set(false); }} /></If>
-          <If when={kernel() === "pi"}><Field label="Pi 程序路径" value={pi()} onChange={v => { pi.set(v); saved.set(false); }} /></If><If when={kernel() === "codex"}><Field label="Codex 程序路径" value={codex()} onChange={v => { codex.set(v); saved.set(false); }} /></If>
-          <If when={kernel() === "pi"}><Field label="模型提供方" value={provider()} onChange={v => { provider.set(v); saved.set(false); }} placeholder="使用 Pi 默认配置" /><Field label="模型" value={model()} onChange={v => { model.set(v); saved.set(false); }} placeholder="使用 Pi 默认模型" /></If>
-          <Text style={{ fontSize: 12, color: c.muted }}>使用本机登录信息。更换内核后，身份和事项继续保留。</Text>
-        </View></If>
-      </View>}><View style={{ alignItems: "center", paddingBottom: 8 }}><Avatar mascot={p.mascot} size={80} state="idle" static /></View><Field label="名字" focus value={name()} onChange={name.set} /></If>
+  return <Dialog testID="settings-panel" accessibilityLabel="编辑助手" onOpenChange={e => { if (!e.open) p.close(); }} backdropStyle={{ backgroundColor: "#00000025" }}
+    style={centeredDialog(p.viewport, 360, 310)}>
+    <View style={row}><Text style={{ flex: 1, fontSize: 18, fontWeight: "600", color: c.text }}>Agent 身份</Text><Action label="关闭设置" icon="×" onPress={p.close} /></View>
+    <Scroll style={{ flex: 1 }} contentStyle={{ gap: 16 }}>
+      <View style={{ alignItems: "center", paddingBottom: 8 }}><Avatar mascot={p.mascot} size={80} state="idle" static /></View>
+      <Field label="名字" focus value={name()} onChange={name.set} />
       <If when={error()}><Text style={{ fontSize: 13, color: "#b45147" }}>{error()}</Text></If>
+    </Scroll>
+    <View style={{ ...row, justifyContent: "flex-end" }}>
+      <Action label={saving() ? "正在保存…" : "保存"} primary disabled={saving()} onPress={() => { void save(); }} />
     </View>
-    <If when={p.identity || advanced()}><Action label={saving() ? "正在保存…" : saved() ? "已保存" : "保存"} primary disabled={saving()} onPress={() => { void save(); }} /></If>
-  </>;
-  return p.identity
-    ? <Dialog testID="settings-panel" accessibilityLabel="编辑助手" onOpenChange={e => { if (!e.open) p.close(); }} backdropStyle={{ backgroundColor: "#00000025" }} style={{ width: 360, maxWidth: "92%", maxHeight: "85%", padding: 24, gap: 18, borderRadius: 24, backgroundColor: c.card }}>{content}</Dialog>
-    : <Dialog testID="engine-dialog" accessibilityLabel="运行引擎设置" onOpenChange={e => { if (!e.open) p.close(); }} backdropStyle={{ backgroundColor: "#00000025" }} style={{ width: 420, maxWidth: "92%", maxHeight: "85%", padding: 24, gap: 18, borderRadius: 24, backgroundColor: c.card }}>{content}<Action label="取消" onPress={p.close} /></Dialog>;
+  </Dialog>;
 }
 function App() {
   const mainAgentId = signal("");
-  const appearance = signal<"system" | "light" | "dark">("system"), settingsOpen = signal(false), settingsError = signal("");
-  let appearanceChanged = false;
-  void Storage.getItem("appearance").then(value => {
-    if (!appearanceChanged && (value === "system" || value === "light" || value === "dark")) { appearance.set(value); setColorScheme(value); }
-  }).catch(() => settingsError.set("无法读取外观设置"));
-  async function chooseAppearance(value: "system" | "light" | "dark") {
-    appearanceChanged = true; settingsError.set("");
-    try { await Storage.setItem("appearance", value); appearance.set(value); setColorScheme(value); }
-    catch { settingsError.set("无法保存外观设置，请重试"); }
-  }
+  const appSettings = createGlobalSettings();
+  const engineOpen = signal(false);
   const compact = signal(false), searchOpen = signal(false), searchQuery = signal("");
   const migrating = signal(false);
   const agentId = signal(""), rosterOpen = signal(false), roster = signal<State["agents"]>([]);
   const state = signal<State | null>(null), notice = signal(""), connectionError = signal(""), panel = signal<Panel>("closed"), selected = signal("");
   const draft = signal(""), reply = signal<Message | null>(null), replyDraft = signal(""), sending = signal(false), followup = signal("");
-  const viewport = signal({ width: 1000, height: 780 }), showAll = signal(false), composing = signal(false), avatarFocused = signal(false);
+  const profileTab = signal<"activity" | "library">("activity");
+  const viewport = signal({ width: 1000, height: 780 }), composing = signal(false), avatarFocused = signal(false);
   const avatarActivity = computed(() => avatarState(state(), sending(), Boolean(connectionError())));
   let list: ListRef | undefined, replyList: ScrollRef | undefined, mainInput: InputRef | undefined, replyInput: InputRef | undefined;
   // A virtualized row mounted later while browsing history should appear at rest.
@@ -244,7 +213,7 @@ function App() {
           agentId.set(next.selectedAgentId); draft.set(Personal.draft(next.selectedAgentId));
         }
         const previous = state();
-        if (next.sequence !== previous?.sequence || next.selectedAgentId !== previous?.selectedAgentId) {
+        if (next.sequence !== previous?.sequence || next.selectedAgentId !== previous?.selectedAgentId || next.runningSessionCount !== previous?.runningSessionCount) {
           arrivals.clear();
           if (previous?.selectedAgentId === next.selectedAgentId && !reduceMotion()) {
             arrivalTime = Date.now();
@@ -271,20 +240,21 @@ function App() {
   void start();
   const timer = setInterval(() => { void refresh(); }, 350); cleanup(() => clearInterval(timer));
   effect(() => {
-    if (composing() || (!searchOpen() && !reply() && panel() === "closed")) return;
+    if (engineOpen() || appSettings.section() || composing() || (!searchOpen() && !reply() && panel() === "closed")) return;
     return keymap.bind("escape", () => {
       if (searchOpen()) closeSearch();
       else if (reply()) closeReply();
       else closePanel();
     }, { when: "always" });
   });
-  cleanup(keymap.bind("mod+k", () => { searchOpen.set(!searchOpen()); searchQuery.set(""); }, { when: "always" }));
+  cleanup(keymap.bind("mod+k", () => { if (!appSettings.section()) { searchOpen.set(!searchOpen()); searchQuery.set(""); } }, { when: "always" }));
   const threadOffset = createAnimatedValue(0);
   let sourceTop: number | undefined, followThreadEnd = true;
   const transcriptTop = signal(116);
   const chatColumn = signal({ x: 0, width: 640 });
   const width = () => viewport().width >= 1024 ? 768 : 640;
   const busy = () => ["running", "stopping"].includes(state()?.mainStatus ?? "");
+  const runningCount = () => connectionError() ? 0 : state()?.runningSessionCount ?? 0;
   const messages = () => state()?.messages.filter(m => m.text || m.content?.length || m.status === "streaming") ?? [];
   const byId = computed(() => new Map(messages().map(m => [m.id, m])));
   // Consecutive replies to one message share the same inline excerpt.
@@ -303,7 +273,7 @@ function App() {
     if (sending()) return;
     rosterOpen.set(false); searchOpen.set(false); searchQuery.set("");
     if (agentId() === id) return;
-    migrating.set(false); agentId.set(id); state.set(null); draft.set(Personal.draft(id)); reply.set(null);
+    engineOpen.set(false); migrating.set(false); agentId.set(id); state.set(null); draft.set(Personal.draft(id)); reply.set(null);
     panel.set("closed"); selected.set(""); notice.set(""); void refresh();
   }
   function closeSearch() { searchOpen.set(false); searchQuery.set(""); mainInput?.focus(); }
@@ -322,27 +292,46 @@ function App() {
     return roster().filter(a => [a.name, a.activity, a.lastMessage].some(value => value.toLocaleLowerCase().includes(query)));
   };
   function SidebarIcon(p: { kind: "search" | "collapse" | "settings" | "github"; label: string; onPress: () => void }) {
-    const paths = { search: "M16 10a6 6 0 1 1-12 0a6 6 0 0 1 12 0M14.5 14.5L20 20", collapse: "M4 5h16v14H4ZM9 5v14", settings: "M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4M19 12a7 7 0 1 1-14 0a7 7 0 0 1 14 0M15 12a3 3 0 1 1-6 0a3 3 0 0 1 6 0", github: "M9 19c-4 1.2-4-2-5-2.5M14.5 21v-3.1c0-.9.1-1.3-.4-1.8 3.2-.4 6.4-1.6 6.4-7A5.4 5.4 0 0 0 19 5.4a5 5 0 0 0-.2-3s-1.2-.4-3.8 1.5a13 13 0 0 0-6 0C6.4 2 5.2 2.4 5.2 2.4a5 5 0 0 0-.2 3A5.4 5.4 0 0 0 3.5 9c0 5.4 3.2 6.6 6.4 7-.4.4-.5 1-.4 1.8V21" };
+    const paths = { search: "M16 10a6 6 0 1 1-12 0a6 6 0 0 1 12 0M14.5 14.5L20 20", collapse: "M4 5h16v14H4ZM9 5v14", settings: gear16, github: markGithub16 };
     const path = new Path2D(paths[p.kind]);
+    const footer = p.kind === "settings" || p.kind === "github";
+    const size = p.kind === "settings" ? 19 : p.kind === "github" ? 17 : 22;
     return <Button accessibilityLabel={p.label} onPress={p.onPress} tooltip={<Tooltip><Text>{p.label}</Text></Tooltip>} hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }} style={{ width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: p.kind === "search" ? c.card : "transparent" }}>
-      <Canvas style={{ width: 22, height: 22 }} draw={cx => { cx.strokeStyle = c.text; cx.lineWidth = 1.6; cx.stroke(path); }} />
+      <Canvas style={{ width: size, height: size }} draw={cx => {
+        if (footer) {
+          cx.fillStyle = dark() ? "#B8B6BE" : "#65636B";
+          cx.scale(size / 16, size / 16);
+          cx.fill(path);
+        } else {
+          cx.strokeStyle = c.text;
+          cx.lineWidth = 1.6;
+          cx.stroke(path);
+        }
+      }} />
     </Button>;
   }
   function AgentEntry(p: { agent: () => Agent; pinned?: boolean; result?: boolean }) {
     const small = () => compact() && !p.result;
+    const nameClipped = signal(false), previewClipped = signal(false);
     return <Button testID={`${p.result ? "search-agent" : "agent"}-${p.agent().name}`} accessibilityLabel={`打开 ${p.agent().name}`} onPress={() => openAgent(p.agent().id)}
-      tooltip={<Tooltip><Text>{p.agent().name} · {preview(p.agent())}</Text></Tooltip>}
+      tooltip={small() || nameClipped() || previewClipped() ? <Tooltip><Text>{p.agent().name} · {preview(p.agent())}</Text></Tooltip> : undefined}
       hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }}
       style={{ flexDirection: p.pinned || small() ? "column" : "row", alignItems: "center", gap: 9, padding: small() ? 6 : 10, minHeight: small() ? 58 : 66, borderRadius: 16, backgroundColor: agentId() === p.agent().id ? c.bubble : "transparent", alignSelf: p.pinned ? "center" : "stretch", width: p.pinned ? (small() ? 58 : 108) : undefined }}>
       <Avatar id={`roster-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} size={p.pinned && !small() ? 64 : 42} state={rosterState(p.agent())} static={rosterState(p.agent()) === "idle"} />
       <If when={!small()}><View style={{ flex: p.pinned ? undefined : 1, gap: 4 }}>
-        <Text style={{ color: c.text, fontSize: p.pinned ? 14 : 15, fontWeight: "500", numberOfLines: 1 }}>{p.agent().name}</Text>
-        <If when={!p.pinned}><Text style={{ color: c.muted, fontSize: 13, numberOfLines: 1 }}>{preview(p.agent())}</Text></If>
+        <Text onTextLayout={e => nameClipped.set(e.lines[0]?.text !== p.agent().name)} style={{ color: c.text, fontSize: p.pinned ? 14 : 15, fontWeight: "500", numberOfLines: 1 }}>{p.agent().name}</Text>
+        <If when={!p.pinned}><Text onTextLayout={e => previewClipped.set(e.lines[0]?.text !== preview(p.agent()))} style={{ color: c.muted, fontSize: 13, numberOfLines: 1 }}>{preview(p.agent())}</Text></If>
       </View></If>
     </Button>;
   }
   function agentName(id: string | undefined) {
     return state()?.agents.find(a => a.id === id)?.name;
+  }
+  function openActivity(taskId = "") {
+    profileTab.set("activity");
+    selected.set(taskId);
+    if (taskId) followup.set(Personal.draft(`task-${taskId}`));
+    panel.set("profile");
   }
   function closePanel() { panel.set("closed"); selected.set(""); mainInput?.focus(); }
   function closeReply() { arrivals.clear(); reply.set(null); mainInput?.focus(); }
@@ -412,8 +401,8 @@ function App() {
         else lift.timing(0, { duration: 220, easing: Easing.out(Easing.cubic) });
       }} style={{ transform: lift ? [{ translateY: lift }] : undefined, maxWidth: "88%", paddingHorizontal: 16, paddingVertical: 9, borderRadius: 22, backgroundColor: user() ? c.accent : c.bubble }}>
         <If when={p.message().text} else={<Text style={{ color: c.muted, fontSize: 15 }}>正在想…</Text>}>
-          <If when={user()} else={<TextView markdown={p.message().text} options={{ streaming: p.message().status === "streaming" }} selectable styles={{ root: { color: c.text, fontSize: 16, lineHeight: 22 } }} />}>
-            <View selectable><Text style={{ fontSize: 16, lineHeight: 22, color: "#ffffff" }}>{p.message().text}</Text></View>
+          <If when={user()} else={<TextView markdown={p.message().text} options={{ streaming: p.message().status === "streaming" }} selectable styles={{ root: { color: c.text, fontSize: appSettings.fontSize(), lineHeight: appSettings.fontSize() + 6 } }} />}>
+            <View selectable><Text style={{ fontSize: appSettings.fontSize(), lineHeight: appSettings.fontSize() + 6, color: "#ffffff" }}>{p.message().text}</Text></View>
           </If>
         </If>
       </View>
@@ -426,7 +415,7 @@ function App() {
       <Each of={p.message().content ?? []}>{content => <If when={content().kind === "ui"} else={<Media content={content()} />}><GenUI content={content} /></If>}</Each>
       <If when={p.message().relatedAgentId || p.message().relatedTaskId}><View style={row}>
         <If when={p.message().relatedAgentId}><Action label={agentName(p.message().relatedAgentId) ?? "打开 Agent"} onPress={() => openAgent(p.message().relatedAgentId)} /></If>
-        <If when={p.message().relatedTaskId}><Action label="查看事项" onPress={() => { selected.set(p.message().relatedTaskId); followup.set(Personal.draft(`task-${selected()}`)); panel.set("profile"); }} /></If>
+        <If when={p.message().relatedTaskId}><Action label="查看事项" onPress={() => { openActivity(p.message().relatedTaskId); }} /></If>
       </View></If>
       <If when={(!p.thread && count() > 0) || pending()}><View style={{ ...row, gap: 6, marginTop: 5, paddingHorizontal: 4 }}>
         <If when={!p.thread && count() > 0}><Button testID={`thread-${p.message().id}`} accessibilityLabel={`${count()} 条回复`} onPress={() => { void quote(p.message(), anchor); }}
@@ -465,19 +454,23 @@ function App() {
               <If when={state()?.permissionDetail}><Text style={{ color: c.muted, fontSize: 12 }}>{state()?.permissionDetail}</Text></If>
             </View>
           </If>
-          <Action id={toggleId} label={`权限 · ${permissionLabel(state()?.permissionMode)} ▾`} onPress={() => menuFor.set(menuFor() === agentId() ? "" : agentId())} />
+          <View style={{ ...row, alignSelf: "stretch", justifyContent: "space-between" }}>
+            <Action id={toggleId} label={`权限 · ${permissionLabel(state()?.permissionMode)} ▾`} onPress={() => menuFor.set(menuFor() === agentId() ? "" : agentId())} />
+            <If when={!p.inReply && !reply() && panel() !== "profile" && (busy() || tasks().some(activeTask))}><Action label="查看进展" onPress={() => openActivity()} /></If>
+          </View>
           <If when={state()?.effectivePermissionMode && state()?.effectivePermissionMode !== state()?.permissionMode}>
             <Text style={{ fontSize: 12, color: c.muted }}>实际使用{permissionLabel(state()?.effectivePermissionMode)}</Text>
           </If>
         </View>
       </If>
       <Scroll style={{ maxHeight: 180 }}><AttachmentPreview text={p.inReply ? replyDraft() : draft()} /></Scroll>
+      <If when={(panel() !== "profile" || profileTab() !== "activity") && Boolean(p.inReply) === Boolean(reply())}><RunningSessionCount count={runningCount()} placement="composer" /></If>
       <View style={{ ...row, gap: 4, padding: 7, borderWidth: 1, borderColor: c.line, borderRadius: 27, backgroundColor: c.card, alignItems: "flex-end" }}>
         <Action label="添加文件" icon="＋" onPress={() => { void attach(Boolean(p.inReply)); }} />
         <Input ref={ref => { if (p.inReply) replyInput = ref; else mainInput = ref; }} autoFocus accessibilityLabel={p.inReply ? "引用回复内容" : `给${state()?.settings.name ?? ""}发消息`}
           testID={p.inReply ? "reply-input" : "composer"} value={p.inReply ? replyDraft() : draft()} onChange={e => edit(e.value, p.inReply)} placeholder={p.inReply ? "回复这条消息…" : "发消息…"}
           onCompositionChange={e => composing.set(e.composing)} multiline submitBehavior="submit" onSubmit={() => { void send(p.inReply); }} onContentSizeChange={e => height.set(Math.max(22, Math.min(132, e.size.height)))}
-          style={{ flex: 1, height: height() + 10, paddingHorizontal: 4, paddingVertical: 5, fontSize: 16, lineHeight: 22, color: c.text, placeholderColor: c.muted }} />
+          style={{ flex: 1, height: Math.max(height(), appSettings.fontSize() + 6) + 10, paddingHorizontal: 4, paddingVertical: 5, fontSize: appSettings.fontSize(), lineHeight: appSettings.fontSize() + 6, color: c.text, placeholderColor: c.muted }} />
         <If when={!busy() || hasDraft()}>
           <Action id={p.inReply ? "reply-send" : "send"} label="发送消息" icon="↑" primary disabled={savingPermission() || sending() || !hasDraft()} onPress={() => { void send(p.inReply); }} />
         </If>
@@ -488,7 +481,25 @@ function App() {
     </View>;
   }
   function TaskDetail(p: { task: () => Task | undefined }) {
-    const trace = signal(false);
+    const trace = signal(false), submitting = signal(false);
+    const currentStatus = () => p.task()?.status ?? "";
+    const takingInput = () => canStopTask(currentStatus());
+    const canContinue = () => takingInput() || ["completed", "review", "failed", "cancelled"].includes(currentStatus());
+    async function submitFollowup() {
+      const t = p.task(), owner = agentId(), text = followup();
+      if (!t || !text.trim() || submitting() || !canContinue()) return;
+      submitting.set(true);
+      try {
+        await act(async () => {
+          await Personal.continueTask(owner, t.id, text);
+          const key = `task-${t.id}`;
+          if (Personal.draft(key) === text) {
+            Personal.saveDraft(key, "");
+            if (selected() === t.id && followup() === text) followup.set("");
+          }
+        });
+      } finally { submitting.set(false); }
+    }
     return <View style={{ gap: 14 }}>
       <Action label="‹ 最近活动" onPress={() => selected.set("")} />
       <Text style={{ fontSize: 18, fontWeight: "600", color: c.text }}>{p.task()?.title}</Text>
@@ -498,16 +509,21 @@ function App() {
       <If when={p.task()?.error}><Text style={{ fontSize: 13, color: "#b45147" }}>{p.task()?.error}</Text></If>
       <If when={p.task()?.result}><Text style={{ fontSize: 12, color: c.muted }}>执行结果</Text><TextView markdown={p.task()?.result ?? ""} selectable styles={{ root: { fontSize: 14, color: c.text } }} /></If>
       <If when={p.task()?.review}><Text style={{ fontSize: 12, color: c.muted }}>助手检查</Text><TextView markdown={p.task()?.review ?? ""} selectable styles={{ root: { fontSize: 14, color: c.text } }} /></If>
-      <If when={["queued", "running", "starting", "approval", "stopping"].includes(p.task()?.status ?? "")} else={<View style={{ gap: 8 }}><Field label="继续这件事" value={followup()} onChange={v => { followup.set(v); const t = p.task(); if (t) Personal.saveDraft(`task-${t.id}`, v); }} placeholder="补充要求…" /><Action label="继续执行" disabled={!followup().trim() || !["completed", "review", "failed", "cancelled"].includes(p.task()?.status ?? "") || p.task()?.requesterId !== agentId()} onPress={() => { const t = p.task(); if (t) void act(async () => { await Personal.continueTask(agentId(), t.id, followup()); Personal.saveDraft(`task-${t.id}`, ""); followup.set(""); }); }} /></View>}>
-        <Action label="停止这个事项" onPress={() => { const t = p.task(); if (t) void act(() => Personal.stopTask(agentId(), t.id)); }} />
-      </If>
+      <If when={canContinue()}><View style={{ gap: 8 }}>
+        <Field id="task-followup-input" focus={takingInput()} label={takingInput() ? "补充要求" : "继续这件事"} value={followup()} onChange={v => { followup.set(v); const t = p.task(); if (t) Personal.saveDraft(`task-${t.id}`, v); }} placeholder="补充要求…" />
+        <Action label={takingInput() ? "发送补充" : "继续执行"} disabled={!followup().trim() || submitting()} onPress={() => { void submitFollowup(); }} />
+      </View></If>
+      <If when={canStopTask(currentStatus())}><Action label="停止这个事项" disabled={submitting()} onPress={() => { const t = p.task(); if (t) void act(() => Personal.stopTask(agentId(), t.id)); }} /></If>
       <Action label={trace() ? "收起执行记录" : "查看执行记录 ›"} onPress={() => trace.set(!trace())} />
       <If when={trace()}><Text style={{ fontSize: 11, color: c.muted }}>{p.task()?.cwd}</Text><Text style={{ fontSize: 11, lineHeight: 17, color: c.muted, fontFamily: "Menlo" }}>{p.task()?.trace || "尚无记录"}</Text></If>
     </View>;
   }
-  function TaskRow(p: { task: () => Task }) {
-    return <Button accessibilityLabel={p.task().title} onPress={() => { selected.set(p.task().id); followup.set(Personal.draft(`task-${p.task().id}`)); }} hoverStyle={{ backgroundColor: c.bubble }} style={{ paddingVertical: 7, paddingHorizontal: 6, borderRadius: 8 }}>
-      <View style={row}><Text style={{ fontSize: 14, color: c.muted }}>{activeTask(p.task()) ? "◌" : "·"}</Text><Text style={{ flex: 1, fontSize: 14, color: c.text, numberOfLines: 1 }}>{p.task().title}</Text><Text style={{ fontSize: 11, color: c.muted }}>{status(p.task().status)}</Text></View>
+  function ProfileTab(p: { tab: "activity" | "library"; label: string }) {
+    return <Button testID={`profile-tab-${p.tab}`} accessibilityLabel={p.label} onPress={() => { selected.set(""); profileTab.set(p.tab); }}
+      focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
+      style={{ flex: 1, height: 32, alignItems: "center", justifyContent: "center", borderRadius: 8,
+        borderWidth: 1, borderColor: profileTab() === p.tab ? c.line : "transparent", backgroundColor: profileTab() === p.tab ? c.card : "transparent" }}>
+      <Text style={{ fontSize: 14, fontWeight: profileTab() === p.tab ? "600" : "400", color: profileTab() === p.tab ? c.text : c.muted }}>{p.label}</Text>
     </Button>;
   }
   return <View onLayout={e => viewport.set(e.bounds.size)} style={{ flex: 1, backgroundColor: c.paper }}>
@@ -530,15 +546,15 @@ function App() {
         <SidebarIcon kind="search" label="搜索 Agent" onPress={() => searchOpen.set(true)} />
       </View></If>
       <View style={{ flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "space-between", gap: 4, borderTopWidth: 1, borderColor: c.line, paddingTop: 10 }}>
-        <SidebarIcon kind="settings" label="设置" onPress={() => settingsOpen.set(true)} />
-        <SidebarIcon kind="github" label="打开 GitHub 仓库" onPress={() => { void openUrl("https://github.com/Rosemary1812/Tidepool").then(result => { if (!result.opened) { settingsError.set("无法打开 GitHub，请检查默认浏览器"); settingsOpen.set(true); } }).catch(() => { settingsError.set("无法打开 GitHub，请检查默认浏览器"); settingsOpen.set(true); }); }} />
+        <SidebarIcon kind="settings" label="设置" onPress={() => appSettings.open()} />
+        <SidebarIcon kind="github" label="打开 GitHub 仓库" onPress={() => { void openUrl("https://github.com/Rosemary1812/Tidepool").then(result => { if (!result.opened) { appSettings.error.set("无法打开 GitHub，请检查默认浏览器"); appSettings.open(); } }).catch(() => { appSettings.error.set("无法打开 GitHub，请检查默认浏览器"); appSettings.open(); }); }} />
       </View>
     </View></If>
     <View onLayout={e => chatColumn.set({ x: e.bounds.origin.x, width: e.bounds.size.width })} style={{ flex: 1 }}>
     <If when={viewport().width < 640}><Action label="切换 Agent" onPress={() => rosterOpen.set(!rosterOpen())} /></If>
     <View style={{ height: 116, paddingTop: 28, alignItems: "center", justifyContent: "center" }}>
       <If when={panel() !== "profile"}><View style={{ alignItems: "center", gap: 3 }}>
-        <View onFocusIn={() => avatarFocused.set(true)} onFocusOut={() => avatarFocused.set(false)}><Button testID="avatar" accessibilityLabel="打开事项面板" onPress={() => { selected.set(""); panel.set("profile"); }}><Avatar name={state()?.settings.name} mascot={agentMascot(agentId())} id="header-avatar" size={56} state={avatarActivity()} engaged={avatarFocused()} /></Button></View>
+        <View onFocusIn={() => avatarFocused.set(true)} onFocusOut={() => avatarFocused.set(false)}><Button testID="avatar" accessibilityLabel="打开事项面板" onPress={() => { openActivity(); }}><Avatar name={state()?.settings.name} mascot={agentMascot(agentId())} id="header-avatar" size={56} state={avatarActivity()} engaged={avatarFocused()} /></Button></View>
         <Button disabled={state()?.setup !== "ready"} accessibilityLabel="编辑助手" hoverStyle={{ backgroundColor: c.bubble }} onPress={() => panel.set("identity")} style={{ paddingHorizontal: 10, paddingVertical: 2, borderRadius: 12, backgroundColor: c.card }}><Text style={{ fontSize: 12, color: c.text }}>{state()?.settings.name ?? ""}</Text></Button>
       </View></If>
     </View>
@@ -546,40 +562,42 @@ function App() {
       <Text style={{ flex: 1, fontSize: 14, color: c.text }}>这位助手需要更换本地 Agent 才能继续工作。</Text>
       <Action id="migrate-agent" label="选择新连接" primary onPress={() => { panel.set("closed"); reply.set(null); migrating.set(true); }} />
     </View></If>
-    <If when={state()?.setup === "ready" && (notice() || connectionError() || state()?.error || ["connecting", "stopping"].includes(state()?.mainStatus ?? ""))}><View style={{ ...row, paddingHorizontal: 20, paddingVertical: 8, backgroundColor: dark() ? "#392a28" : "#fbefec" }}><Text style={{ flex: 1, fontSize: 12, color: "#b45147", numberOfLines: 3 }}>{notice() || connectionError() || state()?.error || (state()?.mainStatus === "stopping" ? "正在等待停止确认。无响应时可强制重连，未确认的输入不会重发。" : "正在连接…")}</Text><Action id="reconnect" label={state()?.mainStatus === "stopping" ? "强制重连" : "重连"} onPress={() => { void act(() => Personal.reconnect(agentId())); }} /><Action label="设置" onPress={() => { selected.set(""); panel.set("profile"); }} /></View></If>
+    <If when={state()?.setup === "ready" && (notice() || connectionError() || state()?.error || ["connecting", "stopping"].includes(state()?.mainStatus ?? ""))}><View style={{ ...row, paddingHorizontal: 20, paddingVertical: 8, backgroundColor: dark() ? "#392a28" : "#fbefec" }}><Text style={{ flex: 1, fontSize: 12, color: "#b45147", numberOfLines: 3 }}>{notice() || connectionError() || state()?.error || (state()?.mainStatus === "stopping" ? "正在等待停止确认。无响应时可强制重连，未确认的输入不会重发。" : "正在连接…")}</Text><Action id="reconnect" label={state()?.mainStatus === "stopping" ? "强制重连" : "重连"} onPress={() => { void act(() => connectionError() ? Personal.start() : Personal.reconnect(agentId())); }} /><Action label="设置" onPress={() => { openActivity(); }} /></View></If>
     <View onLayout={e => transcriptTop.set(e.bounds.origin.y)} style={{ flex: 1, opacity: reply() ? 0.30 : 1,
       transitionProperty: "opacity", transitionDuration: reduceMotion() ? 0 : 280 }}>
     <If when={messages().length > 0} else={<View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 10, paddingHorizontal: 28, paddingBottom: 72 }}><Text style={{ fontSize: 20, color: c.text }}>{state()?.setup === "ready" ? "今天，想一起处理什么？" : "这里还没有聊天记录"}</Text><If when={state()?.setup === "ready"}><Text style={{ fontSize: 14, color: c.muted }}>给助手发一条消息，或从这个问题开始。</Text><Action id="conversation-starter" label="你能帮我做什么？" onPress={() => { if (!draft().trim()) edit("你能帮我做什么？"); mainInput?.focus(); }} /></If></View>}>
       <List testID="messages" ref={list} each={messages()} keyExtractor={m => m.id} estimatedItemSize={100} initialScrollAtEnd maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 60 }} style={{ flex: 1 }} contentStyle={{ paddingTop: 10, paddingBottom: 12 }}>{item => <MessageRow message={item} />}</List>
     </If>
     <Each of={state()?.approvals.filter(a => a.status === "pending") ?? []}>{a => <View style={{ width: "92%", maxWidth: width(), alignSelf: "center", padding: 15, gap: 8, borderRadius: 16, borderWidth: 1, borderColor: "#bda580", backgroundColor: c.card }}><Text style={{ fontSize: 14, color: c.text }}>需要你确认</Text><Scroll style={{ maxHeight: 120 }}><Text style={{ fontSize: 11, color: c.muted }}>{a().detail}</Text></Scroll><View style={row}><Action label="拒绝" onPress={() => { void act(() => Personal.approve(agentId(), a().id, false)); }} /><Action label="仅批准本次" primary onPress={() => { void act(() => Personal.approve(agentId(), a().id, true)); }} /></View></View>}</Each>
-    <If when={busy() || tasks().some(activeTask)}><View style={{ ...row, maxWidth: width() - 40, width: "90%", alignSelf: "center", justifyContent: "space-between", paddingTop: 6 }}><Text style={{ fontSize: 11, color: c.muted }}>{busy() ? "正在想…" : "正在推进你的事项"}</Text><Action label="查看进展" onPress={() => panel.set("profile")} /></View></If>
     <If when={state()?.setup === "ready"}><Composer /></If>
     </View>
     <If when={reply()}><View style={{ position: "absolute", top: transcriptTop(), bottom: 0, right: 0, left: 0, pointerEvents: "none",
       backdropFilter: "blur(14px)", maskImage: "linear-gradient(white, white)" }} /></If>
     </View>
-    <If when={panel() === "profile"}><View style={{ ...(viewport().width < 700 ? { position: "absolute", top: 0, right: 0, bottom: 0, width: Math.min(360, viewport().width) } : { width: 360 }), borderLeftWidth: 1, borderColor: c.line, backgroundColor: c.paper, paddingHorizontal: 20, paddingTop: 28, paddingBottom: 20 }}>
-      <View testID="task-panel" style={{ flex: 1, gap: 12 }}>
-        <View style={{ ...row, justifyContent: "flex-end" }}><Action label="关闭事项面板" icon="×" onPress={closePanel} /></View>
-        <Scroll style={{ flexShrink: 1 }} contentStyle={{ gap: 18 }}>
-          <If when={selected()} else={<View style={{ gap: 20 }}>
-            <View style={{ alignItems: "center", gap: 10, paddingTop: 4, paddingBottom: 12 }}><Avatar mascot={agentMascot(agentId())} size={84} state={avatarActivity()} /><Text style={{ fontSize: 19, fontWeight: "600", color: c.text }}>{state()?.settings.name ?? ""}</Text></View>
-            <View style={{ gap: 6 }}><Text style={{ fontSize: 12, color: c.muted }}>最近活动</Text><If when={!tasks().length}><Text style={{ fontSize: 14, color: c.muted, paddingVertical: 8 }}>暂时没有新的待办</Text></If><Each of={tasks().slice(0, showAll() ? undefined : 5)}>{t => <TaskRow task={t} />}</Each><If when={tasks().length > 5}><Action label={showAll() ? "收起" : "查看全部"} onPress={() => showAll.set(!showAll())} /></If></View>
-            <If when={state()?.setup === "ready"}><SettingsPanel mascot={agentMascot(agentId())} value={state()?.settings ?? defaultSettings} identity={false} save={s => Personal.saveSettings(agentId(), s)} close={() => {}} /></If>
-          </View>}><TaskDetail task={task} /></If>
-        </Scroll>
+    <If when={panel() === "profile" ? state() : null}>{current =>
+      <View testID="task-panel" style={{ ...(viewport().width < 760 ? { position: "absolute", top: 0, right: 0, bottom: 0, width: Math.min(372, viewport().width) } : { width: 372 }),
+        borderLeftWidth: 1, borderColor: c.line, backgroundColor: dark() ? c.sidebar : "#fffefa" }}>
+        <View style={{ alignItems: "center", paddingTop: 24, paddingHorizontal: 24, paddingBottom: 16, borderBottomWidth: 1, borderColor: c.line }}>
+          <View style={{ position: "absolute", top: 44, right: 14 }}><Action label="关闭事项面板" icon="×" onPress={closePanel} /></View>
+          <Avatar mascot={agentMascot(agentId())} size={60} state={avatarActivity()} />
+          <Text style={{ fontSize: 21, fontWeight: "600", color: c.text, numberOfLines: 1, maxWidth: "100%", marginTop: 4 }}>{current().settings.name}</Text>
+          <If when={current().setup === "ready"} else={<Action label="选择新连接" onPress={() => { closePanel(); migrating.set(true); }} />}>
+            <EngineSummary value={current().settings} open={() => engineOpen.set(true)} />
+          </If>
+          <View style={{ flexDirection: "row", alignSelf: "stretch", padding: 2, marginTop: 12, borderRadius: 10, backgroundColor: c.bubble }}>
+            <ProfileTab tab="activity" label="活动" /><ProfileTab tab="library" label="资料库" />
+          </View>
+        </View>
+        <If when={profileTab() === "activity"} else={<View style={{ flex: 1, paddingHorizontal: 24, paddingVertical: 18 }}><AgentLibrary state={current()} /></View>}>
+          <If when={selected()} else={<AgentActivity state={state} colors={c} statusLabel={status} onTask={openActivity} onApproval={closePanel} routines={<RoutinesSection snapshot={state} refresh={refresh} />} />}>
+            <Scroll style={{ flex: 1 }} contentStyle={{ padding: 22 }}><TaskDetail task={task} /></Scroll>
+          </If>
+        </If>
+        <If when={profileTab() === "activity" && runningCount() > 0}><View style={{ paddingHorizontal: 18, paddingBottom: 14 }}><RunningSessionCount count={runningCount()} placement="activity" /></View></If>
       </View>
-    </View></If>
+    }</If>
     </View>
-    <If when={settingsOpen()}><Dialog testID="app-settings" accessibilityLabel="设置" onOpenChange={e => { if (!e.open) settingsOpen.set(false); }} backdropStyle={{ backgroundColor: "#00000030" }} style={{ width: 400, maxWidth: "92%", padding: 24, gap: 20, borderRadius: 24, backgroundColor: c.card }}>
-      <View style={row}><Text style={{ flex: 1, fontSize: 19, fontWeight: "600", color: c.text }}>设置</Text><Action label="关闭应用设置" icon="×" onPress={() => settingsOpen.set(false)} /></View>
-      <View style={{ gap: 10 }}><Text style={{ fontSize: 14, fontWeight: "600", color: c.text }}>外观</Text><Text style={{ fontSize: 13, color: c.muted }}>选择 Tidepool 的显示方式。</Text>
-        <View style={{ ...row, flexWrap: "wrap" }}><Each of={[{ value: "system", label: "跟随系统" }, { value: "light", label: "浅色" }, { value: "dark", label: "深色" }] satisfies { value: "system" | "light" | "dark"; label: string }[]}>{option => <Action label={option().label} primary={appearance() === option().value} onPress={() => { void chooseAppearance(option().value); }} />}</Each></View>
-      </View>
-      <View style={{ gap: 8, paddingTop: 16, borderTopWidth: 1, borderColor: c.line, alignItems: "flex-start" }}><Text style={{ fontSize: 14, fontWeight: "600", color: c.text }}>当前助手</Text><Text style={{ fontSize: 13, lineHeight: 20, color: c.muted }}>内核、模型和工作目录分别属于每位助手。</Text><Action label="管理当前助手 ›" onPress={() => { settingsOpen.set(false); selected.set(""); panel.set("profile"); }} /></View>
-      <If when={settingsError()}><Text style={{ fontSize: 12, color: "#b45147" }}>{settingsError()}</Text></If>
-    </Dialog></If>
+    <If when={appSettings.section()}><GlobalSettings settings={appSettings} viewport={viewport()} /></If>
     <If when={searchOpen()}><Dialog testID="agent-search" accessibilityLabel="搜索 Agent" onOpenChange={e => { if (!e.open) closeSearch(); }} backdropStyle={{ backgroundColor: "#00000030" }} style={{ position: "absolute", top: Math.max(48, viewport().height * 0.12), left: Math.max(16, (viewport().width - 480) / 2), width: Math.min(480, viewport().width - 32), maxHeight: viewport().height * 0.75, padding: 16, gap: 12, borderRadius: 22, backgroundColor: c.card }}>
       <View style={row}><Input testID="agent-search-input" accessibilityLabel="搜索名称或最近消息" autoFocus value={searchQuery()} onChange={e => searchQuery.set(e.value)} onCompositionChange={e => composing.set(e.composing)} placeholder="搜索名称或最近消息…" onSubmit={() => { const first = searchResults()[0]; if (first) openAgent(first.id); }} style={{ flex: 1, height: 40, paddingHorizontal: 10, fontSize: 15, color: c.text, backgroundColor: c.bubble, borderRadius: 12 }} /><Action label="关闭搜索" icon="×" onPress={closeSearch} /></View>
       <Scroll style={{ flexShrink: 1 }} contentStyle={{ gap: 4 }}><Each of={searchResults()}>{a => <AgentEntry agent={a} result />}</Each>
@@ -611,7 +629,8 @@ function App() {
       </View>
       <If when={state()?.setup === "ready"}><Composer inReply /></If>
     </Dialog></If>
-    <If when={panel() === "identity" && state()}><SettingsPanel mascot={agentMascot(agentId())} value={state()?.settings ?? defaultSettings} identity save={s => Personal.saveSettings(agentId(), s)} close={closePanel} /></If>
+    <If when={engineOpen() && state()}><AgentEngineEditor manage={resume => appSettings.open("engines", resume)} agentId={agentId()} viewport={viewport()} mascot={agentMascot(agentId())} value={state()?.settings ?? defaultSettings} close={() => engineOpen.set(false)} /></If>
+    <If when={panel() === "identity" && state()}><IdentityEditor viewport={viewport()} mascot={agentMascot(agentId())} value={state()?.settings ?? defaultSettings} save={name => Personal.renameAgent(agentId(), name)} close={closePanel} /></If>
     </>}>
       <AgentSetup agentId={agentId()} initial={state()?.settings ?? defaultSettings} migration={state()?.setup === "migration"} mascot={agentMascot(agentId())} refresh={refresh} history={() => migrating.set(false)} />
     </If></If>

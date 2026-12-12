@@ -82,6 +82,8 @@ class AcpTurn:
         self.sequence += 1
         self.send(id=self.sequence, method=method, params=params)
         prompting = method == 'session/prompt'
+        if prompting:
+            self.adapter.turn_started()
         deadline = None if prompting else time.monotonic() + 60
         while True:
             rpc = self.adapter.receive(deadline)
@@ -270,6 +272,10 @@ class AcpTurn:
         self.configure_permission(info, session)
         result = self.request('session/prompt', {'sessionId': session, 'prompt': [
             {'type': 'text', 'text': system}, {'type': 'text', 'text': message}]})
+        if 'usage' in result:
+            # ACP v1 peers disagree whether a resumed session reports this turn or its lifetime.
+            scope = 'turn' if method == 'session/new' else 'unconfirmed'
+            adapter.report_token_usage(result['usage'], scope)
         reason = result.get('stopReason')
         if reason == 'cancelled':
             adapter.cancelled = True

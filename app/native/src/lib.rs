@@ -1,5 +1,5 @@
 use nsh_core::prelude::*;
-use personal::{Settings, Snapshot, request};
+use personal::{EngineModel, LocalEngine, Settings, Snapshot, UsageRow, request};
 use serde_json::{Value, json};
 async fn call(method: &'static str, args: Value) -> Result<(), String> {
     blocking(move || request(method, args).map(|_| ()))
@@ -60,12 +60,42 @@ impl Personal {
         .await
         .map_err(|e| e.to_string())?
     }
+    pub async fn local_engines() -> Result<Vec<LocalEngine>, String> {
+        blocking(|| serde_json::from_value(request("local_engines", json!({}))?).map_err(|e| e.to_string()))
+            .await.map_err(|e| e.to_string())?
+    }
+    pub async fn diagnose_local_engine(id: String) -> Result<(), String> {
+        call("diagnose_local_engine", json!({"id": id})).await
+    }
+    pub async fn save_local_engine(id: String, name: String, command: String, args: Vec<String>, model: String) -> Result<String, String> {
+        blocking(move || serde_json::from_value(request("save_local_engine", json!({
+            "id": id, "name": name, "command": command, "args": args, "model": model
+        }))?).map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?
+    }
+    pub async fn local_usage() -> Result<Vec<UsageRow>, String> {
+        blocking(|| serde_json::from_value(request("local_usage", json!({}))?).map_err(|e| e.to_string()))
+            .await.map_err(|e| e.to_string())?
+    }
     /// List local engines available for the selected assistant.
     pub async fn discover_agents(agent_id: String) -> Result<Vec<String>, String> {
         blocking(move || {
             serde_json::from_value(request("discover_agents", json!({"agentId":agent_id}))?)
                 .map_err(|e| e.to_string())
         }).await.map_err(|e| e.to_string())?
+    }
+    /// Read the models and reasoning levels reported by the selected engine.
+    pub async fn engine_models(agent_id: String, settings: Settings) -> Result<Vec<EngineModel>, String> {
+        blocking(move || {
+            let mut args = json!(settings);
+            args["agentId"] = json!(agent_id);
+            serde_json::from_value(request("engine_models", args)?).map_err(|e| e.to_string())
+        }).await.map_err(|e| e.to_string())?
+    }
+    /// Verify and apply a new engine to this assistant.
+    pub async fn switch_engine(agent_id: String, settings: Settings) -> Result<(), String> {
+        let mut args = json!(settings);
+        args["agentId"] = json!(agent_id);
+        call("switch_engine", args).await
     }
     /// Verify the selected local engine before naming or migrating the assistant.
     pub async fn connect_agent(agent_id: String, settings: Settings) -> Result<String, String> {
@@ -107,6 +137,14 @@ impl Personal {
     /// Set the requested permission mode for future turns of this chat.
     pub async fn set_permission(agent_id: String, mode: String) -> Result<(), String> {
         call("set_permission", json!({"agentId":agent_id, "mode":mode})).await
+    }
+    /// Pause or resume one of the selected assistant's recurring tasks.
+    pub async fn set_routine_enabled(agent_id: String, id: String, enabled: bool) -> Result<(), String> {
+        call("routine_set_enabled", json!({"agentId":agent_id, "id":id, "enabled":enabled})).await
+    }
+    /// Rename an assistant without changing its engine settings.
+    pub async fn rename_agent(agent_id: String, name: String) -> Result<(), String> {
+        call("rename_agent", json!({"agentId":agent_id, "name":name})).await
     }
     /// Persist settings and reconnect the idle coordinator.
     pub async fn save_settings(agent_id: String, settings: Settings) -> Result<(), String> {
@@ -190,15 +228,22 @@ impl Personal {
     /// Open a stored file or show it in Finder after a user action.
     pub async fn open_media(path: String, reveal: bool) -> Result<(), String> {
         blocking(move || {
-            let path = std::path::PathBuf::from(path).canonicalize().map_err(|e| e.to_string())?;
-            let root = personal::data_dir().canonicalize().map_err(|e| e.to_string())?;
-            if !path.starts_with(root.join("presentations")) && !path.starts_with(root.join("attachments")) {
-                return Err("文件不在附件存储中".into());
-            }
+            let path = stored_media(&path)?;
             let mut command = std::process::Command::new("/usr/bin/open");
             if reveal { command.arg("-R"); }
             let status = command.arg(&path).status().map_err(|e| e.to_string())?;
             if !status.success() { return Err("无法打开文件".into()); }
+            Ok(())
+        }).await.map_err(|e| e.to_string())?
+    }
+    /// Preview a stored attachment in the macOS Quick Look window.
+    pub async fn preview_media(path: String) -> Result<(), String> {
+        blocking(move || {
+            let file = stored_media(&path)?;
+            let status = std::process::Command::new("/usr/bin/qlmanage")
+                .arg("-p").arg(file).stdout(std::process::Stdio::null())
+                .status().map_err(|e| format!("无法启动快速查看：{e}"))?;
+            if !status.success() { return Err("无法预览此文件".into()); }
             Ok(())
         }).await.map_err(|e| e.to_string())?
     }
@@ -215,6 +260,14 @@ impl Personal {
         )
         .map_err(|e| e.to_string())
     }
+}
+fn stored_media(path: &str) -> Result<std::path::PathBuf, String> {
+    let path = std::path::Path::new(path).canonicalize().map_err(|_| "找不到此文件，可能已移走或删除")?;
+    let root = personal::data_dir().canonicalize().map_err(|e| e.to_string())?;
+    if !path.is_file() || !(path.starts_with(root.join("presentations")) || path.starts_with(root.join("attachments"))) {
+        return Err("文件不在附件存储中".into());
+    }
+    Ok(path)
 }
 fn ensure(mut command: std::process::Command) -> Result<(), String> {
     let output = command.arg("ensure").output().map_err(|e| e.to_string())?;

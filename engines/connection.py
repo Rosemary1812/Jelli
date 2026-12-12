@@ -20,6 +20,26 @@ def command(kernel, settings):
     return acp.command(kernel)
 
 
+ENGINE_NAMES = {
+    'codex': 'Codex', 'claude': 'Claude Code', 'pi': 'Pi', 'devin': 'Devin', 'cursor': 'Cursor',
+    'opencode': 'OpenCode', 'gemini': 'Gemini CLI', 'copilot': 'GitHub Copilot', 'kimi': 'Kimi CLI',
+    'qwen': 'Qwen Code', 'dsh': 'DeepSeek Harness', 'grok': 'Grok', 'goose': 'Goose',
+    'antigravity': 'Antigravity', 'kiro': 'Kiro', 'amp': 'Amp', 'qoder': 'Qoder',
+}
+
+
+def inventory(settings, profiles):
+    rows = []
+    for kernel in ('codex', 'claude', 'pi', *acp.PRESETS):
+        program, *args = command(kernel, settings)
+        rows.append(dict(id=kernel, kernel=kernel, name=ENGINE_NAMES[kernel], command=program, args=args, model=''))
+    rows.extend(dict(profile, kernel='custom') for profile in profiles)
+    for row in rows:
+        path = shutil.which(row['command'])
+        row.update(detected=bool(path), path=path or '')
+    return rows
+
+
 class Transport:
     def __init__(self, process, binary):
         self.process = process
@@ -81,7 +101,45 @@ def running(argv):
         proc.stdout.close()
 
 
-def probe(settings):
+def model_option(identifier, label, provider='', efforts=()):
+    return dict(id=identifier, label=label or identifier, provider=provider, efforts=list(efforts))
+
+
+def codex_models(cli):
+    models, seen = [], set()
+    cursor = None
+    while True:
+        cli.send(id=3, method='model/list', params={'cursor': cursor})
+        response = cli.response(3)
+        if 'error' in response:
+            if response['error'].get('code') == -32601:
+                return []
+            raise ValueError(response['error'].get('message', '无法获取 Codex 模型'))
+        page = response['result']
+        for item in page['data']:
+            if not item.get('hidden') and item.get('model'):
+                efforts = [e['reasoningEffort'] for e in item.get('supportedReasoningEfforts', [])]
+                models.append(model_option(item['model'], item.get('displayName'), efforts=efforts))
+        cursor = page.get('nextCursor')
+        if not cursor:
+            return models
+        if cursor in seen:
+            raise ValueError('Codex 返回重复的模型分页')
+        seen.add(cursor)
+
+
+def acp_models(info):
+    option = next((o for o in info.get('configOptions', [])
+                   if o.get('category') == 'model' or o.get('id') == 'model'), None)
+    if option:
+        choices = [choice for group in option.get('options', []) for choice in group.get('options', [group])]
+        return [model_option(c['value'], c.get('name')) for c in choices if c.get('value')]
+    return [model_option(m['modelId'], m.get('name'))
+            for m in (info.get('models') or {}).get('availableModels', []) if m.get('modelId')]
+
+
+def probe(settings, list_models=False):
+    models = []
     kernel = settings['kernel']
     argv = command(kernel, settings)
     if not shutil.which(argv[0]):
@@ -95,6 +153,8 @@ def probe(settings):
             account = cli.result(2)
             if account.get('account') is None and account.get('requiresOpenaiAuth') is not False:
                 raise ValueError('请先在终端运行 codex login，然后重新连接')
+            if list_models or settings.get('codex_model'):
+                models = codex_models(cli)
     elif kernel == 'claude':
         with running([*argv, 'auth', 'status', '--json']) as cli:
             if json.load(cli.process.stdout).get('loggedIn') is not True:
@@ -113,6 +173,20 @@ def probe(settings):
                 for m in available
             ):
                 raise ValueError('Pi 未就绪，请先在终端配置可用的模型和登录')
+            levels = []
+            if selected.get('reasoning') and settings.get('model'):
+                # Older Pi versions do not advertise reasoning-level capabilities.
+                cli.send(type='get_available_thinking_levels', id='levels')
+                reply = cli.response('levels')
+                if reply.get('success'):
+                    levels = reply['data']['levels']
+            models = [model_option(m['id'], m.get('name'), m.get('provider', ''),
+                                   levels if (m.get('provider'), m['id']) == (selected.get('provider'), selected['id']) else [])
+                      for m in available if m.get('id')]
+            if settings.get('model') and (selected.get('provider'), selected['id']) != (
+                settings.get('provider'), settings['model']
+            ):
+                raise ValueError('Pi 未使用所选模型')
     else:
         with running(argv) as cli:
             turn = acp.AcpTurn(cli)
@@ -121,7 +195,22 @@ def probe(settings):
             session = info.get('sessionId')
             if not session:
                 raise ValueError('ACP 未返回会话编号')
-            turn.select_model(info, session, settings.get('acp_model'))
+            models = acp_models(info)
+            if not list_models:
+                requested = settings.get('acp_model')
+                if requested and models and not any(m['id'] == requested for m in models):
+                    raise ValueError('所选 ACP 模型已不可用，请重新选择')
+                turn.select_model(info, session, requested)
+    if not list_models:
+        identifier = (settings.get('model') if kernel == 'pi' else
+                      settings.get('codex_model') if kernel == 'codex' else None)
+        picked = next((m for m in models if m['id'] == identifier and
+                       (kernel != 'pi' or m['provider'] == settings.get('provider'))), None)
+        if identifier and not picked:
+            raise ValueError('所选模型已不可用，请重新选择')
+        if settings.get('thinking_effort') and (not picked or settings['thinking_effort'] not in picked['efforts']):
+            raise ValueError('此模型不支持所选思考强度')
+    return models
 
 
 def timed_out(*_):
@@ -136,6 +225,18 @@ if __name__ == '__main__':
         if sys.argv[1] == 'discover':
             result = [k for k in ('codex', 'claude', 'pi', *acp.PRESETS)
                       if shutil.which(command(k, settings)[0])]
+        elif sys.argv[1] == 'inventory':
+            result = inventory(settings['settings'], settings['profiles'])
+        elif sys.argv[1] == 'models':
+            try:
+                result = probe(settings, list_models=True)
+            except TimeoutError:
+                raise
+            except (OSError, ValueError, RuntimeError):
+                if settings['kernel'] != 'pi' or not settings.get('model'):
+                    raise
+                # A removed Pi model must not prevent choosing a replacement.
+                result = probe(dict(settings, provider='', model=''), list_models=True)
         else:
             probe(settings)
             result = True

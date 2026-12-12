@@ -127,7 +127,10 @@ def fixture():
             choice = rpc['result']['outcome']['optionId']
             send(method='session/update', params={'sessionId':'fixture-session','update':{
                 'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':f'{loaded}:{choice}'}}})
-            send(id=prompt_id, result={'stopReason':'end_turn'})
+            result = {'stopReason':'end_turn'}
+            if os.environ.get('TIDEPOOL_FIXTURE_USAGE'):
+                result['usage'] = {'inputTokens': 15, 'outputTokens': 0, 'totalTokens': 15}
+            send(id=prompt_id, result=result)
             continue
         else:
             raise AssertionError(method)
@@ -158,6 +161,7 @@ def test():
             connect_assistant(rpc, cfg, '小满')
             if sys.argv[1:2] == ['--ui']:
                 rpc('settings', **{**cfg, 'kernel':'codex', 'acp_name':''})
+                rpc('save_local_engine', id='', name='协议测试', command=cfg['acp_command'], args=cfg['acp_args'], model='test')
                 cli = os.environ.get('NSH_BIN', '/Users/lulingxi/Coding/ContactSheet/toolchain/nsh/target/debug/nsh')
                 subprocess.run([cli, 'test', 'app/Acp.test.tsx', *sys.argv[2:]], cwd=ROOT, env=env, check=True)
                 saved = rpc('snapshot')['settings']

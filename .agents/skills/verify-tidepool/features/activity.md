@@ -1,19 +1,13 @@
-# Activity and memory
+# Agent activity and library
 
-Inspect the selected assistant's recent activity and saved memories.
+Click the assistant avatar labelled `打开事项面板`. Confirm the assistant’s name, engine summary and both tabs remain visible while scrolling.
 
-## Sub-features
+## Activity
 
-- Open and close the activity panel; inspect a task and its execution record; view memory.
+Open `活动`. Check the date, time and status for a task with a dated conversation record. Older tasks without a linked date appear under `时间未知`. When a request needs confirmation, it appears above ordinary activity. Open a task, expand `查看执行记录 ›`, then use `‹ 最近活动` to return. A pending approval for the main conversation opens its approval card in chat. Leave it pending when checking a real user's workspace.
 
-## How to get to it (user POV)
+## Library
 
-Click the assistant avatar, labelled `打开事项面板`, then choose a task or `记住的事`.
+Open `资料库`. Search for a known file by part of its name, change the filter, open its preview and return. Try a term with no match, clear it, and check the original results return. A missing file should surface a readable failure. Close the panel, switch assistants, and reopen it to check that each library shows that assistant's own files. Restart the task's client and confirm the same file is available again.
 
-## Driving it with native computer use
-
-Preconditions: an assistant is visible. Click `打开事项面板`; verify `最近活动` and either task entries or `暂时没有新的待办`. Open `记住的事`, verify the memory view, and close it with `关闭记忆`. Open a task and `查看执行记录 ›` only if an existing task is available. When the activity panel is open, close it with `关闭事项面板` and confirm the conversation is visible again. Closing memory returns directly to the conversation; reopen the activity panel before checking its close control.
-
-## Gotchas
-
-The main directory can contain private tasks and memory. Viewing is not proof that task execution or memory creation works. Do not click `忘记` as part of a read-only check.
+Use isolated data for adding files or exercising approval actions. Record which rows came from fixtures and which came from an engine run.

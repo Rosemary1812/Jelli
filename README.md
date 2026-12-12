@@ -4,6 +4,12 @@
 
 侧栏可以收起为头像栏，工作中的 Agent 会显示对应动效。点击搜索按钮或按 `⌘K`，可按名称、职责、当前活动和最近消息摘要查找 Agent；按 Enter 打开首项，Esc 关闭搜索。搜索不会清空聊天草稿。
 
+### 让同一个 Agent 同时处理几件事
+
+在聊天里说“把检查引擎配置和核对设计稿分成两个独立后台任务”。Agent 可以调用两次 `task_start`，省略 `target_id` 就由它自己执行；给其他 Agent 委派时继续传对方的 ID。在活动栏打开对应事项，可以补充要求、停止该项或查看执行目录和回报。聊天输入框上方或活动栏底部显示当前 Agent 正在运行的会话数，普通聊天也占一个。排队和等待审批的会话不计入。
+
+每个 Agent 最多同时执行三个后台任务，整个后台最多同时处理八个回合。有提交的 Git 工作树根目录默认从派发时的 HEAD 建立独立工作树，未提交的修改只在原目录。可通过 `task_start.worktree` 指定原目录或同仓库已有工作树的绝对路径。同一目录和相互嵌套的目录按顺序写入。工作树保留供查看成果和继续同一事项。重启后仅继续尚未发送的输入，已经发出且没有确定结果的事项显示“需要核查”。
+
 ## 从源码运行
 
 开发启动会构建 Rust 后台，再打开 NSH 原生客户端。
@@ -69,6 +75,8 @@ python3 tests/onboarding_ui.py
 python3 tests/agent_workspace.py --primary claude --worker codex
 python3 tests/agent_handoff.py
 python3 tests/agent_chain.py
+python3 tests/parallel_tasks.py
+python3 tests/parallel_ui.py
 ```
 
 这些预设提供 ACP 启动配置，不代表每个 CLI 的全部功能都已支持或经过真实账号验证。需要客户端文件或终端 API 的功能暂不支持。

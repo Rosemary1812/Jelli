@@ -33,6 +33,9 @@ def fixture():
             if mode == 'slow-account':
                 time.sleep(8.5)
             result = {'requiresOpenaiAuth': True, 'account': None if mode == 'no-login' else {'type': 'apiKey'}}
+        elif method == 'model/list':
+            result = {'data': [{'model': 'fixture-reasoner', 'displayName': 'Reasoner',
+                               'supportedReasoningEfforts': [{'reasoningEffort': 'high'}]}]}
         elif method == 'get_state':
             assert '--no-session' in sys.argv
             print(json.dumps({'id':msg['id'], 'type':'response', 'success':True, 'data':{'model':{'id':'local'}}}), flush=True)
@@ -84,6 +87,18 @@ class ConnectionTest(unittest.TestCase):
                 proc = self.check(kernel)
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 self.assertEqual(json.loads(proc.stdout), True)
+
+    def test_model_capabilities_and_unavailable_selection(self):
+        catalog = self.check('codex', action='models')
+        self.assertEqual(json.loads(catalog.stdout), [
+            dict(id='fixture-reasoner', label='Reasoner', provider='', efforts=['high'])])
+        self.settings.update(codex_model='fixture-reasoner', thinking_effort='high')
+        self.assertEqual(self.check('codex').returncode, 0)
+        self.settings.update(thinking_effort='medium')
+        self.assertIn('不支持', self.check('codex').stderr)
+        self.settings.update(codex_model='missing')
+        self.assertIn('不可用', self.check('codex').stderr)
+        self.assertEqual(json.loads(self.check('claude', action='models').stdout), [])
 
     def test_slow_codex_account_lookup(self):
         proc = self.check('codex', 'slow-account')
