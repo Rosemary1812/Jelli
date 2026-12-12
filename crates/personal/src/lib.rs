@@ -166,6 +166,15 @@ pub struct Agent {
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
+pub struct SearchHit {
+    pub kind: String,
+    pub agent_id: String,
+    pub id: String,
+    pub title: String,
+    pub context: String,
+}
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Snapshot {
     #[serde(default)]
     pub running_session_count: u32,
@@ -200,7 +209,7 @@ pub struct Endpoint {
     pub address: String,
     pub token: String,
 }
-pub const DAEMON_PROTOCOL: u64 = 4;
+pub const DAEMON_PROTOCOL: u64 = 5;
 
 pub fn compatible_daemon(snapshot: &serde_json::Value) -> bool {
     snapshot["daemon_protocol"].as_u64().is_some_and(|version| version >= DAEMON_PROTOCOL)
