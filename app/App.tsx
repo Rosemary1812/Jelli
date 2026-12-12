@@ -288,23 +288,24 @@ function App() {
   const approvalRefs = new Map<string, ViewRef>();
   async function locateAttention(item: State["attention"][number]) {
     if (sending()) return;
-    openAgent(item.agentId);
-    const ticket = ++navigation;
+    const origin = agentId(), ticket = ++navigation;
     try {
       const latest = await Personal.snapshot(item.agentId);
-      if (!mounted || ticket !== navigation || agentId() !== item.agentId) return;
+      if (!mounted || sending() || ticket !== navigation || agentId() !== origin) return;
       const current = state();
       const snapshot = current?.selectedAgentId === item.agentId && current.sequence > latest.sequence ? current : latest;
       const valid = item.kind === "approval"
         ? snapshot.approvals.some(a => a.id === item.id && a.status === "pending")
         : snapshot.tasks.some(t => t.id === item.id && t.status === "unknown");
       if (!valid) { notice.set("这项待办已处理"); await refresh(); return; }
+      openAgent(item.agentId);
+      const focusTicket = navigation;
       state.set(snapshot);
       reply.set(null);
       if (item.kind === "task") { openActivity(item.id); return; }
       panel.set("closed"); focusedApproval.set(item.id);
       setTimeout(() => {
-        if (ticket === navigation && agentId() === item.agentId) {
+        if (focusTicket === navigation && agentId() === item.agentId) {
           const card = approvalRefs.get(item.id);
           card?.reveal({ vertical: "nearest", animated: false });
           card?.focus();
