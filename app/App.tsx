@@ -720,24 +720,7 @@ function App() {
     }</If>
     </View>
     <If when={appSettings.section()}><GlobalSettings settings={appSettings} viewport={viewport()} /></If>
-    <If when={searchOpen()}><Dialog testID="agent-search" accessibilityLabel="搜索工作区" closeOnEscape={!composing()} onOpenChange={e => { if (!e.open) closeSearch(); }} backdropStyle={{ backgroundColor: "#00000030" }} style={{ position: "absolute", top: Math.max(48, viewport().height * 0.12), left: Math.max(16, (viewport().width - 480) / 2), width: Math.min(480, viewport().width - 32), maxHeight: viewport().height * 0.75, padding: 16, gap: 12, borderRadius: 22, backgroundColor: c.card }}>
-      <View style={row}><Input testID="agent-search-input" accessibilityLabel="搜索工作区" autoFocus value={searchQuery()}
-        onChange={e => searchQuery.set(e.value)} onCompositionChange={e => composing.set(e.composing)}
-        placeholder="搜索 Agent、消息、事项或文件…" onSubmit={() => { void openHit(results()[hitIndex()]); }}
-        style={{ flex: 1, height: 40, paddingHorizontal: 10, fontSize: 15, color: c.text, backgroundColor: c.bubble, borderRadius: 12 }} />
-        <Action label="关闭搜索" icon="×" onPress={closeSearch} /></View>
-      <If when={results().length}><List ref={restoreSearchList} each={results()} keyExtractor={hitKey} estimatedItemSize={58}
-        style={{ height: Math.min(viewport().height * 0.50, results().length * 68) }}>{(item, index) => <View>
-        <If when={!index() || results()[index() - 1]?.kind !== item().kind}><Text style={{ color: c.muted, fontSize: 12, padding: 5 }}>{searchGroups.find(([kind]) => kind === item().kind)?.[1]}</Text></If>
-        <Button testID={`search-${item().kind}-${item().kind === "agent" ? item().title : item().id}`} accessibilityLabel={`${agentName(item().agentId)} · ${item().title}`}
-          onPress={() => { void openHit(item()); }} style={{ paddingHorizontal: 10, paddingVertical: 6, gap: 3, borderRadius: 8, backgroundColor: hitIndex() === index() ? c.bubble : "transparent" }}>
-          <Text style={{ fontSize: 14, color: c.text, numberOfLines: 2 }}>{item().title}</Text>
-          <Text style={{ fontSize: 12, color: c.muted, numberOfLines: 1 }}>{[agentName(item().agentId), hitContext(item())].filter(Boolean).join(" · ")}</Text>
-        </Button></View>}</List></If>
-      <If when={searchError() || (!loadingSearch() && !results().length)}><Text style={{ padding: 10, fontSize: 14, color: c.muted }}>{searchError() || "没有找到匹配的结果"}</Text></If>
-      <Text style={{ fontSize: 11, color: c.muted }}>↑ ↓ 选择 · Enter 打开 · Esc 关闭</Text>
-    </Dialog></If>
-    <If when={reply()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="reply-panel" accessibilityLabel="引用回复" onOpen={() => replyInput?.focus()} onClose={() => mainInput?.focus()} onOpenChange={e => { if (!e.open) closeReply(); }}
+    <If when={reply()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="reply-panel" accessibilityLabel="引用回复" closeOnEscape={!searchOpen() && !composing()} onOpen={() => replyInput?.focus()} onClose={() => mainInput?.focus()} onOpenChange={e => { if (!e.open) closeReply(); }}
       backdropStyle={{ backgroundColor: "transparent" }} style={{ position: "absolute", top: transcriptTop(), bottom: 0, left: chatColumn().x, width: chatColumn().width, backgroundColor: "transparent" }}>
       <View style={{ flex: 1, justifyContent: "center" }}>
         <Button accessibilityLabel="关闭引用回复" onPress={closeReply} style={{ flex: 1, minHeight: 20 }} />
@@ -763,6 +746,23 @@ function App() {
     </Dialog></If>
     <If when={engineOpen() && state()}><AgentEngineEditor manage={resume => appSettings.open("engines", resume)} agentId={agentId()} viewport={viewport()} mascot={agentMascot(agentId())} value={state()?.settings ?? defaultSettings} close={() => engineOpen.set(false)} /></If>
     <If when={panel() === "identity" && state()}><IdentityEditor viewport={viewport()} mascot={agentMascot(agentId())} value={state()?.settings ?? defaultSettings} save={name => Personal.renameAgent(agentId(), name)} close={closePanel} /></If>
+    <If when={searchOpen()}><Dialog testID="agent-search" accessibilityLabel="搜索工作区" closeOnEscape={!composing()} onOpenChange={e => { if (!e.open) closeSearch(); }} backdropStyle={{ backgroundColor: "#00000030" }} style={{ position: "absolute", top: Math.max(48, viewport().height * 0.12), left: Math.max(16, (viewport().width - 480) / 2), width: Math.min(480, viewport().width - 32), maxHeight: viewport().height * 0.75, padding: 16, gap: 12, borderRadius: 22, backgroundColor: c.card }}>
+      <View style={row}><Input testID="agent-search-input" accessibilityLabel="搜索工作区" autoFocus value={searchQuery()}
+        onChange={e => searchQuery.set(e.value)} onCompositionChange={e => composing.set(e.composing)}
+        placeholder="搜索 Agent、消息、事项或文件…" onSubmit={() => { void openHit(results()[hitIndex()]); }}
+        style={{ flex: 1, height: 40, paddingHorizontal: 10, fontSize: 15, color: c.text, backgroundColor: c.bubble, borderRadius: 12 }} />
+        <Action label="关闭搜索" icon="×" onPress={closeSearch} /></View>
+      <If when={results().length}><List ref={restoreSearchList} each={results()} keyExtractor={hitKey} estimatedItemSize={58}
+        style={{ height: Math.min(viewport().height * 0.50, results().length * 68) }}>{(item, index) => <View>
+        <If when={!index() || results()[index() - 1]?.kind !== item().kind}><Text style={{ color: c.muted, fontSize: 12, padding: 5 }}>{searchGroups.find(([kind]) => kind === item().kind)?.[1]}</Text></If>
+        <Button testID={`search-${item().kind}-${item().kind === "agent" ? item().title : item().id}`} accessibilityLabel={`${agentName(item().agentId)} · ${item().title}`}
+          onPress={() => { void openHit(item()); }} style={{ paddingHorizontal: 10, paddingVertical: 6, gap: 3, borderRadius: 8, backgroundColor: hitIndex() === index() ? c.bubble : "transparent" }}>
+          <Text style={{ fontSize: 14, color: c.text, numberOfLines: 2 }}>{item().title}</Text>
+          <Text style={{ fontSize: 12, color: c.muted, numberOfLines: 1 }}>{[agentName(item().agentId), hitContext(item())].filter(Boolean).join(" · ")}</Text>
+        </Button></View>}</List></If>
+      <If when={searchError() || (!loadingSearch() && !results().length)}><Text style={{ padding: 10, fontSize: 14, color: c.muted }}>{searchError() || "没有找到匹配的结果"}</Text></If>
+      <Text style={{ fontSize: 11, color: c.muted }}>↑ ↓ 选择 · Enter 打开 · Esc 关闭</Text>
+    </Dialog></If>
     </>}>
       <AgentSetup agentId={agentId()} initial={state()?.settings ?? defaultSettings} migration={state()?.setup === "migration"} mascot={agentMascot(agentId())} refresh={refresh} history={() => migrating.set(false)} />
     </If></If>

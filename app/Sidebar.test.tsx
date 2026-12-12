@@ -38,3 +38,20 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
     await app.press("关闭搜索");
   });
 }
+
+test("workspace search restores the quoted reply editor on Escape", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
+  await app.waitFor("id:reply-assistant-17");
+  await app.press("id:reply-assistant-17");
+  await app.waitFor("id:reply-input");
+  await app.clear("id:reply-input");
+  await app.type("id:reply-input", "引用草稿x");
+  await app.keyboard.press("mod+k");
+  await app.waitFor("id:agent-search-input");
+  await app.type("id:agent-search-input", "阿青");
+  await app.waitFor("id:search-agent-阿青");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:agent-search", { state: "gone" });
+  await app.keyboard.press("backspace");
+  expect(app.value("id:reply-input")).toBe("引用草稿");
+});
