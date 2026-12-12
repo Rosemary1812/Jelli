@@ -23,6 +23,15 @@ pub struct Presentation {
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
+pub struct SearchHit {
+    pub kind: String,
+    pub agent_id: String,
+    pub id: String,
+    pub title: String,
+    pub context: String,
+}
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Message {
     #[serde(default)]
     pub content: Vec<Presentation>,
@@ -163,15 +172,6 @@ pub struct Agent {
     pub kernel: String,
     pub status: String,
     pub activity: String,
-}
-#[derive(Clone, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "native", derive(JsObject))]
-pub struct SearchHit {
-    pub kind: String,
-    pub agent_id: String,
-    pub id: String,
-    pub title: String,
-    pub context: String,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]

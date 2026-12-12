@@ -272,7 +272,7 @@ function App() {
   const agentMascot = (id: string) => mascotForAgent(id, mainAgentId());
   function openAgent(id: string) {
     if (sending()) return;
-    searchNavigation++; rosterOpen.set(false); searchOpen.set(false);
+    rosterOpen.set(false); searchOpen.set(false); searchQuery.set("");
     if (agentId() === id) return;
     engineOpen.set(false); migrating.set(false); agentId.set(id); state.set(null); draft.set(Personal.draft(id)); reply.set(null);
     panel.set("closed"); selected.set(""); notice.set(""); void refresh();
@@ -352,7 +352,9 @@ function App() {
       if (hit.kind === "message" && !next.messages.some(m => m.id === hit.id)
         || hit.kind === "task" && !next.tasks.some(t => t.id === hit.id)) throw new Error("这条结果已移除");
       openAgent(hit.agentId);
+      searchQuery.set(query);
       state.set(next);
+      if (hit.kind === "agent") { reply.set(null); panel.set("closed"); }
       if (hit.kind === "task") { reply.set(null); openActivity(hit.id); }
       if (hit.kind === "message") {
         reply.set(null); panel.set("closed"); highlightedMessage.set(hit.id);
