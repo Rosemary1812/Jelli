@@ -13,6 +13,7 @@ import { kernelLabels } from "./engine-labels";
 import { c, dark, row } from "./palette";
 import { Avatar } from "./Avatar";
 import { AgentEngineEditor, engineSummary } from "./AgentEngineEditor";
+import { taskCards } from "./task-cards";
 import { AgentActivity } from "./AgentActivity";
 import { AgentLibrary } from "./AgentLibrary";
 import { RunningSessionCount } from "./RunningSessionCount";
@@ -256,6 +257,7 @@ function App() {
   const busy = () => ["running", "stopping"].includes(state()?.mainStatus ?? "");
   const runningCount = () => connectionError() ? 0 : state()?.runningSessionCount ?? 0;
   const messages = () => state()?.messages.filter(m => m.text || m.content?.length || m.status === "streaming") ?? [];
+  const cards = computed(() => taskCards(state()));
   const byId = computed(() => new Map(messages().map(m => [m.id, m])));
   // Consecutive replies to one message share the same inline excerpt.
   const excerpts = computed(() => {
@@ -418,6 +420,14 @@ function App() {
     const user = () => p.message().role === "user";
     const count = () => messages().filter(m => m.replyTo === p.message().id).length;
     const source = () => p.thread ? undefined : excerpts().get(p.message().id);
+    const card = () => cards().get(p.message().id);
+    const previewingFile = signal(false), previewError = signal("");
+    async function previewFile(path: string) {
+      if (previewingFile()) return;
+      previewError.set(""); previewingFile.set(true);
+      try { await Personal.previewMedia(path); } catch (e) { previewError.set(String(e)); }
+      finally { previewingFile.set(false); }
+    }
     const entering = arrivals.delete(p.message().id) && Date.now() - arrivalTime < 350;
     const lift = entering ? createAnimatedValue(9) : undefined;
     let started = false;
@@ -451,10 +461,25 @@ function App() {
       </Button></If>
       </View>
       <Each of={p.message().content ?? []}>{content => <If when={content().kind === "ui"} else={<Media content={content()} />}><GenUI content={content} /></If>}</Each>
-      <If when={p.message().relatedAgentId || p.message().relatedTaskId}><View style={row}>
+      <If when={card()} else={<View style={row}>
         <If when={p.message().relatedAgentId}><Action label={agentName(p.message().relatedAgentId) ?? "打开 Agent"} onPress={() => openAgent(p.message().relatedAgentId)} /></If>
-        <If when={p.message().relatedTaskId}><Action label="查看事项" onPress={() => { openActivity(p.message().relatedTaskId); }} /></If>
-      </View></If>
+        <If when={p.message().relatedTaskId && tasks().some(t => t.id === p.message().relatedTaskId)}><Action label="查看事项" onPress={() => openActivity(p.message().relatedTaskId)} /></If>
+      </View>}>{current =>
+        <View testID={`task-card-${current().task.id}`} style={{ alignSelf: "flex-start", maxWidth: "92%", minWidth: 180, marginTop: 6, padding: 12, gap: 6, borderRadius: 12, borderWidth: 1, borderColor: c.line, backgroundColor: c.card }}>
+          <Button accessibilityLabel={`查看事项 · ${current().task.title}`} onPress={() => openActivity(current().task.id)}>
+            <Text style={{ fontSize: 14, fontWeight: "600", color: c.text }}>{current().task.title} ›</Text>
+          </Button>
+          <View style={row}>
+            <Button accessibilityLabel={`打开 ${agentName(current().task.assigneeId) ?? "执行者"}`} onPress={() => openAgent(current().task.assigneeId)}>
+              <Text style={{ fontSize: 12, color: c.muted }}>{agentName(current().task.assigneeId) ?? "执行者"}</Text>
+            </Button>
+            <Text style={{ fontSize: 12, color: c.muted }}>· {status(current().approvals.length ? "approval" : current().task.status)}</Text>
+          </View>
+          <Each of={current().approvals} key={a => a.id}>{a => <Action label={`查看审批 · ${a().title}`} onPress={() => { void locateAttention(a()); }} />}</Each>
+          <Each of={current().files} key={f => f.path}>{f => <Action label={`预览 ${f().name}`} disabled={previewingFile()} onPress={() => { void previewFile(f().path); }} />}</Each>
+          <If when={previewError()}><Text style={{ color: c.muted, fontSize: 12 }}>{previewError()}</Text></If>
+        </View>
+      }</If>
       <If when={(!p.thread && count() > 0) || pending()}><View style={{ ...row, gap: 6, marginTop: 5, paddingHorizontal: 4 }}>
         <If when={!p.thread && count() > 0}><Button testID={`thread-${p.message().id}`} accessibilityLabel={`${count()} 条回复`} onPress={() => { void quote(p.message(), anchor); }}
           style={{ minHeight: 28, minWidth: 28, paddingHorizontal: 6, justifyContent: "center", alignItems: "center", borderRadius: 8 }}
