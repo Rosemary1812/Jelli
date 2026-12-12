@@ -1,5 +1,5 @@
 import { Canvas, Path2D, mount, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
-import { Button, Dialog, Input, TextView, Tooltip } from "nsh/base";
+import { Button, Dialog, Input, Popover, TextView, Tooltip } from "nsh/base";
 import { currentWindow, Tray } from "nsh/desktop";
 import { Personal } from "personal/native";
 import { AttachmentPreview, Media } from "./Media";
@@ -27,11 +27,27 @@ type Settings = State["settings"];
 type Panel = "closed" | "profile" | "identity";
 const defaultSettings: Settings = { thinkingEffort: "", codexModel: "", acpName: "", acpCommand: "", acpArgs: [], acpModel: "", name: "", duty: "", kernel: "", workspace: "", piPath: "pi", codexPath: "codex", provider: "", model: "" };
 const permissionChoices = [
-  { mode: "ask", label: "需要确认" },
-  { mode: "auto", label: "自动审批" },
-  { mode: "full", label: "完全访问" },
+  { mode: "ask", label: "需要确认", detail: "操作需要授权时，先询问你" },
+  { mode: "auto", label: "自动审批", detail: "由当前内核判断是否需要询问" },
+  { mode: "full", label: "完全访问", detail: "允许执行内核支持的全部操作" },
 ] as const;
 const permissionLabel = (mode: string | undefined) => permissionChoices.find(choice => choice.mode === mode)?.label ?? "待确认";
+function PermissionShield(p: { mode?: string; color: string }) {
+  const outline = new Path2D("M8 1.5 L14 3.6 V8 Q14 12 8 15 Q2 12 2 8 V3.6 Z");
+  const marks = {
+    ask: new Path2D("M5 8 L7 10 L11 6"),
+    auto: new Path2D("M9 4.5 L6 8.5 H9.5 L7.5 12"),
+    full: new Path2D("M8 5 V8.5 M8 11 V11.2"),
+  };
+  return <Canvas style={{ width: 16, height: 16 }} draw={ctx => {
+    ctx.strokeStyle = p.color;
+    ctx.lineWidth = 1.4;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.stroke(outline);
+    if (p.mode === "ask" || p.mode === "auto" || p.mode === "full") ctx.stroke(marks[p.mode]);
+  }} />;
+}
 const statuses: Record<string, string> = { waiting: "等待协作结果", idle: "随时在这里", connecting: "正在连接", running: "正在处理", starting: "准备执行", approval: "需要你确认", stopping: "正在停止", review: "等待检查", completed: "已完成", failed: "执行失败", error: "连接有问题", cancelled: "已停止", unknown: "需要核查", queued: "等待发送", sent: "已发送", sending: "正在发送", interrupted: "已中断" };
 const status = (value: string) => statuses[value] ?? value;
 const canStopTask = (status: string) => ["queued", "starting", "running", "approval", "waiting"].includes(status);
@@ -512,6 +528,9 @@ function App() {
     const height = signal(22);
     const menuFor = signal("");
     const toggleId = p.inReply ? "reply-permission" : "permission";
+    const open = () => Boolean(agentId()) && menuFor() === agentId();
+    const activeMode = () => state()?.effectivePermissionMode || state()?.permissionMode;
+    const selectedTint = () => dark() ? "#273655" : "#edf2ff";
     async function selectPermission(mode: typeof permissionChoices[number]["mode"]) {
       if (savingPermission()) return;
       const id = agentId();
@@ -526,23 +545,8 @@ function App() {
     const hasDraft = () => Boolean((p.inReply ? replyDraft() : draft()).trim());
     const stopping = () => state()?.mainStatus === "stopping";
     return <View style={{ width: "100%", maxWidth: width(), alignSelf: "center", paddingHorizontal: 20, paddingBottom: 18, paddingTop: 8 }}>
-      <If when={state()?.setup === "ready"}>
-        <View style={{ alignItems: "flex-start", gap: 2 }}>
-          <If when={menuFor() === agentId()}>
-            <View style={{ gap: 4, padding: 8, backgroundColor: c.card, borderWidth: 1, borderColor: c.line, borderRadius: 14 }}>
-              <View style={row}><Each of={permissionChoices.slice()}>{choice => <Action id={`${toggleId}-${choice().mode}`} label={choice().label} primary={state()?.permissionMode === choice().mode} disabled={savingPermission()} onPress={() => { void selectPermission(choice().mode); }} />}</Each></View>
-              <Text style={{ color: c.muted, fontSize: 12 }}>更改从下一轮对话生效</Text>
-              <If when={state()?.permissionDetail}><Text style={{ color: c.muted, fontSize: 12 }}>{state()?.permissionDetail}</Text></If>
-            </View>
-          </If>
-          <View style={{ ...row, alignSelf: "stretch", justifyContent: "space-between" }}>
-            <Action id={toggleId} label={`权限 · ${permissionLabel(state()?.permissionMode)} ▾`} onPress={() => menuFor.set(menuFor() === agentId() ? "" : agentId())} />
-            <If when={!p.inReply && !reply() && panel() !== "profile" && (busy() || tasks().some(activeTask))}><Action label="查看进展" onPress={() => openActivity()} /></If>
-          </View>
-          <If when={state()?.effectivePermissionMode && state()?.effectivePermissionMode !== state()?.permissionMode}>
-            <Text style={{ fontSize: 12, color: c.muted }}>实际使用{permissionLabel(state()?.effectivePermissionMode)}</Text>
-          </If>
-        </View>
+      <If when={state()?.setup === "ready" && !p.inReply && !reply() && panel() !== "profile" && (busy() || tasks().some(activeTask))}>
+        <View style={{ alignSelf: "flex-start" }}><Action label="查看进展" onPress={() => openActivity()} /></View>
       </If>
       <Scroll style={{ maxHeight: 180 }}><AttachmentPreview text={p.inReply ? replyDraft() : draft()} /></Scroll>
       <If when={(panel() !== "profile" || profileTab() !== "activity") && Boolean(p.inReply) === Boolean(reply())}><RunningSessionCount count={runningCount()} placement="composer" /></If>
@@ -552,6 +556,43 @@ function App() {
           testID={p.inReply ? "reply-input" : "composer"} value={p.inReply ? replyDraft() : draft()} onChange={e => edit(e.value, p.inReply)} placeholder={p.inReply ? "回复这条消息…" : "发消息…"}
           onCompositionChange={e => composing.set(e.composing)} multiline submitBehavior="submit" onSubmit={() => { void send(p.inReply); }} onContentSizeChange={e => height.set(Math.max(22, Math.min(132, e.size.height)))}
           style={{ flex: 1, height: Math.max(height(), appSettings.fontSize() + 6) + 10, paddingHorizontal: 4, paddingVertical: 5, fontSize: appSettings.fontSize(), lineHeight: appSettings.fontSize() + 6, color: c.text, placeholderColor: c.muted }} />
+        <If when={state()?.setup === "ready"}>
+          <Popover open={open()} onOpenChange={e => menuFor.set(e.open ? agentId() : "")}
+            placement="top" align="end" offset={8} margin={8}
+            trigger={<Button testID={toggleId} accessibilityLabel={`对话权限，${permissionLabel(activeMode())}`}
+              focusVisibleStyle={{ borderColor: c.accent, borderWidth: 1 }}
+              hoverStyle={{ backgroundColor: selectedTint() }}
+              style={{ ...row, gap: 5, height: 32, paddingHorizontal: 9, borderRadius: 16, backgroundColor: open() ? selectedTint() : c.bubble }}>
+              <PermissionShield mode={activeMode()} color={open() ? c.accent : c.text} />
+              <Text style={{ fontSize: 13, color: c.text }}>{permissionLabel(activeMode())}</Text>
+              <Text style={{ fontSize: 10, color: c.muted }}>▾</Text>
+            </Button>}>
+            <View style={{ width: 248, gap: 3, padding: 8, borderRadius: 14, borderWidth: 1, borderColor: c.line, backgroundColor: c.card }}>
+              <Text style={{ padding: 5, color: c.muted, fontSize: 12 }}>当前对话权限</Text>
+              <Each of={permissionChoices.slice()}>{choice => {
+                const selected = () => state()?.permissionMode === choice().mode;
+                return <Button testID={`${toggleId}-${choice().mode}`} accessibilityLabel={choice().label}
+                  selected={selected()} disabled={savingPermission()} onPress={() => { void selectPermission(choice().mode); }}
+                  hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
+                  style={{ ...row, padding: 8, borderRadius: 8, backgroundColor: selected() ? selectedTint() : "transparent" }}>
+                  <PermissionShield mode={choice().mode} color={selected() ? c.accent : c.muted} />
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={{ color: c.text, fontSize: 14 }}>{choice().label}</Text>
+                    <Text style={{ color: c.muted, fontSize: 11 }}>{choice().detail}</Text>
+                  </View>
+                  <If when={selected()}><Text style={{ color: c.accent }}>✓</Text></If>
+                </Button>;
+              }}</Each>
+              <View style={{ borderTopWidth: 1, borderColor: c.line, padding: 5, gap: 4 }}>
+                <Text style={{ color: c.muted, fontSize: 12 }}>更改从下一轮对话生效</Text>
+                <If when={activeMode() !== state()?.permissionMode}>
+                  <Text style={{ color: c.text, fontSize: 12 }}>已选{permissionLabel(state()?.permissionMode)}，实际使用{permissionLabel(activeMode())}</Text>
+                </If>
+                <If when={state()?.permissionDetail}><Text style={{ color: c.muted, fontSize: 12 }}>{state()?.permissionDetail}</Text></If>
+              </View>
+            </View>
+          </Popover>
+        </If>
         <If when={!busy() || hasDraft()}>
           <Action id={p.inReply ? "reply-send" : "send"} label="发送消息" icon="↑" primary disabled={savingPermission() || sending() || !hasDraft()} onPress={() => { void send(p.inReply); }} />
         </If>
