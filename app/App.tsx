@@ -637,11 +637,13 @@ function App() {
       </View>
     </View></If>
     <View onLayout={e => chatColumn.set({ x: e.bounds.origin.x, width: e.bounds.size.width })} style={{ flex: 1 }}>
-    <If when={viewport().width < 640}><Action label="切换 Agent" onPress={() => rosterOpen.set(!rosterOpen())} /></If>
     <View style={{ height: 116, paddingTop: 28, alignItems: "center", justifyContent: "center" }}>
       <If when={panel() !== "profile"}><View style={{ alignItems: "center", gap: 3 }}>
         <View onFocusIn={() => avatarFocused.set(true)} onFocusOut={() => avatarFocused.set(false)}><Button testID="avatar" accessibilityLabel="打开事项面板" onPress={() => { openActivity(); }}><Avatar name={state()?.settings.name} mascot={agentMascot(agentId())} id="header-avatar" size={56} state={avatarActivity()} engaged={avatarFocused()} /></Button></View>
         <Button disabled={state()?.setup !== "ready"} accessibilityLabel="编辑助手" hoverStyle={{ backgroundColor: c.bubble }} onPress={() => panel.set("identity")} style={{ paddingHorizontal: 10, paddingVertical: 2, borderRadius: 12, backgroundColor: c.card }}><Text style={{ fontSize: 12, color: c.text }}>{state()?.settings.name ?? ""}</Text></Button>
+      </View></If>
+      <If when={viewport().width < 640}><View style={{ position: "absolute", left: 8, top: 46 }}>
+        <Action label="切换 Agent" onPress={() => rosterOpen.set(!rosterOpen())} />
       </View></If>
     </View>
     <If when={state()?.setup === "migration"}><View style={{ ...row, flexWrap: "wrap", paddingHorizontal: 20, paddingVertical: 12, backgroundColor: c.card }}>
