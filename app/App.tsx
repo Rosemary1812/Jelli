@@ -206,7 +206,7 @@ function App() {
     polling = true;
     try { const requested = agentId();
       const next = await Personal.snapshot(requested);
-      if (mounted && requested === agentId()) {
+      if (mounted && requested === agentId() && !(state()?.selectedAgentId === requested && next.sequence < (state()?.sequence ?? 0))) {
         mainAgentId.set(next.mainAgentId);
         if (next.sequence !== state()?.sequence) roster.set([...next.agents].sort((a, b) => Number(b.id === next.mainAgentId) - Number(a.id === next.mainAgentId)));
         if (next.selectedAgentId !== state()?.selectedAgentId) {
@@ -269,8 +269,46 @@ function App() {
   const tasks = () => [...(state()?.tasks ?? [])].reverse();
   const task = () => tasks().find(t => t.id === selected());
   const agentMascot = (id: string) => mascotForAgent(id, mainAgentId());
+  const focusedApproval = signal("");
+  let navigation = 0;
+  const deciding = signal<string[]>([]);
+  const approvalRefs = new Map<string, ViewRef>();
+  async function locateAttention(item: State["attention"][number]) {
+    if (sending()) return;
+    openAgent(item.agentId);
+    const ticket = ++navigation;
+    try {
+      const latest = await Personal.snapshot(item.agentId);
+      if (!mounted || ticket !== navigation || agentId() !== item.agentId) return;
+      const current = state();
+      const snapshot = current?.selectedAgentId === item.agentId && current.sequence > latest.sequence ? current : latest;
+      const valid = item.kind === "approval"
+        ? snapshot.approvals.some(a => a.id === item.id && a.status === "pending")
+        : snapshot.tasks.some(t => t.id === item.id && t.status === "unknown");
+      if (!valid) { notice.set("这项待办已处理"); await refresh(); return; }
+      state.set(snapshot);
+      reply.set(null);
+      if (item.kind === "task") { openActivity(item.id); return; }
+      panel.set("closed"); focusedApproval.set(item.id);
+      setTimeout(() => {
+        if (ticket === navigation && agentId() === item.agentId) {
+          const card = approvalRefs.get(item.id);
+          card?.reveal({ vertical: "nearest", animated: false });
+          card?.focus();
+        }
+      }, 0);
+    } catch (e) { if (ticket === navigation) notice.set(String(e)); }
+  }
+  async function decide(id: string, accept: boolean) {
+    const owner = agentId();
+    if (connectionError() || deciding().includes(id)) return;
+    deciding.set([...deciding(), id]);
+    try { await act(() => Personal.approve(owner, id, accept)); }
+    finally { deciding.set(deciding().filter(key => key !== id)); }
+  }
   function openAgent(id: string) {
     if (sending()) return;
+    navigation++; focusedApproval.set("");
     rosterOpen.set(false); searchOpen.set(false); searchQuery.set("");
     if (agentId() === id) return;
     engineOpen.set(false); migrating.set(false); agentId.set(id); state.set(null); draft.set(Personal.draft(id)); reply.set(null);
@@ -536,6 +574,16 @@ function App() {
         <SidebarIcon kind="search" label="搜索 Agent" onPress={() => searchOpen.set(true)} />
       </View></If>
       <Each of={roster().filter(a => a.id === mainAgentId())}>{a => <AgentEntry agent={a} pinned />}</Each>
+      <If when={state()?.attention.length}><View testID="attention" style={{ gap: 3, maxHeight: viewport().height * 0.24 }}>
+        <Text style={{ fontSize: 12, fontWeight: "600", paddingHorizontal: 6, color: c.muted }}>等我处理</Text>
+        <Scroll style={{ flexShrink: 1 }}><Each of={state()?.attention ?? []} key={a => a.agentId + "/" + a.id}>{item => <Button
+          testID={`attention-${item().id}`} accessibilityLabel={`${agentName(item().agentId)} · ${item().kind === "approval" ? "待批准" : "需要核查"} · ${item().title}`}
+          onPress={() => { void locateAttention(item()); }} hoverStyle={{ backgroundColor: c.bubble }}
+          style={{ gap: 3, padding: 6, borderRadius: 8 }}>
+          <Text style={{ fontSize: 13, color: c.text, numberOfLines: 1 }}>{compact() ? (item().kind === "approval" ? "待批准" : "核查") : item().title}</Text>
+          <Text style={{ fontSize: 11, color: c.muted, numberOfLines: 1 }}>{agentName(item().agentId)}{compact() ? "" : item().kind === "approval" ? " · 待批准" : " · 需要核查"}</Text>
+        </Button>}</Each></Scroll>
+      </View></If>
       <View style={{ height: 1, marginHorizontal: compact() ? 10 : 12, backgroundColor: c.line }} />
       <Scroll style={{ flex: 1 }} contentStyle={{ gap: 5 }}>
         <If when={!compact()}><Text style={{ fontSize: 12, paddingHorizontal: 10, paddingBottom: 6, color: c.muted }}>我的 Agent</Text></If>
@@ -568,7 +616,17 @@ function App() {
     <If when={messages().length > 0} else={<View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 10, paddingHorizontal: 28, paddingBottom: 72 }}><Text style={{ fontSize: 20, color: c.text }}>{state()?.setup === "ready" ? "今天，想一起处理什么？" : "这里还没有聊天记录"}</Text><If when={state()?.setup === "ready"}><Text style={{ fontSize: 14, color: c.muted }}>给助手发一条消息，或从这个问题开始。</Text><Action id="conversation-starter" label="你能帮我做什么？" onPress={() => { if (!draft().trim()) edit("你能帮我做什么？"); mainInput?.focus(); }} /></If></View>}>
       <List testID="messages" ref={list} each={messages()} keyExtractor={m => m.id} estimatedItemSize={100} initialScrollAtEnd maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 60 }} style={{ flex: 1 }} contentStyle={{ paddingTop: 10, paddingBottom: 12 }}>{item => <MessageRow message={item} />}</List>
     </If>
-    <Each of={state()?.approvals.filter(a => a.status === "pending") ?? []}>{a => <View style={{ width: "92%", maxWidth: width(), alignSelf: "center", padding: 15, gap: 8, borderRadius: 16, borderWidth: 1, borderColor: "#bda580", backgroundColor: c.card }}><Text style={{ fontSize: 14, color: c.text }}>需要你确认</Text><Scroll style={{ maxHeight: 120 }}><Text style={{ fontSize: 11, color: c.muted }}>{a().detail}</Text></Scroll><View style={row}><Action label="拒绝" onPress={() => { void act(() => Personal.approve(agentId(), a().id, false)); }} /><Action label="仅批准本次" primary onPress={() => { void act(() => Personal.approve(agentId(), a().id, true)); }} /></View></View>}</Each>
+    <If when={state()?.approvals.some(a => a.status === "pending")}><Scroll style={{ maxHeight: viewport().height * 0.32, flexShrink: 1 }} contentStyle={{ gap: 6 }}>
+      <Each of={state()?.approvals.filter(a => a.status === "pending") ?? []} key={a => a.id}>{a => <View
+        ref={ref => { approvalRefs.set(a().id, ref); cleanup(() => approvalRefs.delete(a().id)); }}
+        focusable testID={`approval-card-${a().id}`} accessibilityLabel={`审批请求 · ${a().method}`}
+        style={{ width: "92%", maxWidth: width(), alignSelf: "center", padding: 15, gap: 8, borderRadius: 16, borderWidth: focusedApproval() === a().id ? 2 : 1, borderColor: focusedApproval() === a().id ? c.accent : "#bda580", backgroundColor: c.card }}>
+        <Text style={{ fontSize: 14, color: c.text }}>需要你确认</Text>
+        <Scroll style={{ maxHeight: 120 }}><Text style={{ fontSize: 11, color: c.muted }}>{a().detail}</Text></Scroll>
+        <View style={row}><Action label="拒绝" disabled={Boolean(connectionError()) || deciding().includes(a().id)} onPress={() => { void decide(a().id, false); }} />
+          <Action label="仅批准本次" primary disabled={Boolean(connectionError()) || deciding().includes(a().id)} onPress={() => { void decide(a().id, true); }} /></View>
+      </View>}</Each>
+    </Scroll></If>
     <If when={state()?.setup === "ready"}><Composer /></If>
     </View>
     <If when={reply()}><View style={{ position: "absolute", top: transcriptTop(), bottom: 0, right: 0, left: 0, pointerEvents: "none",

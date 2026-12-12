@@ -175,6 +175,7 @@ impl App {
             "snapshot" => {
                 let db = self.db.lock().unwrap();
                 let mut view = db.state.view(&aid)?;
+                view.attention = db.state.attention();
                 match documents::legacy_view(&self.root, db.state.member(&aid)?) {
                     Ok(rows) => view.memories = rows,
                     Err(error) => {

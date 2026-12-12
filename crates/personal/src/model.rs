@@ -336,6 +336,32 @@ impl Workspace {
             task.parent_id == aid
         }
     }
+    pub fn attention(&self) -> Vec<AttentionItem> {
+        let titles: HashMap<_, _> = self.tasks.iter().map(|t| (&t.id, &t.title)).collect();
+        let mut items = Vec::new();
+        for member in self.members.values() {
+            for request in member.approvals.iter().filter(|a| a.status == "pending") {
+                items.push(AttentionItem {
+                    kind: "approval".into(),
+                    agent_id: member.identity().into(),
+                    id: request.id.clone(),
+                    task_id: request.task_id.clone(),
+                    title: titles.get(&request.task_id).map(|s| s.as_str())
+                        .unwrap_or(&request.method).chars().take(96).collect(),
+                });
+            }
+        }
+        for task in self.tasks.iter().filter(|t| t.status == "unknown") {
+            items.push(AttentionItem {
+                kind: "task".into(),
+                agent_id: task.assignee_id.clone(),
+                id: task.id.clone(),
+                task_id: task.id.clone(),
+                title: task.title.chars().take(96).collect(),
+            });
+        }
+        items
+    }
     pub fn view(&self, aid: &str) -> Result<Snapshot, String> {
         let a = self.member(aid)?;
         let contexts = self.members.values().filter(|m| m.id == aid || m.owner_id == aid);
@@ -365,6 +391,7 @@ impl Workspace {
             t
         }).collect();
         Ok(Snapshot {
+            attention: Vec::new(),
             running_session_count: running,
             approval_session_count: approving,
             queued_session_count: queued,
@@ -980,6 +1007,11 @@ mod tests {
         let overview = w.view(&main).unwrap();
         assert_eq!((overview.running_session_count, overview.approval_session_count), (1, 1));
         assert_eq!(overview.approvals.len(), 1);
+        let attention = w.attention();
+        assert_eq!(attention.len(), 1);
+        assert_eq!(attention[0].agent_id, main);
+        assert_eq!(attention[0].id, overview.approvals[0].id);
+        assert_eq!(attention[0].task_id, second);
         assert_eq!(w.view(&first).unwrap().tasks.len(), 1);
         let follow = json!({"id":second,"goal":"更新要求"});
         assert!(w.assign(&first, &follow, true, false, &project).is_err());
