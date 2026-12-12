@@ -323,6 +323,11 @@ function App() {
     }, 60);
     return () => { live = false; clearTimeout(timer); };
   });
+  function restoreSearchList(ref: ListRef) {
+    searchList = ref;
+    const index = hitIndex();
+    if (index > 0) ref.scrollToIndex({ index, animated: false, viewPosition: 0.5 });
+  }
   function moveHit(delta: number) {
     const index = Math.max(0, Math.min(results().length - 1, hitIndex() + delta));
     const hit = results()[index];
@@ -337,8 +342,8 @@ function App() {
   async function openHit(hit: Hit | undefined) {
     if (!hit || composing() || sending()) return;
     selectedHit.set(hitKey(hit));
-    const ticket = ++searchNavigation, query = searchQuery();
-    const current = () => ticket === searchNavigation && searchOpen() && query === searchQuery() && !sending();
+    const ticket = ++searchNavigation, query = searchQuery(), owner = agentId();
+    const current = () => ticket === searchNavigation && searchOpen() && query === searchQuery() && owner === agentId() && !sending();
     try {
       if (hit.kind === "file") {
         const latest = await Personal.workspaceSearch(query);
@@ -680,7 +685,7 @@ function App() {
         placeholder="搜索 Agent、消息、事项或文件…" onSubmit={() => { void openHit(results()[hitIndex()]); }}
         style={{ flex: 1, height: 40, paddingHorizontal: 10, fontSize: 15, color: c.text, backgroundColor: c.bubble, borderRadius: 12 }} />
         <Action label="关闭搜索" icon="×" onPress={closeSearch} /></View>
-      <If when={results().length}><List ref={searchList} each={results()} keyExtractor={hitKey} estimatedItemSize={58}
+      <If when={results().length}><List ref={restoreSearchList} each={results()} keyExtractor={hitKey} estimatedItemSize={58}
         style={{ height: Math.min(viewport().height * 0.50, results().length * 68) }}>{(item, index) => <View>
         <If when={!index() || results()[index() - 1]?.kind !== item().kind}><Text style={{ color: c.muted, fontSize: 12, padding: 5 }}>{searchGroups.find(([kind]) => kind === item().kind)?.[1]}</Text></If>
         <Button testID={`search-${item().kind}-${item().kind === "agent" ? item().title : item().id}`} accessibilityLabel={`${agentName(item().agentId)} · ${item().title}`}
