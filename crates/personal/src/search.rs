@@ -146,6 +146,11 @@ mod tests {
                 ..Default::default()
             });
         }
+        workspace.members.get_mut(&worker).unwrap().activity = "正在整理相册".into();
+        let active = workspace.search("相册");
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].agent_id, worker);
+        assert_eq!(active[0].kind, "agent");
         let old = workspace.search("航班");
         assert_eq!(old.len(), 2);
         assert!(

@@ -10,7 +10,7 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
     expect(app.shows("展开侧栏")).toBe(true);
     await app.press("搜索 Agent");
     await app.waitFor("id:agent-search-input");
-    await app.type("id:agent-search-input", "相册");
+    await app.type("id:agent-search-input", "阿青");
     await app.waitFor("id:search-agent-阿青");
     expect(app.shows("id:search-agent-小满")).toBe(false);
     await app.keyboard.press("enter");
@@ -18,7 +18,7 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
     expect(app.shows("id:agent-search")).toBe(false);
     await app.keyboard.press("mod+k");
     await app.waitFor("id:agent-search-input");
-    expect(app.value("id:agent-search-input")).toBe("相册");
+    expect(app.value("id:agent-search-input")).toBe("阿青");
     await app.clear("id:agent-search-input");
     await app.type("id:agent-search-input", "不存在的名字");
     await app.waitFor("没有找到匹配的结果");

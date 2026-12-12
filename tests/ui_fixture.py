@@ -41,7 +41,7 @@ with sqlite3.connect(home/'personal.sqlite') as db:
     # Seed the two ready assistants directly, keeping this UI fixture independent of installed CLIs.
     member['settings'].update(name='小满', kernel='codex')
     worker_member = json.loads(json.dumps(member))
-    worker_member.update(id=worker, session=str(uuid.uuid4()), activity='整理相册')
+    worker_member.update(id=worker, session=str(uuid.uuid4()))
     worker_member['settings'].update(name='阿青', duty='负责相册体验')
     data['members'][worker] = worker_member
     member['messages'] = messages
