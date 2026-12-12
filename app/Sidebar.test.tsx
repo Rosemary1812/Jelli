@@ -10,16 +10,18 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
     expect(app.shows("展开侧栏")).toBe(true);
     await app.press("搜索 Agent");
     await app.waitFor("id:agent-search-input");
-    await app.type("id:agent-search-input", "相册");
-    expect(app.shows("id:search-agent-阿青")).toBe(true);
+    await app.type("id:agent-search-input", "阿青");
+    await app.waitFor("id:search-agent-阿青");
     expect(app.shows("id:search-agent-小满")).toBe(false);
     await app.keyboard.press("enter");
     await app.waitFor("给阿青发消息");
     expect(app.shows("id:agent-search")).toBe(false);
     await app.keyboard.press("mod+k");
     await app.waitFor("id:agent-search-input");
+    expect(app.value("id:agent-search-input")).toBe("阿青");
+    await app.clear("id:agent-search-input");
     await app.type("id:agent-search-input", "不存在的名字");
-    expect(app.shows("没有找到匹配的 Agent")).toBe(true);
+    await app.waitFor("没有找到匹配的结果");
     await app.keyboard.press("escape");
     expect(app.shows("id:agent-search")).toBe(false);
     await app.press("id:agent-小满");
@@ -29,9 +31,27 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
     expect(app.shows("收起侧栏")).toBe(true);
     await app.keyboard.press("mod+k");
     await app.waitFor("id:agent-search-input");
+    await app.clear("id:agent-search-input");
     await app.type("id:agent-search-input", "先看第二项");
-    expect(app.shows("id:search-agent-小满")).toBe(true);
+    await app.waitFor("id:search-agent-小满");
     expect(app.shows("id:search-agent-阿青")).toBe(false);
     await app.press("关闭搜索");
   });
 }
+
+test("workspace search restores the quoted reply editor on Escape", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
+  await app.waitFor("id:reply-assistant-17");
+  await app.press("id:reply-assistant-17");
+  await app.waitFor("id:reply-input");
+  await app.clear("id:reply-input");
+  await app.type("id:reply-input", "引用草稿x");
+  await app.keyboard.press("mod+k");
+  await app.waitFor("id:agent-search-input");
+  await app.type("id:agent-search-input", "阿青");
+  await app.waitFor("id:search-agent-阿青");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:agent-search", { state: "gone" });
+  await app.keyboard.press("backspace");
+  expect(app.value("id:reply-input")).toBe("引用草稿");
+});

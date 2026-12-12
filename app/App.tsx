@@ -15,6 +15,7 @@ import { Avatar } from "./Avatar";
 import { AgentEngineEditor, engineSummary } from "./AgentEngineEditor";
 import { taskCards } from "./task-cards";
 import { AgentActivity } from "./AgentActivity";
+import { clockTime, dayLabel, timestamp } from "./sidebar-dates";
 import { AgentLibrary } from "./AgentLibrary";
 import { RunningSessionCount } from "./RunningSessionCount";
 import { avatarState, type AvatarState } from "./avatar-state";
@@ -264,7 +265,7 @@ function App() {
       else closePanel();
     }, { when: "always" });
   });
-  cleanup(keymap.bind("mod+k", () => { if (!appSettings.section()) { searchOpen.set(!searchOpen()); searchQuery.set(""); } }, { when: "always" }));
+  cleanup(keymap.bind("mod+k", () => { if (!appSettings.section() && !composing()) { if (searchOpen()) closeSearch(); else searchOpen.set(true); } }, { when: "always" }));
   const threadOffset = createAnimatedValue(0);
   let sourceTop: number | undefined, followThreadEnd = true;
   const transcriptTop = signal(116);
@@ -346,7 +347,7 @@ function App() {
     engineOpen.set(false); migrating.set(false); agentId.set(id); state.set(null); draft.set(Personal.draft(id)); reply.set(null);
     panel.set("closed"); selected.set(""); notice.set(""); void refresh();
   }
-  function closeSearch() { searchOpen.set(false); searchQuery.set(""); mainInput?.focus(); }
+  function closeSearch() { searchNavigation++; searchOpen.set(false); }
   function rosterState(a: Agent): AvatarState {
     if (a.id === agentId()) return avatarActivity();
     if (a.status === "running") return "working";
@@ -357,10 +358,90 @@ function App() {
     return "idle";
   }
   const preview = (a: Agent) => a.status !== "idle" ? (a.activity || status(a.status)) : (a.lastMessage || status(a.status));
-  const searchResults = () => {
-    const query = searchQuery().trim().toLocaleLowerCase();
-    return roster().filter(a => [a.name, a.activity, a.lastMessage].some(value => value.toLocaleLowerCase().includes(query)));
-  };
+  type Hit = Awaited<ReturnType<typeof Personal.workspaceSearch>>[number];
+  const searchGroups = [
+    ["agent", "Agent"], ["message", "历史消息"], ["task", "事项"], ["file", "文件"],
+  ] as const;
+  const results = signal<Hit[]>([]), searchError = signal(""), loadingSearch = signal(false);
+  const selectedHit = signal(""), highlightedMessage = signal("");
+  const hitKey = (h: Hit) => JSON.stringify([h.kind, h.agentId, h.id]);
+  function hitContext(hit: Hit) {
+    if (hit.kind === "file" || hit.kind === "message") {
+      const at = timestamp(hit.context);
+      return at === undefined ? "" : `${dayLabel(at)} ${clockTime(at)}`;
+    }
+    return hit.context === hit.title ? "" : hit.context;
+  }
+  const hitIndex = () => Math.max(0, results().findIndex(h => hitKey(h) === selectedHit()));
+  const searchRevision = computed(() => state()?.sequence);
+  let searchList: ListRef | undefined, searchNavigation = 0;
+  let lastQuery: string | undefined;
+  effect(() => {
+    if (!searchOpen()) return;
+    const query = searchQuery();
+    searchRevision();
+    let live = true;
+    if (lastQuery !== query) { results.set([]); selectedHit.set(""); }
+    lastQuery = query;
+    loadingSearch.set(true); searchError.set("");
+    const timer = setTimeout(async () => {
+      try {
+        const found = await Personal.workspaceSearch(query);
+        if (live) results.set(searchGroups.flatMap(([kind]) => found.filter(h => h.kind === kind)));
+      } catch (e) { if (live) { results.set([]); searchError.set(String(e)); } }
+      finally { if (live) loadingSearch.set(false); }
+    }, 60);
+    return () => { live = false; clearTimeout(timer); };
+  });
+  function restoreSearchList(ref: ListRef) {
+    searchList = ref;
+    const index = hitIndex();
+    if (index > 0) ref.scrollToIndex({ index, animated: false, viewPosition: 0.5 });
+  }
+  function moveHit(delta: number) {
+    const index = Math.max(0, Math.min(results().length - 1, hitIndex() + delta));
+    const hit = results()[index];
+    if (hit) { selectedHit.set(hitKey(hit)); searchList?.scrollToIndex({ index, animated: false, viewPosition: 0.5 }); }
+  }
+  effect(() => {
+    if (!searchOpen() || composing()) return;
+    const up = keymap.bind("up", () => moveHit(-1), { when: "always" });
+    const down = keymap.bind("down", () => moveHit(1), { when: "always" });
+    return () => { up(); down(); };
+  });
+  async function openHit(hit: Hit | undefined) {
+    if (!hit || composing() || sending()) return;
+    selectedHit.set(hitKey(hit));
+    const ticket = ++searchNavigation, query = searchQuery(), owner = agentId();
+    const current = () => ticket === searchNavigation && searchOpen() && query === searchQuery() && owner === agentId() && !sending();
+    try {
+      if (hit.kind === "file") {
+        const latest = await Personal.workspaceSearch(query);
+        if (!current()) return;
+        if (!latest.some(h => hitKey(h) === hitKey(hit))) throw new Error("这份文件已移除");
+        await Personal.previewMedia(hit.id);
+        return;
+      }
+      const next = await Personal.snapshot(hit.agentId);
+      if (!current()) return;
+      if (hit.kind === "message" && !next.messages.some(m => m.id === hit.id)
+        || hit.kind === "task" && !next.tasks.some(t => t.id === hit.id)) throw new Error("这条结果已移除");
+      openAgent(hit.agentId);
+      searchQuery.set(query);
+      state.set(next);
+      if (hit.kind === "agent") { reply.set(null); panel.set("closed"); }
+      if (hit.kind === "task") { reply.set(null); openActivity(hit.id); }
+      if (hit.kind === "message") {
+        reply.set(null); panel.set("closed"); highlightedMessage.set(hit.id);
+        const navigation = searchNavigation;
+        setTimeout(() => {
+          if (navigation !== searchNavigation || agentId() !== hit.agentId) return;
+          const index = messages().findIndex(m => m.id === hit.id);
+          if (index >= 0) list?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+        }, 0);
+      }
+    } catch (e) { if (current()) searchError.set(String(e)); }
+  }
   function SidebarIcon(p: { kind: "search" | "collapse" | "settings" | "github"; label: string; onPress: () => void }) {
     const paths = { search: "M16 10a6 6 0 1 1-12 0a6 6 0 0 1 12 0M14.5 14.5L20 20", collapse: "M4 5h16v14H4ZM9 5v14", settings: gear16, github: markGithub16 };
     const path = new Path2D(paths[p.kind]);
@@ -462,7 +543,7 @@ function App() {
     const lift = entering ? createAnimatedValue(9) : undefined;
     let started = false;
     const pending = () => !["sent", "streaming"].includes(p.message().status);
-    return <View style={{ width: "100%", maxWidth: width(), alignSelf: "center", paddingHorizontal: 20, paddingVertical: 7, alignItems: user() ? "flex-end" : "flex-start" }}>
+    return <View testID={`message-${p.message().id}`} style={{ width: "100%", maxWidth: width(), alignSelf: "center", backgroundColor: highlightedMessage() === p.message().id ? c.card : "transparent", paddingHorizontal: 20, paddingVertical: 7, alignItems: user() ? "flex-end" : "flex-start" }}>
       <If when={source()}><View style={{ alignSelf: source()?.role === "user" ? "flex-end" : "flex-start", maxWidth: "88%" }}>
         <Button ref={ref => { anchor = ref; }} testID={`quote-${p.message().id}`} accessibilityLabel="查看引用对话" onPress={() => { void quote(p.message(), anchor); }}
           style={{ borderWidth: 1, borderColor: c.line, borderRadius: 15, paddingHorizontal: 12, paddingVertical: 5 }} focusVisibleStyle={{ borderColor: c.accent }}>
@@ -741,14 +822,7 @@ function App() {
     }</If>
     </View>
     <If when={appSettings.section()}><GlobalSettings settings={appSettings} viewport={viewport()} /></If>
-    <If when={searchOpen()}><Dialog testID="agent-search" accessibilityLabel="搜索 Agent" onOpenChange={e => { if (!e.open) closeSearch(); }} backdropStyle={{ backgroundColor: "#00000030" }} style={{ position: "absolute", top: Math.max(48, viewport().height * 0.12), left: Math.max(16, (viewport().width - 480) / 2), width: Math.min(480, viewport().width - 32), maxHeight: viewport().height * 0.75, padding: 16, gap: 12, borderRadius: 22, backgroundColor: c.card }}>
-      <View style={row}><Input testID="agent-search-input" accessibilityLabel="搜索名称或最近消息" autoFocus value={searchQuery()} onChange={e => searchQuery.set(e.value)} onCompositionChange={e => composing.set(e.composing)} placeholder="搜索名称或最近消息…" onSubmit={() => { const first = searchResults()[0]; if (first) openAgent(first.id); }} style={{ flex: 1, height: 40, paddingHorizontal: 10, fontSize: 15, color: c.text, backgroundColor: c.bubble, borderRadius: 12 }} /><Action label="关闭搜索" icon="×" onPress={closeSearch} /></View>
-      <Scroll style={{ flexShrink: 1 }} contentStyle={{ gap: 4 }}><Each of={searchResults()}>{a => <AgentEntry agent={a} result />}</Each>
-        <If when={!searchResults().length}><Text style={{ padding: 24, fontSize: 14, color: c.muted }}>没有找到匹配的 Agent</Text></If>
-      </Scroll>
-      <Text style={{ fontSize: 11, color: c.muted }}>⌘K 搜索 · Enter 打开首项 · Esc 关闭</Text>
-    </Dialog></If>
-    <If when={reply()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="reply-panel" accessibilityLabel="引用回复" onOpen={() => replyInput?.focus()} onClose={() => mainInput?.focus()} onOpenChange={e => { if (!e.open) closeReply(); }}
+    <If when={reply()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="reply-panel" accessibilityLabel="引用回复" closeOnEscape={!searchOpen() && !composing()} onOpen={() => replyInput?.focus()} onClose={() => mainInput?.focus()} onOpenChange={e => { if (!e.open) closeReply(); }}
       backdropStyle={{ backgroundColor: "transparent" }} style={{ position: "absolute", top: transcriptTop(), bottom: 0, left: chatColumn().x, width: chatColumn().width, backgroundColor: "transparent" }}>
       <View style={{ flex: 1, justifyContent: "center" }}>
         <Button accessibilityLabel="关闭引用回复" onPress={closeReply} style={{ flex: 1, minHeight: 20 }} />
@@ -774,6 +848,23 @@ function App() {
     </Dialog></If>
     <If when={engineOpen() && state()}><AgentEngineEditor manage={resume => appSettings.open("engines", resume)} agentId={agentId()} viewport={viewport()} mascot={agentMascot(agentId())} value={state()?.settings ?? defaultSettings} close={() => engineOpen.set(false)} /></If>
     <If when={panel() === "identity" && state()}><IdentityEditor viewport={viewport()} mascot={agentMascot(agentId())} value={state()?.settings ?? defaultSettings} save={name => Personal.renameAgent(agentId(), name)} close={closePanel} /></If>
+    <If when={searchOpen()}><Dialog testID="agent-search" accessibilityLabel="搜索工作区" closeOnEscape={!composing()} onOpenChange={e => { if (!e.open) closeSearch(); }} backdropStyle={{ backgroundColor: "#00000030" }} style={{ position: "absolute", top: Math.max(48, viewport().height * 0.12), left: Math.max(16, (viewport().width - 480) / 2), width: Math.min(480, viewport().width - 32), maxHeight: viewport().height * 0.75, padding: 16, gap: 12, borderRadius: 22, backgroundColor: c.card }}>
+      <View style={row}><Input testID="agent-search-input" accessibilityLabel="搜索工作区" autoFocus value={searchQuery()}
+        onChange={e => searchQuery.set(e.value)} onCompositionChange={e => composing.set(e.composing)}
+        placeholder="搜索 Agent、消息、事项或文件…" onSubmit={() => { void openHit(results()[hitIndex()]); }}
+        style={{ flex: 1, height: 40, paddingHorizontal: 10, fontSize: 15, color: c.text, backgroundColor: c.bubble, borderRadius: 12 }} />
+        <Action label="关闭搜索" icon="×" onPress={closeSearch} /></View>
+      <If when={results().length}><List ref={restoreSearchList} each={results()} keyExtractor={hitKey} estimatedItemSize={58}
+        style={{ height: Math.min(viewport().height * 0.50, results().length * 68) }}>{(item, index) => <View>
+        <If when={!index() || results()[index() - 1]?.kind !== item().kind}><Text style={{ color: c.muted, fontSize: 12, padding: 5 }}>{searchGroups.find(([kind]) => kind === item().kind)?.[1]}</Text></If>
+        <Button testID={`search-${item().kind}-${item().kind === "agent" ? item().title : item().id}`} accessibilityLabel={`${agentName(item().agentId)} · ${item().title}`}
+          onPress={() => { void openHit(item()); }} style={{ paddingHorizontal: 10, paddingVertical: 6, gap: 3, borderRadius: 8, backgroundColor: hitIndex() === index() ? c.bubble : "transparent" }}>
+          <Text style={{ fontSize: 14, color: c.text, numberOfLines: 2 }}>{item().title}</Text>
+          <Text style={{ fontSize: 12, color: c.muted, numberOfLines: 1 }}>{[agentName(item().agentId), hitContext(item())].filter(Boolean).join(" · ")}</Text>
+        </Button></View>}</List></If>
+      <If when={searchError() || (!loadingSearch() && !results().length)}><Text style={{ padding: 10, fontSize: 14, color: c.muted }}>{searchError() || "没有找到匹配的结果"}</Text></If>
+      <Text style={{ fontSize: 11, color: c.muted }}>↑ ↓ 选择 · Enter 打开 · Esc 关闭</Text>
+    </Dialog></If>
     </>}>
       <AgentSetup agentId={agentId()} initial={state()?.settings ?? defaultSettings} migration={state()?.setup === "migration"} mascot={agentMascot(agentId())} refresh={refresh} history={() => migrating.set(false)} />
     </If></If>

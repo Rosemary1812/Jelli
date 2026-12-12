@@ -7,6 +7,7 @@ mod local_settings;
 mod presentation;
 mod routines;
 mod runtime;
+mod search;
 use fs2::FileExt;
 use model::{Input, Member, Workspace};
 use personal::*;
@@ -162,6 +163,7 @@ impl App {
         }
         let snapshot = || self.db.lock().unwrap().state.view(&aid);
         match method {
+            "workspace_search" => Ok(json!(self.db.lock().unwrap().state.search(&text(args, "query")))),
             "set_permission" => self.edit(|w| {
                 let mode = serde_json::from_value(args["mode"].clone()).map_err(|_| "无效权限模式")?;
                 let member = w.member_mut(&aid)?;

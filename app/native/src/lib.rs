@@ -60,6 +60,11 @@ impl Personal {
         .await
         .map_err(|e| e.to_string())?
     }
+    /// Search visible conversations, tasks and file names in the local workspace.
+    pub async fn workspace_search(query: String) -> Result<Vec<personal::SearchHit>, String> {
+        blocking(move || serde_json::from_value(request("workspace_search", json!({"query": query}))?)
+            .map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?
+    }
     pub async fn local_engines() -> Result<Vec<LocalEngine>, String> {
         blocking(|| serde_json::from_value(request("local_engines", json!({}))?).map_err(|e| e.to_string()))
             .await.map_err(|e| e.to_string())?
