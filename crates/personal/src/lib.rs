@@ -166,7 +166,18 @@ pub struct Agent {
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
+pub struct AttentionItem {
+    pub kind: String,
+    pub agent_id: String,
+    pub id: String,
+    pub task_id: String,
+    pub title: String,
+}
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Snapshot {
+    #[serde(default)]
+    pub attention: Vec<AttentionItem>,
     #[serde(default)]
     pub running_session_count: u32,
     #[serde(default)]
@@ -204,6 +215,7 @@ pub const DAEMON_PROTOCOL: u64 = 4;
 
 pub fn compatible_daemon(snapshot: &serde_json::Value) -> bool {
     snapshot["daemon_protocol"].as_u64().is_some_and(|version| version >= DAEMON_PROTOCOL)
+        && snapshot["attention"].is_array()
         && snapshot["received_files"].is_array()
         && snapshot["routines"].is_array()
         && ["running_session_count", "queued_session_count", "approval_session_count"]
@@ -213,7 +225,7 @@ pub fn compatible_daemon(snapshot: &serde_json::Value) -> bool {
 
 #[test]
 fn a_daemon_with_the_same_protocol_must_supply_session_counts() {
-    let mut snapshot = serde_json::json!({"daemon_protocol": DAEMON_PROTOCOL, "received_files": [], "routines": []});
+    let mut snapshot = serde_json::json!({"daemon_protocol": DAEMON_PROTOCOL, "attention": [], "received_files": [], "routines": []});
     assert!(!compatible_daemon(&snapshot));
     snapshot["running_session_count"] = 0.into();
     snapshot["queued_session_count"] = 0.into();
