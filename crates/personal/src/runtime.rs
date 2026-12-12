@@ -66,8 +66,6 @@ fn start(app: &App, member: &Member, token: &str) -> Result<Process, String> {
             "--no-prompt-templates",
             "--no-themes",
             "--offline",
-            "--thinking",
-            "low",
             "--session-id",
             &member.session,
             "--session-dir",
@@ -75,6 +73,9 @@ fn start(app: &App, member: &Member, token: &str) -> Result<Process, String> {
         .arg(&dir)
         .arg("--extension")
         .arg(ext);
+        if !settings.thinking_effort.is_empty() {
+            cmd.args(["--thinking", &settings.thinking_effort]);
+        }
         if !settings.provider.is_empty() && !settings.model.is_empty() {
             cmd.args(["--provider", &settings.provider, "--model", &settings.model]);
         }
@@ -87,7 +88,7 @@ fn start(app: &App, member: &Member, token: &str) -> Result<Process, String> {
         .env("PERSONAL_ENDPOINT", format!("http://{}/rpc", app.address))
         .env("PERSONAL_ENGINE_TOKEN", token)
         .env("PERSONAL_PERMISSION_MODE", member.permission.label())
-        .env("PERSONAL_AGENT_ID", &member.id)
+        .env("PERSONAL_AGENT_ID", member.identity())
         .env("PERSONAL_AGENT_SESSION", &member.session)
         .env("PERSONAL_AGENT_DIR", &dir)
         .env("PERSONAL_AGENT_NAME", &settings.name)
@@ -95,6 +96,8 @@ fn start(app: &App, member: &Member, token: &str) -> Result<Process, String> {
         .env("PERSONAL_ACP_ARGS", json!(&settings.acp_args).to_string())
         .env("PERSONAL_ACP_MODEL", &settings.acp_model)
         .env("PERSONAL_CODEX", &settings.codex_path)
+        .env("PERSONAL_CODEX_MODEL", &settings.codex_model)
+        .env("PERSONAL_THINKING_EFFORT", &settings.thinking_effort)
         .current_dir(&settings.workspace)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -131,90 +134,128 @@ fn start(app: &App, member: &Member, token: &str) -> Result<Process, String> {
         events,
     })
 }
-pub fn actor(app: App, aid: &str, rx: mpsc::Receiver<Control>) {
-    loop {
-        let ready = {
-            let db = app.db.lock().unwrap();
-            let m = &db.state.members[aid];
-            m.queue.iter().any(|q| q.status == "queued")
-                && !db
-                    .state
-                    .writer_blocked(aid)
-                    .is_some_and(|reason| reason == m.activity)
-        };
-        if !ready {
-            std::thread::sleep(Duration::from_millis(100));
+const BACKGROUND_LIMIT: usize = 3;
+const PROCESS_LIMIT: usize = 8;
+
+fn blocked(w: &Workspace, member: &Member) -> Option<String> {
+    let mut active = 0;
+    let mut background = 0;
+    for actor in w.members.values().filter(|a| a.sending()) {
+        active += 1;
+        if !actor.owner_id.is_empty() && actor.owner_id == member.owner_id {
+            background += 1;
+        }
+    }
+    if active >= PROCESS_LIMIT || (!member.owner_id.is_empty() && background >= BACKGROUND_LIMIT) {
+        return Some("等待空闲执行位置".into());
+    }
+    w.writer_blocked(&member.id)
+}
+
+// Select and persist all admissions under the same lock. Only admitted contexts get
+// threads or processes. Waiting actors consume no runtime resources.
+fn admit(w: &mut Workspace) -> Result<Vec<(Member, Input)>, String> {
+    let mut jobs = Vec::new();
+    let mut candidates: Vec<_> = w.members.values()
+        .filter(|m| m.setup() == "ready" && !m.sending() && m.queue.iter().any(|q| q.status == "queued"))
+        .map(|m| m.id.clone()).collect();
+    // Prefer the visible conversation, then older background tasks.
+    let order: HashMap<_, _> = w.tasks.iter().enumerate().map(|(i,t)| (t.id.clone(), i + 1)).collect();
+    candidates.sort_by_key(|aid| order.get(aid).copied().unwrap_or(0));
+    for aid in candidates {
+        if let Some(reason) = blocked(w, &w.members[&aid]) {
+            let m = w.member_mut(&aid)?;
+            m.activity = reason;
+            m.status = "waiting".into();
             continue;
         }
-        let next = app
-            .edit(|w| {
-                if let Some(reason) = w.writer_blocked(aid) {
-                    let m = w.member_mut(aid)?;
-                    m.activity = reason;
-                    m.status = "waiting".into();
-                    return Ok(None);
-                }
-                let assigned_cap = w.member(aid)?.queue.iter().find(|q| q.status == "queued")
-                    .and_then(|q| q.assignment.as_ref())
-                    .and_then(|id| w.tasks.iter().find(|t| &t.id == id))
-                    .map(model::task_ceiling).unwrap_or(model::Permission::Full);
-                let member = w.member_mut(aid)?;
-                let handoff = member
-                    .queue
-                    .iter()
-                    .position(|q| q.status == "handoff")
-                    .map(|idx| member.queue.remove(idx).text);
-                let Some(q) = member.queue.iter_mut().find(|q| q.status == "queued") else {
-                    return Ok(None);
-                };
-                if let Some(history) = handoff {
-                    q.text = format!("{history}\n\n当前输入：\n{}", q.text)
-                }
-                q.status = "sending".into();
-                let q = q.clone();
-                member.status = "running".into();
-                member.error.clear();
-                member.activity = "正在连接内核".into();
-                if let Some(m) = member.messages.iter_mut().find(|m| m.id == q.id) {
-                    m.status = "sending".into()
-                }
-                let mode = q.permission_cap.unwrap_or(member.permission).min(member.permission).min(assigned_cap);
-                member.effective_permission = None;
-                member.permission_detail.clear();
-                if member.settings.kernel == "pi" {
-                    member.effective_permission = Some(if mode == model::Permission::Auto {
-                        member.permission_detail = "Pi 不提供自动审批，涉及更改的工具会询问你".into();
-                        model::Permission::Ask
-                    } else { mode });
-                }
-                let mut member = member.clone();
-                member.permission = mode;
-                if let Some(t) = w
-                    .tasks
-                    .iter_mut()
-                    .find(|t| Some(&t.id) == q.assignment.as_ref())
-                {
-                    t.status = "running".into();
-                    t.session = member.session.clone();
-                    t.turn = q.id.clone()
-                }
-                Ok(Some((member, q)))
-            })
-            .expect("persist engine admission");
-        let Some((member, q)) = next else {
-            std::thread::sleep(Duration::from_millis(250));
-            continue;
+        let owner_permission = w.member(w.members[&aid].identity())?.permission;
+        let assigned_cap = w.members[&aid].queue.iter().find(|q| q.status == "queued")
+            .and_then(|q| q.assignment.as_ref())
+            .and_then(|id| w.tasks.iter().find(|t| &t.id == id))
+            .map(model::task_ceiling).unwrap_or(model::Permission::Full);
+        let member = w.member_mut(&aid)?;
+        let queued = member.queue.iter().find(|q| q.status == "queued").unwrap();
+        let handoff = if member.engine_for(Some(queued)).1 == member.session {
+            member.queue.iter().position(|q| q.status == "handoff")
+                .map(|idx| member.queue.remove(idx).text)
+        } else { None };
+        let q = member.queue.iter_mut().find(|q| q.status == "queued").unwrap();
+        if let Some(history) = handoff {
+            q.text = format!("{history}\n\n当前输入：\n{}", q.text);
+        }
+        q.status = "sending".into();
+        let q = q.clone();
+        member.status = "running".into();
+        member.error.clear();
+        member.activity = "正在连接内核".into();
+        if let Some(m) = member.messages.iter_mut().find(|m| m.id == q.id) {
+            m.status = "sending".into();
+        }
+        let mode = q.permission_cap.unwrap_or(owner_permission)
+            .min(owner_permission).min(member.permission).min(assigned_cap);
+        member.effective_permission = None;
+        member.permission_detail.clear();
+        let (engine, session) = member.engine_for(Some(&q));
+        let (engine, session) = (engine.clone(), session.to_owned());
+        if engine.kernel == "pi" {
+            member.effective_permission = Some(if mode == model::Permission::Auto {
+                member.permission_detail = "Pi 不提供自动审批，涉及更改的工具会询问你".into();
+                model::Permission::Ask
+            } else { mode });
+        }
+        member.usage.insert(q.id.clone(), local_settings::TurnUsage::start(&engine));
+        let mut member = member.clone();
+        member.settings = engine;
+        member.session = session;
+        member.permission = mode;
+        if let Some(t) = w.tasks.iter_mut().find(|t| Some(&t.id) == q.assignment.as_ref()) {
+            t.status = "running".into();
+            t.session = member.session.clone();
+            t.turn = q.id.clone();
+        }
+        jobs.push((member, q));
+    }
+    Ok(jobs)
+}
+
+pub fn schedule(app: App, jobs: mpsc::Receiver<()>) {
+    while jobs.recv().is_ok() {
+        // Hold the control registry until every durably admitted input can receive a stop.
+        let mut controls = app.controls.lock().unwrap();
+        let turns = match app.edit(admit) {
+            Ok(turns) => turns,
+            Err(error) => {
+                drop(controls);
+                eprintln!("无法保存内核派发记录：{error}");
+                std::thread::sleep(Duration::from_secs(2));
+                app.wake_pending();
+                continue;
+            }
         };
-        let token = id();
-        app.tokens.lock().unwrap().insert(token.clone(), aid.into());
-        let outcome = run_turn(&app, &member, &q, &token, &rx);
-        app.tokens.lock().unwrap().remove(&token);
-        app.edit(|w| {
-            w.finish(aid, &q, &outcome.body, outcome.status, &outcome.reason);
-            Ok(())
-        })
-        .expect("persist turn and report");
-        app.wake_pending();
+        for (member, input) in turns {
+            let (tx, rx) = mpsc::channel();
+            controls.insert(member.id.clone(), tx);
+            let app = app.clone();
+            std::thread::spawn(move || {
+                let token = id();
+                app.tokens.lock().unwrap().insert(token.clone(), member.id.clone());
+                let outcome = run_turn(&app, &member, &input, &token, &rx);
+                app.tokens.lock().unwrap().remove(&token);
+                app.controls.lock().unwrap().remove(&member.id);
+                // Keep the durable sending reservation until the outcome and its report
+                // commit together. Retrying this write never reruns the engine.
+                while let Err(error) = app.edit(|w| {
+                    w.member_mut(&member.id)?.in_flight = false;
+                    w.finish(&member.id, &input, &outcome.body, outcome.status, &outcome.reason);
+                    Ok(())
+                }) {
+                    eprintln!("无法保存内核执行结果：{error}");
+                    std::thread::sleep(Duration::from_secs(2));
+                }
+                app.wake_pending();
+            });
+        }
     }
 }
 struct Outcome {
@@ -235,6 +276,7 @@ fn run_turn(
     let mut aborted = false;
     let aid = &member.id;
     let result = (|| -> Result<(), String> {
+        execution_dir::prepare(app, member)?;
         let mut p = start(app, member, token)?;
         p.send(json!({"id":"state","type":"get_state"}))?;
         let mut deadline = Some(Instant::now() + Duration::from_secs(25));
@@ -280,15 +322,18 @@ fn run_turn(
                 Err(_) => return Err("内核连接中断；请检查执行记录".into()),
             };
             match v["type"].as_str().unwrap_or_default() {
-                "response" if v["id"] == "state" => {
+                "response" if v["id"] == "state" && !sent => {
                     if v["success"] != true {
                         return Err(text(&v, "error"));
                     }
                     deadline = None;
                     sent = true;
                     p.send(json!({"type":"prompt","id":q.id,"message":q.text}))?;
+                }
+                "turn_started" | "agent_start" if sent => {
                     app.edit(|w| {
                         let a = w.member_mut(aid)?;
+                        a.in_flight = true;
                         a.activity = "正在回复".into();
                         Ok(())
                     })?;
@@ -335,6 +380,9 @@ fn run_turn(
                     }
                 }
                 "message_end" if v["message"]["role"] == "assistant" => {
+                    if member.settings.kernel == "pi" {
+                        record_usage(app, aid, &q.id, &v["message"]["usage"])?;
+                    }
                     let c = &v["message"]["content"];
                     let txt = c.as_str().map(String::from).unwrap_or_else(|| {
                         c.as_array()
@@ -352,6 +400,7 @@ fn run_turn(
                     }
                     failure = text(&v["message"], "errorMessage");
                 }
+                "usage_report" => record_usage(app, aid, &q.id, &v["usage"])?,
                 "permission_mode" => {
                     let mode: model::Permission = serde_json::from_value(v["mode"].clone())
                         .map_err(|_| "内核报告了无效的权限模式")?;
@@ -419,4 +468,13 @@ fn run_turn(
             body,
         },
     }
+}
+
+
+fn record_usage(app: &App, aid: &str, turn: &str, raw: &Value) -> Result<(), String> {
+    app.edit(|w| {
+        let usage = w.member_mut(aid)?.usage.get_mut(turn).ok_or("回合用量记录不存在")?;
+        usage.report(raw);
+        Ok(())
+    })
 }

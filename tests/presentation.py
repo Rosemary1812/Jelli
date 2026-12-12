@@ -1,5 +1,6 @@
 """Real daemon storage and recovery checks; no model account required."""
 import json
+import sqlite3
 import recovery
 from local_setup import custom
 import unittest
@@ -32,7 +33,7 @@ class Presentation(unittest.TestCase):
   self.assertEqual(len(self.rpc('snapshot')['messages']),len(old['messages'])+1)
 
  def test_rejects_partial_groups_fifo_and_keeps_old_text(self):
-  import os, sqlite3
+  import os
   self.start()
   good=self.home/'good.txt';good.write_text('original')
   fifo=self.home/'pipe';os.mkfifo(fifo)
@@ -67,8 +68,7 @@ class Presentation(unittest.TestCase):
   self.stop();self.start()
   self.assertEqual(self.rpc('attachment_preview',{'text':text}),preview)
 
- def test_codex_transport_registers_calls_and_refreshes_tools(self):
-  import uuid
+ def presentation_codex(self):
   fake=self.home/'fake-codex'
   fake.write_text(r'''#!/usr/bin/env python3
 import json, pathlib, sys
@@ -92,6 +92,73 @@ for line in sys.stdin:
   emit({'method':'turn/completed','params':{'turn':{'status':'completed'}}})
 ''')
   fake.chmod(0o700)
+  return fake
+
+ def test_library_delegation_and_legacy_attachment(self):
+  self.start()
+  snapshot = self.rpc('snapshot')
+  owner = snapshot['main_agent_id']
+  fake = self.presentation_codex()
+  settings = {**custom(snapshot['settings']), 'workspace':str(self.home), 'codex_path':str(fake)}
+  proof = self.rpc('connect_agent', settings)
+  self.rpc('complete_setup', {**settings, 'name':'Requester', 'connection':proof})
+  worker = self.rpc('agent_create', {'name':'Worker', 'kernel':'codex'})['id']
+  other = self.rpc('agent_create', {'name':'Other', 'kernel':'codex'})['id']
+  source = self.home/'item.txt'
+  source.write_text('ownership')
+  def worker_files():
+   return [m for m in self.rpc('snapshot', {'agentId':worker})['messages'] if m['content']]
+  self.rpc('chat', {'agentId':worker, 'id':'private-turn', 'text':'present privately'})
+  self.wait(lambda: len(worker_files()) == 1)
+  self.wait(lambda: self.rpc('snapshot', {'agentId':worker})['main_status']=='idle')
+  private = worker_files()[0]['id']
+  tid = self.rpc('task_start', {'target_id':worker, 'title':'Deliver', 'goal':'Show the file'})['id']
+  self.wait(lambda: len(worker_files()) == 2)
+  shared = worker_files()[1]['id']
+  source.unlink()
+  def check_delivery():
+   incoming = self.rpc('snapshot')['received_files']
+   self.assertEqual([m['id'] for m in incoming], [shared])
+   self.assertEqual(incoming[0]['related_task_id'], tid)
+   self.assertEqual(incoming[0]['related_agent_id'], worker)
+   self.assertEqual(self.rpc('snapshot', {'agentId':other})['received_files'], [])
+   worker_files = [m['id'] for m in self.rpc('snapshot', {'agentId':worker})['messages'] if m['content']]
+   self.assertEqual(worker_files, [private, shared])
+  check_delivery()
+  self.stop()
+  picked = self.home/'attachments'/'old-picker'/'0-old.md'
+  picked.parent.mkdir(parents=True)
+  picked.write_text('old file')
+  def legacy(ident, text):
+   return dict(id=ident, role='user', text=text, at='100', status='sent', reply_to='')
+  with sqlite3.connect(self.home/'personal.sqlite') as db:
+   data = json.loads(db.execute('select body from agents_workspace').fetchone()[0])
+   data['members'][owner]['messages'] += [
+    legacy('legacy-file', '请让执行助手读取这些附件：\n- `'+str(picked)+'`'),
+    legacy('just-text', '请让执行助手读取这些附件：\n- `/tmp/no-source-copy`'),
+   ]
+   # The old record's containing conversation supplies the missing owner.
+   del next(m for m in data['members'][worker]['messages'] if m['id']==shared)['content'][0]['agent_id']
+   db.execute('update agents_workspace set body=?', [json.dumps(data)])
+  self.start()
+  def restored():
+   check_delivery()
+   messages = {m['id']:m for m in self.rpc('snapshot')['messages']}
+   self.assertEqual(messages['just-text']['content'], [])
+   content, = messages['legacy-file']['content']
+   self.assertEqual(content['agent_id'], owner)
+   file, = json.loads(content['data'])['files']
+   self.assertEqual((file['name'], file['path']), ('old.md', str(picked)))
+   return content
+  baseline = restored()
+  self.stop()
+  picked.unlink()
+  self.start()
+  self.assertEqual(restored(), baseline)
+
+ def test_codex_transport_registers_calls_and_refreshes_tools(self):
+  import uuid
+  fake=self.presentation_codex()
   (self.home/'item.txt').write_text('transport evidence')
   self.start()
   state=self.rpc('snapshot');settings=state['settings']

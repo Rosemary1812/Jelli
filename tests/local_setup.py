@@ -139,6 +139,52 @@ def test_setup():
             assert view['messages'][-1]['text'] == 'False:reject_once'
 
 
+def test_engine_switch():
+    with tempfile.TemporaryDirectory() as directory:
+        home = Path(directory)
+        with running(home) as rpc:
+            config = custom(rpc('snapshot')['settings'])
+            proof = rpc('connect_agent', **config)
+            rpc('complete_setup', **dict(config, name='小满', connection=proof))
+            old = rpc('snapshot')
+            other = rpc('agent_create', name='测试员')['id']
+            # Two inputs actually run using the original native ACP session.
+            rpc('chat', id='first', text='permission check')
+
+            def approval(previous=None):
+                state = rpc('snapshot')
+                assert not state['error'], state['error']
+                return next((p for p in state['approvals'] if p['status'] == 'pending' and p['id'] != previous), None)
+
+            first = until(approval, 'first turn reached live approval', 10)
+            rpc('chat', id='second', text='permission check')
+            config = dict(old['settings'], acp_name='New local engine', acp_model='test')
+            assert rpc('engine_models', **config) == [
+                dict(id='test', provider='', label='Test', efforts=[])]
+            rejected(rpc, 'switch_engine', **dict(config, acp_command=str(home / 'missing')))
+            assert rpc('snapshot')['settings'] == old['settings']
+            rpc('switch_engine', **dict(config, name='ignored'))
+            current = rpc('snapshot')
+            assert current['settings'] == config
+            assert current['pi_session'] != old['pi_session']
+            assert rpc('snapshot', agentId=other)['settings']['acp_name'] == 'Local fixture'
+            rejected(rpc, 'rename_agent', name='测试员')
+            rpc('rename_agent', name='小满 · 工作中')
+            assert rpc('snapshot')['settings'] == dict(config, name='小满 · 工作中')
+            rpc('rename_agent', name='小满')
+            rpc('approval', id=first['id'], decision='decline')
+            rpc('approval', id=until(lambda: approval(first['id']), 'queued turn reached approval', 12)['id'], decision='decline')
+            until(lambda: rpc('snapshot')['main_status'] == 'idle', 'queued turn settled', 10)
+            replies = {m['id']: m['text'] for m in rpc('snapshot')['messages'] if m['id'].startswith('reply:')}
+            assert replies == {'reply:first': 'False:reject_once', 'reply:second': 'True:reject_once'}, replies
+        with running(home) as rpc:
+            assert rpc('snapshot')['settings'] == config
+            rpc('chat', id='third', text='permission check')
+            rpc('approval', id=until(approval, 'new engine approval', 12)['id'], decision='decline')
+            until(lambda: rpc('snapshot')['main_status'] == 'idle', 'new turn settled', 10)
+            assert rpc('snapshot')['messages'][-1]['text'] == 'False:reject_once'
+
+
 def test_upgrade(previous_daemon):
     with tempfile.TemporaryDirectory() as folder:
         home = Path(folder)
@@ -192,6 +238,8 @@ if __name__ == '__main__':
     parser.add_argument('--previous-daemon', type=Path, help='also exercise hot upgrade from the previous release')
     options = parser.parse_args()
     test_setup()
+    test_engine_switch()
+    print('PASS per-agent switch, failed handshake, in-flight and queued turns, restart and fresh session')
     print('PASS first connection, pending legacy migration, preserved history and queued handoff after restart')
     if options.previous_daemon:
         test_upgrade(options.previous_daemon)

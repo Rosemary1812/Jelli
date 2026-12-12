@@ -15,7 +15,9 @@ pub struct Presentation {
     pub id: String,
     pub kind: String,
     pub version: u32,
+    #[serde(default)]
     pub agent_id: String,
+    #[serde(default)]
     pub session: String,
     pub data: String,
 }
@@ -34,6 +36,18 @@ pub struct Message {
     pub reply_to: String,
     pub status: String,
     pub at: String,
+}
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "native", derive(JsObject))]
+pub struct Routine {
+    pub id: String,
+    pub title: String,
+    pub prompt: String,
+    pub frequency: String,
+    pub time: String,
+    pub weekdays: Vec<u32>,
+    pub timezone: String,
+    pub enabled: bool,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
@@ -89,8 +103,20 @@ pub struct Settings {
     pub acp_model: String,
     pub pi_path: String,
     pub codex_path: String,
+    #[serde(default)]
+    pub codex_model: String,
+    #[serde(default)]
+    pub thinking_effort: String,
     pub provider: String,
     pub model: String,
+}
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "native", derive(JsObject))]
+pub struct EngineModel {
+    pub id: String,
+    pub provider: String,
+    pub label: String,
+    pub efforts: Vec<String>,
 }
 impl Settings {
     pub fn validate_acp(&self) -> Result<(), String> {
@@ -102,6 +128,30 @@ impl Settings {
         Ok(())
     }
 }
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "native", derive(JsObject))]
+pub struct LocalEngine {
+    pub id: String,
+    pub kernel: String,
+    pub name: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub model: String,
+    pub detected: bool,
+    pub path: String,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "native", derive(JsObject))]
+pub struct UsageRow {
+    pub scope: String,
+    pub at: String,
+    pub engine: String,
+    pub input: String,
+    pub output: String,
+    pub total: String,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Agent {
@@ -117,6 +167,12 @@ pub struct Agent {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Snapshot {
+    #[serde(default)]
+    pub running_session_count: u32,
+    #[serde(default)]
+    pub approval_session_count: u32,
+    #[serde(default)]
+    pub queued_session_count: u32,
     pub permission_mode: String,
     pub effective_permission_mode: String,
     pub permission_detail: String,
@@ -130,7 +186,11 @@ pub struct Snapshot {
     pub error: String,
     pub pi_session: String,
     pub messages: Vec<Message>,
+    #[serde(default)]
+    pub received_files: Vec<Message>,
     pub tasks: Vec<Task>,
+    #[serde(default)]
+    pub routines: Vec<Routine>,
     pub approvals: Vec<Approval>,
     pub memories: Vec<Memory>,
     pub settings: Settings,
@@ -140,10 +200,27 @@ pub struct Endpoint {
     pub address: String,
     pub token: String,
 }
-pub const DAEMON_PROTOCOL: u64 = 2;
+pub const DAEMON_PROTOCOL: u64 = 4;
 
 pub fn compatible_daemon(snapshot: &serde_json::Value) -> bool {
     snapshot["daemon_protocol"].as_u64().is_some_and(|version| version >= DAEMON_PROTOCOL)
+        && snapshot["received_files"].is_array()
+        && snapshot["routines"].is_array()
+        && ["running_session_count", "queued_session_count", "approval_session_count"]
+            .iter()
+            .all(|key| snapshot[*key].is_u64())
+}
+
+#[test]
+fn a_daemon_with_the_same_protocol_must_supply_session_counts() {
+    let mut snapshot = serde_json::json!({"daemon_protocol": DAEMON_PROTOCOL, "received_files": [], "routines": []});
+    assert!(!compatible_daemon(&snapshot));
+    snapshot["running_session_count"] = 0.into();
+    snapshot["queued_session_count"] = 0.into();
+    snapshot["approval_session_count"] = 0.into();
+    assert!(compatible_daemon(&snapshot));
+    snapshot["daemon_protocol"] = (DAEMON_PROTOCOL - 1).into();
+    assert!(!compatible_daemon(&snapshot));
 }
 
 pub fn data_dir() -> PathBuf {
@@ -173,7 +250,7 @@ pub fn call(
     )
     .map_err(|e| e.to_string())?;
     socket
-        .set_read_timeout(Some(Duration::from_secs(if method == "connect_agent" { 30 } else { 10 })))
+        .set_read_timeout(Some(Duration::from_secs(if matches!(method, "diagnose_local_engine" | "connect_agent" | "engine_models" | "switch_engine") { 30 } else { 10 })))
         .map_err(|e| e.to_string())?;
     let body = serde_json::to_string(&serde_json::json!({"method":method,"args":args}))
         .map_err(|e| e.to_string())?;

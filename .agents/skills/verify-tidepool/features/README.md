@@ -4,6 +4,6 @@ Use the [verification skill](../SKILL.md) for launch, doctor, evidence and clean
 
 - [Assistant navigation and search](navigation.md)
 - [Conversation and replies](conversation.md)
-- [Activity and memory](activity.md)
+- [Agent activity and library](activity.md)
 - [Assistant setup and settings](setup.md)
 - [Media and interactive pages](media.md)

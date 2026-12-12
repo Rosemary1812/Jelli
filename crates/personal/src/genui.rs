@@ -89,7 +89,7 @@ impl App {
                     .iter()
                     .find(|c| c.id == pid)
                     .ok_or("页面不存在")?;
-                if c.session != member.session || c.agent_id != aid {
+                if c.session != member.running_engine().1 || c.agent_id != aid {
                     return Err("页面所属会话已过期，请创建新页面".into());
                 }
                 read_page(c)?
@@ -123,7 +123,7 @@ impl App {
                 kind: "ui".into(),
                 version: 1,
                 agent_id: aid.into(),
-                session: member.session.clone(),
+                session: member.running_engine().1.to_owned(),
                 data,
             };
             let mid = if let Some(index) = existing {
@@ -170,10 +170,16 @@ impl App {
         }
         bounded_data(&input.data)?;
         self.edit(|w| {
-            let member = w.member_mut(aid)?;
-            let m = member.messages.iter_mut().find(|m| m.content.iter().any(|c| c.id == input.ui_id)).ok_or("页面不存在于此 Agent")?;
+            let member = w.member(aid)?;
+            let index = member.messages.iter().position(|m| m.content.iter().any(|c| c.id == input.ui_id)).ok_or("页面不存在于此 Agent")?;
+            let task = &member.messages[index].related_task_id;
+            let session = if w.tasks.iter().any(|t| t.id == *task && t.assignee_id == aid
+                && !matches!(t.status.as_str(), "completed" | "unknown" | "cancelled" | "failed")) {
+                member.task_session(task)
+            } else { &member.session }.to_owned();
+            let m = &mut w.member_mut(aid)?.messages[index];
             let content = m.content.iter_mut().find(|c| c.id == input.ui_id).ok_or("页面不存在")?;
-            if content.session != member.session || content.agent_id != aid { return Err("页面所属会话已过期".into()); }
+            if content.session != session || content.agent_id != aid { return Err("页面所属会话已过期".into()); }
             let mut page = read_page(content)?;
             if page.revision != input.revision { return Err("页面已更新，请重新打开".into()); }
             if let Some(event) = page.submitted_id {
@@ -187,7 +193,7 @@ impl App {
             w.chat(aid, format!("ui-event-{}", input.event_id), body, mid, String::new())?;
             Ok(json!(true))
         })?;
-        self.wake(aid);
+        self.wake_pending();
         Ok(json!(true))
     }
 }

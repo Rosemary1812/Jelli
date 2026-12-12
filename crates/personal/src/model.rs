@@ -15,10 +15,18 @@ impl Permission {
     }
 }
 #[derive(Clone, Serialize, Deserialize)]
+pub struct EngineBinding {
+    pub settings: Settings,
+    pub session: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Input {
     pub id: String,
     pub text: String,
     pub assignment: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<EngineBinding>,
     #[serde(default)]
     pub permission_cap: Option<Permission>,
     pub status: String,
@@ -29,6 +37,12 @@ pub struct Input {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Member {
     pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub owner_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<crate::execution_dir::Binding>,
+    #[serde(skip)]
+    pub in_flight: bool,
     pub settings: Settings,
     #[serde(default)]
     pub permission: Permission,
@@ -41,10 +55,16 @@ pub struct Member {
     pub activity: String,
     pub error: String,
     pub messages: Vec<Message>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub usage: BTreeMap<String, crate::local_settings::TurnUsage>,
     pub memories: Vec<Memory>,
     #[serde(default)]
     pub memory_records: Vec<Value>,
+    #[serde(default)]
+    pub routines: Vec<routines::ScheduledRoutine>,
     pub queue: Vec<Input>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    task_engines: BTreeMap<String, EngineBinding>,
     pub approvals: Vec<Approval>,
 }
 
@@ -52,6 +72,9 @@ impl Member {
     pub fn new(settings: Settings) -> Self {
         Self {
             id: id(),
+            owner_id: String::new(),
+            worktree: None,
+            in_flight: false,
             settings,
             permission: Permission::Ask,
             effective_permission: None,
@@ -61,11 +84,45 @@ impl Member {
             activity: String::new(),
             error: String::new(),
             messages: vec![],
+            usage: Default::default(),
             memories: vec![],
             memory_records: vec![],
+            routines: vec![],
             queue: vec![],
+            task_engines: BTreeMap::new(),
             approvals: vec![],
         }
+    }
+    pub fn start_session(&mut self, outstanding: Vec<Value>) {
+        self.session = id();
+        let context = self.messages.iter().rev().take(24).collect::<Vec<_>>();
+        let context = context
+            .into_iter()
+            .rev()
+            .map(|m| format!("{}: {}", m.role, m.text))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if !context.is_empty() || !outstanding.is_empty() {
+            let handoff = Input {
+                id: id(),
+                text: format!(
+                    "内核交接历史（供参考，不重做任何既往动作）：\n{context}\n未完成事项：{}" ,json!(outstanding)
+                ),
+                assignment: None,
+                engine: None,
+                permission_cap: None,
+                status: "handoff".into(),
+                revision: 0,
+            };
+            self.queue.retain(|q| q.status != "handoff");
+            self.queue.insert(0, handoff);
+        }
+    }
+    pub fn identity(&self) -> &str {
+        if self.owner_id.is_empty() { &self.id } else { &self.owner_id }
+    }
+    pub fn sending(&self) -> bool {
+        self.queue.iter().any(|q| q.status == "sending")
     }
     pub fn setup(&self) -> &'static str {
         if !self.settings.kernel.is_empty() {
@@ -76,14 +133,25 @@ impl Member {
             "migration"
         }
     }
-    fn require_connection(&self) -> Result<(), String> {
+    pub fn require_connection(&self) -> Result<(), String> {
         if self.setup() != "ready" {
             return Err("请先为这个助手连接本地 Agent".into());
         }
         Ok(())
     }
+    pub fn engine_for<'a>(&'a self, q: Option<&'a Input>) -> (&'a Settings, &'a str) {
+        let bound = q.and_then(|q| q.engine.as_ref().or_else(||
+            q.assignment.as_ref().and_then(|id| self.task_engines.get(id))));
+        bound.map_or((&self.settings, self.session.as_str()), |b| (&b.settings, b.session.as_str()))
+    }
+    pub fn running_engine(&self) -> (&Settings, &str) {
+        self.engine_for(self.queue.iter().find(|q| q.status == "sending"))
+    }
     pub fn writes_project(&self) -> bool {
         !matches!(self.settings.kernel.as_str(), "" | "pi")
+    }
+    pub fn task_session(&self, task_id: &str) -> &str {
+        self.task_engines.get(task_id).map_or(&self.session, |b| &b.session)
     }
     fn link(&mut self, text: String, agent: &str, task: &str) {
         self.messages.push(Message {
@@ -112,6 +180,16 @@ impl Member {
             activity: self.activity.clone(),
         }
     }
+    pub fn retire_task_inputs(&mut self, tid: &str, revision: u32) {
+        self.queue.retain(|q| {
+            let retire = q.status == "queued" && q.assignment.as_deref() == Some(tid)
+                && (q.revision == 0 || q.revision == revision);
+            if retire && let Some(m) = self.messages.iter_mut().find(|m| m.id == q.id) {
+                m.status = "interrupted".into();
+            }
+            !retire
+        });
+    }
     pub fn enqueue(
         &mut self,
         mid: String,
@@ -136,6 +214,7 @@ impl Member {
             text: body,
             status: "queued".into(),
             assignment,
+            engine: None,
             permission_cap: None,
             revision: 0,
         });
@@ -146,6 +225,8 @@ impl Member {
 pub struct Workspace {
     pub sequence: u32,
     pub main: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_engines: Vec<crate::local_settings::AcpProfile>,
     pub members: BTreeMap<String, Member>,
     pub tasks: Vec<Task>,
     #[serde(default)]
@@ -161,6 +242,7 @@ impl Workspace {
             ..Default::default()
         });
         Self {
+            local_engines: vec![],
             sequence: 0,
             main: main.id.clone(),
             members: BTreeMap::from([(main.id.clone(), main)]),
@@ -170,34 +252,122 @@ impl Workspace {
     }
     pub fn writer_blocked(&self, aid: &str) -> Option<String> {
         let a = &self.members[aid];
-        if !a.writes_project() {
+        let (next, _) = a.engine_for(a.queue.iter().find(|q| q.status == "queued"));
+        if matches!(next.kernel.as_str(), "" | "pi") {
             return None;
         }
-        let dir = fs::canonicalize(&a.settings.workspace).ok()?;
-        if let Some(held) = self.uncertain_dirs.get(&dir) {
+        let workspace = |settings: &Settings| fs::canonicalize(&settings.workspace)
+            .unwrap_or_else(|_| PathBuf::from(&settings.workspace));
+        let dir = workspace(next);
+        let overlaps = |other: &std::path::Path| dir.starts_with(other) || other.starts_with(&dir);
+        if let Some((_, held)) = self.uncertain_dirs.iter().find(|(path, _)| overlaps(path)) {
             return Some(format!("项目有待核查执行（{}），确认后才能继续", held));
         }
         self.members
             .values()
             .find(|other| {
-                other.id != aid
-                    && other.writes_project()
-                    && other.queue.iter().any(|q| q.status == "sending")
-                    && fs::canonicalize(&other.settings.workspace).ok().as_ref() == Some(&dir)
+                let (running, _) = other.running_engine();
+                other.id != aid && other.sending() && !matches!(running.kernel.as_str(), "" | "pi")
+                    && overlaps(&workspace(running))
             })
             .map(|other| format!("等待 {} 释放项目目录", other.settings.name))
     }
+    pub fn outstanding(&self, aid: &str) -> Vec<Value> {
+        self.tasks.iter().filter(|t| (t.requester_id == aid || t.assignee_id == aid)
+            && !matches!(t.status.as_str(), "completed" | "cancelled" | "failed"))
+            .map(|t| json!({"id":t.id, "title":t.title, "goal":t.goal, "status":t.status,
+                "revision":t.revision, "requester":t.requester_id, "assignee":t.assignee_id})).collect()
+    }
+    pub fn switch_engine(&mut self, aid: &str, expected: &Settings, settings: Settings) -> Result<(), String> {
+        let outstanding = self.outstanding(aid);
+        let a = self.members.get_mut(aid).ok_or("Agent 不存在")?;
+        if &a.settings != expected {
+            return Err("此助手的设置已更改，请重新选择引擎".into());
+        }
+        if a.settings == settings {
+            return Ok(());
+        }
+        let previous = EngineBinding { settings: a.settings.clone(), session: a.session.clone() };
+        // Freeze legacy and queued work before changing the defaults for new turns.
+        for task in self.tasks.iter().filter(|t| t.assignee_id == aid) {
+            a.task_engines.entry(task.id.clone()).or_insert_with(|| previous.clone());
+        }
+        for q in &mut a.queue {
+            if q.assignment.is_none() && matches!(q.status.as_str(), "queued" | "sending") {
+                q.engine.get_or_insert_with(|| previous.clone());
+            }
+        }
+        a.settings = settings;
+        a.start_session(outstanding);
+        if !a.queue.iter().any(|q| q.status == "sending") {
+            a.effective_permission = None;
+            a.permission_detail.clear();
+        }
+        Ok(())
+    }
     pub fn member(&self, id: &str) -> Result<&Member, String> {
         self.members.get(id).ok_or_else(|| "Agent 不存在".into())
+    }
+    pub fn identity_member(&self, id: &str) -> Result<&Member, String> {
+        self.member(self.member(id)?.identity())
     }
     pub fn member_mut(&mut self, id: &str) -> Result<&mut Member, String> {
         self.members
             .get_mut(id)
             .ok_or_else(|| "Agent 不存在".into())
     }
+    // A background task owns its private engine member. Existing delegated tasks
+    // continue to run in the assignee's conversation, including after migration.
+    pub fn executor<'a>(&self, task: &'a Task) -> &'a str {
+        if self.members.contains_key(&task.id) { &task.id } else { &task.assignee_id }
+    }
+    fn visible_task(&self, task: &Task, aid: &str) -> bool {
+        if self.members[aid].owner_id.is_empty() {
+            task.assignee_id == aid || task.requester_id == aid
+        } else {
+            task.id == aid || task.parent_id == aid
+        }
+    }
+    pub fn can_direct(&self, task: &Task, aid: &str, user: bool) -> bool {
+        let Some(caller) = self.members.get(aid) else { return false };
+        if caller.owner_id.is_empty() {
+            task.requester_id == aid || (user && task.assignee_id == aid)
+        } else {
+            task.parent_id == aid
+        }
+    }
     pub fn view(&self, aid: &str) -> Result<Snapshot, String> {
         let a = self.member(aid)?;
+        let contexts = self.members.values().filter(|m| m.id == aid || m.owner_id == aid);
+        let mut approvals = Vec::new();
+        let (mut running, mut approving, mut queued) = (0, 0, 0);
+        for context in contexts {
+            if context.approvals.iter().any(|p| p.status == "pending") {
+                approving += 1;
+            } else if context.in_flight {
+                running += 1;
+            } else if !context.sending() && context.queue.iter().any(|q| q.status == "queued") {
+                queued += 1;
+            }
+            approvals.extend(context.approvals.iter().cloned());
+        }
+        let tasks = self.tasks.iter().filter(|t| self.visible_task(t, aid)).cloned().map(|mut t| {
+            let executor = &self.members[self.executor(&t)];
+            if executor.approvals.iter().any(|p| p.task_id == t.id && p.status == "pending") {
+                t.status = "approval".into();
+            } else if executor.sending() && executor.queue.iter().any(|q| q.id == t.turn) {
+                if executor.status == "stopping" {
+                    t.status = "stopping".into();
+                } else if t.status == "running" && !executor.in_flight {
+                    t.status = "starting".into();
+                }
+            }
+            t
+        }).collect();
         Ok(Snapshot {
+            running_session_count: running,
+            approval_session_count: approving,
+            queued_session_count: queued,
             setup: a.setup().into(),
             permission_mode: a.permission.label().into(),
             effective_permission_mode: a.effective_permission.map(Permission::label).unwrap_or_default().into(),
@@ -205,27 +375,24 @@ impl Workspace {
             sequence: self.sequence,
             main_agent_id: self.main.clone(),
             selected_agent_id: aid.into(),
-            agents: self.members.values().map(Member::summary).collect(),
+            agents: self.members.values().filter(|m| m.owner_id.is_empty()).map(Member::summary).collect(),
             settings: a.settings.clone(),
             main_status: a.status.clone(),
             activity: a.activity.clone(),
             error: a.error.clone(),
             pi_session: a.session.clone(),
             messages: a.messages.clone(),
-            tasks: self
-                .tasks
-                .iter()
-                .filter(|t| t.assignee_id == aid || t.requester_id == aid)
-                .cloned()
-                .collect(),
-            approvals: a.approvals.clone(),
+            received_files: self.delegated_files(aid),
+            routines: self.identity_member(aid)?.routines.iter().map(|r| r.plan.clone()).collect(),
+            tasks,
+            approvals,
             memories: a.memories.clone(),
         })
     }
     pub fn create(&mut self, caller: &str, args: &Value) -> Result<Value, String> {
         self.member(caller)?.require_connection()?;
         let name = required(args, "name")?;
-        if self.members.values().any(|a| a.settings.name == name) {
+        if self.members.values().any(|a| a.owner_id.is_empty() && a.settings.name == name) {
             return Err("已有同名 Agent，请选择该身份或使用新名字".into());
         }
         let mut settings = self.member(caller)?.settings.clone();
@@ -236,6 +403,7 @@ impl Workspace {
         }
         if settings.kernel != self.member(caller)?.settings.kernel {
             settings.acp_model.clear();
+            settings.thinking_effort.clear();
         }
         settings.validate_acp()?;
         let member = Member::new(settings);
@@ -258,7 +426,8 @@ impl Workspace {
     ) -> Result<(), String> {
         let member = self.member(aid)?;
         member.require_connection()?;
-        if member.messages.iter().any(|m| m.id == mid) {
+        if self.members.values().filter(|m| m.id == aid || m.owner_id == aid)
+            .any(|m| m.messages.iter().any(|msg| msg.id == mid)) {
             return Ok(());
         }
         let quoted = if reply.is_empty() {
@@ -277,6 +446,7 @@ impl Workspace {
         } else {
             text.clone()
         };
+        let task_id_was_inferred = task_id.is_empty();
         let explicit = if !task_id.is_empty() {
             Some(task_id)
         } else {
@@ -285,17 +455,18 @@ impl Workspace {
                 .filter(|id| !id.is_empty())
         };
         let target = if let Some(tid) = explicit {
-            self.tasks.iter().position(|t| {
-                t.id == tid
-                    && t.assignee_id == aid
-                    && !matches!(
-                        t.status.as_str(),
-                        "unknown" | "completed" | "cancelled" | "failed"
-                    )
-            })
+            let target = self.tasks.iter().position(|t| {
+                t.id == tid && self.visible_task(t, aid)
+                    && (t.assignee_id == aid || t.id == aid)
+                    && !matches!(t.status.as_str(), "unknown" | "completed" | "cancelled" | "failed")
+            });
+            if target.is_none() && !task_id_was_inferred {
+                return Err("找不到可补话的指定事项".into());
+            }
+            target
         } else if reply.is_empty() {
             let mut iter = self.tasks.iter().enumerate().filter(|(_, t)| {
-                t.assignee_id == aid
+                t.assignee_id == aid && self.executor(t) == aid
                     && matches!(
                         t.status.as_str(),
                         "queued" | "running" | "waiting" | "review"
@@ -307,50 +478,49 @@ impl Workspace {
             None
         };
         if let Some(idx) = target {
-            let task = &mut self.tasks[idx];
-            task.goal = format!("{}\n用户补充：{}", task.goal, text);
-            task.revision += 1;
-            task.status = "queued".into();
-            task.review.clear();
-            task.result.clear();
-            task.error.clear();
-            let tid = task.id.clone();
-            let revision = task.revision;
-            let requester = task.requester_id.clone();
-            let instructions = format!(
-                "用户对事项 {} 更新了要求（第 {} 版）：\n{}\n当前输入：{}",
-                tid, revision, task.goal, body
-            );
-            let member = self.member_mut(aid)?;
-            let mut superseded = Vec::new();
-            member.queue.retain(|q| {
-                let skip = q.assignment.as_ref() == Some(&tid) && q.status == "queued";
-                if skip {
-                    superseded.push(q.id.clone())
-                };
-                !skip
-            });
-            for msg in &mut member.messages {
-                if superseded.contains(&msg.id) {
-                    msg.status = "superseded".into()
-                }
-            }
-            member.enqueue(
-                mid,
-                instructions,
-                text.clone(),
-                "user",
-                reply,
-                Some(tid.clone()),
-            );
-            member.queue.last_mut().unwrap().revision = revision;
-            let name = member.settings.name.clone();
-            self.member_mut(&requester)?
-                .link(format!("用户向 {name} 补充要求：{text}"), aid, &tid);
+            self.supplement(idx, mid, text, body, reply, "user", None)?;
         } else {
             self.member_mut(aid)?
                 .enqueue(mid, body, text, "user", reply, None);
         }
+        Ok(())
+    }
+    fn supplement(&mut self, idx: usize, mid: String, text: String, body: String,
+        reply: String, role: &str, cap: Option<Permission>) -> Result<(), String> {
+        let target = self.executor(&self.tasks[idx]).to_owned();
+        let task = &mut self.tasks[idx];
+        task.goal.push_str(&format!("\n补充要求：{text}"));
+        task.revision += 1;
+        task.status = "queued".into();
+        task.review.clear();
+        task.result.clear();
+        task.error.clear();
+        if let Some(cap) = cap {
+            task.permission_ceiling = cap.min(task_ceiling(task)).label().into();
+        }
+        let tid = task.id.clone();
+        let revision = task.revision;
+        let owner = task.assignee_id.clone();
+        let requester = task.requester_id.clone();
+        let instructions = format!("事项 {tid} 第 {revision} 版：\n{}\n当前输入：{body}", task.goal);
+        let member = self.member_mut(&target)?;
+        let mut superseded = Vec::new();
+        member.queue.retain(|q| {
+            if q.assignment.as_ref() == Some(&tid) && q.status == "queued" {
+                superseded.push(q.id.clone());
+                return false;
+            }
+            true
+        });
+        for msg in &mut member.messages {
+            if superseded.contains(&msg.id) { msg.status = "superseded".into() }
+        }
+        member.enqueue(mid, instructions, text.clone(), role, reply, Some(tid.clone()));
+        let q = member.queue.last_mut().unwrap();
+        q.revision = revision;
+        q.permission_cap = cap;
+        let name = member.settings.name.clone();
+        self.member_mut(&requester)?.link(format!("向 {name} 补充要求：{text}"), &owner, &tid);
         Ok(())
     }
     pub fn assign(
@@ -359,56 +529,67 @@ impl Workspace {
         args: &Value,
         resume: bool,
         user: bool,
+        root: &std::path::Path,
     ) -> Result<Value, String> {
         self.member(from)?.require_connection()?;
         let goal = required(args, "goal")?;
-        let (mut task, to) = if resume {
-            let t = self
-                .tasks
-                .iter()
-                .find(|t| {
-                    t.id == text(args, "id")
-                        && (t.requester_id == from || (user && t.assignee_id == from))
-                })
-                .ok_or("找不到自己派发的事项")?;
-            if !matches!(
-                t.status.as_str(),
-                "completed" | "review" | "failed" | "cancelled"
-            ) {
-                return Err("该事项尚未结束或需核查".into());
+        let identity = self.member(from)?.identity().to_owned();
+        let cap = (!user).then(|| self.members[from].effective_permission.unwrap_or_default());
+        let mut task = if resume {
+            let idx = self.tasks.iter().position(|t| t.id == text(args, "id") && self.can_direct(t, from, user))
+                .ok_or("找不到可继续的事项")?;
+            let t = &self.tasks[idx];
+            match t.status.as_str() {
+                "queued" | "running" | "waiting" => {
+                    let tid = t.id.clone();
+                    let assignee = t.assignee_id.clone();
+                    self.supplement(idx, id(), goal.clone(), goal, String::new(), if user { "user" } else { "agent" }, cap)?;
+                    return Ok(json!({"id":tid,"agent_id":assignee,"status":"queued"}));
+                }
+                "completed" | "review" | "failed" | "cancelled" => t.clone(),
+                _ => return Err("请先核查该事项的执行结果".into()),
             }
-            (t.clone(), t.assignee_id.clone())
         } else {
-            let to = required(args, "target_id")?;
-            self.member(&to)?;
-            let parent = self
-                .member(from)?
-                .queue
-                .iter()
-                .find(|q| q.status == "sending")
-                .and_then(|q| q.assignment.clone())
-                .unwrap_or_default();
-            (
-                Task {
-                    id: id(),
-                    title: required(args, "title")?,
-                    requester_id: from.into(),
-                    assignee_id: to.clone(),
-                    parent_id: parent,
-                    cwd: self.member(&to)?.settings.workspace.clone(),
-                    ..Default::default()
-                },
-                to,
-            )
-        };
-        self.member(&to)?.require_connection()?;
-        let mut predecessor = Some(&task);
-        while let Some(p) = predecessor {
-            if p.requester_id == to {
-                return Err("不能向当前事项链上的 Agent 循环派发".into());
+            let to = match args.get("target_id") {
+                Some(value) => value.as_str().ok_or("target_id 必须是 Agent ID")?,
+                None => &identity,
+            };
+            self.member(to)?.require_connection()?;
+            if !self.members[to].owner_id.is_empty() { return Err("目标必须是 Agent 身份".into()); }
+            let parent = if user { None } else {
+                self.members[from].queue.iter().find(|q| q.status == "sending")
+                    .and_then(|q| q.assignment.clone())
+            };
+            let mut task = Task {
+                id: id(),
+                title: required(args, "title")?,
+                requester_id: identity.clone(),
+                assignee_id: to.to_owned(),
+                parent_id: parent.unwrap_or_default(),
+                cwd: self.member(to)?.settings.workspace.clone(),
+                ..Default::default()
+            };
+            if to == identity {
+                let mut context = Member::new(self.members[&identity].settings.clone());
+                context.settings.workspace.clone_from(&self.members[from].running_engine().0.workspace);
+                context.id = task.id.clone();
+                context.owner_id = identity.clone();
+                context.permission = self.members[&identity].permission;
+                crate::execution_dir::configure(&mut context, &args["worktree"], root)?;
+                task.cwd = context.settings.workspace.clone();
+                self.members.insert(context.id.clone(), context);
+            } else {
+                let mut ancestor = self.tasks.iter().find(|t| t.id == task.parent_id);
+                while let Some(p) = ancestor {
+                    if p.requester_id == to { return Err("不能向当前事项链上的 Agent 循环派发".into()); }
+                    ancestor = self.tasks.iter().find(|t| t.id == p.parent_id);
+                }
+                if !args["worktree"].is_null() { return Err("只有独立后台任务可以指定工作树".into()); }
             }
-            predecessor = self.tasks.iter().find(|t| t.id == p.parent_id);
-        }
+            task
+        };
+        let to = task.assignee_id.clone();
+        let target = self.executor(&task).to_owned();
         task.goal = goal.clone();
         task.status = "queued".into();
         task.revision += 1;
@@ -423,11 +604,10 @@ impl Workspace {
             "{}\n事项编号 {}，要求版本 {}。请处理或委派后续工作，将本回合的结果交回委托方。",
             visible, task.id, task.revision
         );
-        let cap = (!user).then(|| self.members[from].effective_permission.unwrap_or_default());
         if let Some(mode) = cap {
             task.permission_ceiling = mode.min(task_ceiling(&task)).label().into();
         }
-        let a = self.member_mut(&to)?;
+        let a = self.member_mut(&target)?;
         a.enqueue(
             mid,
             body,
@@ -438,7 +618,7 @@ impl Workspace {
         );
         a.queue.last_mut().unwrap().revision = task.revision;
         a.queue.last_mut().unwrap().permission_cap = cap;
-        a.messages.last_mut().unwrap().related_agent_id = from.into();
+        a.messages.last_mut().unwrap().related_agent_id = identity;
         let to_name = a.settings.name.clone();
         self.member_mut(from)?
             .link(format!("已交给 {to_name}：{}", task.title), &to, &task.id);
@@ -449,10 +629,41 @@ impl Workspace {
         }
         Ok(json!({"id":task.id,"agent_id":to,"status":"queued"}))
     }
+    pub fn stop_task(
+        &mut self, caller: &str, tid: &str, user: bool,
+    ) -> Result<Option<(String, String)>, String> {
+        let idx = self.tasks.iter().position(|t| t.id == tid && self.can_direct(t, caller, user))
+            .ok_or("找不到相关事项")?;
+        let task = &self.tasks[idx];
+        let target = self.executor(task).to_owned();
+        let worker = self.member(&target)?;
+        let inputs: Vec<_> = worker.queue.iter()
+            .filter(|q| q.assignment.as_deref() == Some(tid)).cloned().collect();
+        if inputs.is_empty() {
+            if task.status == "cancelled" { return Ok(None); }
+            if task.status != "waiting" { return Err("事项未在执行".into()); }
+            // Waiting for a child owns no engine turn to interrupt.
+            let cap = task_ceiling(task).min(worker.effective_permission.unwrap_or_default());
+            self.tasks[idx].status = "cancelled".into();
+            self.tasks[idx].error = "事项已取消".into();
+            self.report(idx, cap);
+            return Ok(None);
+        }
+        let mut active = None;
+        for q in inputs {
+            if q.status == "queued" {
+                self.finish(&target, &q, "", "cancelled", "事项已取消");
+            } else if q.status == "sending" {
+                active = Some((target.clone(), q.id));
+            }
+        }
+        Ok(active)
+    }
     pub fn finish(&mut self, aid: &str, q: &Input, reply: &str, status: &str, reason: &str) {
         let a = self.members.get_mut(aid).unwrap();
-        if status == "unknown" && a.writes_project() {
-            if let Ok(dir) = fs::canonicalize(&a.settings.workspace) {
+        let (executed, _) = a.running_engine();
+        if status == "unknown" && !matches!(executed.kernel.as_str(), "" | "pi") {
+            if let Ok(dir) = fs::canonicalize(&executed.workspace) {
                 self.uncertain_dirs.insert(dir, q.id.clone());
             }
         }
@@ -515,9 +726,8 @@ impl Workspace {
                 t.parent_id == *tid
                     && !matches!(t.status.as_str(), "completed" | "failed" | "cancelled")
             });
-        let Some(t) = self.tasks.iter_mut().find(|t| &t.id == tid) else {
-            return;
-        };
+        let Some(idx) = self.tasks.iter().position(|t| &t.id == tid) else { return };
+        let t = &mut self.tasks[idx];
         if q.revision != 0 && t.revision != q.revision {
             t.trace.push_str(&format!(
                 "\n第 {} 版执行记录（已被新要求替代）：{} {}\n",
@@ -525,7 +735,7 @@ impl Workspace {
             ));
             return;
         }
-        if t.status == "completed" {
+        if matches!(t.status.as_str(), "completed" | "cancelled") {
             return;
         }
         if waiting {
@@ -535,22 +745,43 @@ impl Workspace {
         t.status = status.into();
         t.result = reply.into();
         t.error = reason.into();
+        if matches!(status, "failed" | "cancelled" | "unknown") {
+            a.retire_task_inputs(tid, t.revision);
+        }
+        // A user-authored revision may have no input cap. Carry the task ceiling
+        // and the worker's confirmed mode onto the automatic report turn.
+        let report_permission = q.permission_cap.unwrap_or(Permission::Full)
+            .min(task_ceiling(t))
+            .min(a.effective_permission.unwrap_or_default());
+        self.report(idx, report_permission);
+    }
+    fn report(&mut self, idx: usize, report_permission: Permission) {
+        let t = &self.tasks[idx];
+        let tid = &t.id;
+        let worker = &self.members[self.executor(t)];
+        let assignee = t.assignee_id.clone();
         let requester = t.requester_id.clone();
         let parent = t.parent_id.clone();
         let report = format!(
             "{} 的事项报告：{}（task_id={}，requirements_revision={}，worker_request_id={}，{}）\n{}\n{}",
-            a.settings.name, t.title, t.id, t.revision, t.turn, status, reply, reason
+            worker.settings.name, t.title, t.id, t.revision, t.turn, t.status, t.result, t.error
         );
-        let read = format!(
-            "以下是执行结果材料：\n{report}\n请对照要求检查，再用 task_review 或 task_continue 跟进。"
-        );
-        let parent_task = self
-            .tasks
-            .iter()
-            .find(|p| p.id == parent && matches!(p.status.as_str(), "running" | "waiting"));
+        let instructions = match t.status.as_str() {
+            "cancelled" => "该事项已停止，保留此记录，等待新的要求。",
+            "unknown" => "该事项的执行结果待核查，请保留现场，等待用户核实。",
+            _ => "请对照要求检查，再用 task_review 或 task_continue 跟进。",
+        };
+        let read = format!("以下是执行结果材料：\n{report}\n{instructions}");
+        let parent_task = self.tasks.iter().find(|p| p.id == parent);
         let parent_assignment = parent_task.map(|p| p.id.clone());
         let revision = parent_task.map(|p| p.revision).unwrap_or(0);
-        let recipient = self.members.get_mut(&requester).unwrap();
+        let destination = parent_task.map(|p| self.executor(p).to_owned()).unwrap_or(requester);
+        let recipient = self.members.get_mut(&destination).unwrap();
+        if parent_task.is_some_and(|p| !matches!(p.status.as_str(), "queued" | "running" | "waiting")) {
+            // Preserve a late child's evidence without restarting a cancelled or uncertain parent.
+            recipient.link(report, &assignee, tid);
+            return;
+        }
         recipient.enqueue(
             id(),
             read,
@@ -560,12 +791,22 @@ impl Workspace {
             parent_assignment,
         );
         recipient.queue.last_mut().unwrap().revision = revision;
-        recipient.queue.last_mut().unwrap().permission_cap = q.permission_cap;
+        recipient.queue.last_mut().unwrap().permission_cap = Some(report_permission);
         let msg = recipient.messages.last_mut().unwrap();
-        msg.related_agent_id = aid.into();
+        msg.related_agent_id = assignee;
         msg.related_task_id = tid.clone();
     }
     pub fn recover(&mut self) {
+        // Freeze every interrupted task before generating any child reports. Both
+        // sides of a nested delegation may have been running when the daemon died.
+        for member in self.members.values() {
+            for q in member.queue.iter().filter(|q| q.status == "sending") {
+                if let Some(task) = self.tasks.iter_mut().find(|t| Some(&t.id) == q.assignment.as_ref()
+                    && (q.revision == 0 || t.revision == q.revision) && t.status != "completed") {
+                    task.status = "unknown".into();
+                }
+            }
+        }
         let ids: Vec<_> = self.members.keys().cloned().collect();
         for aid in ids {
             let member = self.members.get_mut(&aid).unwrap();
@@ -588,9 +829,20 @@ impl Workspace {
                 )
             }
             let a = self.members.get_mut(&aid).unwrap();
+            a.in_flight = false;
+            for approval in &mut a.approvals {
+                if approval.status == "pending" { approval.status = "expired".into(); }
+            }
             if a.status != "error" {
                 a.status = "idle".into();
                 a.activity.clear()
+            }
+        }
+        // Also cover queues written by an earlier version before it shut down.
+        for task in self.tasks.iter().filter(|t| t.status == "unknown") {
+            let target = if self.members.contains_key(&task.id) { &task.id } else { &task.assignee_id };
+            if let Some(member) = self.members.get_mut(target) {
+                member.retire_task_inputs(&task.id, task.revision);
             }
         }
     }
@@ -649,11 +901,38 @@ mod tests {
                 &json!({"title":"核验","goal":"检查原始记录","target_id":to}),
                 false,
                 false,
+                std::path::Path::new("/tmp"),
             )
             .unwrap(),
             "id",
         )
     }
+    #[test]
+    fn existing_task_keeps_its_engine_and_session_for_revisions_after_restart() {
+        let mut w = configured_workspace();
+        let owner = w.main.clone();
+        let worker = create(&mut w, &owner, "阿青", "codex");
+        let task = assign(&mut w, &owner, &worker);
+        let before = serde_json::to_value(&w.tasks).unwrap();
+        let a = &w.members[&worker];
+        let old = a.settings.clone();
+        let session = a.session.clone();
+        let next = Settings { kernel: "pi".into(), ..old.clone() };
+        w.switch_engine(&worker, &old, next).unwrap();
+        assert_eq!(serde_json::to_value(&w.tasks).unwrap(), before);
+        let mut w: Workspace = serde_json::from_slice(&serde_json::to_vec(&w).unwrap()).unwrap();
+        let binding = |w: &Workspace| {
+            let a = &w.members[&worker];
+            let q = a.queue.iter().find(|q| q.assignment.as_deref() == Some(&task)).unwrap();
+            let (settings, bound) = a.engine_for(Some(q));
+            (settings.kernel.clone(), bound.to_owned())
+        };
+        assert_eq!(binding(&w), ("codex".into(), session.clone()));
+        w.chat(&worker, id(), "更新要求".into(), String::new(), task.clone()).unwrap();
+        assert_eq!(binding(&w), ("codex".into(), session));
+        assert_eq!(w.members[&worker].settings.kernel, "pi");
+    }
+
     fn begin(w: &mut Workspace, aid: &str) -> Input {
         let q = w
             .members
@@ -672,6 +951,51 @@ mod tests {
         }
         q
     }
+    #[test]
+    fn background_tasks_keep_sibling_conversations_and_permissions_separate() {
+        let mut w = configured_workspace();
+        let main = w.main.clone();
+        let project = std::env::current_dir().unwrap();
+        let owner = w.member_mut(&main).unwrap();
+        owner.settings.workspace = project.to_str().unwrap().into();
+        owner.permission = Permission::Full;
+        owner.effective_permission = Some(Permission::Ask);
+        let args = json!({"title":"核验", "goal":"原始要求"});
+        let first = text(&w.assign(&main, &args, false, false, &project).unwrap(), "id");
+        let second = text(&w.assign(&main, &args, false, false, &project).unwrap(), "id");
+        assert_ne!(w.members[&first].session, w.members[&second].session);
+        let overview = w.view(&main).unwrap();
+        assert_eq!(overview.agents.len(), 1);
+        assert_eq!((overview.running_session_count, overview.queued_session_count), (0, 2));
+        assert_eq!(overview.tasks[0].permission_ceiling, "ask");
+
+        let first_input = begin(&mut w, &first);
+        let _second_input = begin(&mut w, &second);
+        w.member_mut(&first).unwrap().in_flight = true;
+        let sibling = w.member_mut(&second).unwrap();
+        sibling.in_flight = true;
+        sibling.approvals.push(Approval {
+            id: id(), task_id: second.clone(), status: "pending".into(), ..Default::default()
+        });
+        let overview = w.view(&main).unwrap();
+        assert_eq!((overview.running_session_count, overview.approval_session_count), (1, 1));
+        assert_eq!(overview.approvals.len(), 1);
+        assert_eq!(w.view(&first).unwrap().tasks.len(), 1);
+        let follow = json!({"id":second,"goal":"更新要求"});
+        assert!(w.assign(&first, &follow, true, false, &project).is_err());
+        w.assign(&main, &follow, true, true, &project).unwrap();
+        assert_eq!(w.members[&first].queue.len(), 1);
+        assert_eq!(w.members[&second].queue.len(), 2);
+
+        let child = text(&w.assign(&first, &args, false, false, &project).unwrap(), "id");
+        let child_input = begin(&mut w, &child);
+        w.finish(&first, &first_input, "", "review", "");
+        w.finish(&child, &child_input, "子任务完成", "review", "");
+        assert!(w.members[&main].queue.is_empty());
+        assert_eq!(w.members[&first].queue[0].assignment.as_deref(), Some(first.as_str()));
+        assert!(w.members[&first].queue[0].text.contains("子任务完成"));
+    }
+
     #[test]
     fn blank_workspace_waits_for_a_named_connection() {
         let mut w = Workspace::new(std::path::Path::new("/tmp"));
@@ -733,7 +1057,8 @@ mod tests {
                 &design,
                 &json!({"title":"循环","goal":"返回","target_id":main}),
                 false,
-                false
+                false,
+                std::path::Path::new("/tmp"),
             )
             .is_err()
         );
@@ -755,6 +1080,71 @@ mod tests {
         assert_eq!(report.related_agent_id, design);
         assert_eq!(report.related_task_id, parent);
     }
+    #[test]
+    fn stopping_a_waiting_task_keeps_its_child_running_and_preserves_the_late_report() {
+        let mut w = configured_workspace();
+        let owner = w.main.clone();
+        let parent_worker = create(&mut w, &owner, "协调", "pi");
+        let child_worker = create(&mut w, &owner, "执行", "pi");
+        let parent = assign(&mut w, &owner, &parent_worker);
+        let first = begin(&mut w, &parent_worker);
+        let child = assign(&mut w, &parent_worker, &child_worker);
+        let child_input = begin(&mut w, &child_worker);
+        w.finish(&parent_worker, &first, "已委派", "review", "");
+        assert_eq!(w.tasks[0].status, "waiting");
+        assert!(w.members[&parent_worker].queue.is_empty());
+
+        assert!(w.stop_task(&owner, &parent, true).unwrap().is_none());
+        assert!(w.stop_task(&owner, &parent, true).unwrap().is_none());
+        assert_eq!(w.tasks[0].status, "cancelled");
+        assert_eq!(w.tasks[1].status, "running");
+        assert!(w.members[&child_worker].sending());
+        assert_eq!(w.members[&owner].queue.len(), 1);
+        assert!(w.members[&owner].queue[0].text.contains("事项已取消"));
+
+        w.finish(&child_worker, &child_input, "完整结果", "review", "");
+        assert_eq!(w.tasks[0].status, "cancelled");
+        assert_eq!(w.tasks[1].result, "完整结果");
+        assert!(w.members[&parent_worker].queue.is_empty());
+        let receipt = w.members[&parent_worker].messages.last().unwrap();
+        assert_eq!(receipt.related_task_id, child);
+        assert!(receipt.text.contains("完整结果"));
+    }
+
+    #[test]
+    fn automatic_report_after_user_followup_inherits_worker_and_task_limits() {
+        let project = std::env::current_dir().unwrap();
+        for (parent_mode, worker_mode) in [
+            (Permission::Ask, Permission::Ask),
+            (Permission::Full, Permission::Ask),
+            (Permission::Full, Permission::Full),
+        ] {
+            let mut w = configured_workspace();
+            let owner = w.main.clone();
+            let parent = w.member_mut(&owner).unwrap();
+            parent.settings.workspace = project.to_str().unwrap().into();
+            parent.permission = Permission::Full;
+            parent.effective_permission = Some(parent_mode);
+            let spawned = w.assign(
+                &owner, &json!({"title":"核验","goal":"读文件"}), false, false, &project
+            ).unwrap();
+            let tid = text(&spawned, "id");
+            let original = begin(&mut w, &tid);
+            w.assign(&owner, &json!({"id":tid,"goal":"补充文件名"}), true, true, &project).unwrap();
+            w.finish(&tid, &original, "旧版", "review", "");
+            assert!(w.members[&owner].queue.is_empty());
+
+            let revised = begin(&mut w, &tid);
+            assert!(revised.permission_cap.is_none());
+            w.member_mut(&tid).unwrap().effective_permission = Some(worker_mode);
+            w.finish(&tid, &revised, "完成", "review", "");
+            let report = &w.members[&owner].queue[0];
+            assert!(report.assignment.is_none());
+            assert!(report.text.contains(&revised.id));
+            assert!(report.permission_cap == Some(worker_mode.min(parent_mode)));
+        }
+    }
+
     #[test]
     fn user_supplement_invalidates_old_run_and_stale_review() {
         let mut w = configured_workspace();
@@ -784,6 +1174,28 @@ mod tests {
         ok["requirements_revision"] = json!(t.revision);
         ok["worker_request_id"] = json!(t.turn);
         assert_eq!(super::super::review(&ok, t).unwrap()["decision"], "accept");
+    }
+    #[test]
+    fn nested_crash_keeps_child_reports_from_restarting_the_interrupted_parent() {
+        let mut w = configured_workspace();
+        let owner = w.main.clone();
+        let parent_agent = create(&mut w, &owner, "父", "pi");
+        let child_agent = create(&mut w, &owner, "子", "pi");
+        let parent = assign(&mut w, &owner, &parent_agent);
+        let original = begin(&mut w, &parent_agent);
+        let child = assign(&mut w, &parent_agent, &child_agent);
+        begin(&mut w, &child_agent);
+        w.member_mut(&parent_agent).unwrap().enqueue(
+            "older-report".into(), "审阅".into(), "子报告".into(), "agent", String::new(), Some(parent.clone()));
+        w.member_mut(&parent_agent).unwrap().queue.last_mut().unwrap().revision = original.revision;
+        w.recover();
+        w.recover();
+        for tid in [&parent, &child] {
+            assert_eq!(w.tasks.iter().find(|t| &t.id == tid).unwrap().status, "unknown");
+        }
+        assert!(w.members[&parent_agent].queue.is_empty());
+        assert!(w.members[&child_agent].queue.is_empty());
+        assert_eq!(w.members[&parent_agent].messages.iter().find(|m| m.id == "older-report").unwrap().status, "interrupted");
     }
     #[test]
     fn crash_reserves_project_until_review_and_does_not_requeue_input() {

@@ -1,19 +1,18 @@
 import { expect, open, test } from "nsh/test";
 
-test("live workspace: activity and memory navigation", async () => {
+test("live workspace: activity and library navigation", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
   await app.waitFor("id:avatar");
   await app.screenshot(".local/verification-evidence/live-before.png");
   await app.press("id:avatar");
-  await app.waitFor("最近活动");
+  await app.waitFor("id:agent-activity");
   expect(app.shows("关闭事项面板")).toBe(true);
   await app.screenshot(".local/verification-evidence/live-activity.png");
-  await app.press("记住的事");
-  await app.waitFor("id:memory-panel");
-  await app.screenshot(".local/verification-evidence/live-memory.png");
-  await app.press("关闭记忆");
-  await app.waitUntil(() => !app.shows("id:memory-panel"));
-  await app.press("id:avatar");
+  await app.press("资料库");
+  await app.waitUntil(() => !app.shows("id:agent-activity"));
+  await app.screenshot(".local/verification-evidence/live-library.png");
+  await app.press("活动");
+  await app.waitFor("id:agent-activity");
   await app.press("关闭事项面板");
   await app.waitUntil(() => !app.shows("id:task-panel"));
   expect(app.shows("id:avatar")).toBe(true);

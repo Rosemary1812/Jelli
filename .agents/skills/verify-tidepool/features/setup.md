@@ -8,11 +8,11 @@ Connect a local agent, name an assistant, and view its configuration.
 
 ## How to get to it (user POV)
 
-Follow the initial setup screen, `选择新连接` on the migration notice, or `编辑助手` and `模型与连接设置 ›` for an existing connected assistant.
+Follow the initial setup screen, `选择新连接` on the migration notice, or the name below the chat avatar to edit an assistant’s identity. Its engine settings open from the engine and model summary in the avatar’s sidebar.
 
 ## Driving it with native computer use
 
-Preconditions: a suitable local CLI and account are available for connection tests. Inspect the displayed setup or migration state first. To inspect settings, open `编辑助手` or `打开事项面板`, then `模型与连接设置 ›`, and verify the displayed controls. Close without saving unless the task explicitly calls for a setting change. For initial setup or migration, follow the actual screen and verify connection and the named assistant after completion.
+Preconditions: a suitable local CLI and account are available for connection tests. Inspect the displayed setup or migration state first. To inspect the engine, click the chat avatar, then click the engine and model below the assistant’s name. Verify the engine dialog shows the current choice. Click `取消` and verify the sidebar still shows the previous summary. Close without saving unless the task explicitly calls for a setting change. For initial setup or migration, follow the actual screen and verify connection and the named assistant after completion.
 
 ## Gotchas
 

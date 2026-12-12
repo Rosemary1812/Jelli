@@ -76,6 +76,27 @@ def run():
                     assert 'result' in reply
                     assert memory_file.read_text() == proposed
                     assert engine('memory_read')['result']['revision'] != document['revision']
+            routine = dict(title='每周核对', prompt='列出待核对的事项', time='09:30',
+                           frequency='weekly', weekdays=[1, 4], timezone='Asia/Shanghai')
+            for decision in ('decline', 'accept'):
+                call = pool.submit(engine, 'routine_create', **routine)
+                approval = until(pending, 'routine approval', 4)
+                assert approval['method'] == 'workspace/routine_create'
+                assert engine('routine_list')['result'] == []
+                rpc('approval', id=approval['id'], decision=decision)
+                result = call.result()
+                if decision == 'decline':
+                    assert 'error' in result and engine('routine_list')['result'] == []
+                else:
+                    routine_id = result['result']['id']
+                    assert [r['id'] for r in engine('routine_list')['result']] == [routine_id]
+            pause = pool.submit(engine, 'routine_set_enabled', id=routine_id, enabled=False)
+            approval = until(pending, 'routine pause approval', 4)
+            assert approval['method'] == 'workspace/routine_set_enabled'
+            rpc('approval', id=approval['id'], decision='decline')
+            assert 'error' in pause.result()
+            assert engine('routine_list')['result'][0]['enabled'] is True
+
             for decision, name in [('decline', 'Denied'), ('accept', 'Accepted')]:
                 call = pool.submit(engine, 'agent_create', name=name, duty='fixture')
                 approval = until(pending, 'workspace approval', 4)
@@ -93,6 +114,11 @@ def run():
             begin('full')
             assert 'result' in engine('agent_create', name='Full', duty='fixture')
             worker = next(a['id'] for a in rpc('snapshot')['agents'] if a['name'] == 'Full')
+            # Agent IDs supplied by a tool caller cannot switch the authenticated identity.
+            assert rpc('routine_list', agentId=worker) == []
+            assert engine('routine_list', agentId=worker)['result'][0]['id'] == routine_id
+            assert 'result' in engine('routine_set_enabled', id=routine_id, enabled=False)
+            assert rpc('routine_list')[0]['enabled'] is False
             rpc('set_permission', agentId=worker, mode='full')
             rpc('main_stop')
             until(lambda: rpc('snapshot')['main_status'] == 'idle', 'stopped', 5)
@@ -109,10 +135,13 @@ def run():
             rpc('main_stop', agentId=worker)
             rpc('set_permission', mode='full')
         with running(home) as rpc:
+            restored, = rpc('routine_list')
+            assert restored['id'] == routine_id and restored['enabled'] is False
+            assert restored['timezone'] == 'Asia/Shanghai' and restored['weekdays'] == [1, 4]
             assert rpc('memory_read')['content'] == proposed
             assert rpc('snapshot')['permission_mode'] == 'full'
             assert rpc('snapshot', agentId=worker)['permission_mode'] == 'full'
-    print('PASS workspace approval, denial, cancellation, Pi fallback, delegated ceiling, full access and restart')
+    print('PASS memory and routine approval, denial, agent scope, cancellation, Pi fallback, delegated ceiling and restart')
 
 
 if __name__ == '__main__':

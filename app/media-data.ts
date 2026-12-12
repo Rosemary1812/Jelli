@@ -5,10 +5,20 @@ function isFile(value: unknown): value is MediaFile {
     "kind" in value && (value.kind === "image" || value.kind === "video" || value.kind === "audio" || value.kind === "file") &&
     "size" in value && typeof value.size === "number" && Number.isFinite(value.size) && value.size >= 0;
 }
+export function readFileGroup(data: string): { files: MediaFile[]; damaged: number } {
+  try {
+    const value: unknown = JSON.parse(data);
+    if (typeof value === "object" && value !== null && "files" in value && Array.isArray(value.files)) {
+      const files = value.files.filter(isFile);
+      return { files, damaged: value.files.length - files.length };
+    }
+  } catch {}
+  return { files: [], damaged: 1 };
+}
 export function parseFiles(data: string): MediaFile[] {
-  const value: unknown = JSON.parse(data);
-  if (typeof value !== "object" || value === null || !("files" in value) || !Array.isArray(value.files) || !value.files.every(isFile)) throw new Error("展示记录损坏");
-  return value.files;
+  const { files, damaged } = readFileGroup(data);
+  if (damaged) throw new Error("展示记录损坏");
+  return files;
 }
 export function fileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;

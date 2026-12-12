@@ -1,0 +1,95 @@
+import { Scroll, setColorScheme, signal, Storage, Text, View } from "nsh";
+import { Button, Dialog } from "nsh/base";
+import manifest from "./nsh.json";
+import { c, row } from "./palette";
+import { Note, SettingButton } from "./SettingsControls";
+import { LocalEngines } from "./LocalEngines";
+import { LocalUsage } from "./LocalUsage";
+
+const sections = [
+  { id: "general", label: "通用" }, { id: "engines", label: "本机引擎" },
+  { id: "usage", label: "用量" }, { id: "shortcuts", label: "快捷键" }, { id: "about", label: "关于" },
+] as const;
+type Section = typeof sections[number]["id"];
+type Appearance = "system" | "light" | "dark";
+const appearances = [{ value: "system", label: "跟随系统" }, { value: "light", label: "浅色" }, { value: "dark", label: "深色" }] as const;
+const sizes = [{ value: 14, label: "小" }, { value: 16, label: "标准" }, { value: 19, label: "大" }] as const;
+
+export function createGlobalSettings() {
+  const section = signal<Section | null>(null), error = signal("");
+  const appearance = signal<Appearance>("system"), fontSize = signal<number>(16);
+  const changingAppearance = signal(false), changingSize = signal(false);
+  let returnTo: (() => void) | undefined;
+  let appearanceTouched = false, sizeTouched = false;
+  void Storage.getItem("appearance").then(value => {
+    if (!appearanceTouched && (value === "system" || value === "light" || value === "dark")) {
+      appearance.set(value); setColorScheme(value);
+    }
+  }).catch(() => error.set("无法读取外观设置"));
+  void Storage.getItem("chatFontSize").then(value => {
+    const saved = sizes.find(size => String(size.value) === value);
+    if (!sizeTouched && saved) fontSize.set(saved.value);
+  }).catch(() => error.set("无法读取聊天字号"));
+  return {
+    section, error, appearance, fontSize, changingAppearance, changingSize,
+    open(target: Section = "general", onReturn?: () => void) { returnTo = onReturn; section.set(target); },
+    close() { if (!section()) return; section.set(null); const back = returnTo; returnTo = undefined; back?.(); },
+    async chooseAppearance(value: Appearance) {
+      if (changingAppearance()) return;
+      appearanceTouched = true; changingAppearance.set(true); error.set("");
+      try { await Storage.setItem("appearance", value); appearance.set(value); setColorScheme(value); }
+      catch { error.set("无法保存外观设置，请重试"); }
+      finally { changingAppearance.set(false); }
+    },
+    async chooseSize(value: number) {
+      if (changingSize()) return;
+      sizeTouched = true; changingSize.set(true); error.set("");
+      try { await Storage.setItem("chatFontSize", String(value)); fontSize.set(value); }
+      catch { error.set("无法保存聊天字号，请重试"); }
+      finally { changingSize.set(false); }
+    },
+  };
+}
+
+export function GlobalSettings(p: { settings: ReturnType<typeof createGlobalSettings>; viewport: { width: number; height: number } }) {
+  const s = p.settings;
+  const width = () => Math.min(764, p.viewport.width - 24);
+  const height = () => Math.min(480, p.viewport.height - 28);
+  const compact = () => width() < 580;
+  return <Dialog testID="app-settings" accessibilityLabel="水族馆设置" onOpenChange={e => { if (!e.open) s.close(); }}
+    backdropStyle={{ backgroundColor: "#00000030" }}
+    style={{ position: "absolute", top: (p.viewport.height - height()) / 2, left: (p.viewport.width - width()) / 2,
+      width: width(), height: height(), padding: 12, gap: 12, flexDirection: compact() ? "column" : "row", borderRadius: 18, backgroundColor: c.card }}>
+    <View style={{ width: compact() ? "100%" : 166, backgroundColor: c.sidebar, padding: 8, gap: 4, borderRadius: 12 }}>
+      <If when={!compact()}><Text style={{ padding: 10, marginBottom: 8, fontSize: 18, fontWeight: "600", color: c.text }}>水族馆设置</Text></If>
+      <View style={{ flexDirection: compact() ? "row" : "column", flexWrap: compact() ? "wrap" : "nowrap", gap: 3 }}>
+        <Each of={[...sections]}>{item => <Button accessibilityLabel={item().label} testID={`settings-tab-${item().id}`}
+          onPress={() => s.section.set(item().id)} hoverStyle={{ backgroundColor: c.bubble }}
+          style={{ paddingHorizontal: 12, paddingVertical: 9, borderRadius: 7, backgroundColor: s.section() === item().id ? c.card : "transparent" }}>
+          <Text style={{ fontSize: 14, fontWeight: s.section() === item().id ? "600" : "400", color: s.section() === item().id ? c.accent : c.text }}>{item().label}</Text>
+        </Button>}</Each>
+      </View>
+    </View>
+    <View style={{ flex: 1, gap: 14, paddingHorizontal: compact() ? 4 : 12, paddingVertical: 8 }}>
+      <View style={row}><Text style={{ flex: 1, fontSize: 22, fontWeight: "600", color: c.text }}>{sections.find(item => item.id === s.section())?.label}</Text>
+        <SettingButton label="关闭应用设置" text="×" onPress={s.close} /></View>
+      <If when={s.error()}><Note error text={s.error()} /></If>
+      <If when={s.section() === "engines"}><LocalEngines /></If>
+      <If when={s.section() === "usage"}><LocalUsage /></If>
+      <If when={s.section() === "general"}><Scroll style={{ flex: 1 }} contentStyle={{ gap: 20 }}>
+        <View style={{ gap: 8 }}><Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>外观</Text>
+          <View style={row}><Each of={[...appearances]}>{item => <SettingButton label={item().label} selected={s.appearance() === item().value} disabled={s.changingAppearance()} onPress={() => { void s.chooseAppearance(item().value); }} />}</Each></View></View>
+        <View style={{ borderTopWidth: 1, borderColor: c.line, paddingTop: 15, gap: 6 }}>
+          <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>聊天字号</Text>
+          <View style={row}><Each of={[...sizes]}>{item => <SettingButton id={`chat-font-${item().value}`} label={`${item().label}字号`} text={item().label} selected={s.fontSize() === item().value} disabled={s.changingSize()} onPress={() => { void s.chooseSize(item().value); }} />}</Each></View>
+          <Text testID="font-preview" style={{ padding: 10, fontSize: s.fontSize(), lineHeight: s.fontSize() + 6, color: c.text, backgroundColor: c.paper, borderRadius: 8 }}>今天，想一起处理什么？</Text></View>
+      </Scroll></If>
+      <If when={s.section() === "shortcuts"}><Scroll style={{ flex: 1 }}><Each of={[
+        { action: "搜索 Agent", keys: "⌘ K" }, { action: "打开首个搜索结果", keys: "Return" },
+        { action: "发送消息", keys: "Return" }, { action: "关闭搜索、引用回复或事项面板", keys: "Esc" },
+      ]}>{item => <View style={{ ...row, paddingVertical: 12, borderBottomWidth: 1, borderColor: c.line }}><Text style={{ flex: 1, color: c.text, fontSize: 14 }}>{item().action}</Text><Text style={{ color: c.muted, fontSize: 13 }}>{item().keys}</Text></View>}</Each></Scroll></If>
+      <If when={s.section() === "about"}><View style={{ gap: 8 }}><Text style={{ fontSize: 20, fontWeight: "600", color: c.text }}>Tidepool · 水族馆</Text>
+        <Note text={`版本 ${manifest.version}`} /><Note text="与本机 Agent 聊天，管理它们的任务和记忆。" /></View></If>
+    </View>
+  </Dialog>;
+}
