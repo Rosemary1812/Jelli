@@ -271,6 +271,19 @@ function App() {
   const tasks = () => [...(state()?.tasks ?? [])].reverse();
   const task = () => tasks().find(t => t.id === selected());
   const agentMascot = (id: string) => mascotForAgent(id, mainAgentId());
+  const duplicateAttention = computed(() => {
+    const seen = new Set<string>(), duplicates = new Set<string>();
+    for (const item of state()?.attention ?? []) {
+      const key = JSON.stringify([item.agentId, item.title]);
+      if (seen.has(key)) duplicates.add(key);
+      seen.add(key);
+    }
+    return duplicates;
+  });
+  function attentionTitle(item: State["attention"][number]) {
+    return duplicateAttention().has(JSON.stringify([item.agentId, item.title]))
+      ? `${item.title} · ${item.id.slice(-6)}` : item.title;
+  }
   const focusedApproval = signal("");
   let navigation = 0;
   const deciding = signal<string[]>([]);
@@ -602,10 +615,10 @@ function App() {
       <If when={state()?.attention.length}><View testID="attention" style={{ gap: 3, maxHeight: viewport().height * 0.24 }}>
         <Text style={{ fontSize: 12, fontWeight: "600", paddingHorizontal: 6, color: c.muted }}>等我处理</Text>
         <Scroll style={{ flexShrink: 1 }}><Each of={state()?.attention ?? []} key={a => a.agentId + "/" + a.id}>{item => <Button
-          testID={`attention-${item().id}`} accessibilityLabel={`${agentName(item().agentId)} · ${item().kind === "approval" ? "待批准" : "需要核查"} · ${item().title}`}
+          testID={`attention-${item().id}`} accessibilityLabel={`${agentName(item().agentId)} · ${item().kind === "approval" ? "待批准" : "需要核查"} · ${attentionTitle(item())}`}
           onPress={() => { void locateAttention(item()); }} hoverStyle={{ backgroundColor: c.bubble }}
           style={{ gap: 3, padding: 6, borderRadius: 8 }}>
-          <Text style={{ fontSize: 13, color: c.text, numberOfLines: 1 }}>{compact() ? (item().kind === "approval" ? "待批准" : "核查") : item().title}</Text>
+          <Text style={{ fontSize: 13, color: c.text, numberOfLines: 1 }}>{compact() ? (item().kind === "approval" ? "待批准" : "核查") : attentionTitle(item())}</Text>
           <Text style={{ fontSize: 11, color: c.muted, numberOfLines: 1 }}>{agentName(item().agentId)}{compact() ? "" : item().kind === "approval" ? " · 待批准" : " · 需要核查"}</Text>
         </Button>}</Each></Scroll>
       </View></If>
@@ -647,6 +660,9 @@ function App() {
         focusable testID={`approval-card-${a().id}`} accessibilityLabel={`审批请求 · ${a().method}`}
         style={{ width: "92%", maxWidth: width(), alignSelf: "center", padding: 15, gap: 8, borderRadius: 16, borderWidth: focusedApproval() === a().id ? 2 : 1, borderColor: focusedApproval() === a().id ? c.accent : "#bda580", backgroundColor: c.card }}>
         <Text style={{ fontSize: 14, color: c.text }}>需要你确认</Text>
+        <If when={state()?.attention.find(item => item.kind === "approval" && item.id === a().id)}>{item =>
+          <Text style={{ fontSize: 12, color: c.muted, numberOfLines: 1 }}>{attentionTitle(item())}</Text>
+        }</If>
         <Scroll style={{ maxHeight: 120 }}><Text style={{ fontSize: 11, color: c.muted }}>{a().detail}</Text></Scroll>
         <View style={row}><Action label="拒绝" disabled={Boolean(connectionError()) || deciding().includes(a().id)} onPress={() => { void decide(a().id, false); }} />
           <Action label="仅批准本次" primary disabled={Boolean(connectionError()) || deciding().includes(a().id)} onPress={() => { void decide(a().id, true); }} /></View>
