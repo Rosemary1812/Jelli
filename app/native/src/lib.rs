@@ -55,7 +55,7 @@ impl Personal {
     /// Read the persisted state through the local daemon.
     pub async fn snapshot(agent_id: String) -> Result<Snapshot, String> {
         blocking(move || {
-            serde_json::from_value(request("snapshot", json!({"agentId":agent_id}))?).map_err(|e| e.to_string())
+            serde_json::from_value(request("snapshot", json!({"agentId":agent_id,"allRoutines":true}))?).map_err(|e| e.to_string())
         })
         .await
         .map_err(|e| e.to_string())?
@@ -143,9 +143,41 @@ impl Personal {
     pub async fn set_permission(agent_id: String, mode: String) -> Result<(), String> {
         call("set_permission", json!({"agentId":agent_id, "mode":mode})).await
     }
-    /// Pause or resume one of the selected assistant's recurring tasks.
-    pub async fn set_routine_enabled(agent_id: String, id: String, enabled: bool) -> Result<(), String> {
-        call("routine_set_enabled", json!({"agentId":agent_id, "id":id, "enabled":enabled})).await
+    /// Apply a change against the version shown in Activity.
+    pub async fn change_schedule(agent_id: String, id: String, version: u32, operation: String, value: String) -> Result<(), String> {
+        let mut args = json!({"agentId":agent_id,"id":id,"version":version});
+        let method = match operation.as_str() {
+            "toggle" => {
+                args["enabled"] = json!(value.parse::<bool>().map_err(|_|"无效开关状态")?);
+                "routine_set_enabled"
+            }
+            "reschedule" => {
+                args["local_time"] = json!(value);
+                "routine_edit"
+            }
+            "edit" => {
+                args["time"] = json!(value);
+                "routine_edit"
+            }
+            "cancel" => "routine_cancel",
+            _ => return Err("不支持的定时操作".into()),
+        };
+        call(method, args).await
+    }
+
+    /// Consume a local notification once its chat message is available.
+    pub async fn notification_route() -> Result<String, String> {
+        blocking(|| {
+            let path = personal::data_dir().join("notification-route.json");
+            let Ok(data) = std::fs::read_to_string(&path) else {return Ok(String::new())};
+            let route: Value = serde_json::from_str(&data).map_err(|e|e.to_string())?;
+            let state = request("snapshot",json!({"agentId":route["agent"]}))?;
+            if !state["messages"].as_array().is_some_and(|messages| messages.iter().any(|m|m["id"]==route["message"])) {
+                return Ok(String::new());
+            }
+            std::fs::remove_file(path).map_err(|e|e.to_string())?;
+            Ok(data)
+        }).await.map_err(|e|e.to_string())?
     }
     /// Rename an assistant without changing its engine settings.
     pub async fn rename_agent(agent_id: String, name: String) -> Result<(), String> {

@@ -1,0 +1,47 @@
+"""Exercise Activity against a daemon with two agents, without model calls."""
+
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+
+from agent_workspace import ROOT, DAEMON, connect_assistant
+from local_setup import custom, running
+
+with tempfile.TemporaryDirectory() as tmp:
+    home = Path(tmp)
+    with running(home) as rpc:
+        connect_assistant(rpc, custom(rpc("snapshot")["settings"]), "小满")
+        other = rpc("agent_create", name="阿青")["id"]
+        reminder = rpc(
+            "routine_create",
+            frequency="once",
+            in_seconds=600,
+            action="remind",
+            title="晒衣服",
+            prompt="晒衣服",
+        )
+        task = rpc(
+            "routine_create",
+            frequency="weekly",
+            weekdays=[1, 2, 3, 4, 5],
+            time="09:00",
+            title="每日新闻",
+            prompt="每日新闻",
+            agentId=other,
+        )
+        subprocess.run(
+            [
+                os.environ.get("NSH_BIN", "nsh"),
+                "test",
+                "app/Schedules.test.tsx",
+                "--target",
+                "macos",
+            ],
+            cwd=ROOT,
+            check=True,
+            env={**os.environ, "PERSONAL_HOME": tmp, "PERSONAL_DAEMON": str(DAEMON)},
+        )
+        plans = {p["id"]: p for p in rpc("routine_list", all=True)}
+        assert plans[reminder["id"]]["state"] == "cancelled"
+        assert plans[task["id"]]["enabled"] and plans[task["id"]]["version"] == 3
