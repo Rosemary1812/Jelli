@@ -168,6 +168,18 @@ impl App {
         let snapshot = || self.db.lock().unwrap().state.view(&aid);
         match method {
             "workspace_search" => Ok(json!(self.db.lock().unwrap().state.search(&text(args, "query")))),
+            "setup_receipt" => {
+                let key = format!("false:{aid}:{}", required(args, "request_id")?);
+                let db = self.db.lock().unwrap();
+                if let Some(receipt) = db.state.receipts.get(&key)
+                    && receipt["method"] == "complete_setup" {
+                    if receipt["input"]["initial_args"] != args["initial_args"] {
+                        return Err("请求编号已用于其他操作".into());
+                    }
+                    return Ok(json!(db.state.member(&aid)?.summary()));
+                }
+                Ok(Value::Null)
+            }
             "sessions" => self.sessions(args),
             "events" => self.events(args),
             "status" => Ok(json!({"version":env!("CARGO_PKG_VERSION"),"protocol":DAEMON_PROTOCOL,"workspace":self.root,"notification":self.notification_status()})),
@@ -185,6 +197,9 @@ impl App {
                 let db = self.db.lock().unwrap();
                 let mut view = db.state.view(&aid)?;
                 view.attention = db.state.attention();
+                if args["allRoutines"]==true {
+                    view.routines=db.state.members.values().flat_map(|a|a.routines.iter().map(|r|r.view(a))).collect();
+                }
                 match documents::legacy_view(&self.root, db.state.member(&aid)?) {
                     Ok(rows) => view.memories = rows,
                     Err(error) => {
@@ -710,6 +725,9 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if ["TIDEPOOL_ENGINE","PERSONAL_ENGINE_TOKEN","PERSONAL_ENDPOINT"].iter().any(|key|std::env::var_os(key).is_some()) {
+        return Err("请使用活动回合的受限工具".into());
+    }
     if std::env::args().nth(1).as_deref() == Some("ensure") {
         if let Err(error) = ensure_daemon() {
             eprintln!("{error}");

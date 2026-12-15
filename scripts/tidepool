@@ -51,7 +51,7 @@ for group, commands in {
                 "--args", type=json.loads, help="custom ACP JSON argument array"
             )
         if group == "sessions" and op in ("start", "send"):
-            p.add_argument("text", nargs="?")
+            p.add_argument("text", nargs="?" if op == "start" else None)
         if group == "events" or op in ("read", "wait") and group == "sessions":
             p.add_argument("--after", type=int, default=0)
         if group == "events":
@@ -167,7 +167,9 @@ def schedules(op, agent):
             return row["history"]
         agent = row["agent_id"]
         data.update(
-            id=a.id, version=a.version if a.version is not None else row["version"]
+            id=a.id,
+            version=a.version if a.version is not None else row["version"],
+            implicit_version=a.version is None,
         )
         if op in ("pause", "resume"):
             return write(
@@ -209,6 +211,16 @@ def agents(op, agent):
     if op == "show":
         return find(rpc("agent_list"), "id", a.id)
     agent = a.id if op == "edit" else agent
+    initial = {key: value for key, value in vars(a).items() if key not in vars(options)}
+    if op == "create" and options.request_id:
+        receipt = rpc(
+            "setup_receipt",
+            agentId=agent,
+            request_id=options.request_id,
+            initial_args=initial,
+        )
+        if receipt:
+            return receipt
     view = rpc("snapshot", agentId=agent)
     if op == "create" and view["setup"] == "ready":
         if a.command or a.directory or a.args:
@@ -228,7 +240,7 @@ def agents(op, agent):
             cfg[k] = v
     if op == "create":
         cfg["connection"] = rpc("connect_agent", **cfg)
-        write("complete_setup", **cfg)
+        write("complete_setup", initial_args=initial, **cfg)
     else:
         write("settings", **cfg)
     return find(rpc("agent_list"), "id", cfg["agentId"])

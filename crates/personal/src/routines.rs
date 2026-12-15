@@ -39,11 +39,12 @@ impl ScheduledRoutine {
         } else {
             plan.next_at.clear();
         }
+        let prefix = format!("routine:{}:", plan.id);
         plan.history = owner
             .messages
             .iter()
             .rev()
-            .filter(|m| m.id.starts_with(&format!("routine:{}:", plan.id)))
+            .filter(|m| m.id.starts_with(&prefix))
             .map(|m| {
                 format!(
                     "{} · {} {}",
@@ -107,12 +108,11 @@ fn next_due(plan: &Routine, now: Timestamp) -> Result<i64, String> {
 }
 
 impl Member {
-    pub fn create_routine(
-        &mut self,
+    fn parse_schedule(
         args: &Value,
         ceiling: Permission,
         now: Timestamp,
-    ) -> Result<Value, String> {
+    ) -> Result<ScheduledRoutine, String> {
         let title = required(args, "title")?;
         let prompt = required(args, "prompt")?;
         let frequency = required(args, "frequency")?;
@@ -160,21 +160,6 @@ impl Member {
             .iana_name()
             .ok_or("无法识别本机 IANA 时区，请指定时区")?
             .to_owned();
-        if let Some(existing) = self.routines.iter().map(|r| r.view(self)).find(|r| {
-            r.action == action
-                && matches!(r.state.as_str(), "active" | "paused")
-                && r.title == title
-                && r.prompt == prompt
-                && r.frequency == frequency
-                && r.time == time
-                && r.weekdays == weekdays
-                && r.timezone == timezone
-        }) {
-            if !existing.enabled {
-                return Err(format!("同一计划已暂停，请恢复 {}", existing.id));
-            }
-            return Ok(json!(existing));
-        }
         let plan = Routine {
             id: id(),
             title,
@@ -196,12 +181,39 @@ impl Member {
         };
         let due = next_due(&plan, now)?;
 
-        self.routines.push(ScheduledRoutine {
+        Ok(ScheduledRoutine {
             plan,
             ceiling,
             next_due: due,
             errors: Default::default(),
-        });
+        })
+    }
+
+    pub fn create_routine(
+        &mut self,
+        args: &Value,
+        ceiling: Permission,
+        now: Timestamp,
+    ) -> Result<Value, String> {
+        let new = Self::parse_schedule(args, ceiling, now)?;
+        let plan = &new.plan;
+        if let Some(existing) = self.routines.iter().find(|r| {
+            let old = &r.plan;
+            (old.action == plan.action || old.action.is_empty() && plan.action == "work")
+                && !matches!(old.state.as_str(), "completed" | "cancelled")
+                && old.title == plan.title
+                && old.prompt == plan.prompt
+                && old.frequency == plan.frequency
+                && old.time == plan.time
+                && old.timezone == plan.timezone
+                && old.weekdays == plan.weekdays
+        }) {
+            if !existing.plan.enabled {
+                return Err(format!("同一计划已暂停，请恢复 {}", existing.plan.id));
+            }
+            return Ok(json!(existing.view(self)));
+        }
+        self.routines.push(new);
         Ok(json!(self.routines.last().unwrap().view(self)))
     }
 
@@ -229,7 +241,7 @@ impl Member {
             let plan = &mut self.routines[idx].plan;
             plan.state = "cancelled".into();
             plan.enabled = false;
-            plan.version += 1;
+            plan.version = old.version + 1;
         } else {
             let mut data = json!(old);
             if args.get("in_seconds").is_some() {
@@ -238,10 +250,27 @@ impl Member {
             for (k, v) in args.as_object().ok_or("参数错误")? {
                 data[k] = v.clone();
             }
-            let mut scratch = self.clone();
-            scratch.routines.clear();
-            scratch.create_routine(&data, ceiling, now)?;
-            let mut updated = scratch.routines.pop().unwrap();
+            if let Some(local) = args.get("local_time") {
+                if old.frequency != "once" {
+                    return Err("仅一次性计划支持改期".into());
+                }
+                let dt = local
+                    .as_str()
+                    .ok_or("日期无效")?
+                    .parse::<jiff::civil::DateTime>()
+                    .map_err(|_| "请使用 YYYY-MM-DD HH:MM")?;
+                let zone = TimeZone::get(&old.timezone).map_err(|_| "计划时区无效")?;
+                data["time"] = json!(
+                    zone.to_zoned(dt)
+                        .map_err(|e| e.to_string())?
+                        .timestamp()
+                        .to_string()
+                );
+            }
+            let mut updated = Self::parse_schedule(&data, ceiling, now)?;
+            if !old.enabled && updated.plan.frequency == "once" {
+                return Err("请先恢复已暂停的计划".into());
+            }
             if old.action == "remind" && updated.plan.action != "remind" {
                 updated.plan.notification = "removing".into();
             }

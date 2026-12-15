@@ -88,3 +88,58 @@ python3 tests/parallel_ui.py
 早期 Pi 主助手预览的记录仍在 docs 中；当前分支使用新的工作空间数据结构。开发验收以本分支的代码和实测记录为准。
 
 [P0 至 P3 验收记录](docs/p3-acceptance.md) · [记忆与验收规则的来源](rules/README.md)
+
+## 命令行和定时任务
+
+按上文准备工具链后执行 `scripts/install-cli`，默认安装到 `~/.local/bin/tidepool`。可用 `PREFIX` 指定其他安装目录。卸载时用同一前缀执行 `scripts/install-cli uninstall`，工作区数据保留。macOS 需要 Swift 编译通知组件，可通过 `TIDEPOOL_SIGN_IDENTITY` 指定签名身份。
+
+`--workspace` 选择后台数据目录，与桌面的 `PERSONAL_HOME` 一致。默认使用打包客户端的数据目录。开发版请显式指定。助手的项目目录用 `agents edit ID --directory PATH` 设置。CLI 会连接或启动对应后台。
+
+```sh
+tidepool doctor --json
+tidepool agents create --name 小满 --kernel grok
+tidepool agents list
+tidepool agents show "$agent"
+tidepool agents edit "$agent" --name 小满
+tidepool sessions start --agent "$agent" '帮我列出今天的安排'
+tidepool sessions list
+tidepool sessions send "$session" '按时间排序'
+tidepool sessions read "$session" --after 0
+tidepool sessions wait "$session" --timeout 120
+tidepool sessions stop "$session"
+```
+
+首次创建会验证本地内核连接。每个助手使用当前聊天会话，`start` 返回其 `session_id`，可附首条消息。切换内核后请重新查询会话。读取返回的 `cursor` 可作为下次的 `--after`，仍在更新的消息会再次返回，可按消息 ID 覆盖。停止仅针对指定会话，委派使用以下独立指令。
+
+```sh
+tidepool tasks start --agent "$agent" --target "$worker" --title 核对 --goal '列出计算过程'
+tidepool tasks list
+tidepool tasks continue "$task" --goal '保留两位小数'
+tidepool tasks read "$task"
+tidepool tasks review "$task" --revision "$revision" --turn "$turn" --accept --summary '已核对' --evidence "$evidence"
+tidepool tasks stop "$other_task"
+tidepool events list --task "$task" --after 0
+tidepool events watch --session "$session" --timeout 60 --json
+```
+
+审阅需匹配报告的 `revision` 和 `turn`。有疑问可把 `--accept` 换为 `--question '待核查的问题'`。事件按游标分页，支持 `--session`、`--task`、`--schedule`。
+
+```sh
+tidepool schedules create --in 30m --remind 晒衣服 --request-id laundry-001
+tidepool schedules create --daily 09:00 --prompt 整理新闻
+tidepool schedules create --weekly 09:00 --weekdays 1,2,3,4,5 --timezone Asia/Shanghai --remind 查看邮件
+tidepool schedules list --json
+tidepool schedules show "$id"
+tidepool schedules edit "$id" --at '2030-01-02T16:30:00+08:00' --version 1
+tidepool schedules test "$id"
+tidepool schedules pause "$recurring"
+tidepool schedules resume "$recurring"
+tidepool schedules history "$id"
+tidepool schedules cancel "$id"
+```
+
+`test` 只读取当前计划。直接提醒不运行模型，`notification=accepted` 仅表示系统接受了登记。通知未获准时，后台仍会在聊天里写入提醒。重复提醒每次登记下一次时间。后台退出期间不能运行模型或继续登记后续时间。恢复时错过的周期合并为一次。已送达的通知无法撤回。活动页默认显示所有助手，可按助手筛选、调整时间、取消或查看历史。
+
+写操作可用 `--request-id` 重试同一请求。按命令加 `--help` 查看选项，`--json` 输出紧凑 JSON。退出码 0 表示命令成功，1 表示操作失败，2 表示参数解析失败，124 表示等待超时。会话和任务的执行结果请以返回状态为准。
+
+`tidepool mcp-config` 输出 stdio 配置，需要从活动回合继承临时凭据。没有凭据会拒绝启动 MCP。受限内核调用 CLI 时沿用回合身份或拒绝调用。桌面和普通终端使用本机用户权限，同一操作系统账户内的任意程序仍可能读取本地数据。运行不可信程序需要另外隔离系统账户或文件访问权限。

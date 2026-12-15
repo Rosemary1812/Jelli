@@ -25,6 +25,9 @@ impl App {
                 .ok_or("无效请求编号")?;
             let key = format!("{}:{aid}:{key}", engine.is_some());
             let mut input = args.clone();
+            if method.starts_with("routine_") && input["implicit_version"] == true {
+                input.as_object_mut().unwrap().remove("version");
+            }
             if method == "complete_setup" {
                 input.as_object_mut().unwrap().remove("connection");
             }

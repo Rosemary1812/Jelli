@@ -28,7 +28,7 @@ def rpc(method, **data):
 
 
 def run():
-    agent = call(
+    setup = [
         "agents",
         "create",
         "--kernel",
@@ -39,7 +39,11 @@ def run():
         sys.executable,
         "--args",
         json.dumps([str(ROOT / "tests/acp.py"), "fixture"]),
-    )["id"]
+        "--request-id",
+        "setup",
+    ]
+    agent = call(*setup)["id"]
+    assert call(*setup)["id"] == agent
     assert call("agents", "show", agent)["name"] == "小满"
     second = call("agents", "create", "--name", "助手", "--request-id", "agent")
     assert call("agents", "create", "--name", "助手", "--request-id", "agent") == second
@@ -64,11 +68,18 @@ def run():
         "once",
     ]
     once = call(*args)
-    assert call(*args) == once
+    assert call(*args)["id"] == once["id"]
     rid = once["id"]
     assert call("schedules", "test", rid)["notification"] != "none"
     call("schedules", "pause", rid, code=1)
     until(lambda: call("schedules", "history", rid), "delivery", 10)
+    missed = call("schedules", "create", "--in", "5s", "--remind", "重新连接")
+    revoked = call("schedules", "create", "--in", "6s", "--remind", "取消验证")
+    call("schedules", "cancel", revoked["id"])
+    rpc("daemon_exit")
+    time.sleep(7)
+    until(lambda: call("schedules", "history", missed["id"]), "catch-up", 10)
+    assert not call("schedules", "history", revoked["id"])
     daily = call("schedules", "create", "--daily", "09:00", "--prompt", "整理新闻")[
         "id"
     ]
@@ -76,7 +87,8 @@ def run():
     call("schedules", "create", "--daily", "09:00", "--prompt", "整理新闻", code=1)
     call("schedules", "resume", daily)
     call("schedules", "edit", daily, "--daily", "10:00", "--version", "1", code=1)
-    call("schedules", "edit", daily, "--daily", "10:00")
+    change = ["schedules", "edit", daily, "--daily", "10:00", "--request-id", "edit"]
+    assert call(*change) == call(*change)
     call("schedules", "cancel", daily)
     assert call("events", "list", "--schedule", rid)
     assert call("events", "list", "--session", sid)
