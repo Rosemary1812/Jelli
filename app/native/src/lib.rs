@@ -29,18 +29,6 @@ impl Personal {
             let root = personal::data_dir();
             std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
             let resources = bin.parent().ok_or("找不到应用资源")?.join("Resources");
-            let models = root.join("pi-profile/models.json");
-            if models.exists() {
-                let mut config: Value = serde_json::from_slice(
-                    &std::fs::read(&models).map_err(|e| e.to_string())?,
-                ).map_err(|e| e.to_string())?;
-                let helper = resources.join("codex-access.py");
-                config["providers"]["openai-codex"]["apiKey"] = json!(format!(
-                    "!python3 '{}'", helper.to_string_lossy().replace('\'', "'\\''")
-                ));
-                std::fs::write(models, serde_json::to_vec(&config).map_err(|e| e.to_string())?)
-                    .map_err(|e| e.to_string())?;
-            }
             let home = std::env::var("HOME").unwrap_or_default();
             let path = format!("{home}/.local/bin:{home}/.grok/bin:{home}/.local/share/fnm/aliases/default/bin:{home}/.local/share/fnm/node-versions/v22.23.2/installation/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:{}", std::env::var("PATH").unwrap_or_default());
             let mut command = std::process::Command::new(daemon);

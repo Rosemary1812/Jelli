@@ -25,7 +25,7 @@ rm -rf "$resources/wuu"
 rm -f "$resources/personal-wuu"
 mkdir -p "$resources/rules"
 cp rules/*.mjs rules/LICENSE "$resources/rules/"
-cp scripts/codex-access.py "$resources/"
+rm -f "$resources/codex-access.py"
 python3 - "$app" <<'PY'
 import json,plistlib,sys,pathlib
 p=pathlib.Path(sys.argv[1])/'Contents/Info.plist'

@@ -1,3 +1,4 @@
+mod login;
 mod confirmation;
 mod notifications;
 mod operations;
@@ -727,6 +728,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if ["TIDEPOOL_ENGINE","PERSONAL_ENGINE_TOKEN","PERSONAL_ENDPOINT"].iter().any(|key|std::env::var_os(key).is_some()) {
         return Err("请使用活动回合的受限工具".into());
     }
+    match std::env::args().nth(1).as_deref() {
+        Some("codex-access") => return login::access(),
+        Some("use-codex-login") => return login::configure(&data_dir(), true),
+        _ => {}
+    }
     if std::env::args().nth(1).as_deref() == Some("ensure") {
         if let Err(error) = ensure_daemon() {
             eprintln!("{error}");
@@ -753,6 +759,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .open(root.join("daemon.lock"))?;
     if lock.try_lock_exclusive().is_err() {
         return Ok(());
+    }
+    if let Err(error) = login::configure(&root, false) {
+        eprintln!("Pi 登录配置升级失败：{error}");
     }
     let conn = Connection::open(root.join("personal.sqlite"))?;
     conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,session TEXT,task TEXT,schedule TEXT,body TEXT); CREATE TABLE IF NOT EXISTS agents_workspace(id INTEGER PRIMARY KEY, body TEXT NOT NULL);")?;
