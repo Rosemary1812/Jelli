@@ -9,7 +9,7 @@ import { mascotForAgent, type Mascot } from "./sea-mascots";
 import { GenUI } from "./GenUI";
 import { RoutinesSection } from "./RoutinesSection";
 import { GlobalSettings, createGlobalSettings } from "./GlobalSettings";
-import { kernelLabels } from "./engine-labels";
+import { AgentSetup } from "./AgentSetup";
 import { c, dark, row } from "./palette";
 import { Avatar } from "./Avatar";
 import { AgentEngineEditor, engineSummary } from "./AgentEngineEditor";
@@ -71,96 +71,6 @@ function Field(p: { id?: string; label: string; value: string; onChange: (v: str
     <Input testID={p.id} accessibilityLabel={p.label} autoFocus={p.focus} value={p.value} onChange={e => p.onChange(e.value)} placeholder={p.placeholder}
       style={{ height: 38, paddingHorizontal: 10, fontSize: 14, color: c.text, backgroundColor: c.bubble, borderRadius: 9 }} />
   </View>;
-}
-type ConnectionStep = { kind: "choose" } | { kind: "connecting" } | { kind: "connected"; settings: Settings; proof: string };
-function AgentSetup(p: { agentId: string; initial: Settings; migration: boolean; mascot: Mascot; refresh: () => Promise<void>; history: () => void }) {
-  const id = p.agentId, initial = p.initial;
-  const step = signal<ConnectionStep>({ kind: "choose" }), saving = signal(false), error = signal("");
-  const detected = signal<string[] | null>(null), showOthers = signal(false), discoverError = signal("");
-  const kernel = signal(""), name = signal(initial.name), command = signal(initial.acpCommand);
-  const args = signal(JSON.stringify(initial.acpArgs)), customName = signal(initial.acpName);
-  const piPath = signal(initial.piPath), codexPath = signal(initial.codexPath);
-  let active = true, attempt = 0;
-  cleanup(() => { active = false; });
-  async function discover() {
-    detected.set(null); discoverError.set("");
-    try { const ids = await Personal.discoverAgents(id); if (active) detected.set(ids); }
-    catch (e) { if (active) { discoverError.set(String(e)); detected.set([]); } }
-  }
-  void discover();
-  const otherKernels = () => Object.keys(kernelLabels).filter(k => k !== "custom" && !detected()?.includes(k));
-  const label = () => kernelLabels[kernel()] ?? kernel();
-  function select(k: string) { kernel.set(k); error.set(""); }
-  function choices(ids: () => string[]) {
-    return <View style={{ ...row, flexWrap: "wrap" }}><Each of={ids()}>{k =>
-      <Action id={`choose-${k()}`} label={kernelLabels[k()] ?? k()} primary={kernel() === k()} onPress={() => select(k())} />
-    }</Each></View>;
-  }
-  async function finish(connected: Extract<ConnectionStep, { kind: "connected" }>) {
-    if (saving()) return;
-    saving.set(true); error.set("");
-    try {
-      await Personal.completeSetup(id, { ...connected.settings, name: p.migration ? initial.name : name().trim() }, connected.proof);
-      if (active) await p.refresh();
-    } catch (e) {
-      if (active) { step.set({ kind: "choose" }); error.set(String(e)); }
-    } finally { if (active) saving.set(false); }
-  }
-  async function connect() {
-    if (!kernel() || step().kind !== "choose") return;
-    const currentAttempt = ++attempt;
-    error.set("");
-    try {
-      const acpArgs: unknown = kernel() === "custom" ? JSON.parse(args()) : initial.acpArgs;
-      if (!Array.isArray(acpArgs) || !acpArgs.every((arg: unknown) => typeof arg === "string")) throw new Error("启动参数需要填写 JSON 字符串数组");
-      const settings: Settings = { ...initial, kernel: kernel(), workspace: initial.workspace, acpModel: "", acpArgs, acpName: customName().trim(), acpCommand: command().trim(), codexPath: codexPath().trim(), piPath: piPath().trim() };
-      step.set({ kind: "connecting" });
-      const proof = await Personal.connectAgent(id, settings);
-      if (!active || attempt !== currentAttempt) return;
-      const connected: ConnectionStep = { kind: "connected", settings, proof };
-      step.set(connected);
-      if (p.migration) await finish(connected);
-    } catch (e) { if (active && attempt === currentAttempt) { step.set({ kind: "choose" }); error.set(String(e)); } }
-  }
-  function back() { ++attempt; step.set({ kind: "choose" }); error.set(""); }
-  return <Scroll testID="agent-setup" style={{ flex: 1, backgroundColor: c.paper }} contentStyle={{ alignItems: "center", paddingHorizontal: 22, paddingTop: 56, paddingBottom: 36 }}>
-    <View style={{ width: "100%", maxWidth: 480, gap: 20 }}>
-      <View style={{ gap: 12, alignItems: "flex-start" }}>
-        <Avatar size={64} mascot={p.mascot} state="idle" static />
-        <Text style={{ fontSize: 26, fontWeight: "600", color: c.text }}>{p.migration ? `为${initial.name}更换本地 Agent` : step().kind === "connected" ? "给你的第一个助手起个名字" : "连接你的第一个本地 Agent"}</Text>
-        <Text style={{ fontSize: 14, lineHeight: 21, color: c.muted }}>{p.migration ? "原来的 Wuu 内核已移除。选择新连接后，这位助手会带着原有的聊天、记忆和事项继续工作。" : step().kind === "connected" ? `${label()} 已连接。以后你会在侧栏和聊天里看到这个名字。` : "选择你在这台 Mac 上安装并登录的 Agent，Tidepool 会检查连接。"}</Text>
-      </View>
-      <If when={step().kind === "choose"}><View style={{ gap: 16, padding: 18, borderWidth: 1, borderRadius: 16, borderColor: c.line, backgroundColor: c.card }}>
-        <If when={detected() === null} else={<View style={{ gap: 8 }}>
-          <Text style={{ fontSize: 13, color: c.muted }}>{detected()?.length ? "在此 Mac 上找到" : "未检测到本地 Agent。安装后可重新检测，或从下方手动选择。"}</Text>
-          {choices(() => detected() ?? [])}
-        </View>}><Text style={{ fontSize: 13, color: c.muted }}>正在检测本地 Agent…</Text></If>
-        <If when={discoverError()}><Text style={{ color: c.muted, fontSize: 12 }}>{discoverError()}</Text></If>
-        <View style={{ ...row, flexWrap: "wrap" }}>
-          <Action label="重新检测" disabled={detected() === null} onPress={() => { void discover(); }} />
-          <Action label={showOthers() ? "收起其他 Agent" : "选择其他 Agent"} onPress={() => showOthers.set(!showOthers())} />
-          <Action id="choose-custom" label={kernelLabels.custom} primary={kernel() === "custom"} onPress={() => select("custom")} />
-        </View>
-        <If when={showOthers()}>{choices(otherKernels)}</If>
-        <If when={kernel() === "custom"}><View style={{ gap: 10 }}>
-          <Field label="ACP 名称" value={customName()} onChange={customName.set} />
-          <Field label="可执行文件" value={command()} onChange={command.set} />
-          <Field label="启动参数（JSON 数组）" value={args()} onChange={args.set} />
-        </View></If>
-        <If when={kernel() === "pi"}><Field label="Pi 程序路径" value={piPath()} onChange={piPath.set} /></If>
-        <If when={kernel() === "codex"}><Field label="Codex 程序路径" value={codexPath()} onChange={codexPath.set} /></If>
-        <Action id="connect-agent" label={kernel() ? `连接 ${label()}` : "连接所选 Agent"} primary disabled={!kernel()} onPress={() => { void connect(); }} />
-      </View></If>
-      <If when={step().kind === "connecting"}><View style={{ gap: 10 }}><Text style={{ fontSize: 14, color: c.text }}>{`正在连接 ${label()}…`}</Text><Action label="返回选择" onPress={back} /></View></If>
-      <If when={step().kind === "connected" && !p.migration}><View style={{ gap: 15 }}>
-        <Field label="助手名字" focus value={name()} onChange={name.set} />
-        <Action id="finish-setup" label={saving() ? "正在保存…" : "开始对话"} primary disabled={saving() || !name().trim()} onPress={() => { const value = step(); if (value.kind === "connected") void finish(value); }} />
-        <Action label="重新选择 Agent" disabled={saving()} onPress={back} />
-      </View></If>
-      <If when={error()}><View selectable><Text style={{ color: "#b45147", fontSize: 13, lineHeight: 20 }}>{error()}</Text></View></If>
-      <If when={p.migration}><Action label="返回聊天历史" disabled={saving()} onPress={p.history} /></If>
-    </View>
-  </Scroll>;
 }
 type WindowSize = { width: number; height: number };
 function centeredDialog(viewport: WindowSize, preferredWidth: number, preferredHeight: number): ViewStyle {
@@ -886,7 +796,7 @@ function App() {
       <Text style={{ fontSize: 11, color: c.muted }}>↑ ↓ 选择 · Enter 打开 · Esc 关闭</Text>
     </Dialog></If>
     </>}>
-      <AgentSetup agentId={agentId()} initial={state()?.settings ?? defaultSettings} migration={state()?.setup === "migration"} mascot={agentMascot(agentId())} refresh={refresh} history={() => migrating.set(false)} />
+      <AgentSetup width={viewport().width} height={viewport().height} agentId={agentId()} initial={state()?.settings ?? defaultSettings} migration={state()?.setup === "migration"} mascot={agentMascot(agentId())} refresh={refresh} history={() => migrating.set(false)} />
     </If></If>
   </View>;
 }
