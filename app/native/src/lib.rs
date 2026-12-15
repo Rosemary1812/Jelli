@@ -208,6 +208,12 @@ impl Personal {
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default())
     }
+    /// Choose a local ACP executable without launching it.
+    pub async fn choose_executable() -> Result<String, String> {
+        let paths = pick_paths(nsh_core::file_dialog::OpenDialog::files().button_label("选择程序")).await?;
+        Ok(paths.and_then(|p| p.into_iter().next())
+            .map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
+    }
     /// Copy selected files into the private attachment store for an executor to read.
     pub async fn attach_files() -> Result<String, String> {
         let paths = pick_paths(

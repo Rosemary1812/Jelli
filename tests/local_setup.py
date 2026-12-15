@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -14,8 +15,10 @@ from agent_workspace import DAEMON, ROOT, until
 
 
 @contextmanager
-def running(home, binary=DAEMON):
+def running(home, binary=DAEMON, extra_path=None):
     env = {**os.environ, 'PERSONAL_HOME': str(home)}
+    if extra_path:
+        env['PATH'] = extra_path + os.pathsep + env['PATH']
     endpoint = home / 'endpoint.json'
     endpoint.unlink(missing_ok=True)
     proc = subprocess.Popen([binary], env=env)
@@ -139,6 +142,25 @@ def test_setup():
             assert view['messages'][-1]['text'] == 'False:reject_once'
 
 
+def test_multiple_connections():
+    with tempfile.TemporaryDirectory() as folder:
+        home = Path(folder)
+        fixture = home / 'devin'
+        fixture.write_text('#!/bin/sh\nexec ' + shlex.join([
+            sys.executable, str(ROOT / 'tests/acp.py'), 'fixture', 'devin',
+        ]) + ' "$@"\n')
+        fixture.chmod(0o700)
+        with running(home, extra_path=folder) as rpc:
+            settings = rpc('snapshot')['settings']
+            first = dict(settings, kernel='devin')
+            proof = rpc('connect_agent', **first)
+            second = custom(settings)
+            other = rpc('connect_agent', **second)
+            rejected(rpc, 'complete_setup', **dict(first, name='小满', connection=other))
+            rpc('complete_setup', **dict(first, name='小满', connection=proof))
+            assert rpc('snapshot')['settings']['kernel'] == 'devin'
+
+
 def test_engine_switch():
     with tempfile.TemporaryDirectory() as directory:
         home = Path(directory)
@@ -237,6 +259,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--previous-daemon', type=Path, help='also exercise hot upgrade from the previous release')
     options = parser.parse_args()
+    test_multiple_connections()
     test_setup()
     test_engine_switch()
     print('PASS per-agent switch, failed handshake, in-flight and queued turns, restart and fresh session')

@@ -71,7 +71,7 @@ struct App {
     workspace_approvals: Arc<Mutex<HashMap<String, mpsc::Sender<bool>>>>,
     confirmations: Arc<Mutex<HashMap<String,HashMap<String,String>>>>,
     controls: Arc<Mutex<HashMap<String, mpsc::Sender<runtime::Control>>>>,
-    connections: Arc<Mutex<HashMap<String, ConnectionCheck>>>,
+    connections: Arc<Mutex<HashMap<String, HashMap<String, ConnectionCheck>>>>,
     scheduler: mpsc::SyncSender<()>,
 }
 impl App {
@@ -353,12 +353,14 @@ impl App {
                     if self.db.lock().unwrap().state.member(&aid)?.setup() == "ready" {
                         return Err("这个助手已经完成连接".into());
                     }
-                    connections.entry(aid.clone()).or_default().latest_attempt = proof.clone();
+                    connections.entry(aid.clone()).or_default()
+                        .entry(settings.kernel.clone()).or_default().latest_attempt = proof.clone();
                 }
                 connection::probe(&settings)?;
                 let mut connections = self.connections.lock().unwrap();
                 let check = connections
                     .get_mut(&aid)
+                    .and_then(|checks| checks.get_mut(&settings.kernel))
                     .filter(|check| check.latest_attempt == proof)
                     .ok_or("已选择其他连接")?;
                 check.verified = Some((proof.clone(), settings));
@@ -377,6 +379,7 @@ impl App {
                     let connections = self.connections.lock().unwrap();
                     let (proof, probed) = connections
                         .get(&aid)
+                        .and_then(|checks| checks.get(&settings.kernel))
                         .and_then(|check| check.verified.as_ref())
                         .ok_or("请重新连接本地 Agent")?;
                     let mut proposed = settings.clone();
