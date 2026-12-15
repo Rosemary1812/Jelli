@@ -1,0 +1,281 @@
+"""Real daemon, deterministic peers. Run with python3 tests/steering.py."""
+import json
+import os
+from unittest.mock import patch
+from pathlib import Path
+import sys
+import time
+import unittest
+
+import recovery
+from agent_workspace import connect_assistant, until
+from local_setup import custom, running
+
+
+def record(home, event):
+    with (home / "received").open("a") as log:
+        print(json.dumps(event), file=log)
+
+
+def acp(home):
+    for line in sys.stdin:
+        v = json.loads(line)
+        method = v.get("method")
+        result = {}
+        if method == "initialize":
+            result = {"protocolVersion": 1, "agentCapabilities": {"loadSession": not (home / "unsafe").exists()}}
+        elif method in ("session/new", "session/load"):
+            result = {"sessionId": "fixture", "modes": {"currentModeId": "ask", "availableModes": [{"id": "ask", "name": "Ask"}]}}
+        elif method == "session/prompt":
+            prompt = v["id"]
+            message = v["params"]["prompt"][-1]["text"]
+            record(home, [method, message])
+            if message == "A":
+                continue
+            for part in ("三天", "室内"):
+                recovery.send(method="session/update", params={"sessionId": "fixture", "update": {
+                    "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": part}}})
+            result = {"stopReason": "end_turn"}
+        elif method == "session/cancel":
+            record(home, [method])
+            until((home / "release").exists, "cancel confirmation", 8)
+            recovery.send(id=prompt, result={"stopReason": "cancelled"})
+            continue
+        recovery.send(id=v["id"], result=result)
+
+
+def peer(home):
+    mode = (home / "mode").read_text()
+    def output(key):
+        for delta in (key[:2], key[2:]):
+            recovery.send(method="item/agentMessage/delta", params={"itemId": key, "delta": delta})
+        for _ in range(2):
+            recovery.send(method="item/completed", params={"item": {"type": "agentMessage", "id": key, "text": key}})
+    for line in sys.stdin:
+        v = json.loads(line)
+        method = v.get("method", v.get("type"))
+        if method == "initialize":
+            recovery.send(id=v["id"], result={})
+        elif method == "account/read":
+            recovery.send(id=v["id"], result={"account": {"type": "apiKey"}})
+        elif method in ("thread/start", "thread/resume"):
+            recovery.send(id=v["id"], result={"sandbox": {"type": "readOnly"},
+                "approvalPolicy": "on-request", "thread": {"id": "thread"}})
+        elif method == "turn/start":
+            recovery.send(id=v["id"], result={"turn": {"id": "turn"}})
+            if mode == "midstream":
+                recovery.send(method="item/agentMessage/delta", params={"itemId": "early", "delta": "EAR"})
+            if mode == "progress":
+                output("FIRST")
+            record(home, [method, v["params"]["input"][0]["text"]])
+        elif method == "turn/steer":
+            assert v["params"]["expectedTurnId"] == "turn" and v["params"]["threadId"] == "thread"
+            message = v["params"]["input"][0]["text"]
+            record(home, [method, message])
+            if mode == "late":
+                output("OLD")
+                recovery.send(method="turn/completed", params={"turn": {"id": "turn", "status": "completed"}})
+                continue
+            if mode == "disconnect":
+                until((home / "release").exists, "disconnect", 5)
+                return
+            if mode == "stall":
+                continue
+            recovery.send(id=v["id"], result={"turnId": "turn"})
+            if message == "C":
+                if mode == "midstream":
+                    recovery.send(method="item/completed", params={"item": {"type": "agentMessage", "id": "early", "text": "EARLY"}})
+                output("LAST")
+                recovery.send(method="turn/completed", params={"turn": {"id": "turn", "status": "completed"}})
+        elif method == "turn/interrupt":
+            recovery.send(method="turn/completed", params={"turn": {"id": "turn", "status": "interrupted"}})
+        elif method == "control_request":
+            recovery.send(type="control_response", response={"request_id": "permission",
+                "subtype": "success", "response": {"mode": "default"}})
+        elif method == "user":
+            for key in ("FIRST", "LAST"):
+                recovery.send(type="stream_event", event={"delta": {"type": "text_delta", "text": key}})
+                for _ in range(2):
+                    recovery.send(type="assistant", message={"id": key, "content": [{"type": "text", "text": key}]})
+            recovery.send(type="result", subtype="success", result="LAST")
+        elif method == "get_state":
+            recovery.send(type="response", id="state", success=True)
+        elif method in ("prompt", "steer"):
+            record(home, [method, v["message"]])
+            recovery.send(type="response", command=method, id=v["id"], success=True, data={"disposition": "queued"})
+            if method == "steer":
+                recovery.send(type="message_end", message={"role": "user", "content": v["message"]})
+            if method == "prompt":
+                recovery.send(type="agent_start")
+            if v["message"] == "C":
+                for key in ("FIRST", "LAST"):
+                    recovery.send(type="message_start", message={"role": "assistant"})
+                    for delta in (key[:2], key[2:]):
+                        recovery.send(type="message_update", assistantMessageEvent={"type": "text_delta", "delta": delta})
+                    for _ in range(2):
+                        recovery.send(type="message_end", message={"role": "assistant", "id": key, "content": key})
+                recovery.send(type="agent_settled", aborted=False)
+
+
+class Steering(unittest.TestCase):
+    def setUp(self):
+        p = recovery.ProtocolFaults()
+        p.setUp()
+        self.addCleanup(p.doCleanups)
+        self.p = p
+        self.home = p.home
+        p.program.write_text(p.program.read_text().replace("recovery.py", "steering.py"))
+
+    def start(self, mode, kernel="codex"):
+        if kernel == "custom":
+            ctx = running(self.home)
+            self.rpc = ctx.__enter__()
+            self.addCleanup(ctx.__exit__, None, None, None)
+            cfg = custom(self.rpc("snapshot")["settings"])
+            cfg["acp_args"] = [str(Path(__file__).resolve()), "acp", str(self.home)]
+            connect_assistant(self.rpc, cfg, "Fixture")
+        else:
+            self.p.start(mode, kernel)
+            self.rpc = self.p.rpc
+        self.rpc("chat", id="A", text="A")
+        until(lambda: self.log(), "prompt", 5)
+
+    def log(self):
+        path = self.home / "received"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def messages(self):
+        return self.rpc("snapshot")["messages"]
+
+    def send(self, quote=""):
+        for key in ("B", "C", "B"):
+            self.rpc("chat", id=key, text=key, replyTo=quote if key == "B" else "")
+
+    def test_direct(self):
+        self.start("direct")
+        self.send()
+        until(lambda: self.messages()[-1]["text"] == "LAST", "answer", 5)
+        self.assertEqual(self.log(), [["turn/start", "A"], ["turn/steer", "B"], ["turn/steer", "C"]])
+        self.assertEqual([m["text"] for m in self.messages()], ["A", "B", "C", "LAST"])
+
+    def test_quote(self):
+        self.start("progress")
+        until(lambda: len(self.messages()) == 2, "progress", 5)
+        self.send("reply:A")
+        until(lambda: self.messages()[-1]["text"] == "LAST", "answer", 5)
+        self.assertEqual(self.log()[1][1], "引用消息 [reply:A]：\nFIRST\n\nB")
+        self.assertEqual([m["text"] for m in self.messages()], ["A", "FIRST", "B", "C", "LAST"])
+
+    def test_claude(self):
+        with patch.dict(os.environ, PERSONAL_CLAUDE=str(self.p.program)):
+            self.p.start("claude")
+        self.rpc = self.p.rpc
+        self.rpc("settings", **dict(self.rpc("snapshot")["settings"], kernel="claude"))
+        self.rpc("chat", id="A", text="A")
+        until(lambda: self.rpc("snapshot")["main_status"] == "idle", "settled", 5)
+        self.assertEqual([m["text"] for m in self.messages()], ["A", "FIRST", "LAST"])
+
+    def test_pi(self):
+        self.start("pi", "pi")
+        self.send()
+        until(lambda: self.messages()[-1]["text"] == "LAST", "answer", 5)
+        self.assertEqual([m["status"] for m in self.messages()[1:3]], ["guided", "guided"])
+        self.assertEqual(self.log(), [["prompt", "A"], ["steer", "B"], ["steer", "C"]])
+        self.assertEqual([m["text"] for m in self.messages()], ["A", "B", "C", "FIRST", "LAST"])
+
+    def test_completion_race(self):
+        self.start("late")
+        self.rpc("chat", id="B", text="B")
+        until(lambda: self.messages()[-1]["status"] == "outdated", "old result labelled", 5)
+        until(lambda: self.messages()[1]["status"] == "unconfirmed", "unconfirmed", 5)
+        self.assertEqual(len(self.log()), 2)
+
+    def test_disconnect(self):
+        self.start("disconnect")
+        self.send()
+        until(lambda: len(self.log()) == 2, "steer", 5)
+        (self.home / "release").touch()
+        until(lambda: self.messages()[-1]["status"] == "paused", "paused", 5)
+        self.assertEqual([m["status"] for m in self.messages()], ["interrupted", "unconfirmed", "paused"])
+        self.rpc("resume_guidance", id="C")
+        until(lambda: self.rpc("snapshot")["main_status"] == "waiting", "directory review", 5)
+        self.assertEqual(len(self.log()), 2)
+        self.rpc("resolve_directory", input_id="A")
+        until(lambda: len(self.log()) == 3, "resume", 5)
+        self.assertTrue(self.log()[-1][1].endswith("C"))
+
+    def test_restart_during_steer(self):
+        self.start("stall")
+        self.send()
+        until(lambda: len(self.log()) == 2, "first steering request", 5)
+        self.p.stop()
+        self.p.start("stall")
+        self.rpc = self.p.rpc
+        self.send()
+        self.assertEqual([m["status"] for m in self.messages()], ["interrupted", "unconfirmed", "paused"])
+        self.assertEqual(len(self.log()), 2)
+
+    def test_midstream(self):
+        self.start("midstream")
+        self.send()
+        until(lambda: self.messages()[-1]["text"] == "LAST", "updated answer", 5)
+        self.assertEqual([m["text"] for m in self.messages()], ["A", "B", "C", "EARLY", "LAST"])
+        self.assertEqual([m["status"] for m in self.messages()[-2:]], ["outdated", "sent"])
+        self.assertEqual([v[1] for v in self.log()], ["A", "B", "C"])
+        self.assertEqual(len(self.rpc("local_usage")), 1)
+
+    def test_lost_resume_capability(self):
+        self.start("safe", "custom")
+        self.send()
+        until(lambda: len(self.log()) == 2, "cancel", 5)
+        (self.home / "unsafe").touch()
+        (self.home / "release").touch()
+        until(lambda: self.messages()[1]["status"] == "paused", "not delivered", 5)
+        self.assertEqual(len(self.log()), 2)
+        self.assertFalse(self.rpc("sessions")[0]["busy"])
+        self.rpc("resume_guidance", id="B")
+        until(lambda: len(self.log()) == 3, "manual continuation", 5)
+        self.assertTrue(self.log()[-1][1].endswith("B\nC"))
+
+    def test_stop_during_cancel(self):
+        self.start("safe", "custom")
+        self.send()
+        until(lambda: len(self.log()) == 2, "cancel", 5)
+        self.rpc("main_stop")
+        (self.home / "release").touch()
+        until(lambda: self.messages()[1]["status"] == "paused", "paused", 5)
+        self.assertEqual(len(self.log()), 2)
+        self.assertEqual(self.messages()[2]["status"], "saved")
+
+    def test_confirmed_cancel(self):
+        self.start("safe", "custom")
+        self.send()
+        until(lambda: len(self.log()) == 2, "cancel", 5)
+        self.assertEqual(self.log()[1], ["session/cancel"])
+        (self.home / "release").touch()
+        until(lambda: len(self.log()) == 3, "continuation", 5)
+        self.assertTrue(self.log()[2][1].endswith("B\nC"))
+        until(lambda: self.messages()[-1]["text"] == "三天室内", "combined reply", 5)
+
+    def test_unsafe_stop(self):
+        (self.home / "unsafe").touch()
+        self.start("unsafe", "custom")
+        self.send()
+        time.sleep(.3)
+        self.assertEqual(len(self.log()), 1)
+        self.rpc("main_stop")
+        (self.home / "release").touch()
+        until(lambda: self.messages()[1]["status"] == "paused", "paused", 5)
+        self.assertEqual(self.messages()[2]["status"], "saved")
+        self.rpc("resume_guidance", id="B")
+        until(lambda: len(self.log()) == 3, "manual", 5)
+        self.assertTrue(self.log()[2][1].endswith("B\nC"))
+
+
+if __name__ == "fixture":
+    peer(Path.cwd().parent)
+elif __name__ == "__main__":
+    if sys.argv[1:2] == ["acp"]:
+        acp(Path(sys.argv[2]))
+    else:
+        unittest.main()

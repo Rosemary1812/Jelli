@@ -14,6 +14,7 @@ mod presentation;
 mod routines;
 mod runtime;
 mod search;
+mod guidance;
 use fs2::FileExt;
 use model::{Input, Member, Workspace};
 use personal::*;
@@ -230,7 +231,7 @@ impl App {
                     (owner.id.clone(), documents::load(&self.root, owner)?)
                 };
                 Ok(
-                    json!({"agent_documents":{"profile": documents.profile, "memory": documents.memory, "memory_revision":documents.memory_revision},"agent_id":identity,"name":s.settings.name,"kernel":s.settings.kernel,"workspace":s.settings.workspace,"recent_messages":s.messages.iter().rev().take(24).collect::<Vec<_>>().into_iter().rev().map(|m| json!({"role":m.role,"text":m.text})).collect::<Vec<_>>(),"agents":s.agents}),
+                    json!({"agent_documents":{"profile": documents.profile, "memory": documents.memory, "memory_revision":documents.memory_revision},"agent_id":identity,"name":s.settings.name,"kernel":s.settings.kernel,"workspace":s.settings.workspace,"recent_messages":s.messages.iter().rev().filter(|m| engine.is_none() || guidance::delivered(m)).take(24).collect::<Vec<_>>().into_iter().rev().map(|m| json!({"role":m.role,"text":m.text})).collect::<Vec<_>>(),"agents":s.agents}),
                 )
             }
             "routine_list" if engine.is_none() && args["all"]==true => {
@@ -484,8 +485,29 @@ impl App {
                 self.wake_pending();
                 Ok(json!(true))
             }
+            "resume_guidance" => {
+                let mid = required(args, "id")?;
+                self.mutate(method,args,&aid,engine,|w| {
+                    let a = w.member_mut(&aid)?;
+                    if a.sending() { return Err("请等待当前执行结束".into()); }
+                    if let Some(q) = a.queue.iter_mut().find(|q| q.id == mid && q.status == "paused") {
+                        q.require_resume = false;
+                        a.delivery(&mid, "queued");
+                    }
+                    Ok(())
+                })?;
+                self.wake_pending();
+                Ok(json!(true))
+            }
             "main_stop" => {
                 let mid = self.mutate(method,args,&aid,engine,|w| {
+                    let a = w.member_mut(&aid)?;
+                    if a.sending() {
+                        a.status = "stopping".into();
+                    }
+                    let saved: Vec<_> = a.queue.iter().filter(|q| q.status == "queued" && !q.parent.is_empty())
+                        .map(|q| q.id.clone()).collect();
+                    for mid in saved { a.delivery(&mid, "paused"); }
                     let pending: Vec<_> = w
                         .member(&aid)?
                         .queue

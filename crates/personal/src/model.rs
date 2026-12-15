@@ -22,6 +22,12 @@ pub struct EngineBinding {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Input {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub parent: String,
+    #[serde(default)]
+    pub require_resume: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joined: Vec<String>,
     pub id: String,
     pub text: String,
     pub assignment: Option<String>,
@@ -95,7 +101,7 @@ impl Member {
     }
     pub fn start_session(&mut self, outstanding: Vec<Value>) {
         self.session = id();
-        let context = self.messages.iter().rev().take(24).collect::<Vec<_>>();
+        let context = self.messages.iter().rev().filter(|m| guidance::delivered(m)).take(24).collect::<Vec<_>>();
         let context = context
             .into_iter()
             .rev()
@@ -104,6 +110,9 @@ impl Member {
             .join("\n");
         if !context.is_empty() || !outstanding.is_empty() {
             let handoff = Input {
+                require_resume: false,
+                parent: String::new(),
+                joined: vec![],
                 id: id(),
                 text: format!(
                     "内核交接历史（供参考，不重做任何既往动作）：\n{context}\n未完成事项：{}" ,json!(outstanding)
@@ -210,6 +219,9 @@ impl Member {
             ..Default::default()
         });
         self.queue.push(Input {
+            require_resume: false,
+            parent: String::new(),
+            joined: vec![],
             id: mid,
             text: body,
             status: "queued".into(),
@@ -296,7 +308,7 @@ impl Workspace {
             a.task_engines.entry(task.id.clone()).or_insert_with(|| previous.clone());
         }
         for q in &mut a.queue {
-            if q.assignment.is_none() && matches!(q.status.as_str(), "queued" | "sending") {
+            if q.assignment.is_none() && q.status != "handoff" {
                 q.engine.get_or_insert_with(|| previous.clone());
             }
         }
@@ -510,8 +522,17 @@ impl Workspace {
         if let Some(idx) = target {
             self.supplement(idx, mid, text, body, reply, "user", None)?;
         } else {
-            self.member_mut(aid)?
-                .enqueue(mid, body, text, "user", reply, None);
+            let a = self.member_mut(aid)?;
+            let active = a.queue.iter().find(|q| matches!(q.status.as_str(), "sending" | "queued") && q.assignment.is_none()
+                && !q.id.starts_with("routine:") && a.engine_for(Some(q)).1 == a.session)
+                .map(|q| q.id.clone());
+            a.enqueue(mid.clone(), body, text, "user", reply, None);
+            if let Some(parent) = active {
+                let input = a.queue.last_mut().unwrap();
+                input.parent = parent;
+                input.permission_cap = Some(a.permission);
+                a.delivery(&mid, "guiding");
+            }
         }
         Ok(())
     }
@@ -697,9 +718,16 @@ impl Workspace {
                 self.uncertain_dirs.insert(dir, q.id.clone());
             }
         }
-        a.queue.retain(|i| i.id != q.id);
+        if matches!(q.status.as_str(), "sending" | "queued") {
+            a.finish_guidance(q, status);
+        }
+        if status == "unsent" {
+            a.delivery(&q.id, "paused");
+        } else {
+            a.queue.retain(|i| i.id != q.id);
+        }
         if !a.queue.iter().any(|q| q.status == "sending") {
-            a.status = if matches!(status, "failed" | "unknown") {
+            a.status = if matches!(status, "failed" | "unknown" | "unsent") {
                 "error"
             } else {
                 "idle"
@@ -708,9 +736,10 @@ impl Workspace {
             a.activity.clear();
             a.error = reason.into();
         }
-        if let Some(m) = a.messages.iter_mut().find(|m| m.id == q.id) {
+        for m in a.messages.iter_mut().filter(|m| m.id == q.id || q.joined.contains(&m.id)) {
             m.status = match status {
                 "review" => "sent",
+                "unsent" => continue,
                 "unknown" => "interrupted",
                 other => other,
             }
@@ -728,10 +757,9 @@ impl Workspace {
             "interrupted"
         };
         if let Some(existing) = streamed {
-            if !reply.is_empty() {
-                existing.text = reply.into()
+            if existing.status == "streaming" {
+                existing.status = reply_status.into();
             }
-            existing.status = reply_status.into();
         } else if !reply.is_empty() {
             a.messages.push(Message {
                 id: output_id,

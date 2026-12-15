@@ -190,9 +190,7 @@ fn admit(w: &mut Workspace) -> Result<Vec<(Member, Input)>, String> {
         member.status = "running".into();
         member.error.clear();
         member.activity = "正在连接内核".into();
-        if let Some(m) = member.messages.iter_mut().find(|m| m.id == q.id) {
-            m.status = "sending".into();
-        }
+        member.delivery(&q.id, "sending");
         let mode = q.permission_cap.unwrap_or(owner_permission)
             .min(owner_permission).min(member.permission).min(assigned_cap);
         member.effective_permission = None;
@@ -283,19 +281,30 @@ fn run_turn(
     let mut body = String::new();
     let mut failure = String::new();
     let mut aborted = false;
+    let mut continuing = false;
     let aid = &member.id;
     let result = (|| -> Result<(), String> {
         execution_dir::prepare(app, member)?;
         let mut p = start(app, member, token)?;
         p.send(json!({"id":"state","type":"get_state"}))?;
         let mut deadline = Some(Instant::now() + Duration::from_secs(25));
+        let direct = matches!(member.settings.kernel.as_str(), "codex" | "pi");
+        let mut ready = false;
+        let mut reply_to = member.messages.iter().find(|m| m.id == q.id)
+            .map(|m| m.reply_to.clone()).unwrap_or_default();
+        let mut resumable = false;
+        let mut steering: Option<String> = None;
+        let mut stale = false;
         let mut approval_ids = HashMap::new();
         let mut stream = String::new();
-        let mut last = Instant::now();
+        let mut completed = std::collections::HashSet::new();
+        let mut last_anonymous = None;
         loop {
             for control in rx.try_iter() {
                 match control {
                     Control::Stop(mid) if mid == q.id => {
+                        ready = false;
+                        if continuing { continue; }
                         if !sent {
                             aborted = true;
                             return Ok(());
@@ -322,6 +331,22 @@ fn run_turn(
                     _ => {}
                 }
             }
+            if ready && steering.is_none() && approval_ids.is_empty()
+                && let Some(input) = app.guidance(aid, q, member.permission, direct, resumable)? {
+                if direct {
+                    let key = format!("guide:{}", input.id);
+                    p.send(json!({"type":"steer","id":key,"message":input.text}))?;
+                    steering = Some(input.id);
+                    stale |= !stream.is_empty();
+                } else {
+                    ready = false;
+                    if resumable {
+                        continuing = true;
+                        p.send(json!({"id":"stop","type":"abort"}))?;
+                        deadline = Some(Instant::now() + Duration::from_secs(12));
+                    }
+                }
+            }
             if deadline.is_some_and(|d| Instant::now() > d) {
                 return Err("内核连接或停止超时；请检查执行记录".into());
             }
@@ -337,9 +362,35 @@ fn run_turn(
                     }
                     deadline = None;
                     sent = true;
-                    p.send(json!({"type":"prompt","id":q.id,"message":q.text}))?;
+                    let mut prompt = json!({"type":"prompt","id":q.id,"message":q.text});
+                    if q.require_resume { prompt["requireResume"] = json!(true); }
+                    p.send(prompt)?;
+                }
+                "response" if v["command"] == "steer" &&
+                    steering.as_ref().is_some_and(|mid| v["id"] == format!("guide:{mid}")) => {
+                    let mid = steering.take().unwrap();
+                    let accepted = v["success"] == true;
+                    app.edit(|w| {
+                        let a = w.member_mut(aid)?;
+                        if accepted {
+                            if let Some(m) = a.messages.iter().find(|m| m.id == mid) {
+                                reply_to = m.reply_to.clone();
+                            }
+                            if member.settings.kernel == "pi" && v["data"]["disposition"] == "queued" {
+                                a.delivery(&mid, "accepted");
+                            } else {
+                                a.delivery(&mid, "guided");
+                                a.queue.retain(|i| i.id != mid);
+                            }
+                        } else {
+                            a.delivery(&mid, "deferred");
+                        }
+                        Ok(())
+                    })?;
                 }
                 "turn_started" | "agent_start" if sent => {
+                    ready = true;
+                    resumable = v["resumable"] == true;
                     app.edit(|w| {
                         let a = w.member_mut(aid)?;
                         a.in_flight = true;
@@ -355,52 +406,70 @@ fn run_turn(
                     aborted = true;
                     return Ok(());
                 }
+                "message_end" if v["message"]["role"] == "user" && member.settings.kernel == "pi" => {
+                    let content = message_text(&v["message"]);
+                    app.edit(|w| {
+                        let a = w.member_mut(aid)?;
+                        if let Some(i) = a.queue.iter().position(|i| i.parent == q.id && i.status == "accepted" && i.text == content) {
+                            let mid = a.queue[i].id.clone();
+                            a.delivery(&mid, "guided");
+                            a.queue.remove(i);
+                        }
+                        Ok(())
+                    })?;
+                }
                 "message_start" if v["message"]["role"] == "assistant" => {
+                    last_anonymous = None;
+                    if sent && member.settings.kernel == "pi" { ready = true; }
                     stream.clear();
                 }
                 "message_update" if v["assistantMessageEvent"]["type"] == "text_delta" => {
+                    last_anonymous = None;
+                    stale |= steering.is_some();
                     stream.push_str(&text(&v["assistantMessageEvent"], "delta"));
-                    if !confirmation::direct(q) && last.elapsed() > Duration::from_millis(220) {
-                        app.edit(|w| {
-                            let a = w.member_mut(aid)?;
-                            let mid = format!("reply:{}", q.id);
-                            if let Some(m) = a.messages.iter_mut().find(|m| m.id == mid) {
-                                m.text = format!("{body}{stream}")
-                            } else {
-                                a.messages.push(Message {
-                                    id: mid,
-                                    role: "assistant".into(),
-                                    text: format!("{body}{stream}"),
-                                    status: "streaming".into(),
-                                    at: now(),
-                                    reply_to: a
-                                        .messages
-                                        .iter()
-                                        .find(|m| m.id == q.id)
-                                        .map(|m| m.reply_to.clone())
-                                        .unwrap_or_default(),
-                                    related_task_id: q.assignment.clone().unwrap_or_default(),
-                                    ..Default::default()
-                                })
-                            }
-                            Ok(())
-                        })?;
-                        last = Instant::now()
-                    }
                 }
                 "message_end" if v["message"]["role"] == "assistant" => {
+                    let key = text(&v["message"], "id");
+                    if key.is_empty() && member.settings.kernel == "pi" {
+                        if last_anonymous.as_ref() == Some(&v["message"]) { continue; }
+                        last_anonymous = Some(v["message"].clone());
+                    } else if !key.is_empty() && !completed.insert(key) {
+                        continue;
+                    }
                     if member.settings.kernel == "pi" {
                         record_usage(app, aid, &q.id, &v["message"]["usage"])?;
                     }
-                    let c = &v["message"]["content"];
-                    let txt = c.as_str().map(String::from).unwrap_or_else(|| {
-                        c.as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter(|x| x["type"] == "text")
-                            .filter_map(|x| x["text"].as_str())
-                            .collect::<String>()
-                    });
+                    let mut txt = message_text(&v["message"]);
+                    if txt.is_empty() && v["message"].get("errorMessage").is_none() {
+                        txt = std::mem::take(&mut stream);
+                    }
+                    stream.clear();
+                    let previous = std::mem::take(&mut stale);
+                    if !txt.is_empty() && !confirmation::direct(q) {
+                        app.edit(|w| {
+                            let a = w.member_mut(aid)?;
+                            let first = format!("reply:{}", q.id);
+                            let mid = if a.messages.iter().any(|m| m.id == first) {
+                                format!("reply:part:{}:{}", id(), q.id)
+                            } else {
+                                first
+                            };
+                            a.messages.push(Message {
+                                id: mid,
+                                role: "assistant".into(),
+                                text: txt.clone(),
+                                status: if previous || a.queue.iter().any(|i| i.parent == q.id) {
+                                    "outdated"
+                                } else if v["message"]["errorMessage"].as_str().is_some_and(|s| !s.is_empty())
+                                    || a.status == "stopping" { "interrupted" } else { "sent" }.into(),
+                                at: now(),
+                                reply_to: reply_to.clone(),
+                                related_task_id: q.assignment.clone().unwrap_or_default(),
+                                ..Default::default()
+                            });
+                            Ok(())
+                        })?;
+                    }
                     if !txt.is_empty() {
                         if !body.is_empty() {
                             body.push('\n')
@@ -448,6 +517,10 @@ fn run_turn(
                     })?;
                 }
                 "agent_settled" => {
+                    if v["unsent"] == true && !q.parent.is_empty() {
+                        sent = false;
+                        return Err(failure.clone());
+                    }
                     aborted = v["aborted"] == true;
                     return Ok(());
                 }
@@ -457,8 +530,13 @@ fn run_turn(
     })();
     match result {
         Err(reason) => Outcome {
-            status: if sent { "unknown" } else { "failed" },
+            status: if sent { "unknown" } else if !q.parent.is_empty() { "unsent" } else { "failed" },
             reason,
+            body,
+        },
+        Ok(()) if aborted && continuing => Outcome {
+            status: "continued",
+            reason: String::new(),
             body,
         },
         Ok(()) if aborted => Outcome {
@@ -479,6 +557,15 @@ fn run_turn(
     }
 }
 
+
+fn message_text(message: &Value) -> String {
+    let content = &message["content"];
+    content.as_str().map(String::from).unwrap_or_else(|| {
+        content.as_array().into_iter().flatten()
+            .filter(|x| x["type"] == "text")
+            .filter_map(|x| x["text"].as_str()).collect()
+    })
+}
 
 fn record_usage(app: &App, aid: &str, turn: &str, raw: &Value) -> Result<(), String> {
     app.edit(|w| {

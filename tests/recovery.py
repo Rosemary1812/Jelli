@@ -106,6 +106,14 @@ def codex(home, mode):
                 if mode == "hold-before-id":
                     continue
             send(id=packet["id"], result={"turn": {"id": "fixture-turn"}})
+            if mode == "messages":
+                for key in ("FIRST", "LAST"):
+                    for delta in (key[:2], key[2:]):
+                        send(method="item/agentMessage/delta", params={"itemId": key, "delta": delta})
+                    for _ in range(2):
+                        send(method="item/completed", params={"item": {"type": "agentMessage", "id": key, "text": key}})
+                send(method="turn/completed", params={"turn": {"id": "fixture-turn", "status": "completed"}})
+                continue
             if mode == "hold-running":
                 continue
             if mode == "tools":
@@ -170,6 +178,17 @@ class ProtocolFaults(unittest.TestCase):
         if self.ctx:
             self.ctx.__exit__(None, None, None)
             self.ctx = None
+
+    def test_completed_messages_survive_restart(self):
+        self.start("messages")
+        self.rpc("chat", id="first", text="A")
+        until(lambda: self.rpc("snapshot")["main_status"] == "idle", "complete", 5)
+        messages = self.rpc("snapshot")["messages"]
+        self.assertEqual([m["text"] for m in messages], ["A", "FIRST", "LAST"])
+        self.assertEqual(messages[1]["id"], "reply:first")
+        self.stop()
+        self.start("messages")
+        self.assertEqual(self.rpc("snapshot")["messages"], messages)
 
     def dispatch(self):
         return self.rpc("task_start", title="Fault fixture", goal="Write marker")["id"]

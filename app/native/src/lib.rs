@@ -116,7 +116,11 @@ impl Personal {
         let data: Value = serde_json::from_str(&data).map_err(|e| e.to_string())?;
         call("ui_submit", json!({"agentId":agent_id,"ui_id":ui_id,"revision":revision,"event_id":event_id,"action":action,"data":data})).await
     }
-    /// Interrupt the coordinator and cancel its pending inputs.
+    /// Continue saved guidance after reviewing the previous execution.
+    pub async fn resume_guidance(agent_id: String, id: String) -> Result<(), String> {
+        call("resume_guidance", json!({"agentId":agent_id,"id":id})).await
+    }
+    /// Stop the active reply and retain unsent guidance.
     pub async fn stop(agent_id: String) -> Result<(), String> {
         call("main_stop", json!({"agentId":agent_id})).await
     }

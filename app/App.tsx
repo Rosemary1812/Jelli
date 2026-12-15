@@ -49,7 +49,11 @@ function PermissionShield(p: { mode?: string; color: string }) {
     if (p.mode === "ask" || p.mode === "auto" || p.mode === "full") ctx.stroke(marks[p.mode]);
   }} />;
 }
-const statuses: Record<string, string> = { waiting: "等待协作结果", idle: "随时在这里", connecting: "正在连接", running: "正在处理", starting: "准备执行", approval: "需要你确认", stopping: "正在停止", review: "等待检查", completed: "已完成", failed: "执行失败", error: "连接有问题", cancelled: "已停止", unknown: "需要核查", queued: "等待发送", sent: "已发送", sending: "正在发送", interrupted: "已中断" };
+const statuses: Record<string, string> = {
+  guiding: "正在补充", dispatching: "正在确认接收", guided: "本轮已接收", accepted: "内核已接收，待应用",
+  deferred: "暂未生效，当前回复结束后可继续", paused: "补充已保留，尚未生效", saved: "随上一条补充继续",
+  unconfirmed: "接收未确认，请核查后再发送", continued: "已接续", outdated: "未包含最新补充",
+  waiting: "等待协作结果", idle: "随时在这里", connecting: "正在连接", running: "正在处理", starting: "准备执行", approval: "需要你确认", stopping: "正在停止", review: "等待检查", completed: "已完成", failed: "执行失败", error: "连接有问题", cancelled: "已停止", unknown: "需要核查", queued: "等待发送", sent: "已发送", sending: "正在发送", interrupted: "已中断" };
 const status = (value: string) => statuses[value] ?? value;
 const canStopTask = (status: string) => ["queued", "starting", "running", "approval", "waiting"].includes(status);
 const activeTask = (t: Task) => canStopTask(t.status) || t.status === "stopping";
@@ -610,6 +614,10 @@ function App() {
           <Text style={{ fontSize: 12, color: dark() ? "#91b2ff" : c.accent }}>{count()} 条回复</Text>
         </Button></If>
         <If when={pending()}><Text style={{ fontSize: 11, color: c.muted }}>{status(p.message().status)}</Text></If>
+        <If when={p.message().status === "paused"}>
+          <Action id={`resume-${p.message().id}`} label="继续补充" disabled={busy() || submitting()}
+            onPress={() => { void act(() => Personal.resumeGuidance(agentId(), p.message().id)); }} />
+        </If>
       </View></If>
     </View>;
   }
