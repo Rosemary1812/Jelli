@@ -23,15 +23,26 @@ rm -rf "$resources/engines"
 # Older incremental builds bundled the removed runtime in these locations.
 rm -rf "$resources/wuu"
 rm -f "$resources/personal-wuu"
-mkdir -p "$resources/rules"
-cp rules/*.mjs rules/LICENSE "$resources/rules/"
+rm -rf "$resources/rules"
 rm -f "$resources/codex-access.py"
-python3 - "$app" <<'PY'
-import json,plistlib,sys,pathlib
-p=pathlib.Path(sys.argv[1])/'Contents/Info.plist'
-(pathlib.Path(sys.argv[1])/'Contents/Resources/nsh/app.json').write_text(json.dumps({'id':'local.personal.nsh','name':'Tidepool'}))
-p.write_bytes(plistlib.dumps({'CFBundleIdentifier':'local.personal.nsh','CFBundleName':'Tidepool','CFBundleDisplayName':'Tidepool','CFBundleExecutable':'Tidepool','CFBundlePackageType':'APPL','CFBundleVersion':'1','CFBundleShortVersionString':'0.1.0','NSHighResolutionCapable':True,'LSMinimumSystemVersion':'14.0'}))
-PY
+echo '{"id":"local.personal.nsh","name":"Tidepool"}' > "$resources/nsh/app.json"
+plutil -convert xml1 -o "$app/Contents/Info.plist" - <<'PLIST'
+{
+  "CFBundleIdentifier": "local.personal.nsh",
+  "CFBundleName": "Tidepool",
+  "CFBundleDisplayName": "Tidepool",
+  "CFBundleExecutable": "Tidepool",
+  "CFBundlePackageType": "APPL",
+  "CFBundleVersion": "1",
+  "CFBundleShortVersionString": "0.1.0",
+  "NSHighResolutionCapable": true,
+  "LSMinimumSystemVersion": "14.0"
+}
+PLIST
+if find "$app" \( -name '*.py' -o -name '*.pyc' \) -print -quit | grep -q .; then
+  echo 'Unexpected Python artifact in bundle' >&2
+  exit 1
+fi
 chmod +x "$app/Contents/MacOS/Tidepool"
 scripts/build-notifications "$app/Contents/Helpers"
 codesign --force --deep --sign "${TIDEPOOL_SIGN_IDENTITY:--}" "$app"

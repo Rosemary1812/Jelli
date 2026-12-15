@@ -20,7 +20,10 @@ def verify(kernel, home):
         return json.loads(subprocess.check_output([daemon, 'rpc', method, json.dumps(data)], env=env))
     def start():
         (home / 'endpoint.json').unlink(missing_ok=True)
-        proc = subprocess.Popen([daemon], cwd=project, env=env)
+        command = [daemon]
+        if os.getenv('TEST_SANDBOX'):
+            command = ['/usr/bin/sandbox-exec', '-f', os.environ['TEST_SANDBOX'], daemon]
+        proc = subprocess.Popen(command, cwd=project, env=env)
         until(lambda: (home / 'endpoint.json').exists(), 'startup', 10)
         return proc
     def turn(prompt, stop=False):

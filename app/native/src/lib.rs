@@ -33,8 +33,7 @@ impl Personal {
             let path = format!("{home}/.local/bin:{home}/.grok/bin:{home}/.local/share/fnm/aliases/default/bin:{home}/.local/share/fnm/node-versions/v22.23.2/installation/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:{}", std::env::var("PATH").unwrap_or_default());
             let mut command = std::process::Command::new(daemon);
             command.env("PATH", path)
-                .env("PERSONAL_EXTENSION", resources.join("extensions/coordinator.mjs"))
-                .env("PERSONAL_RULES", resources.join("rules"));
+                .env("PERSONAL_EXTENSION", resources.join("extensions/coordinator.mjs"));
             ensure(command)
         }).await.map_err(|e| e.to_string())?
     }

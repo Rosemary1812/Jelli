@@ -17,6 +17,7 @@ action="${1:-run}"
 shift $(( $# > 0 ? 1 : 0 ))
 case "$action" in
   backend) cargo build -p personal; exec target/debug/personal-daemon ;;
+  use-codex-login) cargo build -p personal; exec target/debug/personal-daemon use-codex-login ;;
   rpc) exec target/debug/personal-daemon rpc "$@" ;;
   check) "$cli" check app/App.tsx ;;
   test) cargo test -p personal ;;
@@ -30,5 +31,5 @@ case "$action" in
     cargo build -p personal
     export PERSONAL_DAEMON="$root/target/debug/personal-daemon"
     exec "$cli" run app/App.tsx --target macos "$@" ;;
-  *) echo 'Usage: scripts/personal {run|backend|rpc|check|test|ui-test|avatar-test|document-test|acp-test|recovery-test|recovery-ui-test}' >&2; exit 2 ;;
+  *) echo 'Usage: scripts/personal {run|backend|use-codex-login|rpc|check|test|ui-test|avatar-test|document-test|acp-test|recovery-test|recovery-ui-test}' >&2; exit 2 ;;
 esac

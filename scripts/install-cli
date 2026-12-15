@@ -14,12 +14,12 @@ if [[ "${1:-}" == uninstall ]]; then
   exit
 fi
 cargo build --locked -p personal --bin personal-daemon
-mkdir -p "$dest"/{scripts,extensions,engines,rules} "$prefix/bin"
+mkdir -p "$dest"/{scripts,extensions} "$prefix/bin"
 touch "$dest/.cli-install"
 if [[ "$(uname)" == Darwin ]]; then scripts/build-notifications "$dest"; fi
 install target/debug/personal-daemon "$dest/personal-daemon"
 install scripts/tidepool "$dest/scripts/tidepool"
 cp extensions/{tools.json,coordinator.mjs} "$dest/extensions/"
-cp engines/*.py "$dest/engines/"
-cp rules/*.mjs rules/LICENSE "$dest/rules/"
+rm -rf "$dest/engines"
+rm -rf "$dest/rules"
 ln -sfn "$dest/scripts/tidepool" "$bin"
