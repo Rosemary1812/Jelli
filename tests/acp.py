@@ -5,11 +5,14 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import runpy
 import shlex
 
 from agent_workspace import DAEMON, ROOT, connect_assistant, until
 
+
+CATALOG = ROOT / 'crates/personal/src/engine/presets.json'
+PRESETS = {p['kernel']: p['argv'] for p in json.loads(CATALOG.read_text())
+           if p['kernel'] not in ('pi', 'codex', 'claude')}
 
 # The peer's actual wire values differ by CLI. Keep these expectations
 # independent from the adapter map so a wrong value fails at session/prompt.
@@ -147,7 +150,7 @@ def test():
             proc = subprocess.Popen([DAEMON], env=env)
             until(lambda: (home/'endpoint.json').exists(), 'startup', 10)
             return proc
-        presets = runpy.run_path(str(ROOT/'engines/acp.py'))['PRESETS']
+        presets = PRESETS
         for kernel, (binary, *flags) in presets.items():
             path = home / binary
             path.write_text('#!/bin/sh\nexec ' + shlex.join([sys.executable, str(Path(__file__).resolve()), 'fixture', kernel]) + ' "$@"\n')
@@ -237,7 +240,7 @@ def test():
 if __name__ == '__main__':
     if sys.argv[1:2] == ['fixture']:
         if len(sys.argv) > 2 and sys.argv[2] not in ('fresh', 'disconnect'):
-            presets = runpy.run_path(str(ROOT/'engines/acp.py'))['PRESETS']
+            presets = PRESETS
             flags = sys.argv[3:]
             if sys.argv[2] == 'grok' and flags[:1] == ['--permission-mode']:
                 assert flags[1] in ('default', 'auto', 'bypassPermissions')

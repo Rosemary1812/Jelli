@@ -9,7 +9,7 @@ import tempfile
 import time
 import unittest
 
-HELPER = Path(__file__).resolve().parents[1] / 'engines/connection.py'
+HELPER = Path(__file__).resolve().parents[1] / 'target/debug/personal-daemon'
 
 
 def fixture():
@@ -72,7 +72,7 @@ class ConnectionTest(unittest.TestCase):
         env = dict(os.environ, PATH=str(self.root), FIXTURE_PID=str(self.pid),
                    FIXTURE_MODE=mode or kernel, PERSONAL_CLAUDE=str(self.cli),
                    PERSONAL_ENGINE_TOKEN='daemon-only-test-token')
-        return subprocess.run([sys.executable, str(HELPER), action], cwd=self.root, env=env,
+        return subprocess.run([str(HELPER), 'connection', action], cwd=self.root, env=env,
                               input=json.dumps(dict(self.settings, kernel=kernel)),
                               capture_output=True, text=True, timeout=12)
 

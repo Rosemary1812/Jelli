@@ -2,20 +2,12 @@ use personal::Settings;
 use serde_json::Value;
 use std::{
     io::Write,
-    path::PathBuf,
     process::{Command, Stdio},
 };
 
 fn run(action: &str, settings: &Settings, input: &Value) -> Result<Value, String> {
-    let adapter = std::env::var_os("PERSONAL_EXTERNAL")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../engines/agent.py")
-        });
-    let mut command = Command::new("python3");
-    command
-        .arg(adapter.with_file_name("connection.py"))
-        .arg(action);
+    let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+    command.arg("connection").arg(action);
     if action != "discover" {
         command.current_dir(&settings.workspace);
         let profile = personal::data_dir().join("pi-profile");

@@ -1,0 +1,19 @@
+[
+  {"kernel": "codex", "name": "Codex", "argv": ["codex"]},
+  {"kernel": "claude", "name": "Claude Code", "argv": ["claude"]},
+  {"kernel": "pi", "name": "Pi", "argv": ["pi"]},
+  {"kernel": "devin", "name": "Devin", "argv": ["devin", "acp"]},
+  {"kernel": "cursor", "name": "Cursor", "argv": ["cursor-agent", "acp"]},
+  {"kernel": "opencode", "name": "OpenCode", "argv": ["opencode", "acp"]},
+  {"kernel": "gemini", "name": "Gemini CLI", "argv": ["gemini", "--acp"]},
+  {"kernel": "copilot", "name": "GitHub Copilot", "argv": ["copilot", "--acp"]},
+  {"kernel": "kimi", "name": "Kimi CLI", "argv": ["kimi", "acp"]},
+  {"kernel": "qwen", "name": "Qwen Code", "argv": ["qwen", "--acp"]},
+  {"kernel": "dsh", "name": "DeepSeek Harness", "argv": ["dsh", "--profile", "acp"]},
+  {"kernel": "grok", "name": "Grok", "argv": ["grok", "--no-auto-update", "agent", "--no-leader", "stdio"]},
+  {"kernel": "goose", "name": "Goose", "argv": ["goose", "acp"]},
+  {"kernel": "antigravity", "name": "Antigravity", "argv": ["agy", "acp"]},
+  {"kernel": "kiro", "name": "Kiro", "argv": ["kiro-cli", "acp"]},
+  {"kernel": "amp", "name": "Amp", "argv": ["amp-acp"]},
+  {"kernel": "qoder", "name": "Qoder", "argv": ["qoder", "--acp"]}
+]

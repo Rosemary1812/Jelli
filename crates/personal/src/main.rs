@@ -1,3 +1,6 @@
+mod cli;
+mod engine;
+mod login;
 mod confirmation;
 mod notifications;
 mod operations;
@@ -618,42 +621,38 @@ impl App {
     }
 }
 fn review(args: &Value, t: &Task) -> Result<Value, String> {
-    let mut input = args.clone();
-    input["task_id"] = json!(t.id);
-    input["decision"] = json!(if args["accept"] == true {
-        "accept"
-    } else {
-        "ask_user"
-    });
-    let binding =
-        json!({"task_id":t.id,"requirements_revision":t.revision,"worker_request_id":t.turn});
-    Ok(personal_rule("review.mjs", &json!({"input":input,"binding":binding}))?["value"].clone())
-}
-fn personal_rule(file: &str, request: &Value) -> Result<Value, String> {
-    use std::process::{Command, Stdio};
-    let rules = std::env::var_os("PERSONAL_RULES")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../rules"));
-    let script = rules.join(file);
-    let mut child = Command::new(std::env::var("PERSONAL_NODE").unwrap_or_else(|_| "node".into()))
-        .arg(script)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    writeln!(child.stdin.take().unwrap(), "{request}").map_err(|e| e.to_string())?;
-    let output = child.wait_with_output().map_err(|e| e.to_string())?;
-    let result: Value = serde_json::from_slice(&output.stdout).map_err(|_| {
-        format!(
-            "Tidepool 规则无法运行：{}",
-            String::from_utf8_lossy(&output.stderr)
-        )
-    })?;
-    if result["ok"] != true {
-        return Err(text(&result, "error"));
+    if t.id.is_empty() || t.turn.is_empty() || args["requirements_revision"] != t.revision
+        || args["worker_request_id"] != t.turn {
+        return Err("Controller review target or revision is no longer current".into());
+    }
+    let bounded = |v: &Value, limit| v.as_str().is_some_and(|s| !s.trim().is_empty() && s.encode_utf16().count() <= limit);
+    if !bounded(&args["summary"], 8000)
+        || !args["evidence"].as_array().is_some_and(|rows|
+            (1..=20).contains(&rows.len()) && rows.iter().all(|v| bounded(v, 4000))) {
+        return Err("Controller review requires a bounded decision, summary and evidence".into());
+    }
+    if args["accept"] != true && !bounded(&args["question"], 4000) {
+        return Err("Controller question requires bounded text".into());
+    }
+    let mut result = json!({"decision":"accept","summary":args["summary"],"evidence":args["evidence"]});
+    if args["accept"] != true {
+        result["decision"] = json!("ask_user");
+        result["question"] = args["question"].clone();
     }
     Ok(result)
+}
+#[test]
+fn review_checks_the_turn_question_and_evidence() {
+    let task = Task { id:"task".into(), turn:"turn".into(), revision:1, ..Default::default() };
+    let mut args = json!({"requirements_revision":1,"worker_request_id":"turn","summary":"checked","evidence":["log"],"question":"Continue?"});
+    assert_eq!(review(&args,&task).unwrap()["question"], "Continue?");
+    args["question"] = json!(" ");
+    assert!(review(&args,&task).is_err());
+    args["accept"] = json!(true);
+    args["evidence"] = json!(["🪸".repeat(2001)]);
+    assert!(review(&args,&task).is_err());
+    args["evidence"] = json!([]);
+    assert!(review(&args,&task).is_err());
 }
 fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
     use std::os::unix::process::CommandExt;
@@ -724,8 +723,27 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    match std::env::args().nth(1).as_deref() {
+        Some("codex-access") if std::env::var("PERSONAL_KERNEL").as_deref() == Ok("pi") => return login::access(),
+        Some("cli") => return cli::main(),
+        Some("bridge") => return engine::tools::mcp(Some(&PathBuf::from(std::env::args_os().nth(2).ok_or("Missing bridge socket")?))),
+        Some("adapter") => return engine::run(),
+        Some("connection") => {
+            if let Err(error) = engine::check(&std::env::args().nth(2).ok_or("Missing action")?) {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        _ => {}
+    }
     if ["TIDEPOOL_ENGINE","PERSONAL_ENGINE_TOKEN","PERSONAL_ENDPOINT"].iter().any(|key|std::env::var_os(key).is_some()) {
         return Err("请使用活动回合的受限工具".into());
+    }
+    match std::env::args().nth(1).as_deref() {
+        Some("codex-access") => return login::access(),
+        Some("use-codex-login") => return login::configure(&data_dir(), true),
+        _ => {}
     }
     if std::env::args().nth(1).as_deref() == Some("ensure") {
         if let Err(error) = ensure_daemon() {
@@ -753,6 +771,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .open(root.join("daemon.lock"))?;
     if lock.try_lock_exclusive().is_err() {
         return Ok(());
+    }
+    if let Err(error) = login::configure(&root, false) {
+        eprintln!("Pi 登录配置升级失败：{error}");
     }
     let conn = Connection::open(root.join("personal.sqlite"))?;
     conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,session TEXT,task TEXT,schedule TEXT,body TEXT); CREATE TABLE IF NOT EXISTS agents_workspace(id INTEGER PRIMARY KEY, body TEXT NOT NULL);")?;

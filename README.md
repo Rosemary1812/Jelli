@@ -18,7 +18,7 @@
 ./scripts/personal run
 ```
 
-需要 Rust、Node、Python 3 与 NSH 开发工具。NSH 源码检出到 `toolchain/nsh`，版本为 `4a114852947a3ed486ad90b9d2dd22a0487a15f7`。本机脚本默认使用 ContactSheet 安装的工具链，其他环境通过 `NSH_BIN`、`PERSONAL_CARGO_HOME` 和 `PERSONAL_RUSTUP_HOME` 指定路径。请安装想要连接的本地 CLI，并按该 CLI 的说明完成登录或模型配置。
+源码开发需要 Rust、Node 和 NSH 工具链。Python 3 仅用于部分测试与头像预览构建。打包客户端、后台与命令行不需要安装 Python 或 Node；所选 Agent CLI 自身的依赖仍按该 CLI 的要求安装。NSH 源码检出到 `toolchain/nsh`，版本为 `4a114852947a3ed486ad90b9d2dd22a0487a15f7`。本机脚本默认使用 ContactSheet 安装的工具链，其他环境通过 `NSH_BIN`、`PERSONAL_CARGO_HOME` 和 `PERSONAL_RUSTUP_HOME` 指定路径。请安装想要连接的本地 CLI，并按该 CLI 的说明完成登录或模型配置。
 
 开发数据默认保存在当前工作树的 `.local/workspace-data`，可用 `PERSONAL_HOME` 覆盖。不同数据目录可以分别运行。切换聊天保留独立草稿；切换内核保留 Agent 身份和事项，原生引擎会话按内核绑定。关闭客户端窗口后后台继续工作。停止任务、退出空闲后台可通过同一数据目录运行：
 
@@ -30,6 +30,8 @@
 ## 内核与登录
 
 Pi 使用自己的 RPC、提供方配置与扩展。Claude Code 使用 stream-json 和 MCP，Codex 使用 app-server 和动态工具。先在终端确认对应 CLI 能完成一次对话。
+
+使用已有 Codex 登录时，在目标数据目录执行 `PERSONAL_HOME="/path/to/data" ./scripts/personal use-codex-login`，然后在 Pi 里选择 `openai-codex`。该命令会为水族馆私有的 Pi 配置指定登录助手。令牌按需读取，过期前一分钟内会提示刷新。已有的水族馆 Python 登录命令会在新版后台启动时自动升级，保留其他提供方和自定义登录命令。详见[运行时与升级验收](docs/runtime.md)。
 
 以下命令使用 ACP v1 的标准输入输出。Tidepool 将当前工作目录及委派工具的 MCP 服务传入会话。每个命令均可用自定义 ACP 配置覆盖，参数字段填写 JSON 字符串数组，例如 `["--acp"]`。自定义程序以当前用户身份运行。使用可信的本地程序。
 
@@ -66,6 +68,9 @@ Pi 使用自己的 RPC、提供方配置与扩展。Claude Code 使用 stream-js
 cargo build -p personal
 node --test rules/tests/records-review.mjs
 python3 tests/connection.py
+python3 tests/recovery.py
+python3 tests/permission_workspace.py
+python3 tests/cli.py
 python3 tests/local_setup.py
 python3 tests/onboarding_ui.py
 ./scripts/personal avatar-test

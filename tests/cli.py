@@ -28,6 +28,10 @@ def rpc(method, **data):
 
 
 def run():
+    link = Path(os.environ["PERSONAL_HOME"]) / "relative tidepool"
+    link.symlink_to(os.path.relpath(cli, link.parent.resolve()))
+    config = json.loads(subprocess.check_output([link, "mcp-config"], cwd=ROOT))
+    assert config == call("mcp-config")
     setup = [
         "agents",
         "create",

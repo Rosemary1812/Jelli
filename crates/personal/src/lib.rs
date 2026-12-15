@@ -229,7 +229,7 @@ pub struct Endpoint {
     pub address: String,
     pub token: String,
 }
-pub const DAEMON_PROTOCOL: u64 = 6;
+pub const DAEMON_PROTOCOL: u64 = 7;
 
 pub fn compatible_daemon(snapshot: &serde_json::Value) -> bool {
     snapshot["daemon_protocol"].as_u64().is_some_and(|version| version >= DAEMON_PROTOCOL)
@@ -274,13 +274,16 @@ pub fn call(
     method: &str,
     args: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    call_with_timeout(endpoint, method, args, Duration::from_secs(if matches!(method, "diagnose_local_engine" | "connect_agent" | "engine_models" | "switch_engine") { 30 } else { 10 }))
+}
+pub fn call_with_timeout(endpoint: &Endpoint, method: &str, args: serde_json::Value, timeout: Duration) -> Result<serde_json::Value,String> {
     let mut socket = TcpStream::connect_timeout(
         &endpoint.address.parse().map_err(|_| "无效的后台地址")?,
         Duration::from_secs(2),
     )
     .map_err(|e| e.to_string())?;
     socket
-        .set_read_timeout(Some(Duration::from_secs(if matches!(method, "diagnose_local_engine" | "connect_agent" | "engine_models" | "switch_engine") { 30 } else { 10 })))
+        .set_read_timeout(Some(timeout))
         .map_err(|e| e.to_string())?;
     let body = serde_json::to_string(&serde_json::json!({"method":method,"args":args}))
         .map_err(|e| e.to_string())?;

@@ -1,0 +1,265 @@
+use super::*;
+use sha2::{Digest, Sha256};
+
+const LEGACY_SCHEMA: &str = "6ef8fe0747e9a55b663c1354e66f25ed6dee9c47021df0c73cdd5e38ad368c93";
+fn schema_id() -> String {
+    let compact = format!("{:x}", Sha256::digest(tools::SCHEMA.to_string()));
+    // The same tools had a different JSON encoding in the Python adapter.
+    if compact == "09aa5003385c7989a1448cabfb7d5a813105c4551b349bc554eb2dfc0996fca9" {
+        LEGACY_SCHEMA.into()
+    } else {
+        compact
+    }
+}
+
+impl Turn {
+    pub(super) fn codex(&mut self, peer: &mut Peer, message: &str, system: &str) -> Result<()> {
+        let (policy, reviewer, sandbox, expected) = match self.mode.as_str() {
+            "ask" => ("on-request", "user", "read-only", "readOnly"),
+            "auto" => (
+                "on-request",
+                "auto_review",
+                "workspace-write",
+                "workspaceWrite",
+            ),
+            "full" => ("never", "user", "danger-full-access", "dangerFullAccess"),
+            _ => unreachable!(),
+        };
+        peer.deadline = Some(Instant::now() + Duration::from_secs(60));
+        peer.send(json!({"id":"init","method":"initialize","params":{"clientInfo":{"name":"personal_workspace","version":"1"},"capabilities":{"experimentalApi":true}}}))?;
+        let schema = schema_id();
+        let mut thread = String::new();
+        let mut turn = String::new();
+        let mut total = Value::Null;
+        loop {
+            let Some(v) = peer.receive()? else {
+                if thread.is_empty() {
+                    return Ok(());
+                }
+                if !turn.is_empty() {
+                    interrupt(peer, &thread, &turn)?
+                }
+                continue;
+            };
+            let rid = &v["id"];
+            let p = &v["params"];
+            let r = &v["result"];
+            match field(&v, "method") {
+                "" if v.get("error").is_some() => return Err(text(&v["error"], "message").into()),
+                "" if rid == "init" && thread.is_empty() => {
+                    peer.send(json!({"method":"initialized","params":{}}))?;
+                    let mut opts = json!({"cwd":env::current_dir()?,"approvalPolicy":policy,"approvalsReviewer":reviewer,"sandbox":sandbox,"developerInstructions":system});
+                    if let Ok(model) = env::var("PERSONAL_CODEX_MODEL")
+                        && !model.is_empty()
+                    {
+                        opts["model"] = json!(model)
+                    }
+                    let method = if self.state["tool_schema"] == schema {
+                        opts["threadId"] = json!(required(&self.state, "session")?);
+                        total = self.state["reported_total"].clone();
+                        "thread/resume"
+                    } else {
+                        let mut tools = tools::SCHEMA.clone();
+                        for tool in tools.as_array_mut().unwrap() {
+                            tool["type"] = json!("function")
+                        }
+                        opts["dynamicTools"] = tools;
+                        "thread/start"
+                    };
+                    peer.send(json!({"id":"thread","method":method,"params":opts}))?;
+                }
+                "" if rid == "thread" && thread.is_empty() => {
+                    let actual = match r["approvalsReviewer"].as_str() {
+                        Some("guardian_subagent") => "auto_review",
+                        Some(s) => s,
+                        None => "user",
+                    };
+                    if r["approvalPolicy"] != policy || actual != reviewer || r["sandbox"]["type"] != expected {
+                        return Err("Codex 返回的实际权限与所选模式不符，本轮未发送".into());
+                    }
+                    permission(&self.mode, "");
+                    thread = required(&r["thread"], "id")?;
+                    self.save(&thread, json!({"tool_schema":schema,"reported_total":total}))?;
+                    let mut params = json!({"threadId":thread,"input":[{"type":"text","text":message}]});
+                    if let Ok(effort) = env::var("PERSONAL_THINKING_EFFORT")
+                        && !effort.is_empty()
+                    {
+                        params["effort"] = json!(effort)
+                    }
+                    peer.prompt(json!({"id":"turn","method":"turn/start","params":params}))?;
+                }
+                "" if rid == "turn" => {
+                    turn = required(&r["turn"], "id")?;
+                    emit(json!({"type":"turn_started"}));
+                    if peer.cancelled {
+                        interrupt(peer, &thread, &turn)?
+                    }
+                }
+                "" => {}
+                "item/tool/call" => tools::dynamic(peer.tx.clone(), rid.clone(), p.clone()),
+                method @ ("item/commandExecution/requestApproval" | "item/fileChange/requestApproval") => {
+                    let answer = |decision: &str| json!({"id":rid,"result":{"decision":decision}});
+                    peer.approve(method, p, answer("accept"), answer("decline"));
+                }
+                "item/permissions/requestApproval" => {
+                    let mut permissions = p["permissions"].clone();
+                    if let Some(m) = permissions.as_object_mut() {
+                        m.retain(|_, v| !v.is_null())
+                    }
+                    let answer = |permissions: Value| json!({"id":rid,"result":{"permissions":permissions,"scope":"turn"}});
+                    peer.approve("Codex 请求本轮权限", p, answer(permissions), answer(json!({})));
+                }
+                _ if !rid.is_null() => peer.send(json!({"id":rid,"error":{"code":-32601,"message":"Unsupported Tidepool request"}}))?,
+                "item/agentMessage/delta" => peer.delta(field(p, "delta")),
+                "item/completed" if p["item"]["type"] == "agentMessage" => peer.body = text(&p["item"], "text"),
+                "thread/tokenUsage/updated" if !turn.is_empty() && p["turnId"] == turn && p["threadId"] == thread => {
+                    let u = &p["tokenUsage"];
+                    if !u["total"].is_null() && u["total"] != total {
+                        usage(&u["last"], "turn");
+                        total = u["total"].clone();
+                        self.save(&thread, json!({"tool_schema":schema,"reported_total":total}))?;
+                    }
+                }
+                "turn/completed" if !turn.is_empty() && (p["turn"].get("id").is_none() || p["turn"]["id"] == turn) => {
+                    match field(&p["turn"], "status") {
+                        "interrupted" => peer.cancelled = true,
+                        "completed" => peer.cancelled = false,
+                        status => return Err(format!("{status} {}", p["turn"]["error"]).into()),
+                    }
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+    }
+    pub(super) fn claude_args(&self, address: &Path, system: &str) -> Result<Vec<String>> {
+        let mcp = json!({"mcpServers":{"personal":tools::server(address)?}});
+        let path = address.with_file_name("system-prompt.txt");
+        fs::write(&path, system)?;
+        let allowed = items(&tools::SCHEMA)
+            .map(|t| format!("mcp__personal__{}", field(t, "name")))
+            .collect::<Vec<_>>()
+            .join(",");
+        Ok([
+            "-p",
+            "--verbose",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--include-partial-messages",
+            "--permission-prompts",
+            "host",
+            "--permission-prompt-tool",
+            "stdio",
+            "--append-system-prompt-file",
+            path.to_str().ok_or("无效路径")?,
+            "--strict-mcp-config",
+            "--mcp-config",
+            &mcp.to_string(),
+            "--allowedTools",
+            &allowed,
+            "--permission-mode",
+            self.claude_mode(),
+            if self.state.is_object() {
+                "--resume"
+            } else {
+                "--session-id"
+            },
+            &self.binding,
+        ]
+        .map(String::from)
+        .to_vec())
+    }
+    fn claude_mode(&self) -> &str {
+        self.native_mode(["manual", "auto", "bypassPermissions"])
+    }
+    pub(super) fn claude(&mut self, peer: &mut Peer, message: &str) -> Result<()> {
+        let mode = self.claude_mode();
+        peer.send(json!({"type":"control_request","request_id":"permission","request":{"subtype":"set_permission_mode","mode":mode}}))?;
+        peer.deadline = Some(Instant::now() + Duration::from_secs(30));
+        while let Some(v) = peer.receive()? {
+            let ack = &v["response"];
+            if v["type"] != "control_response" || ack["request_id"] != "permission" {
+                continue;
+            }
+            let actual = &ack["response"]["mode"];
+            if ack["subtype"] != "success"
+                || !(actual == mode || mode == "manual" && actual == "default")
+            {
+                return Err(format!(
+                    "Claude 未确认所选权限，本轮未发送：{} {actual}",
+                    ack["error"]
+                )
+                .into());
+            }
+            break;
+        }
+        if peer.cancelled {
+            return Ok(());
+        }
+        permission(&self.mode, "");
+        let binding = self.binding.clone();
+        peer.prompt(json!({"type":"user","session_id":binding,"message":{"role":"user","content":message},"parent_tool_use_id":null}))?;
+        emit(json!({"type":"turn_started"}));
+        while let Some(v) = peer.receive()? {
+            match field(&v, "type") {
+                "stream_event" if v["event"]["delta"]["type"] == "text_delta" => {
+                    peer.delta(field(&v["event"]["delta"], "text"))
+                }
+                "control_request" => {
+                    let p = &v["request"];
+                    let rid = &v["request_id"];
+                    if p["subtype"] == "can_use_tool" {
+                        let answer = |response: Value| json!({"type":"control_response","response":{"subtype":"success","request_id":rid,"response":response}});
+                        peer.approve(
+                            field(p, "tool_name"),
+                            &p["input"],
+                            answer(json!({"behavior":"allow","updatedInput":p["input"]})),
+                            answer(json!({"behavior":"deny","message":"用户拒绝"})),
+                        );
+                    } else {
+                        peer.send(json!({"type":"control_response","response":{"subtype":"error","request_id":rid,"error":"Unsupported request"}}))?;
+                    }
+                }
+                "assistant" => self.save(&binding, json!({}))?,
+                "result" => {
+                    let u = &v["usage"];
+                    if u.is_object() {
+                        let input = [
+                            "input_tokens",
+                            "cache_read_input_tokens",
+                            "cache_creation_input_tokens",
+                        ]
+                        .iter()
+                        .try_fold(0u64, |sum, k| sum.checked_add(u[*k].as_u64()?));
+                        let total = input.and_then(|n| n.checked_add(u["output_tokens"].as_u64()?));
+                        usage(
+                            &json!({"inputTokens":input.or(u["input_tokens"].as_u64()),"outputTokens":u["output_tokens"],"totalTokens":u["total_tokens"].as_u64().or(total)}),
+                            "turn",
+                        )
+                    }
+                    if v["is_error"] == true || v["subtype"] != "success" {
+                        return Err(format!(
+                            "{} {} {}",
+                            field(&v, "subtype"),
+                            field(&v, "result"),
+                            v["errors"]
+                        )
+                        .into());
+                    }
+                    if !field(&v, "result").is_empty() {
+                        peer.body = text(&v, "result")
+                    }
+                    self.save(&binding, json!({}))?;
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+fn interrupt(peer: &mut Peer, thread: &str, turn: &str) -> Result<()> {
+    peer.send(json!({"id":"interrupt","method":"turn/interrupt","params":{"threadId":thread,"turnId":turn}}))
+}

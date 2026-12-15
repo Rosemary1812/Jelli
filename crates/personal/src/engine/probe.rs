@@ -1,0 +1,256 @@
+use super::*;
+fn inventory(s: &Value, profiles: &Value, discover: bool) -> Result<Value> {
+    let mut rows = vec![];
+    for row in items(&presets()) {
+        let k = field(row, "kernel");
+        let argv = command(k, s)?;
+        rows.push(json!({"id":k,"kernel":k,"name":row["name"],"command":argv[0],"args":argv[1..],"model":""}));
+    }
+    for mut p in items(profiles).cloned() {
+        p["kernel"] = json!("custom");
+        rows.push(p)
+    }
+    for row in &mut rows {
+        let path = executable(field(row, "command"));
+        row["detected"] = json!(path.is_some());
+        row["path"] = json!(path.unwrap_or_default());
+    }
+    if discover {
+        return Ok(Value::Array(
+            rows.into_iter()
+                .filter(|r| r["detected"] == true)
+                .map(|r| r["kernel"].clone())
+                .collect(),
+        ));
+    }
+    Ok(Value::Array(rows))
+}
+fn model(id: &str, label: &str, provider: &str, efforts: Value) -> Value {
+    json!({"id":id,"label":if label.is_empty(){id}else{label},"provider":provider,"efforts":efforts})
+}
+impl Peer {
+    fn response(&mut self, request: Value) -> Result<Value> {
+        self.send(request.clone())?;
+        loop {
+            let v = self.receive()?.ok_or("已停止连接")?;
+            if v.get("method").is_none() && v["id"] == request["id"] {
+                return Ok(v);
+            }
+        }
+    }
+    fn result(&mut self, request: Value) -> Result<Value> {
+        let v = self.response(request)?;
+        if let Some(e) = v.get("error") {
+            return Err(text(e, "message").into());
+        }
+        Ok(v.get("result").ok_or("连接请求失败")?.clone())
+    }
+    fn codex_models(&mut self, list: bool) -> Result<Vec<Value>> {
+        self.result(json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"tidepool","version":"1"}}}))?;
+        self.send(json!({"method":"initialized","params":{}}))?;
+        let a =
+            self.result(json!({"id":2,"method":"account/read","params":{"refreshToken":false}}))?;
+        if a["account"].is_null() && a["requiresOpenaiAuth"] != false {
+            return Err("请先在终端运行 codex login，然后重新连接".into());
+        }
+        let mut models = vec![];
+        let mut cursor = Value::Null;
+        let mut seen = std::collections::HashSet::new();
+        if !list {
+            return Ok(models);
+        }
+        loop {
+            let v =
+                self.response(json!({"id":3,"method":"model/list","params":{"cursor":cursor}}))?;
+            if v["error"]["code"] == -32601 {
+                break;
+            }
+            if let Some(e) = v.get("error") {
+                return Err(text(e, "message").into());
+            }
+            for m in items(&v["result"]["data"]) {
+                let id = field(m, "model");
+                if m["hidden"] != true && !id.is_empty() {
+                    let efforts = items(&m["supportedReasoningEfforts"])
+                        .map(|e| e["reasoningEffort"].clone())
+                        .collect();
+                    models.push(model(
+                        id,
+                        field(m, "displayName"),
+                        "",
+                        Value::Array(efforts),
+                    ));
+                }
+            }
+            cursor = v["result"]["nextCursor"].clone();
+            if cursor.is_null() || cursor == "" {
+                break;
+            }
+            if !seen.insert(cursor.clone()) {
+                return Err("Codex 返回重复的模型分页".into());
+            }
+        }
+        Ok(models)
+    }
+    fn pi_state(&mut self, cmd: &str) -> Result<Value> {
+        let v = self.response(json!({"type":cmd,"id":cmd}))?;
+        if v["type"] != "response" || v["success"] != true {
+            return Err("Pi 未就绪，请检查本地模型配置".into());
+        }
+        Ok(v["data"].clone())
+    }
+    fn pi_models(&mut self, s: &Value) -> Result<Vec<Value>> {
+        let selected = &self.pi_state("get_state")?["model"];
+        let available = self.pi_state("get_available_models")?;
+        let same = |m: &Value| m["id"] == selected["id"] && m["provider"] == selected["provider"];
+        if field(selected, "id").is_empty() || !items(&available["models"]).any(same) {
+            return Err("Pi 未就绪，请先在终端配置可用的模型和登录".into());
+        }
+        let mut levels = json!([]);
+        if !field(s, "model").is_empty() {
+            if selected["provider"] != s["provider"] || selected["id"] != s["model"] {
+                return Err("Pi 未使用所选模型".into());
+            }
+            if selected["reasoning"] == true {
+                let v =
+                    self.response(json!({"type":"get_available_thinking_levels","id":"levels"}))?;
+                if v["success"] == true {
+                    levels = v["data"]["levels"].clone()
+                }
+            }
+        }
+        Ok(items(&available["models"])
+            .filter(|m| !field(m, "id").is_empty())
+            .map(|m| {
+                model(
+                    field(m, "id"),
+                    field(m, "name"),
+                    field(m, "provider"),
+                    if same(m) { levels.clone() } else { json!([]) },
+                )
+            })
+            .collect())
+    }
+}
+fn probe(s: &Value, list: bool, deadline: Instant) -> Result<Vec<Value>> {
+    let k = field(s, "kernel");
+    let mut argv = command(k, s)?;
+    if executable(&argv[0]).is_none() {
+        return Err(format!("找不到 {}，请安装本地 Agent 或检查可执行文件路径", argv[0]).into());
+    }
+    let selected = match k {
+        "pi" => field(s, "model"),
+        "codex" => field(s, "codex_model"),
+        _ => "",
+    };
+    match k {
+        "codex" => argv.push("app-server".into()),
+        "claude" => argv.extend(["auth", "status", "--json"].map(String::from)),
+        "pi" => {
+            argv.extend(
+                [
+                    "--mode",
+                    "rpc",
+                    "--no-extensions",
+                    "--no-skills",
+                    "--no-mcp",
+                    "--no-context-files",
+                    "--no-builtin-tools",
+                    "--no-prompt-templates",
+                    "--no-themes",
+                    "--offline",
+                    "--no-session",
+                ]
+                .map(String::from),
+            );
+            if !selected.is_empty() && !field(s, "provider").is_empty() {
+                argv.extend(
+                    ["--provider", field(s, "provider"), "--model", selected].map(String::from),
+                )
+            }
+        }
+        _ => {}
+    }
+    let mut peer = Peer::start(&argv, Some(deadline), |_| Ok(()))?;
+    let models = match k {
+        "pi" => peer.pi_models(s)?,
+        "claude" => {
+            if peer.receive()?.ok_or("连接失败")?["loggedIn"] != true {
+                return Err("请先在终端运行 claude auth login，然后重新连接".into());
+            }
+            vec![]
+        }
+        "codex" => peer.codex_models(list || !selected.is_empty())?,
+        _ => {
+            let mut acp = acp::Acp::new(&mut peer, k);
+            acp.initialize()?;
+            let info = acp.open("session/new", json!([]), "")?;
+            let (choices, key) = if let Some(o) = acp::model_option(&info) {
+                (acp::choices(o), "value")
+            } else {
+                (
+                    items(&info["models"]["availableModels"]).collect(),
+                    "modelId",
+                )
+            };
+            let models: Vec<_> = choices
+                .into_iter()
+                .filter(|m| !field(m, key).is_empty())
+                .map(|m| model(field(m, key), field(m, "name"), "", json!([])))
+                .collect();
+            if !list {
+                let requested = field(s, "acp_model");
+                if !requested.is_empty()
+                    && !models.is_empty()
+                    && !models.iter().any(|m| m["id"] == requested)
+                {
+                    return Err("所选 ACP 模型已不可用，请重新选择".into());
+                }
+                acp.model(&info, requested)?;
+            }
+            models
+        }
+    };
+    if !list {
+        let picked = models
+            .iter()
+            .find(|m| m["id"] == selected && (k != "pi" || m["provider"] == s["provider"]));
+        if !selected.is_empty() && picked.is_none() {
+            return Err("所选模型已不可用，请重新选择".into());
+        }
+        let effort = field(s, "thinking_effort");
+        if !effort.is_empty() && !picked.is_some_and(|m| items(&m["efforts"]).any(|v| v == effort))
+        {
+            return Err("此模型不支持所选思考强度".into());
+        }
+    }
+    Ok(models)
+}
+pub fn run(action: &str) -> Result<()> {
+    let mut s: Value = serde_json::from_reader(io::stdin())?;
+    let deadline =
+        Instant::now() + Duration::from_secs(if s["kernel"] == "codex" { 25 } else { 8 });
+    let value = match action {
+        "discover" => inventory(&s, &Value::Null, true)?,
+        "inventory" => inventory(&s["settings"], &s["profiles"], false)?,
+        "models" => match probe(&s, true, deadline) {
+            Err(_)
+                if s["kernel"] == "pi"
+                    && !field(&s, "model").is_empty()
+                    && Instant::now() < deadline =>
+            {
+                s["provider"] = json!("");
+                s["model"] = json!("");
+                json!(probe(&s, true, deadline)?)
+            }
+            other => json!(other?),
+        },
+        "probe" => {
+            probe(&s, false, deadline)?;
+            json!(true)
+        }
+        _ => return Err("未知连接操作".into()),
+    };
+    emit(value);
+    Ok(())
+}

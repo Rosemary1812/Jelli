@@ -1,0 +1,109 @@
+use super::*;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::sync::LazyLock;
+pub static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../../extensions/tools.json")).unwrap()
+});
+pub fn call(method: &str, args: Value) -> Result<Value> {
+    let url = env::var("PERSONAL_ENDPOINT")?;
+    let address = url
+        .strip_prefix("http://")
+        .and_then(|s| s.strip_suffix("/rpc"))
+        .ok_or("无效的工作区地址")?;
+    let endpoint = personal::Endpoint {
+        address: address.into(),
+        token: env::var("PERSONAL_ENGINE_TOKEN")?,
+    };
+    Ok(personal::call_with_timeout(
+        &endpoint,
+        method,
+        args,
+        Duration::from_secs(300),
+    )?)
+}
+fn invoke(params: &Value, report: bool) -> Result<String> {
+    let name = required(params, "name")?;
+    if !items(&SCHEMA).any(|t| t["name"] == name) {
+        return Err("未知的 Tidepool 工具".into());
+    }
+    if report {
+        emit(json!({"type":"tool_execution_start","toolName":name}));
+    }
+    Ok(call(&name, params.get("arguments").cloned().unwrap_or(json!({})))?.to_string())
+}
+pub(super) fn dynamic(tx: mpsc::Sender<Event>, rid: Value, p: Value) {
+    thread::spawn(move || {
+        let result = invoke(&json!({"name":p["tool"],"arguments":p["arguments"]}), true);
+        let _=tx.send(Event::Tool(json!({"id":rid,"result":{"success":result.is_ok(),"contentItems":[{"type":"inputText","text":result.unwrap_or_else(|e|e.to_string())}]}})));
+    });
+}
+pub fn server(address: &Path) -> Result<Value> {
+    Ok(json!({"command":env::current_exe()?,"args":["bridge",address]}))
+}
+fn handle(mut socket: UnixStream) -> Result<()> {
+    let mut line = String::new();
+    BufReader::new(&socket).read_line(&mut line)?;
+    let result = match invoke(&serde_json::from_str(&line)?, true) {
+        Ok(s) => json!({"text":s}),
+        Err(e) => json!({"error":e.to_string()}),
+    };
+    writeln!(socket, "{result}")?;
+    Ok(())
+}
+pub fn bridge() -> Result<tempfile::TempDir> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::Builder::new()
+        .prefix("tidepool-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")?;
+    let listener = UnixListener::bind(dir.path().join("mcp"))?;
+    thread::spawn(move || {
+        for socket in listener.incoming().map_while(std::result::Result::ok) {
+            thread::spawn(move || {
+                let _ = handle(socket);
+            });
+        }
+    });
+    Ok(dir)
+}
+fn forward(address: Option<&Path>, params: &Value) -> Result<String> {
+    let Some(address) = address else {
+        return invoke(params, false);
+    };
+    let mut socket = UnixStream::connect(address)?;
+    socket.set_read_timeout(Some(Duration::from_secs(310)))?;
+    writeln!(socket, "{params}")?;
+    let result: Value = serde_json::from_reader(socket)?;
+    if let Some(e) = result["error"].as_str() {
+        return Err(e.into());
+    }
+    Ok(text(&result, "text"))
+}
+pub fn mcp(address: Option<&Path>) -> Result<()> {
+    for line in io::stdin().lines() {
+        let v: Value = serde_json::from_str(&line?)?;
+        if v.get("id").is_none() {
+            continue;
+        }
+        let p = &v["params"];
+        let mut reply = json!({"jsonrpc":"2.0","id":v["id"]});
+        reply["result"] = match field(&v, "method") {
+            "initialize" => {
+                json!({"protocolVersion":p["protocolVersion"],"capabilities":{"tools":{}},"serverInfo":{"name":"personal","version":"1"}})
+            }
+            "ping" => json!({}),
+            "tools/list" => json!({"tools":*SCHEMA}),
+            "tools/call" => {
+                let r = forward(address, p);
+                json!({"isError":r.is_err(),"content":[{"type":"text","text":r.unwrap_or_else(|e|e.to_string())}]})
+            }
+            _ => {
+                reply["error"] = json!({"code":-32601,"message":"Unknown MCP method"});
+                emit(reply);
+                continue;
+            }
+        };
+        emit(reply);
+    }
+    Ok(())
+}

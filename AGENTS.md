@@ -19,7 +19,7 @@
 
    ```sh
    endpoint_file="${PERSONAL_HOME:-$PWD/.local/workspace-data}/endpoint.json"
-   port=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["address"].rsplit(":", 1)[1])' "$endpoint_file")
+   port=$(plutil -extract address raw "$endpoint_file" | cut -d: -f2)
    lsof -nP -iTCP:"$port" -sTCP:LISTEN
    ```
 
