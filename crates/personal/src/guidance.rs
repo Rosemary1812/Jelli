@@ -13,6 +13,8 @@ impl Member {
         {
             m.status = if status == "queued" && !q.parent.is_empty() {
                 "guiding"
+            } else if status == "paused" && m.id != mid {
+                "saved"
             } else {
                 status
             }

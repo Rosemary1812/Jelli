@@ -1,5 +1,7 @@
 """Real daemon, deterministic peers. Run with python3 tests/steering.py."""
 import json
+import os
+from unittest.mock import patch
 from pathlib import Path
 import sys
 import time
@@ -83,11 +85,22 @@ def peer(home):
                 recovery.send(method="turn/completed", params={"turn": {"id": "turn", "status": "completed"}})
         elif method == "turn/interrupt":
             recovery.send(method="turn/completed", params={"turn": {"id": "turn", "status": "interrupted"}})
+        elif method == "control_request":
+            recovery.send(type="control_response", response={"request_id": "permission",
+                "subtype": "success", "response": {"mode": "default"}})
+        elif method == "user":
+            for key in ("FIRST", "LAST"):
+                recovery.send(type="stream_event", event={"delta": {"type": "text_delta", "text": key}})
+                for _ in range(2):
+                    recovery.send(type="assistant", message={"id": key, "content": [{"type": "text", "text": key}]})
+            recovery.send(type="result", subtype="success", result="LAST")
         elif method == "get_state":
             recovery.send(type="response", id="state", success=True)
         elif method in ("prompt", "steer"):
             record(home, [method, v["message"]])
-            recovery.send(type="response", command=method, id=v["id"], success=True)
+            recovery.send(type="response", command=method, id=v["id"], success=True, data={"disposition": "queued"})
+            if method == "steer":
+                recovery.send(type="message_end", message={"role": "user", "content": v["message"]})
             if method == "prompt":
                 recovery.send(type="agent_start")
             if v["message"] == "C":
@@ -149,10 +162,20 @@ class Steering(unittest.TestCase):
         self.assertEqual(self.log()[1][1], "引用消息 [reply:A]：\nFIRST\n\nB")
         self.assertEqual([m["text"] for m in self.messages()], ["A", "FIRST", "B", "C", "LAST"])
 
+    def test_claude(self):
+        with patch.dict(os.environ, PERSONAL_CLAUDE=str(self.p.program)):
+            self.p.start("claude")
+        self.rpc = self.p.rpc
+        self.rpc("settings", **dict(self.rpc("snapshot")["settings"], kernel="claude"))
+        self.rpc("chat", id="A", text="A")
+        until(lambda: self.rpc("snapshot")["main_status"] == "idle", "settled", 5)
+        self.assertEqual([m["text"] for m in self.messages()], ["A", "FIRST", "LAST"])
+
     def test_pi(self):
         self.start("pi", "pi")
         self.send()
         until(lambda: self.messages()[-1]["text"] == "LAST", "answer", 5)
+        self.assertEqual([m["status"] for m in self.messages()[1:3]], ["guided", "guided"])
         self.assertEqual(self.log(), [["prompt", "A"], ["steer", "B"], ["steer", "C"]])
         self.assertEqual([m["text"] for m in self.messages()], ["A", "B", "C", "FIRST", "LAST"])
 
@@ -206,7 +229,8 @@ class Steering(unittest.TestCase):
         self.assertEqual(len(self.log()), 1)
         self.rpc("main_stop")
         (self.home / "release").touch()
-        until(lambda: self.messages()[-1]["status"] == "paused", "paused", 5)
+        until(lambda: self.messages()[1]["status"] == "paused", "paused", 5)
+        self.assertEqual(self.messages()[2]["status"], "saved")
         self.rpc("resume_guidance", id="B")
         until(lambda: len(self.log()) == 3, "manual", 5)
         self.assertTrue(self.log()[2][1].endswith("B\nC"))
