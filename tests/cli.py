@@ -1,0 +1,109 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+from agent_workspace import DAEMON, ROOT, until
+
+cli = os.getenv("TIDEPOOL_CLI", str(ROOT / "scripts/tidepool"))
+
+
+def call(*args, code=0, **env):
+    p = subprocess.run(
+        [cli, "--json", *args],
+        capture_output=True,
+        text=True,
+        env={**os.environ, **env},
+    )
+    assert p.returncode == code, (args, p.stdout, p.stderr)
+    return json.loads(p.stdout)
+
+
+def rpc(method, **data):
+    return json.loads(
+        subprocess.check_output([DAEMON, "rpc", method, json.dumps(data)])
+    )
+
+
+def run():
+    agent = call(
+        "agents",
+        "create",
+        "--kernel",
+        "custom",
+        "--name",
+        "小满",
+        "--command",
+        sys.executable,
+        "--args",
+        json.dumps([str(ROOT / "tests/acp.py"), "fixture"]),
+    )["id"]
+    assert call("agents", "show", agent)["name"] == "小满"
+    second = call("agents", "create", "--name", "助手", "--request-id", "agent")
+    assert call("agents", "create", "--name", "助手", "--request-id", "agent") == second
+    call("agents", "edit", second["id"], "--name", "阿青")
+    call("status", TIDEPOOL_ENGINE="1", code=1)
+    assert len(call("sessions", "list")) == 2
+    sid = call("sessions", "start", "hello", "--request-id", "hello")["session_id"]
+    call("sessions", "send", sid, "follow up")
+    call("sessions", "wait", sid, "--timeout", "0", code=124)
+    call("sessions", "stop", sid)
+    call("sessions", "wait", sid, "--timeout", "15")
+    assert call("sessions", "read", sid, "--after", "1")["messages"]
+    call("sessions", "stop", "bad", code=1)
+    args = [
+        "schedules",
+        "create",
+        "--in",
+        "3s",
+        "--remind",
+        "晒衣服",
+        "--request-id",
+        "once",
+    ]
+    once = call(*args)
+    assert call(*args) == once
+    rid = once["id"]
+    assert call("schedules", "test", rid)["notification"] != "none"
+    call("schedules", "pause", rid, code=1)
+    until(lambda: call("schedules", "history", rid), "delivery", 10)
+    daily = call("schedules", "create", "--daily", "09:00", "--prompt", "整理新闻")[
+        "id"
+    ]
+    call("schedules", "pause", daily)
+    call("schedules", "create", "--daily", "09:00", "--prompt", "整理新闻", code=1)
+    call("schedules", "resume", daily)
+    call("schedules", "edit", daily, "--daily", "10:00", "--version", "1", code=1)
+    call("schedules", "edit", daily, "--daily", "10:00")
+    call("schedules", "cancel", daily)
+    assert call("events", "list", "--schedule", rid)
+    assert call("events", "list", "--session", sid)
+    task = call(
+        "tasks", "start", "--title", "检查", "--goal", "检查", "--target", second["id"]
+    )["id"]
+    call("tasks", "continue", task, "--goal", "补充")
+    call("tasks", "stop", task)
+    until(lambda: call("tasks", "read", task)["status"] == "cancelled", "cancel", 15)
+    assert call("events", "list", "--task", task)
+    rpc("shutdown")
+    until(lambda: all(not r["busy"] for r in rpc("sessions")), "idle", 15)
+    rpc("daemon_exit")
+    time.sleep(0.6)
+    assert len(call("schedules", "history", rid)) == 1
+    assert call("schedules", "show", daily)["state"] == "cancelled"
+    assert call(*args)["id"] == rid
+    print(
+        "PASS installed CLI lifecycle, session targeting, delegation, event filters, scheduling and recovery"
+    )
+
+
+with tempfile.TemporaryDirectory() as home:
+    os.environ["PERSONAL_HOME"] = home
+    try:
+        run()
+    finally:
+        rpc("shutdown")
+        time.sleep(1)
+        rpc("daemon_exit")

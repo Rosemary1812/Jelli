@@ -1,0 +1,24 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+prefix="${PREFIX:-$HOME/.local}"
+dest="$prefix/lib/tidepool"
+bin="$prefix/bin/tidepool"
+if [[ -e "$bin" || -L "$bin" ]]; then
+  [[ "$(readlink "$bin" || true)" == "$dest/scripts/tidepool" ]] || { echo "Refusing to replace $bin" >&2; exit 1; }
+fi
+if [[ -e "$dest" && ! -f "$dest/.cli-install" ]]; then exit 1; fi
+if [[ "${1:-}" == uninstall ]]; then
+  rm -f "$bin"
+  rm -rf "$dest"
+  exit
+fi
+cargo build --locked -p personal --bin personal-daemon
+mkdir -p "$dest"/{scripts,extensions,engines,rules} "$prefix/bin"
+touch "$dest/.cli-install"
+install target/debug/personal-daemon "$dest/personal-daemon"
+install scripts/tidepool "$dest/scripts/tidepool"
+cp extensions/{tools.json,coordinator.mjs} "$dest/extensions/"
+cp engines/*.py "$dest/engines/"
+cp rules/*.mjs rules/LICENSE "$dest/rules/"
+ln -sfn "$dest/scripts/tidepool" "$bin"

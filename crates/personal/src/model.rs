@@ -223,6 +223,8 @@ impl Member {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Workspace {
+    #[serde(default)]
+    pub receipts: BTreeMap<String,Value>,
     pub sequence: u32,
     pub main: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -242,6 +244,7 @@ impl Workspace {
             ..Default::default()
         });
         Self {
+            receipts: Default::default(),
             local_engines: vec![],
             sequence: 0,
             main: main.id.clone(),

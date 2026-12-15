@@ -77,7 +77,7 @@ class Transport:
 
 @contextmanager
 def running(argv):
-    env = {k: v for k, v in os.environ.items() if not k.startswith('PERSONAL_')}
+    env = {**{k: v for k, v in os.environ.items() if not k.startswith('PERSONAL_')}, 'TIDEPOOL_ENGINE': '1'}
     proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, text=True, start_new_session=True, env=env)
     try:

@@ -1,0 +1,336 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+import uuid
+
+ROOT = Path(__file__).resolve().parents[1]
+DAEMON = ROOT / "target/debug/personal-daemon"
+if (ROOT / "personal-daemon").exists():
+    DAEMON = ROOT / "personal-daemon"
+sys.path.insert(0, str(ROOT / "engines"))
+import workspace_tools
+
+global_parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+global_parser.add_argument("--workspace", type=Path, help="PERSONAL_HOME directory")
+global_parser.add_argument("--request-id", help="stable id for retries")
+global_parser.add_argument("--json", action="store_true")
+global_parser.add_argument(
+    "--timeout", type=float, default=60, help="seconds for wait/watch"
+)
+options, remaining = global_parser.parse_known_args()
+parser = argparse.ArgumentParser(prog="tidepool", parents=[global_parser])
+groups = parser.add_subparsers(dest="group", required=True)
+for name in ["status", "doctor", "mcp-config", "mcp"]:
+    groups.add_parser(name)
+for group, commands in {
+    "agents": "list show create edit",
+    "sessions": "list start send read wait stop",
+    "tasks": "list start read continue review stop",
+    "schedules": "list show create edit pause resume cancel test history",
+    "events": "list watch",
+}.items():
+    actions = groups.add_parser(group).add_subparsers(dest="op", required=True)
+    for op in commands.split():
+        p = actions.add_parser(op, allow_abbrev=False)
+        if op not in ("list", "start", "create", "watch"):
+            p.add_argument("id")
+        if op in ("list", "start", "create") or group == "tasks":
+            p.add_argument("--agent")
+        if group == "agents" and op in ("create", "edit"):
+            p.add_argument("--name", required=op == "create")
+            p.add_argument("--kernel")
+            p.add_argument("--directory", type=os.path.abspath)
+            p.add_argument("--command", help="custom ACP executable")
+            p.add_argument(
+                "--args", type=json.loads, help="custom ACP JSON argument array"
+            )
+        if group == "sessions" and op in ("start", "send"):
+            p.add_argument("text", nargs="?")
+        if group == "events" or op in ("read", "wait") and group == "sessions":
+            p.add_argument("--after", type=int, default=0)
+        if group == "events":
+            for flag in ("session", "task", "schedule"):
+                p.add_argument("--" + flag)
+        if group == "tasks":
+            if op == "start":
+                p.add_argument("--title", required=True)
+                p.add_argument("--target")
+                p.add_argument("--worktree")
+            if op in ("start", "continue"):
+                p.add_argument("--goal", required=True)
+            if op == "review":
+                p.add_argument("--summary", required=True)
+                p.add_argument("--evidence", action="append", required=True)
+                p.add_argument("--revision", type=int, required=True)
+                p.add_argument("--turn", required=True)
+                choice = p.add_mutually_exclusive_group(required=True)
+                choice.add_argument("--accept", action="store_true")
+                choice.add_argument("--question")
+        if group == "schedules":
+            if op not in ("list", "create"):
+                p.add_argument("--version", type=int)
+            if op in ("create", "edit"):
+                p.add_argument("--title")
+                p.add_argument("--timezone")
+                when = p.add_mutually_exclusive_group(required=op == "create")
+                when.add_argument("--in", dest="delay", metavar="30m")
+                when.add_argument("--at", metavar="ISO8601")
+                when.add_argument("--daily", metavar="HH:MM")
+                when.add_argument("--weekly", metavar="HH:MM")
+                p.add_argument("--weekdays", help="1,2,3,4,5 (Monday=1)")
+                action = p.add_mutually_exclusive_group(required=op == "create")
+                action.add_argument("--remind")
+                action.add_argument("--prompt")
+a = parser.parse_args(remaining)
+home = (
+    (
+        options.workspace
+        or Path(
+            os.getenv(
+                "PERSONAL_HOME", Path.home() / "Library/Application Support/PersonalNSH"
+            )
+        )
+    )
+    .expanduser()
+    .resolve()
+)
+os.environ.update(
+    PERSONAL_HOME=str(home),
+    PERSONAL_EXTERNAL=str(ROOT / "engines/agent.py"),
+    PERSONAL_EXTENSION=str(ROOT / "extensions/coordinator.mjs"),
+    PERSONAL_RULES=str(ROOT / "rules"),
+)
+restricted = any(
+    k in os.environ
+    for k in [
+        "TIDEPOOL_ENGINE",
+        "PERSONAL_ENGINE_TOKEN",
+        "PERSONAL_ENDPOINT",
+        "PERSONAL_KERNEL",
+    ]
+)
+
+
+def emit(value):
+    print(
+        json.dumps(value, ensure_ascii=False, indent=None if options.json else 2),
+        flush=True,
+    )
+
+
+def rpc(method, **data):
+    args = {k: v for k, v in data.items() if v is not None}
+    if restricted:
+        if (
+            "PERSONAL_ENGINE_TOKEN" not in os.environ
+            or "PERSONAL_ENDPOINT" not in os.environ
+        ):
+            raise ValueError("请使用本回合的 Tidepool 工具")
+        return workspace_tools.workspace_call(method, args)
+    result = subprocess.run(
+        [DAEMON, "rpc", method, json.dumps(args, ensure_ascii=False)],
+        text=True,
+        capture_output=True,
+    )
+    if result.returncode:
+        raise ValueError(result.stderr.strip())
+    return json.loads(result.stdout)
+
+
+def write(method, **data):
+    return rpc(method, request_id=options.request_id, **data)
+
+
+def find(rows, key, value):
+    return next((r for r in rows if r[key] == value), None) or fail("未找到指定记录")
+
+
+def fail(message):
+    raise ValueError(message)
+
+
+def schedules(op, agent):
+    if op == "list":
+        return rpc("routine_list", agentId=agent, all=not agent)
+    data = {}
+    if op != "create":
+        row = find(rpc("routine_list", all=True), "id", a.id)
+        if op in ("show", "test"):
+            return row
+        if op == "history":
+            return row["history"]
+        agent = row["agent_id"]
+        data.update(
+            id=a.id, version=a.version if a.version is not None else row["version"]
+        )
+        if op in ("pause", "resume"):
+            return write(
+                "routine_set_enabled", agentId=agent, enabled=op == "resume", **data
+            )
+        if op == "cancel":
+            return write("routine_cancel", agentId=agent, **data)
+    if a.delay is not None:
+        match = re.fullmatch(r"([0-9]+)([smhd])", a.delay)
+        if not match:
+            fail("使用 30s、30m、2h 或 1d")
+        data.update(
+            in_seconds=int(match[1]) * dict(s=1, m=60, h=3600, d=86400)[match[2]]
+        )
+    if any(v is not None for v in (a.delay, a.at, a.daily, a.weekly)):
+        data.update(
+            time=a.at or a.daily or a.weekly,
+            frequency="daily" if a.daily else "weekly" if a.weekly else "once",
+            weekdays=[],
+        )
+    if a.weekdays:
+        data.update(weekdays=list(map(int, a.weekdays.split(","))))
+    if a.prompt is not None or a.remind is not None:
+        data.update(
+            prompt=a.prompt or a.remind,
+            action="work" if a.prompt is not None else "remind",
+        )
+    title = a.title or (
+        data["prompt"][:60] if op == "create" and data.get("prompt") else None
+    )
+    return write(
+        "routine_" + op, agentId=agent, title=title, timezone=a.timezone, **data
+    )
+
+
+def agents(op, agent):
+    if op == "list":
+        return rpc("agent_list")
+    if op == "show":
+        return find(rpc("agent_list"), "id", a.id)
+    agent = a.id if op == "edit" else agent
+    view = rpc("snapshot", agentId=agent)
+    if op == "create" and view["setup"] == "ready":
+        if a.command or a.directory or a.args:
+            fail("新助手沿用当前配置，请创建后用 edit 修改目录或指令")
+        return write("agent_create", agentId=agent, name=a.name, kernel=a.kernel)
+    cfg = view["settings"]
+    cfg.update(agentId=view["selected_agent_id"])
+    for k, v in dict(
+        name=a.name,
+        kernel=a.kernel,
+        workspace=a.directory,
+        acp_command=a.command,
+        acp_args=a.args,
+        acp_name=a.name if a.command else None,
+    ).items():
+        if v is not None:
+            cfg[k] = v
+    if op == "create":
+        cfg["connection"] = rpc("connect_agent", **cfg)
+        write("complete_setup", **cfg)
+    else:
+        write("settings", **cfg)
+    return find(rpc("agent_list"), "id", cfg["agentId"])
+
+
+def run():
+    group, op, agent = a.group, getattr(a, "op", None), getattr(a, "agent", None)
+    if group == "mcp-config":
+        return {
+            "mcpServers": {
+                "tidepool": {"command": str(Path(__file__).resolve()), "args": ["mcp"]}
+            }
+        }
+    if group == "mcp":
+        if not os.environ.get("PERSONAL_ENGINE_TOKEN") or not os.environ.get(
+            "PERSONAL_ENDPOINT"
+        ):
+            fail("MCP 需要继承活动回合的临时凭据")
+        workspace_tools.mcp_stdio(None)
+        return
+    if not restricted:
+        subprocess.run([DAEMON, "ensure"], check=True, timeout=20)
+    if group in ("status", "doctor"):
+        state = rpc("status")
+        if group == "doctor":
+            state["engines"] = rpc("discover_agents")
+        return state
+    if group == "agents":
+        return agents(op, agent)
+    if group == "schedules":
+        return schedules(op, agent)
+    if group == "tasks":
+        data = {
+            k: v
+            for k, v in vars(a).items()
+            if k not in vars(options)
+            and k not in ("group", "op", "agent", "target", "turn", "revision")
+        }
+        if op == "review":
+            data.update(requirements_revision=a.revision, worker_request_id=a.turn)
+        if op == "start":
+            data.update(target_id=a.target)
+        if op in ("list", "read"):
+            return rpc("task_read", agentId=agent, **data)
+        return write("task_" + op, agentId=agent, **data)
+    deadline = time.monotonic() + options.timeout
+    if group == "events":
+        cursor = a.after
+        while True:
+            rows = rpc(
+                "events",
+                after=cursor,
+                session_id=a.session,
+                task_id=a.task,
+                schedule_id=a.schedule,
+            )
+            if op == "list":
+                return rows
+            for row in rows:
+                cursor = row["cursor"]
+                emit(row)
+            if time.monotonic() >= deadline:
+                return
+            if len(rows) < 500:
+                time.sleep(0.4)
+    if op == "list":
+        return [r for r in rpc("sessions") if not agent or agent == r["agent_id"]]
+    if op == "start":
+        agent = agent or rpc("snapshot")["main_agent_id"]
+        session = find(rpc("sessions"), "agent_id", agent)
+    else:
+        session = find(rpc("sessions"), "session_id", a.id)
+    sid = session["session_id"]
+    target = dict(agentId=session["agent_id"], session_id=sid)
+    if op == "stop":
+        return write("main_stop", **target)
+    if op in ("start", "send"):
+        if a.text is not None or op == "send":
+            mid = str(
+                uuid.uuid5(uuid.NAMESPACE_URL, sid + options.request_id)
+                if options.request_id
+                else uuid.uuid4()
+            )
+            write("chat", id=mid, text=a.text, **target)
+            session["message_id"] = mid
+        return session
+    while True:
+        result = rpc("sessions", session_id=sid, after=a.after)
+        if op == "read" or not result["busy"]:
+            return result
+        if time.monotonic() >= deadline:
+            raise TimeoutError("等待超时")
+        time.sleep(0.3)
+
+
+try:
+    output = run()
+    if output is not None:
+        emit(output)
+except (TimeoutError, subprocess.TimeoutExpired) as e:
+    emit({"error": str(e)})
+    sys.exit(124)
+except (OSError, ValueError, subprocess.CalledProcessError) as e:
+    emit({"error": str(e)})
+    sys.exit(1)

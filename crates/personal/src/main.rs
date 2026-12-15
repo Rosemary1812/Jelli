@@ -1,3 +1,4 @@
+mod operations;
 mod connection;
 mod documents;
 mod execution_dir;
@@ -73,12 +74,14 @@ impl App {
         let result = f(&mut next)?;
         next.sequence = next.sequence.wrapping_add(1);
         let bytes = serde_json::to_string(&next).map_err(|e| e.to_string())?;
-        db.conn
-            .execute(
+        let tx=db.conn.unchecked_transaction().map_err(|e|e.to_string())?;
+        operations::record(&tx,&db.state,&next).map_err(|e|e.to_string())?;
+        tx.execute(
                 "INSERT OR REPLACE INTO agents_workspace VALUES(1,?1)",
                 [bytes],
             )
             .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e|e.to_string())?;
         db.state = next;
         Ok(result)
     }
@@ -164,7 +167,10 @@ impl App {
         let snapshot = || self.db.lock().unwrap().state.view(&aid);
         match method {
             "workspace_search" => Ok(json!(self.db.lock().unwrap().state.search(&text(args, "query")))),
-            "set_permission" => self.edit(|w| {
+            "sessions" => self.sessions(args),
+            "events" => self.events(args),
+            "status" => Ok(json!({"version":env!("CARGO_PKG_VERSION"),"protocol":DAEMON_PROTOCOL,"workspace":self.root,"notification":"in_app_only"})),
+            "set_permission" => self.mutate(method,args,&aid,engine,|w| {
                 let mode = serde_json::from_value(args["mode"].clone()).map_err(|_| "无效权限模式")?;
                 let member = w.member_mut(&aid)?;
                 member.permission = mode;
@@ -214,7 +220,7 @@ impl App {
                 Ok(json!(db.state.members.values().flat_map(|a|a.routines.iter().map(|r|r.view(a))).collect::<Vec<_>>()))
             }
             "routine_list" => Ok(json!(snapshot()?.routines)),
-            "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel" => self.edit(|w| {
+            "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel" => self.mutate(method,args,&aid,engine,|w| {
                 let caller = w.member(&aid)?;
                 let owner = caller.identity().to_owned();
                 let ceiling = if engine.is_some() {
@@ -233,12 +239,13 @@ impl App {
                 }
             }),
             "agent_list" => Ok(json!(snapshot()?.agents)),
-            "agent_create" => self.edit(|w| w.create(&aid, args)),
+            "agent_create" => self.mutate(method,args,&aid,engine,|w| w.create(&aid, args)),
             "chat" => {
                 let message = required(args, "text")?;
                 let mid = required(args, "id")?;
+                if mid.starts_with("routine:") || mid.starts_with("reply:"){return Err("保留的消息编号".into());}
                 let attachments = self.attachment_data(&message);
-                self.edit(|w| {
+                self.mutate(method,args,&aid,engine,|w| {
                     w.chat(
                         &aid,
                         mid.clone(),
@@ -280,7 +287,7 @@ impl App {
             }
             "rename_agent" => {
                 let name = required(args, "name")?;
-                self.edit(|w| {
+                self.mutate(method,args,&aid,engine,|w| {
                     if w.members.values().any(|m| m.owner_id.is_empty() && m.id != aid && m.settings.name == name) {
                         return Err("已有同名 Agent".into());
                     }
@@ -307,7 +314,7 @@ impl App {
                     return Ok(json!(connection::models(&candidate)?));
                 }
                 connection::probe(&candidate)?;
-                self.edit(|w| w.switch_engine(&aid, &selected, candidate))?;
+                self.mutate(method,args,&aid,engine,|w| w.switch_engine(&aid, &selected, candidate))?;
                 self.wake_pending();
                 Ok(json!(true))
             }
@@ -359,7 +366,7 @@ impl App {
                         return Err("连接配置已更改，请重新连接".into());
                     }
                 }
-                self.edit(|w| {
+                self.mutate(method,args,&aid,engine,|w| {
                     let member = w.member(&aid)?;
                     if completing {
                         if member.setup() == "ready" {
@@ -408,7 +415,7 @@ impl App {
             }
             "task_start" | "task_continue" => {
                 let out = self
-                    .edit(|w| w.assign(&aid, args, method == "task_continue", engine.is_none(), &self.root))?;
+                    .mutate(method,args,&aid,engine,|w| w.assign(&aid, args, method == "task_continue", engine.is_none(), &self.root))?;
                 self.wake_pending();
                 Ok(out)
             }
@@ -423,7 +430,7 @@ impl App {
                     ))
                 }
             }
-            "task_review" => self.edit(|w| {
+            "task_review" => self.mutate(method,args,&aid,engine,|w| {
                 let tid = required(args, "id")?;
 
                 let idx = w.tasks.iter()
@@ -452,7 +459,7 @@ impl App {
             }),
             "task_stop" => {
                 let tid = required(args, "id")?;
-                let target = self.edit(|w| w.stop_task(&aid, &tid, engine.is_none()))?;
+                let target = self.mutate(method,args,&aid,engine,|w| w.stop_task(&aid, &tid, engine.is_none()))?;
                 if let Some((target, mid)) = target {
                     self.control(&target, runtime::Control::Stop(mid))?
                 }
@@ -460,12 +467,12 @@ impl App {
                 Ok(json!(true))
             }
             "main_stop" => {
-                let mid = self.edit(|w| {
+                let mid = self.mutate(method,args,&aid,engine,|w| {
                     let pending: Vec<_> = w
                         .member(&aid)?
                         .queue
                         .iter()
-                        .filter(|q| q.status == "queued")
+                        .filter(|q| q.status == "queued" && (args.get("session_id").is_none() || q.assignment.is_none()))
                         .cloned()
                         .collect();
                     for q in pending {
@@ -474,7 +481,7 @@ impl App {
                     Ok(w.member(&aid)?
                         .queue
                         .iter()
-                        .find(|q| q.status == "sending")
+                        .find(|q| q.status == "sending" && (args.get("session_id").is_none() || q.assignment.is_none()))
                         .map(|q| q.id.clone()))
                 })?;
                 self.wake_pending();
@@ -730,7 +737,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let conn = Connection::open(root.join("personal.sqlite"))?;
-    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS agents_workspace(id INTEGER PRIMARY KEY, body TEXT NOT NULL);")?;
+    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,session TEXT,task TEXT,schedule TEXT,body TEXT); CREATE TABLE IF NOT EXISTS agents_workspace(id INTEGER PRIMARY KEY, body TEXT NOT NULL);")?;
     let mut state = match conn.query_row("SELECT body FROM agents_workspace WHERE id=1", [], |r| {
         r.get::<_, String>(0)
     }) {

@@ -82,7 +82,7 @@ class Adapter:
         self.text = ''
 
     def start(self, args):
-        env = {k: v for k, v in os.environ.items() if not k.startswith('PERSONAL_')}
+        env = {**{k: v for k, v in os.environ.items() if not k.startswith('PERSONAL_')}, 'TIDEPOOL_ENGINE': '1'}
         if self.kernel == 'opencode' and self.permission_mode != 'full':
             # OpenCode 1.x exposes primary agents as ACP modes. Its own
             # permission evaluator processes this agent's last-match catch-all.
