@@ -1,0 +1,110 @@
+use super::*;
+
+impl Member {
+    pub fn delivery(&mut self, mid: &str, status: &str) {
+        let Some(q) = self.queue.iter_mut().find(|q| q.id == mid) else {
+            return;
+        };
+        q.status = status.into();
+        for m in self
+            .messages
+            .iter_mut()
+            .filter(|m| m.id == mid || q.joined.contains(&m.id))
+        {
+            m.status = if status == "queued" && !q.parent.is_empty() {
+                "guiding"
+            } else {
+                status
+            }
+            .into();
+        }
+    }
+
+    pub fn finish_guidance(&mut self, turn: &Input, outcome: &str) {
+        let mut pending = Vec::new();
+        let mut uncertain = false;
+        self.queue.retain(|q| {
+            if q.parent != turn.id {
+                return true;
+            }
+            match q.status.as_str() {
+                "accepted" if outcome == "cancelled" => pending.push(q.clone()),
+                "dispatching" | "accepted" => {
+                    uncertain = true;
+                    if let Some(m) = self.messages.iter_mut().find(|m| m.id == q.id) {
+                        m.status = "unconfirmed".into();
+                    }
+                }
+                "deferred" => {
+                    uncertain = true;
+                    pending.push(q.clone());
+                }
+                "guiding" => pending.push(q.clone()),
+                _ => return true,
+            }
+            false
+        });
+        if pending.is_empty() {
+            return;
+        }
+        let mut next = pending.remove(0);
+        let mut text = format!(
+            "原任务（仅供参考，勿重新执行）：\n{}\n请先核对已有进度，不重复已完成的操作，无法确认时先询问。按以下补充继续：\n{}",
+            turn.text, next.text
+        );
+        for q in pending {
+            next.joined.push(q.id);
+            text.push_str(&format!("\n{}", q.text));
+            next.permission_cap = next.permission_cap.min(q.permission_cap);
+        }
+        next.text = text;
+        let mid = next.id.clone();
+        self.queue.insert(0, next);
+        let safe =
+            !uncertain && self.status != "stopping" && matches!(outcome, "review" | "continued");
+        self.delivery(&mid, if safe { "queued" } else { "paused" });
+    }
+}
+
+impl App {
+    pub fn guidance(
+        &self,
+        aid: &str,
+        turn: &Input,
+        mode: model::Permission,
+        direct: bool,
+        resumable: bool,
+    ) -> Result<Option<Input>, String> {
+        let db = self.db.lock().unwrap();
+        let a = db.state.member(aid)?;
+        if a.status != "running"
+            || a.queue.iter().any(|i| i.status == "deferred")
+            || a.approvals.iter().any(|p| p.status == "pending")
+        {
+            return Ok(None);
+        }
+        let Some(input) = a
+            .queue
+            .iter()
+            .find(|i| i.parent == turn.id && i.status == "guiding")
+        else {
+            return Ok(None);
+        };
+        let input = input.clone();
+        drop(db);
+        self.edit(|w| {
+            let a = w.member_mut(aid)?;
+            if a.status != "running" || a.approvals.iter().any(|p| p.status == "pending") {
+                return Ok(None);
+            }
+            if (!direct && !resumable) || input.permission_cap < Some(mode) || a.permission < mode {
+                a.delivery(&input.id, "deferred");
+                return Ok(None);
+            }
+            if direct {
+                a.delivery(&input.id, "dispatching");
+            }
+            Ok(Some(input))
+        })
+    }
+}

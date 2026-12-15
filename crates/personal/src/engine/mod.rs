@@ -195,6 +195,7 @@ impl Peer {
                 }
                 Event::Tool(v) => self.send(v)?,
                 Event::Parent(v) => match field(&v, "type") {
+                    "steer" => return Ok(Some(json!({"method":"tidepool/steer","params":v}))),
                     "abort" => {
                         self.cancelled = true;
                         return Ok(None);
@@ -310,7 +311,7 @@ impl Turn {
             Err(e) if e.to_string().is_empty() => "内核请求失败".into(),
             Err(e) => e.to_string(),
         };
-        let aborted = peer.cancelled;
+        let aborted = peer.cancelled && error.is_empty();
         let body = std::mem::take(&mut peer.body);
         drop(peer);
         emit(

@@ -14,6 +14,7 @@ mod presentation;
 mod routines;
 mod runtime;
 mod search;
+mod guidance;
 use fs2::FileExt;
 use model::{Input, Member, Workspace};
 use personal::*;
@@ -484,8 +485,28 @@ impl App {
                 self.wake_pending();
                 Ok(json!(true))
             }
+            "resume_guidance" => {
+                let mid = required(args, "id")?;
+                self.mutate(method,args,&aid,engine,|w| {
+                    let a = w.member_mut(&aid)?;
+                    if a.sending() { return Err("请等待当前执行结束".into()); }
+                    if a.queue.iter().any(|q| q.id == mid && q.status == "paused") {
+                        a.delivery(&mid, "queued");
+                    }
+                    Ok(())
+                })?;
+                self.wake_pending();
+                Ok(json!(true))
+            }
             "main_stop" => {
                 let mid = self.mutate(method,args,&aid,engine,|w| {
+                    let a = w.member_mut(&aid)?;
+                    if a.sending() {
+                        a.status = "stopping".into();
+                    }
+                    let saved: Vec<_> = a.queue.iter().filter(|q| q.status == "queued" && !q.parent.is_empty())
+                        .map(|q| q.id.clone()).collect();
+                    for mid in saved { a.delivery(&mid, "paused"); }
                     let pending: Vec<_> = w
                         .member(&aid)?
                         .queue

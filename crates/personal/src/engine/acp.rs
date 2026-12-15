@@ -1,5 +1,6 @@
 use super::*;
 pub(super) struct Acp<'a> {
+    resumable: bool,
     peer: &'a mut Peer,
     seq: u64,
     auth: Value,
@@ -77,6 +78,7 @@ fn select(info: &Value, k: &str, wanted: &str) -> Option<(String, String, String
 impl<'a> Acp<'a> {
     pub fn new(peer: &'a mut Peer, k: &str) -> Self {
         Self {
+            resumable: false,
             peer,
             seq: 0,
             auth: Value::Null,
@@ -122,7 +124,7 @@ impl<'a> Acp<'a> {
         let prompting = method == "session/prompt";
         if prompting {
             self.peer.prompt(packet)?;
-            emit(json!({"type":"turn_started"}))
+            emit(json!({"type":"turn_started","resumable":self.resumable}))
         } else {
             self.peer.send(packet)?;
         }
@@ -309,6 +311,7 @@ impl Turn {
         peer.deadline = Some(Instant::now() + Duration::from_secs(60));
         let mut acp = Acp::new(peer, &self.kernel);
         let caps = acp.initialize()?;
+        acp.resumable = caps["loadSession"] == true || caps["sessionCapabilities"]["resume"].is_object();
         let mut server = tools::server(address)?;
         server["name"] = json!("tidepool");
         server["env"] = json!([]);
@@ -351,6 +354,7 @@ impl Turn {
         match field(&result, "stopReason") {
             "cancelled" => peer.cancelled = true,
             "end_turn" => {
+                peer.cancelled = false;
                 let h = format!("{history}\n用户：{message}\n助手：{}", peer.body);
                 let start = h.char_indices().rev().nth(15999).map_or(0, |(i, _)| i);
                 self.save(

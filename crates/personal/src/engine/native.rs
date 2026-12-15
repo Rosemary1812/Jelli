@@ -30,6 +30,7 @@ impl Turn {
         let schema = schema_id();
         let mut thread = String::new();
         let mut turn = String::new();
+        let mut steering = None;
         let mut total = Value::Null;
         loop {
             let Some(v) = peer.receive()? else {
@@ -45,6 +46,19 @@ impl Turn {
             let p = &v["params"];
             let r = &v["result"];
             match field(&v, "method") {
+                "tidepool/steer" if !turn.is_empty() && !peer.cancelled => {
+                    let key = format!("steer:{}", id());
+                    peer.send(json!({"id":key,"method":"turn/steer","params":{
+                        "threadId":thread,"expectedTurnId":turn,
+                        "input":[{"type":"text","text":p["message"]}]
+                    }}))?;
+                    steering = Some((key, p["id"].clone()));
+                }
+                "" if steering.as_ref().is_some_and(|(key,_)| rid == key) => {
+                    let (_, mid) = steering.take().unwrap();
+                    emit(json!({"type":"response","command":"steer","id":mid,
+                        "success":v.get("error").is_none() && r["turnId"] == turn}));
+                }
                 "" if v.get("error").is_some() => return Err(text(&v["error"], "message").into()),
                 "" if rid == "init" && thread.is_empty() => {
                     peer.send(json!({"method":"initialized","params":{}}))?;

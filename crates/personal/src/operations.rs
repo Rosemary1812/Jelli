@@ -60,7 +60,7 @@ impl App {
             result["cursor"] = json!(
                 a.messages
                     .iter()
-                    .position(|m| matches!(m.status.as_str(), "queued" | "sending" | "streaming"))
+                    .position(|m| matches!(m.status.as_str(), "queued" | "sending" | "streaming" | "guiding" | "dispatching" | "paused" | "deferred" | "accepted"))
                     .unwrap_or(a.messages.len())
             );
             return Ok(result);
