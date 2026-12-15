@@ -9,7 +9,6 @@ type Routine = Snapshot["routines"][number];
 const clock = new Path2D("M10 2.5a7.5 7.5 0 1 0 .01 0 M10 5.7v4.5l3 1.8");
 const weekdays = ["", "一", "二", "三", "四", "五", "六", "日"];
 const muted = () => dark() ? "#b5b2bc" : "#706e76";
-const filters = ["全部", "即将执行", "重复", "已暂停", "历史"];
 const ended = (r: Routine) => ["completed", "cancelled"].includes(r.state);
 
 function schedule(r: Routine) {
@@ -33,54 +32,44 @@ function historyLine(value: string) {
   return `${dayLabel(time)} ${clockTime(time)} · ${detail.replace(status, labels[status] ?? status)}`;
 }
 
-function Link(p: { label: string; active?: boolean; press: () => void; danger?: boolean }) {
+function Link(p: { label: string; press: () => void; danger?: boolean }) {
   return <Button accessibilityLabel={p.label} onPress={p.press} hoverStyle={{ backgroundColor: c.bubble }}
-    style={{ borderRadius: 8, paddingHorizontal: 6, paddingVertical: 5, backgroundColor: p.active ? c.bubble : "transparent" }}>
-    <Text style={{ fontSize: 12, color: p.danger ? "#ce5145" : p.active ? c.text : muted(), fontWeight: p.active ? "600" : "400" }}>{p.label}</Text>
+    style={{ borderRadius: 8, paddingHorizontal: 6, paddingVertical: 5 }}>
+    <Text style={{ fontSize: 12, color: p.danger ? "#ce5145" : muted() }}>{p.label}</Text>
   </Button>;
 }
 
 export function RoutinesSection(p: { snapshot: () => Snapshot | null; refresh: () => Promise<void> }) {
-  const expanded = signal(false), filter = signal("全部"), agent = signal(""), selected = signal("");
-  const choosing = signal(false);
-  const routines = computed(() => (p.snapshot()?.routines ?? []).filter(r => {
-    if (agent() && r.agentId !== agent()) return false;
-    if (filter() === "历史") return ended(r) || r.history.length > 0;
-    if (ended(r)) return false;
-    if (filter() === "已暂停") return !r.enabled;
-    if (filter() === "重复") return r.frequency !== "once";
-    if (filter() === "即将执行") return r.enabled;
-    return true;
-  }).sort((a,b) => Number(b.enabled) - Number(a.enabled) || Date.parse(a.nextAt) - Date.parse(b.nextAt)));
+  const expanded = signal(false), selected = signal(""), showArchive = signal(false);
+  const routines = computed(() => (p.snapshot()?.routines ?? [])
+    .filter(r => !ended(r))
+    .sort((a,b) => Number(b.enabled) - Number(a.enabled) || Date.parse(a.nextAt) - Date.parse(b.nextAt)));
+  const archived = computed(() => (p.snapshot()?.routines ?? []).filter(ended));
   const visible = () => expanded() ? routines() : routines().slice(0, 5);
-  function reset() { expanded.set(false); selected.set(""); }
-  function choose(id: string) { agent.set(id); choosing.set(false); reset(); }
+  function select(id: string) { selected.set(selected() === id ? "" : id); }
   return <View testID="routines-section" style={{ gap: 7 }}>
-    <View style={row}>
-      <Text style={{ flex: 1, fontSize: 15, fontWeight: "600", color: c.text }}>定时任务</Text>
-      <Link label={(p.snapshot()?.agents.find(a => a.id === agent())?.name ?? "全部助手") + " ⌄"} press={() => choosing.set(!choosing())} />
-    </View>
-    <If when={choosing()}>
-      <View style={{ ...row, flexWrap: "wrap", gap: 2 }}>
-        <Link label="全部助手" active={!agent()} press={() => choose("")} />
-        <Each of={p.snapshot()?.agents ?? []} key={a => a.id}>{a => <Link label={a().name} active={agent() === a().id} press={() => choose(a().id)} />}</Each>
-      </View>
-    </If>
-    <View style={{ ...row, gap: 1, flexWrap: "wrap" }}>
-      <Each of={filters} key={label => label}>{label => <Link label={label()} active={filter() === label()} press={() => { filter.set(label()); reset(); }} />}</Each>
-    </View>
+    <Text style={{ fontSize: 15, fontWeight: "600", color: c.text }}>定时任务</Text>
     <View style={{ backgroundColor: c.card, borderRadius: 15, borderWidth: 1, borderColor: c.line, padding: 5 }}>
-      <If when={!routines().length}><Text style={{ color: muted(), fontSize: 13, padding: 12 }}>{filter() === "全部" ? "试试在聊天里说「半小时后提醒我晒衣服」" : "暂无符合条件的任务"}</Text></If>
-      <Each of={visible()} key={r => r.id}>{r => <RoutineRow routine={r} refresh={p.refresh} showAgent={!agent()} history={filter() === "历史"}
-        open={selected() === r().id} select={() => selected.set(selected() === r().id ? "" : r().id)} />}</Each>
+      <If when={!routines().length}><Text style={{ color: muted(), fontSize: 13, padding: 12 }}>试试在聊天里说「半小时后提醒我晒衣服」</Text></If>
+      <Each of={visible()} key={r => r.id}>{r => <RoutineRow routine={r} refresh={p.refresh}
+        open={selected() === r().id} select={() => select(r().id)} />}</Each>
       <If when={routines().length > 5}>
         <View style={{ alignItems: "center", paddingTop: 4 }}><Link label={expanded() ? "收起" : "查看更多"} press={() => expanded.set(!expanded())} /></View>
+      </If>
+      <If when={archived().length > 0}>
+        <View style={{ alignItems: "center" }}>
+          <Link label={showArchive() ? "收起已结束的任务" : "查看已结束的任务"} press={() => showArchive.set(!showArchive())} />
+        </View>
+        <If when={showArchive()}>
+          <Each of={archived()} key={r => r.id}>{r => <RoutineRow routine={r} refresh={p.refresh}
+            open={selected() === r().id} select={() => select(r().id)} />}</Each>
+        </If>
       </If>
     </View>
   </View>;
 }
 
-function RoutineRow(p: { routine: () => Routine; refresh: () => Promise<void>; showAgent: boolean; open: boolean; select: () => void; history: boolean }) {
+function RoutineRow(p: { routine: () => Routine; refresh: () => Promise<void>; open: boolean; select: () => void }) {
   const r = p.routine;
   const saving = signal(false), error = signal(""), draft = signal(""), version = signal(0), confirm = signal(false);
   async function save(operation: string, value: string, expected: number) {
@@ -106,10 +95,10 @@ function RoutineRow(p: { routine: () => Routine; refresh: () => Promise<void>; s
         }} />
         <View style={{ flex: 1, gap: 3 }}>
           <Text style={{ color: c.text, fontSize: 14, numberOfLines: 1 }}>{r().title}</Text>
-          <Text style={{ color: muted(), fontSize: 12, numberOfLines: 1 }}>{schedule(r()) + (p.showAgent ? " · " + r().agentName : "")}</Text>
+          <Text style={{ color: muted(), fontSize: 12, numberOfLines: 1 }}>{schedule(r())}</Text>
         </View>
       </Button>
-      <If when={!once() && !ended(r()) && !p.history} else={<Link label={p.open ? "⌃" : "›"} press={select} />}>
+      <If when={!once() && !ended(r())} else={<Link label={p.open ? "⌃" : "›"} press={select} />}>
         <Switch testID={`routine-switch-${r().id}`} accessibilityLabel={`${r().enabled ? "暂停" : "启用"} ${r().title}`}
           checked={r().enabled} disabled={saving()} onChange={e => { void save("toggle", String(e.checked), r().version); }}
           hitSlop={5} style={{ padding: 2, borderRadius: 12 }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
@@ -121,7 +110,7 @@ function RoutineRow(p: { routine: () => Routine; refresh: () => Promise<void>; s
       <View style={{ paddingHorizontal: 12, paddingBottom: 9, gap: 6 }}>
         <Text style={{ fontSize: 13, color: c.text }}>{r().prompt}</Text>
         <Text style={{ fontSize: 12, color: muted() }}>{r().timezone + " · " + (r().action === "work" ? "助手执行" : r().notification === "accepted" ? "系统已登记" : r().notification === "already_delivered" ? "系统已投递" : r().notification === "unknown" ? "系统状态未知" : "应用内提醒")}</Text>
-        <If when={!ended(r()) && !p.history}>
+        <If when={!ended(r())}>
           <If when={version() > 0} else={<View style={row}>
             <Link label="修改时间" press={() => { draft.set(once() ? r().nextAt.slice(0, 16).replace("T", " ") : r().time); version.set(r().version); }} />
             <Link label={confirm() ? "确认取消" : "取消任务"} danger press={() => confirm() ? void save("cancel", "", r().version) : confirm.set(true)} />

@@ -55,7 +55,7 @@ impl Personal {
     /// Read the persisted state through the local daemon.
     pub async fn snapshot(agent_id: String) -> Result<Snapshot, String> {
         blocking(move || {
-            serde_json::from_value(request("snapshot", json!({"agentId":agent_id,"allRoutines":true}))?).map_err(|e| e.to_string())
+            serde_json::from_value(request("snapshot", json!({"agentId":agent_id}))?).map_err(|e| e.to_string())
         })
         .await
         .map_err(|e| e.to_string())?

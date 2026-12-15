@@ -199,9 +199,6 @@ impl App {
                 let db = self.db.lock().unwrap();
                 let mut view = db.state.view(&aid)?;
                 view.attention = db.state.attention();
-                if args["allRoutines"]==true {
-                    view.routines=db.state.members.values().flat_map(|a|a.routines.iter().map(|r|r.view(a))).collect();
-                }
                 match documents::legacy_view(&self.root, db.state.member(&aid)?) {
                     Ok(rows) => view.memories = rows,
                     Err(error) => {
