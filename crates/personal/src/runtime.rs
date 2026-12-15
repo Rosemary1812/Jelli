@@ -240,8 +240,16 @@ pub fn schedule(app: App, jobs: mpsc::Receiver<()>) {
             std::thread::spawn(move || {
                 let token = id();
                 app.tokens.lock().unwrap().insert(token.clone(), member.id.clone());
-                let outcome = run_turn(&app, &member, &input, &token, &rx);
+                let mut outcome = run_turn(&app, &member, &input, &token, &rx);
                 app.tokens.lock().unwrap().remove(&token);
+                let receipts=app.confirmations.lock().unwrap().remove(&token).unwrap_or_default();
+                if outcome.status=="review" && confirmation::direct(&input) {
+                    if receipts.len()==1 {
+                        outcome.body=receipts.into_values().next().unwrap();
+                    } else if receipts.is_empty() && input.text.contains("后提醒我") && !input.text.contains(['，',',']) {
+                        outcome.body="没有收到后台登记回执，暂时无法确认提醒。请在活动页核对。".into();
+                    }
+                }
                 app.controls.lock().unwrap().remove(&member.id);
                 // Keep the durable sending reservation until the outcome and its report
                 // commit together. Retrying this write never reruns the engine.
@@ -351,7 +359,7 @@ fn run_turn(
                 }
                 "message_update" if v["assistantMessageEvent"]["type"] == "text_delta" => {
                     stream.push_str(&text(&v["assistantMessageEvent"], "delta"));
-                    if last.elapsed() > Duration::from_millis(220) {
+                    if !confirmation::direct(q) && last.elapsed() > Duration::from_millis(220) {
                         app.edit(|w| {
                             let a = w.member_mut(aid)?;
                             let mid = format!("reply:{}", q.id);
