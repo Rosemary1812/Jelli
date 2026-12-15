@@ -6,7 +6,7 @@ use model::Permission;
 pub struct ScheduledRoutine {
     pub plan: Routine,
     ceiling: Permission,
-    next_due: i64,
+    pub next_due: i64,
     #[serde(default)]
     pub errors: std::collections::BTreeMap<String, String>,
 }
@@ -242,6 +242,9 @@ impl Member {
             scratch.routines.clear();
             scratch.create_routine(&data, ceiling, now)?;
             let mut updated = scratch.routines.pop().unwrap();
+            if old.action == "remind" && updated.plan.action != "remind" {
+                updated.plan.notification = "removing".into();
+            }
             updated.plan.id = rid;
             updated.plan.version = old.version + 1;
             updated.plan.enabled = old.enabled;
@@ -335,6 +338,7 @@ impl Member {
 
 pub fn start(app: App) {
     std::thread::spawn(move || {
+        let mut poll = 0;
         loop {
             let now = Timestamp::now();
             let due = {
@@ -351,12 +355,17 @@ pub fn start(app: App) {
                     })
                     .collect::<Vec<_>>()
             };
+            let sync = !due.is_empty() || poll == 0;
+            poll = (poll + 1) % 300;
             for (aid, rid) in due {
                 match app.edit(|w| w.member_mut(&aid)?.enqueue_routine(&rid, now)) {
                     Ok(true) => app.wake_pending(),
                     Ok(false) => (),
                     Err(error) => eprintln!("例行任务 {rid} 入队失败：{error}"),
                 }
+            }
+            if sync && let Err(e) = app.reconcile() {
+                eprintln!("通知同步失败：{e}");
             }
             std::thread::sleep(Duration::from_secs(1));
         }

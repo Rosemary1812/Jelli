@@ -1,3 +1,4 @@
+mod notifications;
 mod operations;
 mod connection;
 mod documents;
@@ -169,7 +170,7 @@ impl App {
             "workspace_search" => Ok(json!(self.db.lock().unwrap().state.search(&text(args, "query")))),
             "sessions" => self.sessions(args),
             "events" => self.events(args),
-            "status" => Ok(json!({"version":env!("CARGO_PKG_VERSION"),"protocol":DAEMON_PROTOCOL,"workspace":self.root,"notification":"in_app_only"})),
+            "status" => Ok(json!({"version":env!("CARGO_PKG_VERSION"),"protocol":DAEMON_PROTOCOL,"workspace":self.root,"notification":self.notification_status()})),
             "set_permission" => self.mutate(method,args,&aid,engine,|w| {
                 let mode = serde_json::from_value(args["mode"].clone()).map_err(|_| "无效权限模式")?;
                 let member = w.member_mut(&aid)?;
@@ -237,7 +238,7 @@ impl App {
                 } else {
                     member.set_routine_enabled(args, ceiling, now)
                 }
-            }),
+            }).and_then(|row|self.synced(row)),
             "agent_list" => Ok(json!(snapshot()?.agents)),
             "agent_create" => self.mutate(method,args,&aid,engine,|w| w.create(&aid, args)),
             "chat" => {
@@ -807,6 +808,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .and_then(|_| app.api(&method, args, Some(&aid)));
                 respond(req, result);
             });
+        } else if matches!(method.as_str(),"routine_create"|"routine_set_enabled"|"routine_edit"|"routine_cancel"|"status") {
+            let app=app.clone();
+            std::thread::spawn(move || respond(req,app.api(&method,&request["args"],engine.as_deref())));
         } else if matches!(method.as_str(), "diagnose_local_engine" | "local_engines" | "connect_agent" | "engine_models" | "switch_engine") && engine.is_none() {
             // A CLI handshake can take seconds. Keep snapshots and active engines responsive.
             let app = app.clone();
