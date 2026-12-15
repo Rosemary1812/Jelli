@@ -118,11 +118,13 @@ impl<'a> Acp<'a> {
     }
     fn request(&mut self, method: &str, params: Value) -> Result<Value> {
         self.seq += 1;
-        self.peer
-            .send(json!({"jsonrpc":"2.0","id":self.seq,"method":method,"params":params}))?;
+        let packet = json!({"jsonrpc":"2.0","id":self.seq,"method":method,"params":params});
         let prompting = method == "session/prompt";
         if prompting {
+            self.peer.prompt(packet)?;
             emit(json!({"type":"turn_started"}))
+        } else {
+            self.peer.send(packet)?;
         }
         loop {
             let Some(v) = self.peer.receive()? else {
@@ -337,7 +339,6 @@ impl Turn {
         )?;
         acp.model(&info, &env::var("PERSONAL_ACP_MODEL").unwrap_or_default())?;
         acp.configure(&info, &self.mode, self.argv.iter().any(|s| s == "acp"))?;
-        acp.peer.deadline = None;
         let result = acp.request("session/prompt", json!({"sessionId":session,"prompt":[{"type":"text","text":system},{"type":"text","text":message}]}))?;
         usage(
             &result["usage"],

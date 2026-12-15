@@ -21,17 +21,19 @@ pub fn call(method: &str, args: Value) -> Result<Value> {
         Duration::from_secs(300),
     )?)
 }
-fn invoke(params: &Value) -> Result<String> {
+fn invoke(params: &Value, report: bool) -> Result<String> {
     let name = required(params, "name")?;
     if !items(&SCHEMA).any(|t| t["name"] == name) {
         return Err("未知的 Tidepool 工具".into());
     }
-    emit(json!({"type":"tool_execution_start","toolName":name}));
+    if report {
+        emit(json!({"type":"tool_execution_start","toolName":name}));
+    }
     Ok(call(&name, params.get("arguments").cloned().unwrap_or(json!({})))?.to_string())
 }
 pub(super) fn dynamic(tx: mpsc::Sender<Event>, rid: Value, p: Value) {
     thread::spawn(move || {
-        let result = invoke(&json!({"name":p["tool"],"arguments":p["arguments"]}));
+        let result = invoke(&json!({"name":p["tool"],"arguments":p["arguments"]}), true);
         let _=tx.send(Event::Tool(json!({"id":rid,"result":{"success":result.is_ok(),"contentItems":[{"type":"inputText","text":result.unwrap_or_else(|e|e.to_string())}]}})));
     });
 }
@@ -41,7 +43,7 @@ pub fn server(address: &Path) -> Result<Value> {
 fn handle(mut socket: UnixStream) -> Result<()> {
     let mut line = String::new();
     BufReader::new(&socket).read_line(&mut line)?;
-    let result = match invoke(&serde_json::from_str(&line)?) {
+    let result = match invoke(&serde_json::from_str(&line)?, true) {
         Ok(s) => json!({"text":s}),
         Err(e) => json!({"error":e.to_string()}),
     };
@@ -66,11 +68,7 @@ pub fn bridge() -> Result<tempfile::TempDir> {
 }
 fn forward(address: Option<&Path>, params: &Value) -> Result<String> {
     let Some(address) = address else {
-        let name = required(params, "name")?;
-        if !items(&SCHEMA).any(|t| t["name"] == name) {
-            return Err("未知的 Tidepool 工具".into());
-        }
-        return Ok(call(&name, params.get("arguments").cloned().unwrap_or(json!({})))?.to_string());
+        return invoke(params, false);
     };
     let mut socket = UnixStream::connect(address)?;
     socket.set_read_timeout(Some(Duration::from_secs(310)))?;

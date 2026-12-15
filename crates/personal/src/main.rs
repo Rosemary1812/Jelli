@@ -641,6 +641,19 @@ fn review(args: &Value, t: &Task) -> Result<Value, String> {
     }
     Ok(result)
 }
+#[test]
+fn review_checks_the_turn_question_and_evidence() {
+    let task = Task { id:"task".into(), turn:"turn".into(), revision:1, ..Default::default() };
+    let mut args = json!({"requirements_revision":1,"worker_request_id":"turn","summary":"checked","evidence":["log"],"question":"Continue?"});
+    assert_eq!(review(&args,&task).unwrap()["question"], "Continue?");
+    args["question"] = json!(" ");
+    assert!(review(&args,&task).is_err());
+    args["accept"] = json!(true);
+    args["evidence"] = json!(["🪸".repeat(2001)]);
+    assert!(review(&args,&task).is_err());
+    args["evidence"] = json!([]);
+    assert!(review(&args,&task).is_err());
+}
 fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
@@ -715,7 +728,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some("cli") => return cli::main(),
         Some("bridge") => return engine::tools::mcp(Some(&PathBuf::from(std::env::args_os().nth(2).ok_or("Missing bridge socket")?))),
         Some("adapter") => return engine::run(),
-        Some("connection") => return engine::check(&std::env::args().nth(2).ok_or("Missing action")?),
+        Some("connection") => {
+            if let Err(error) = engine::check(&std::env::args().nth(2).ok_or("Missing action")?) {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
         _ => {}
     }
     if ["TIDEPOOL_ENGINE","PERSONAL_ENGINE_TOKEN","PERSONAL_ENDPOINT"].iter().any(|key|std::env::var_os(key).is_some()) {

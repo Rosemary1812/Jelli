@@ -3,7 +3,13 @@ use sha2::{Digest, Sha256};
 
 const LEGACY_SCHEMA: &str = "6ef8fe0747e9a55b663c1354e66f25ed6dee9c47021df0c73cdd5e38ad368c93";
 fn schema_id() -> String {
-    format!("{:x}", Sha256::digest(tools::SCHEMA.to_string()))
+    let compact = format!("{:x}", Sha256::digest(tools::SCHEMA.to_string()));
+    // The same tools had a different JSON encoding in the Python adapter.
+    if compact == "09aa5003385c7989a1448cabfb7d5a813105c4551b349bc554eb2dfc0996fca9" {
+        LEGACY_SCHEMA.into()
+    } else {
+        compact
+    }
 }
 
 impl Turn {
@@ -48,7 +54,7 @@ impl Turn {
                     {
                         opts["model"] = json!(model)
                     }
-                    let method = if self.state["tool_schema"] == schema || self.state["tool_schema"] == LEGACY_SCHEMA {
+                    let method = if self.state["tool_schema"] == schema {
                         opts["threadId"] = json!(required(&self.state, "session")?);
                         total = self.state["reported_total"].clone();
                         "thread/resume"
@@ -80,8 +86,7 @@ impl Turn {
                     {
                         params["effort"] = json!(effort)
                     }
-                    peer.deadline = None;
-                    peer.send(json!({"id":"turn","method":"turn/start","params":params}))?;
+                    peer.prompt(json!({"id":"turn","method":"turn/start","params":params}))?;
                 }
                 "" if rid == "turn" => {
                     turn = required(&r["turn"], "id")?;
@@ -115,7 +120,7 @@ impl Turn {
                         self.save(&thread, json!({"tool_schema":schema,"reported_total":total}))?;
                     }
                 }
-                "turn/completed" if p["turn"]["id"] == turn && !turn.is_empty() => {
+                "turn/completed" if !turn.is_empty() && (p["turn"].get("id").is_none() || p["turn"]["id"] == turn) => {
                     match field(&p["turn"], "status") {
                         "interrupted" => peer.cancelled = true,
                         "completed" => peer.cancelled = false,
@@ -193,10 +198,9 @@ impl Turn {
         if peer.cancelled {
             return Ok(());
         }
-        peer.deadline = None;
         permission(&self.mode, "");
         let binding = self.binding.clone();
-        peer.send(json!({"type":"user","session_id":binding,"message":{"role":"user","content":message},"parent_tool_use_id":null}))?;
+        peer.prompt(json!({"type":"user","session_id":binding,"message":{"role":"user","content":message},"parent_tool_use_id":null}))?;
         emit(json!({"type":"turn_started"}));
         while let Some(v) = peer.receive()? {
             match field(&v, "type") {

@@ -33,7 +33,7 @@ impl Peer {
         self.send(request.clone())?;
         loop {
             let v = self.receive()?.ok_or("已停止连接")?;
-            if v["id"] == request["id"] {
+            if v.get("method").is_none() && v["id"] == request["id"] {
                 return Ok(v);
             }
         }
@@ -56,7 +56,10 @@ impl Peer {
         let mut models = vec![];
         let mut cursor = Value::Null;
         let mut seen = std::collections::HashSet::new();
-        while list {
+        if !list {
+            return Ok(models);
+        }
+        loop {
             let v =
                 self.response(json!({"id":3,"method":"model/list","params":{"cursor":cursor}}))?;
             if v["error"]["code"] == -32601 {

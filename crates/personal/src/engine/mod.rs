@@ -86,6 +86,7 @@ struct Peer {
     tx: mpsc::Sender<Event>,
     deadline: Option<Instant>,
     lost: bool,
+    prompt_sent: bool,
     cancelled: bool,
     body: String,
     approvals: HashMap<String, (Value, Value)>,
@@ -154,6 +155,7 @@ impl Peer {
             tx,
             deadline: probe,
             lost: false,
+            prompt_sent: false,
             cancelled: false,
             body: String::new(),
             approvals: HashMap::new(),
@@ -166,13 +168,19 @@ impl Peer {
         }
         Ok(())
     }
+    fn prompt(&mut self, request: Value) -> Result<()> {
+        self.prompt_sent = true;
+        self.deadline = None;
+        self.send(request)
+    }
     fn receive(&mut self) -> Result<Option<Value>> {
         loop {
             let event = match self.deadline {
-                Some(d) => self
-                    .events
-                    .recv_timeout(d.saturating_duration_since(Instant::now()))
-                    .map_err(|_| "本地 Agent 连接超时，请检查它能否在终端启动后重试")?,
+                Some(d) => {
+                    let timeout = "本地 Agent 连接超时，请检查它能否在终端启动后重试";
+                    let left = d.checked_duration_since(Instant::now()).ok_or(timeout)?;
+                    self.events.recv_timeout(left).map_err(|_| timeout)?
+                }
                 None => self.events.recv()?,
             };
             match event {
@@ -281,10 +289,14 @@ impl Turn {
             "claude" => self.claude(&mut peer, message),
             _ => self.acp(&mut peer, message, system, &address),
         };
-        if peer.lost {
+        if peer.lost && peer.prompt_sent {
             return result;
         }
-        let error = result.err().map(|e| e.to_string()).unwrap_or_default();
+        let error = match result {
+            Ok(()) => String::new(),
+            Err(e) if e.to_string().is_empty() => "内核请求失败".into(),
+            Err(e) => e.to_string(),
+        };
         let aborted = peer.cancelled;
         let body = std::mem::take(&mut peer.body);
         drop(peer);

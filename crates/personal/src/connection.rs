@@ -6,7 +6,7 @@ use std::{
 };
 
 fn run(action: &str, settings: &Settings, input: &Value) -> Result<Value, String> {
-    let mut command = Command::new(std::env::current_exe().map_err(|e|e.to_string())?);
+    let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
     command.arg("connection").arg(action);
     if action != "discover" {
         command.current_dir(&settings.workspace);

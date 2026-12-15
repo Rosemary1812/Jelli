@@ -1,0 +1,59 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+app="$PWD/build/Tidepool.app"
+daemon="$app/Contents/MacOS/personal-daemon"
+sandbox=(/usr/bin/sandbox-exec -f "$PWD/tests/no-python.sb")
+codesign --verify --deep --strict "$app"
+[[ -z "$(find "$app" \( -name '*.py' -o -name '*.pyc' \) -print -quit)" ]]
+if "${sandbox[@]}" /bin/sh -c 'exec /usr/bin/python3 --version' >/dev/null 2>&1; then
+  echo 'Python is still executable' >&2
+  exit 1
+fi
+
+tmp="$(mktemp -d)"
+pid=
+cleanup() {
+  if [[ -n "$pid" ]]; then
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    "$daemon" rpc daemon_exit >/dev/null 2>&1 || true
+  fi
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+unset PERSONAL_DAEMON PERSONAL_EXTENSION
+for mode in fresh upgrade; do
+  export PERSONAL_HOME="$tmp/$mode"
+  profile="$PERSONAL_HOME/pi-profile"
+  if [[ "$mode" == upgrade ]]; then
+    mkdir -p "$profile"
+    echo '{"providers":{"openai-codex":{"apiKey":"!python3 /old/codex-access.py"},"other":{"apiKey":"keep"}}}' > "$profile/models.json"
+    echo '{"openai-codex":{"type":"api_key","key":"!python3 /old/codex-access.py"},"other":{"type":"api_key","key":"keep"}}' > "$profile/auth.json"
+  fi
+  "${sandbox[@]}" "$app/Contents/MacOS/Tidepool" &
+  pid=$!
+  for i in {1..100}; do
+    [[ -s "$PERSONAL_HOME/endpoint.json" ]] && break
+    sleep .2
+  done
+  kill -0 "$pid"
+  port=$(plutil -extract address raw "$PERSONAL_HOME/endpoint.json" | cut -d: -f2)
+  listener=$(lsof -t -iTCP:"$port" -sTCP:LISTEN)
+  ps -p "$listener" -o comm= | grep -F "$daemon"
+  "$daemon" rpc discover_agents
+  if [[ "$mode" == upgrade ]]; then
+    grep -F "$daemon' codex-access" "$profile/models.json"
+    for file in "$profile"/{auth,models}.json; do
+      grep -q keep "$file"
+      if grep -q python "$file"; then exit 1; fi
+    done
+  else
+    [[ ! -e "$profile" ]]
+  fi
+  kill "$pid"
+  wait "$pid" 2>/dev/null || true
+  "$daemon" rpc daemon_exit
+  pid=
+  echo "PASS bundled $mode"
+done
