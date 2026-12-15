@@ -8,6 +8,7 @@ native = ["dep:nsh-core"]
 
 [dependencies]
 base64 = "0.23"
+sha2 = "0.10"
 tempfile = "3"
 jiff = { version = "0.2", default-features = false, features = ["tz-system", "tzdb-zoneinfo"] }
 serde = { version = "1", features = ["derive"] }

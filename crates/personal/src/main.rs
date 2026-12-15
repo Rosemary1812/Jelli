@@ -1,3 +1,4 @@
+mod engine;
 mod login;
 mod confirmation;
 mod notifications;
@@ -725,6 +726,13 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    match std::env::args().nth(1).as_deref() {
+        Some("codex-access") if std::env::var("PERSONAL_KERNEL").as_deref() == Ok("pi") => return login::access(),
+        Some("bridge") => return engine::tools::mcp(Some(&PathBuf::from(std::env::args_os().nth(2).ok_or("Missing bridge socket")?))),
+        Some("adapter") => return engine::run(),
+        Some("connection") => return engine::check(&std::env::args().nth(2).ok_or("Missing action")?),
+        _ => {}
+    }
     if ["TIDEPOOL_ENGINE","PERSONAL_ENGINE_TOKEN","PERSONAL_ENDPOINT"].iter().any(|key|std::env::var_os(key).is_some()) {
         return Err("请使用活动回合的受限工具".into());
     }

@@ -11,13 +11,13 @@ pub enum Control {
 }
 struct Process {
     child: Child,
-    stdin: ChildStdin,
+    stdin: Option<ChildStdin>,
     events: mpsc::Receiver<Value>,
 }
 impl Drop for Process {
     fn drop(&mut self) {
         if self.child.try_wait().ok().flatten().is_none() {
-            unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
+            self.stdin.take();
             for _ in 0..20 {
                 if self.child.try_wait().ok().flatten().is_some() {
                     return;
@@ -31,8 +31,9 @@ impl Drop for Process {
 }
 impl Process {
     fn send(&mut self, msg: Value) -> Result<(), String> {
-        writeln!(self.stdin, "{msg}")
-            .and_then(|_| self.stdin.flush())
+        let stdin = self.stdin.as_mut().unwrap();
+        writeln!(stdin, "{msg}")
+            .and_then(|_| stdin.flush())
             .map_err(|e| e.to_string())
     }
 }
@@ -45,13 +46,13 @@ fn start(app: &App, member: &Member, token: &str) -> Result<Process, String> {
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let command = match settings.kernel.as_str() {
         "pi" => PathBuf::from(&settings.pi_path),
-        k if model::kernel(k).is_ok() => std::env::var_os("PERSONAL_EXTERNAL")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| repo().join("engines/agent.py")),
+        k if model::kernel(k).is_ok() => std::env::current_exe().map_err(|e|e.to_string())?,
         _ => return Err("不支持的内核".into()),
     };
     let mut cmd = Command::new(&command);
-    if settings.kernel == "pi" {
+    if settings.kernel != "pi" {
+        cmd.arg("adapter");
+    } else {
         let ext = std::env::var_os("PERSONAL_EXTENSION")
             .map(PathBuf::from)
             .unwrap_or_else(|| repo().join("extensions/coordinator.mjs"));
@@ -130,7 +131,7 @@ fn start(app: &App, member: &Member, token: &str) -> Result<Process, String> {
     });
     Ok(Process {
         child,
-        stdin,
+        stdin: Some(stdin),
         events,
     })
 }
