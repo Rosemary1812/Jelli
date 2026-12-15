@@ -48,7 +48,16 @@ pub struct Message {
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
+#[serde(default)]
 pub struct Routine {
+    pub version: u32,
+    pub action: String,
+    pub state: String,
+    pub next_at: String,
+    pub notification: String,
+    pub agent_id: String,
+    pub agent_name: String,
+    pub history: Vec<String>,
     pub id: String,
     pub title: String,
     pub prompt: String,
@@ -220,7 +229,7 @@ pub struct Endpoint {
     pub address: String,
     pub token: String,
 }
-pub const DAEMON_PROTOCOL: u64 = 5;
+pub const DAEMON_PROTOCOL: u64 = 6;
 
 pub fn compatible_daemon(snapshot: &serde_json::Value) -> bool {
     snapshot["daemon_protocol"].as_u64().is_some_and(|version| version >= DAEMON_PROTOCOL)

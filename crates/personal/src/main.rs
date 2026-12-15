@@ -142,7 +142,7 @@ impl App {
                 "context"
                     | "routine_list"
                     | "routine_create"
-                    | "routine_set_enabled"
+                    | "routine_set_enabled" | "routine_edit" | "routine_cancel"
                     | "agent_list"
                     | "agent_create"
                     | "task_start"
@@ -209,8 +209,12 @@ impl App {
                     json!({"agent_documents":{"profile": documents.profile, "memory": documents.memory, "memory_revision":documents.memory_revision},"agent_id":identity,"name":s.settings.name,"kernel":s.settings.kernel,"workspace":s.settings.workspace,"recent_messages":s.messages.iter().rev().take(24).collect::<Vec<_>>().into_iter().rev().map(|m| json!({"role":m.role,"text":m.text})).collect::<Vec<_>>(),"agents":s.agents}),
                 )
             }
+            "routine_list" if engine.is_none() && args["all"]==true => {
+                let db=self.db.lock().unwrap();
+                Ok(json!(db.state.members.values().flat_map(|a|a.routines.iter().map(|r|r.view(a))).collect::<Vec<_>>()))
+            }
             "routine_list" => Ok(json!(snapshot()?.routines)),
-            "routine_create" | "routine_set_enabled" => self.edit(|w| {
+            "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel" => self.edit(|w| {
                 let caller = w.member(&aid)?;
                 let owner = caller.identity().to_owned();
                 let ceiling = if engine.is_some() {
@@ -222,6 +226,8 @@ impl App {
                 let now = jiff::Timestamp::now();
                 if method == "routine_create" {
                     member.create_routine(args, ceiling, now)
+                } else if matches!(method,"routine_cancel"|"routine_edit") {
+                    member.change_routine(args,ceiling,now,method=="routine_cancel")
                 } else {
                     member.set_routine_enabled(args, ceiling, now)
                 }
@@ -782,7 +788,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         let method = text(&request, "method");
         if let Some(aid) = &engine
-            && matches!(method.as_str(), "agent_create" | "task_start" | "task_continue" | "task_stop" | "task_review" | "memory_update" | "routine_create" | "routine_set_enabled")
+            && matches!(method.as_str(), "agent_create" | "task_start" | "task_continue" | "task_stop" | "task_review" | "memory_update" | "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel")
             && app.db.lock().unwrap().state.member(aid).ok().and_then(|a| a.effective_permission) != Some(model::Permission::Full)
         {
             let token = auth;
