@@ -1,12 +1,14 @@
 """Exercise Tidepool's workspace tools using the actual turn token and HTTP server."""
 import json
+import os
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import tempfile
 import urllib.request
 import uuid
 
-from agent_workspace import until
+from agent_workspace import ROOT, until
 from local_setup import custom, running
 
 PI = """#!/usr/bin/env python3
@@ -119,6 +121,28 @@ def run():
             assert engine('routine_list', agentId=worker)['result'][0]['id'] == routine_id
             assert 'result' in engine('routine_set_enabled', id=routine_id, enabled=False)
             assert rpc('routine_list')[0]['enabled'] is False
+            cli = ROOT / 'scripts' / 'tidepool'
+            env = {**os.environ, 'PERSONAL_HOME': tmp}
+            created = json.loads(subprocess.check_output([
+                cli, 'schedules', 'create', '--daily', '07:00', '--prompt', 'CLI reminder'
+            ], env=env))
+            scoped = {**env, 'PERSONAL_ENDPOINT': 'http://' + endpoint['address'] + '/rpc',
+                      'PERSONAL_ENGINE_TOKEN': (home / 'token').read_text()}
+            config = json.loads(subprocess.check_output([cli, 'mcp-config'], env=scoped))
+            assert scoped['PERSONAL_ENGINE_TOKEN'] not in json.dumps(config)
+            mcp = config['mcpServers']['tidepool']
+            request = {'jsonrpc':'2.0','id':1,'method':'tools/call',
+                       'params':{'name':'routine_list','arguments':{'agentId':worker,'all':True}}}
+            packet = subprocess.check_output([mcp['command'], *mcp['args']], env=scoped,
+                input=json.dumps(request)+'\n', text=True)
+            rows = json.loads(json.loads(packet)['result']['content'][0]['text'])
+            assert [r['id'] for r in rows] == [routine_id,created['id']]
+            assert subprocess.run([cli,'sessions','list'],env=scoped,capture_output=True).returncode == 1
+            other = rpc('routine_create',agentId=worker,**routine)
+            assert 'error' in engine('routine_cancel',id=other['id'],version=1,agentId=worker)
+            assert 'error' in engine('routine_edit',id=other['id'],version=1,time='10:00')
+            assert rpc('routine_list',agentId=worker)[0]['enabled']
+            assert 'result' in engine('routine_cancel',id=created['id'],version=1)
             rpc('set_permission', agentId=worker, mode='full')
             rpc('main_stop')
             until(lambda: rpc('snapshot')['main_status'] == 'idle', 'stopped', 5)
@@ -135,7 +159,8 @@ def run():
             rpc('main_stop', agentId=worker)
             rpc('set_permission', mode='full')
         with running(home) as rpc:
-            restored, = rpc('routine_list')
+            restored, cancelled = rpc('routine_list')
+            assert cancelled['state'] == 'cancelled'
             assert restored['id'] == routine_id and restored['enabled'] is False
             assert restored['timezone'] == 'Asia/Shanghai' and restored['weekdays'] == [1, 4]
             assert rpc('memory_read')['content'] == proposed

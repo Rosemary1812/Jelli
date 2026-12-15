@@ -6,7 +6,56 @@ use model::Permission;
 pub struct ScheduledRoutine {
     pub plan: Routine,
     ceiling: Permission,
-    next_due: i64,
+    pub next_due: i64,
+    #[serde(default)]
+    pub errors: std::collections::BTreeMap<String, String>,
+}
+
+impl ScheduledRoutine {
+    pub fn view(&self, owner: &Member) -> Routine {
+        let mut plan = self.plan.clone();
+        plan.agent_id = owner.id.clone();
+        plan.agent_name = owner.settings.name.clone();
+        plan.version = plan.version.max(1);
+        if plan.action.is_empty() {
+            plan.action = "work".into();
+        }
+        if plan.state.is_empty() {
+            plan.state = if plan.enabled { "active" } else { "paused" }.into();
+        }
+        if plan.enabled {
+            if let (Ok(at), Ok(zone)) = (
+                Timestamp::from_second(self.next_due),
+                TimeZone::get(&plan.timezone),
+            ) {
+                plan.next_at = at
+                    .to_zoned(zone)
+                    .to_string()
+                    .split('[')
+                    .next()
+                    .unwrap()
+                    .into();
+            }
+        } else {
+            plan.next_at.clear();
+        }
+        let prefix = format!("routine:{}:", plan.id);
+        plan.history = owner
+            .messages
+            .iter()
+            .rev()
+            .filter(|m| m.id.starts_with(&prefix))
+            .map(|m| {
+                format!(
+                    "{} · {} {}",
+                    m.at,
+                    m.status,
+                    self.errors.get(&m.id).cloned().unwrap_or_default()
+                )
+            })
+            .collect();
+        plan
+    }
 }
 
 fn clock_time(time: &str) -> Result<Time, String> {
@@ -29,6 +78,16 @@ fn clock_time(time: &str) -> Result<Time, String> {
 
 fn next_due(plan: &Routine, now: Timestamp) -> Result<i64, String> {
     let zone = TimeZone::get(&plan.timezone).map_err(|_| "无法读取计划的时区")?;
+    if plan.frequency == "once" {
+        let at = plan
+            .time
+            .parse::<Timestamp>()
+            .map_err(|_| "请提供带时区偏移的时间")?;
+        if at.as_second() <= now.as_second() {
+            return Err("时间必须在未来".into());
+        }
+        return Ok(at.as_second());
+    }
     let time = clock_time(&plan.time)?;
     let mut date = now.to_zoned(zone.clone()).date();
     for _ in 0..=7 {
@@ -49,16 +108,34 @@ fn next_due(plan: &Routine, now: Timestamp) -> Result<i64, String> {
 }
 
 impl Member {
-    pub fn create_routine(
-        &mut self,
+    fn parse_schedule(
         args: &Value,
         ceiling: Permission,
         now: Timestamp,
-    ) -> Result<Value, String> {
+    ) -> Result<ScheduledRoutine, String> {
         let title = required(args, "title")?;
         let prompt = required(args, "prompt")?;
         let frequency = required(args, "frequency")?;
-        let time = required(args, "time")?;
+        let action = args
+            .get("action")
+            .map_or(Some("work"), Value::as_str)
+            .filter(|v| matches!(*v, "remind" | "work"))
+            .ok_or("无效动作")?
+            .to_owned();
+        let time = if let Some(delay) = args.get("in_seconds") {
+            if frequency != "once" || args.get("time").is_some() {
+                return Err("相对时间仅用于一次性计划，不能同时指定 time".into());
+            }
+            let seconds = delay
+                .as_i64()
+                .filter(|v| *v > 0)
+                .ok_or("延时须为正整数秒")?;
+            Timestamp::from_second(now.as_second().checked_add(seconds).ok_or("时间溢出")?)
+                .map_err(|e| e.to_string())?
+                .to_string()
+        } else {
+            required(args, "time")?
+        };
         let mut weekdays: Vec<u32> = match args.get("weekdays") {
             Some(value) => {
                 serde_json::from_value(value.clone()).map_err(|_| "weekdays 须为星期数字数组")?
@@ -68,11 +145,11 @@ impl Member {
         weekdays.sort_unstable();
         weekdays.dedup();
         match frequency.as_str() {
-            "daily" if weekdays.is_empty() => (),
+            "once" | "daily" if weekdays.is_empty() => (),
             "weekly" if !weekdays.is_empty() && weekdays.iter().all(|d| (1..=7).contains(d)) => (),
             "daily" => return Err("每天执行的计划不应指定星期".into()),
             "weekly" => return Err("每周计划需要指定星期，1 代表周一，7 代表周日".into()),
-            _ => return Err("计划频率须为 daily 或 weekly".into()),
+            _ => return Err("计划频率须为 once、daily 或 weekly".into()),
         }
         let zone = match args.get("timezone") {
             Some(value) => TimeZone::get(value.as_str().ok_or("时区须为 IANA 名称")?)
@@ -83,16 +160,6 @@ impl Member {
             .iana_name()
             .ok_or("无法识别本机 IANA 时区，请指定时区")?
             .to_owned();
-        if let Some(existing) = self.routines.iter().map(|r| &r.plan).find(|r| {
-            r.title == title
-                && r.prompt == prompt
-                && r.frequency == frequency
-                && r.time == time
-                && r.weekdays == weekdays
-                && r.timezone == timezone
-        }) {
-            return Ok(json!(existing));
-        }
         let plan = Routine {
             id: id(),
             title,
@@ -102,15 +169,119 @@ impl Member {
             weekdays,
             timezone,
             enabled: true,
+            version: 1,
+            notification: if action == "remind" {
+                "in_app_only"
+            } else {
+                "none"
+            }
+            .into(),
+            action,
+            ..Default::default()
         };
         let due = next_due(&plan, now)?;
-        let result = json!(&plan);
-        self.routines.push(ScheduledRoutine {
+
+        Ok(ScheduledRoutine {
             plan,
             ceiling,
             next_due: due,
-        });
-        Ok(result)
+            errors: Default::default(),
+        })
+    }
+
+    pub fn create_routine(
+        &mut self,
+        args: &Value,
+        ceiling: Permission,
+        now: Timestamp,
+    ) -> Result<Value, String> {
+        let new = Self::parse_schedule(args, ceiling, now)?;
+        let plan = &new.plan;
+        if let Some(existing) = self.routines.iter().find(|r| {
+            let old = &r.plan;
+            (old.action == plan.action || old.action.is_empty() && plan.action == "work")
+                && !matches!(old.state.as_str(), "completed" | "cancelled")
+                && old.title == plan.title
+                && old.prompt == plan.prompt
+                && old.frequency == plan.frequency
+                && old.time == plan.time
+                && old.timezone == plan.timezone
+                && old.weekdays == plan.weekdays
+        }) {
+            if !existing.plan.enabled {
+                return Err(format!("同一计划已暂停，请恢复 {}", existing.plan.id));
+            }
+            return Ok(json!(existing.view(self)));
+        }
+        self.routines.push(new);
+        Ok(json!(self.routines.last().unwrap().view(self)))
+    }
+
+    pub fn change_routine(
+        &mut self,
+        args: &Value,
+        ceiling: Permission,
+        now: Timestamp,
+        cancel: bool,
+    ) -> Result<Value, String> {
+        let rid = required(args, "id")?;
+        let idx = self
+            .routines
+            .iter()
+            .position(|r| r.plan.id == rid)
+            .ok_or("计划不存在")?;
+        let old = self.routines[idx].view(self);
+        if args["version"] != old.version {
+            return Err("版本冲突，请刷新计划".into());
+        }
+        if !matches!(old.state.as_str(), "active" | "paused") {
+            return Err("计划已结束".into());
+        }
+        if cancel {
+            let plan = &mut self.routines[idx].plan;
+            plan.state = "cancelled".into();
+            plan.enabled = false;
+            plan.version = old.version + 1;
+        } else {
+            let mut data = json!(old);
+            if args.get("in_seconds").is_some() {
+                data.as_object_mut().unwrap().remove("time");
+            }
+            for (k, v) in args.as_object().ok_or("参数错误")? {
+                data[k] = v.clone();
+            }
+            if let Some(local) = args.get("local_time") {
+                if old.frequency != "once" {
+                    return Err("仅一次性计划支持改期".into());
+                }
+                let dt = local
+                    .as_str()
+                    .ok_or("日期无效")?
+                    .parse::<jiff::civil::DateTime>()
+                    .map_err(|_| "请使用 YYYY-MM-DD HH:MM")?;
+                let zone = TimeZone::get(&old.timezone).map_err(|_| "计划时区无效")?;
+                data["time"] = json!(
+                    zone.to_zoned(dt)
+                        .map_err(|e| e.to_string())?
+                        .timestamp()
+                        .to_string()
+                );
+            }
+            let mut updated = Self::parse_schedule(&data, ceiling, now)?;
+            if !old.enabled && updated.plan.frequency == "once" {
+                return Err("请先恢复已暂停的计划".into());
+            }
+            if old.action == "remind" && updated.plan.action != "remind" {
+                updated.plan.notification = "removing".into();
+            }
+            updated.plan.id = rid;
+            updated.plan.version = old.version + 1;
+            updated.plan.enabled = old.enabled;
+            updated.ceiling = updated.ceiling.min(self.routines[idx].ceiling);
+            updated.errors = std::mem::take(&mut self.routines[idx].errors);
+            self.routines[idx] = updated;
+        }
+        Ok(json!(self.routines[idx].view(self)))
     }
 
     pub fn set_routine_enabled(
@@ -126,13 +297,28 @@ impl Member {
             .iter_mut()
             .find(|r| r.plan.id == rid)
             .ok_or("找不到当前 Agent 的例行任务")?;
+        if routine.plan.frequency == "once" || routine.plan.state == "cancelled" {
+            return Err("此计划不能切换".into());
+        }
+        if let Some(v) = args.get("version")
+            && *v != routine.plan.version.max(1)
+        {
+            return Err("版本冲突，请刷新计划".into());
+        }
         if enabled && !routine.plan.enabled {
             // Keep the cursor ahead of previously admitted occurrences after a clock reset.
             routine.next_due = routine.next_due.max(next_due(&routine.plan, now)?);
             routine.ceiling = routine.ceiling.min(ceiling);
         }
         routine.plan.enabled = enabled;
-        Ok(json!(&routine.plan))
+        routine.plan.version = routine.plan.version.max(1) + 1;
+        Ok(json!(
+            self.routines
+                .iter()
+                .find(|r| r.plan.id == rid)
+                .unwrap()
+                .view(self)
+        ))
     }
 
     fn enqueue_routine(&mut self, rid: &str, now: Timestamp) -> Result<bool, String> {
@@ -152,7 +338,27 @@ impl Member {
         let cap = r.ceiling.min(self.permission);
         // The cursor and input are committed in the same workspace transaction.
         // Coalesce missed occurrences into one run after a sleep or restart.
-        r.next_due = next_due(&r.plan, now)?;
+        if r.plan.frequency == "once" {
+            r.plan.enabled = false;
+            r.plan.state = "completed".into();
+        } else {
+            r.next_due = next_due(&r.plan, now)?;
+        }
+        r.plan.version = r.plan.version.max(1) + 1;
+        if self.messages.iter().any(|m| m.id == mid) {
+            return Ok(false);
+        }
+        if r.plan.action == "remind" {
+            self.messages.push(Message {
+                id: mid,
+                role: "assistant".into(),
+                text: format!("提醒你：{prompt}"),
+                at: now.as_second().to_string(),
+                status: "sent".into(),
+                ..Default::default()
+            });
+            return Ok(false);
+        }
         self.enqueue(mid, prompt, visible, "agent", String::new(), None);
         self.queue.last_mut().unwrap().permission_cap = Some(cap);
         Ok(true)
@@ -161,6 +367,7 @@ impl Member {
 
 pub fn start(app: App) {
     std::thread::spawn(move || {
+        let mut poll = 0;
         loop {
             let now = Timestamp::now();
             let due = {
@@ -177,6 +384,8 @@ pub fn start(app: App) {
                     })
                     .collect::<Vec<_>>()
             };
+            let sync = !due.is_empty() || poll == 0;
+            poll = (poll + 1) % 300;
             for (aid, rid) in due {
                 match app.edit(|w| w.member_mut(&aid)?.enqueue_routine(&rid, now)) {
                     Ok(true) => app.wake_pending(),
@@ -184,7 +393,10 @@ pub fn start(app: App) {
                     Err(error) => eprintln!("例行任务 {rid} 入队失败：{error}"),
                 }
             }
-            std::thread::sleep(Duration::from_secs(5));
+            if sync && let Err(e) = app.reconcile() {
+                eprintln!("通知同步失败：{e}");
+            }
+            std::thread::sleep(Duration::from_secs(1));
         }
     });
 }
@@ -202,6 +414,33 @@ mod tests {
             kernel: "pi".into(),
             ..Default::default()
         })
+    }
+
+    #[test]
+    fn one_shot_survives_recovery_and_never_queues_a_model() {
+        let now = instant("2026-12-15T15:43:00+08:00");
+        let mut a = member();
+        let plan=a.create_routine(&json!({"title":"晒衣服","prompt":"晒衣服","action":"remind","frequency":"once","in_seconds":1800,"timezone":"Asia/Shanghai"}),Permission::Ask,now).unwrap();
+        assert_eq!(plan["next_at"], "2026-12-15T16:13:00+08:00");
+        let change = json!({"id":plan["id"],"time":"2026-12-15T16:30:00+08:00","version":1});
+        a.change_routine(&change, Permission::Ask, now, false)
+            .unwrap();
+        assert!(
+            a.change_routine(&change, Permission::Ask, now, true)
+                .is_err()
+        );
+        let rid = text(&plan, "id");
+        for at in [
+            "2026-12-15T16:13:00+08:00",
+            "2026-12-15T16:31:00+08:00",
+            "2026-12-16T00:00:00Z",
+        ] {
+            a = serde_json::from_value(json!(a)).unwrap();
+            a.enqueue_routine(&rid, instant(at)).unwrap();
+            assert_eq!(a.messages.len(), usize::from(!at.contains("16:13")));
+            assert!(a.queue.is_empty());
+        }
+        assert_eq!(a.routines[0].view(&a).history.len(), 1);
     }
 
     fn daily() -> Value {
@@ -295,6 +534,11 @@ mod tests {
         agent
             .set_routine_enabled(&json!({"id":rid,"enabled":false}), Permission::Full, now)
             .unwrap();
+        assert!(
+            agent
+                .create_routine(&daily(), Permission::Full, now)
+                .is_err()
+        );
         let later = instant("2025-04-06T04:00:00Z");
         assert!(!agent.enqueue_routine(&rid, later).unwrap());
         agent

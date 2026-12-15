@@ -243,6 +243,17 @@ function App() {
           state.set(next);
         }
         connectionError.set("");
+        if (!sending()) {
+          const route = await Personal.notificationRoute();
+          if (route && mounted) {
+            const target = JSON.parse(route) as { agent: string; message: string };
+            const snapshot = await Personal.snapshot(target.agent);
+            openAgent(target.agent);
+            state.set(snapshot);
+            revealMessage(target.agent, target.message);
+            window.focus();
+          }
+        }
       }
     }
     catch (e) { if (mounted) connectionError.set(String(e)); } finally { polling = false; }
@@ -409,6 +420,15 @@ function App() {
     const down = keymap.bind("down", () => moveHit(1), { when: "always" });
     return () => { up(); down(); };
   });
+  function revealMessage(owner: string, id: string) {
+    reply.set(null); panel.set("closed"); highlightedMessage.set(id);
+    const navigation = searchNavigation;
+    setTimeout(() => {
+      if (navigation !== searchNavigation || agentId() !== owner) return;
+      const index = messages().findIndex(m => m.id === id);
+      if (index >= 0) list?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+    }, 0);
+  }
   async function openHit(hit: Hit | undefined) {
     if (!hit || composing() || sending()) return;
     selectedHit.set(hitKey(hit));
@@ -431,15 +451,7 @@ function App() {
       state.set(next);
       if (hit.kind === "agent") { reply.set(null); panel.set("closed"); }
       if (hit.kind === "task") { reply.set(null); openActivity(hit.id); }
-      if (hit.kind === "message") {
-        reply.set(null); panel.set("closed"); highlightedMessage.set(hit.id);
-        const navigation = searchNavigation;
-        setTimeout(() => {
-          if (navigation !== searchNavigation || agentId() !== hit.agentId) return;
-          const index = messages().findIndex(m => m.id === hit.id);
-          if (index >= 0) list?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
-        }, 0);
-      }
+      if (hit.kind === "message") revealMessage(hit.agentId, hit.id);
     } catch (e) { if (current()) searchError.set(String(e)); }
   }
   function SidebarIcon(p: { kind: "search" | "collapse" | "settings" | "github"; label: string; onPress: () => void }) {

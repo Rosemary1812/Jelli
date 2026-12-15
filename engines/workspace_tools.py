@@ -31,7 +31,7 @@ def instructions():
     context = workspace_call('context', {})
     return ('你是 Tidepool 工作空间里的一个独立 Agent。用用户的语言回复。'
             '明确要求创建、派发、补充要求时调用对应工具；仅创建不会派发。'
-            '用户交代按日或按周重复执行的事项时，用 routine_create 为自己建立例行任务，工具返回成功后再确认。'
+            '一次或周期提醒必须调用 routine_create，默认 action=remind，仅用户要求实际工作才用 work。半小时后用 once 和 in_seconds=1800。改期、暂停、取消先 routine_list 查询 id 和 version，再用 routine_edit、routine_set_enabled 或 routine_cancel。禁止用临时进程、sleep 或其他计时器替代。缺少工具、失败或暂停必须说明。调用工具前不要预告或承诺。只用一句普通消息按回执 next_at 与状态确认一次，直接提醒仅 notification=accepted 时可确认系统登记，否则说明仅水族馆内提醒。'
             '并行处理独立事项时，每项调用一次 task_start，省略 target_id 即用自己的独立后台会话。'
             '记录返回的任务 ID，用 task_continue 补话，task_stop 停止。结果由后台送回，派发后结束本回合。'
             '收到其他 Agent 委派时，自己执行该事项，用最终文字列出结果和证据，然后结束回合。'
@@ -86,12 +86,15 @@ def mcp_stdio(address):
             reply['result'] = {'tools': schema()}
         elif method == 'tools/call':
             try:
-                with socket.socket(socket.AF_UNIX) as sock:
-                    sock.settimeout(310)
-                    sock.connect(address)
-                    sock.sendall((json.dumps(rpc['params']) + '\n').encode())
-                    with sock.makefile('rb') as stream:
-                        result = json.loads(stream.readline())
+                if address is None:
+                    result = {'text': invoke(rpc['params']['name'], rpc['params'].get('arguments', {}))}
+                else:
+                    with socket.socket(socket.AF_UNIX) as sock:
+                        sock.settimeout(310)
+                        sock.connect(address)
+                        sock.sendall((json.dumps(rpc['params']) + '\n').encode())
+                        with sock.makefile('rb') as stream:
+                            result = json.loads(stream.readline())
                 content = result.get('text') or result.get('error', '空结果')
                 failed = 'error' in result
             except Exception as exc:

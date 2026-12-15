@@ -33,5 +33,6 @@ p=pathlib.Path(sys.argv[1])/'Contents/Info.plist'
 p.write_bytes(plistlib.dumps({'CFBundleIdentifier':'local.personal.nsh','CFBundleName':'Tidepool','CFBundleDisplayName':'Tidepool','CFBundleExecutable':'Tidepool','CFBundlePackageType':'APPL','CFBundleVersion':'1','CFBundleShortVersionString':'0.1.0','NSHighResolutionCapable':True,'LSMinimumSystemVersion':'14.0'}))
 PY
 chmod +x "$app/Contents/MacOS/Tidepool"
-codesign --force --deep --sign - "$app"
+scripts/build-notifications "$app/Contents/Helpers"
+codesign --force --deep --sign "${TIDEPOOL_SIGN_IDENTITY:--}" "$app"
 echo "$app"

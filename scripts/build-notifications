@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+dest="$1/Tidepool Reminders.app"
+mkdir -p "$dest/Contents/MacOS"
+swiftc "$(dirname "$0")/../notifications/main.swift" -o "$dest/Contents/MacOS/Reminders"
+cat >"$dest/Contents/Info.plist" <<'PLIST'
+{ CFBundleIdentifier="local.tidepool.reminders"; CFBundleName="Tidepool Reminders"; CFBundleExecutable="Reminders"; CFBundlePackageType="APPL"; CFBundleVersion="1"; LSUIElement=1; }
+PLIST
+codesign --force --sign "${TIDEPOOL_SIGN_IDENTITY:--}" "$dest"

@@ -50,7 +50,7 @@
   },
   {
     "name": "routine_create",
-    "description": "为自己建立例行任务。用户交代重复执行的工作时调用，成功后根据结果确认计划。缺少执行内容或具体时间时先询问用户。",
+    "description": "创建一次或周期计划。提醒用 remind，实际执行工作用 work。once 传 in_seconds 或带偏移的 time，二选一。只按回执确认时间和通知状态。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -60,18 +60,19 @@
         },
         "prompt": {
           "type": "string",
-          "description": "每次到期交给此 Agent 执行的完整工作要求"
+          "description": "直接提醒的正文或交给 Agent 的具体工作"
         },
         "frequency": {
           "type": "string",
           "enum": [
             "daily",
-            "weekly"
+            "weekly",
+            "once"
           ]
         },
         "time": {
           "type": "string",
-          "description": "计划时区内的 24 小时制时间，格式 HH:mm"
+          "description": "once 用带时区偏移的 ISO8601，重复用 HH:mm"
         },
         "weekdays": {
           "type": "array",
@@ -88,13 +89,25 @@
         "timezone": {
           "type": "string",
           "description": "IANA 时区，如 Asia/Shanghai。用户使用本机时间时省略。"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "remind",
+            "work"
+          ]
+        },
+        "in_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "相对现在的秒数"
         }
       },
       "required": [
         "title",
         "prompt",
         "frequency",
-        "time"
+        "action"
       ],
       "additionalProperties": false
     }
@@ -122,11 +135,108 @@
         "enabled": {
           "type": "boolean",
           "description": "true 恢复，false 暂停"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
         }
       },
       "required": [
         "id",
-        "enabled"
+        "enabled",
+        "version"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "routine_cancel",
+    "description": "取消自己的计划，使用当前版本。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "例行任务 ID"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "id",
+        "version"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "routine_edit",
+    "description": "修改现有计划，先查询当前 id 和 version。只传变化字段。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "活动列表中显示的简短名称"
+        },
+        "prompt": {
+          "type": "string",
+          "description": "直接提醒的正文或交给 Agent 的具体工作"
+        },
+        "frequency": {
+          "type": "string",
+          "enum": [
+            "daily",
+            "weekly",
+            "once"
+          ]
+        },
+        "time": {
+          "type": "string",
+          "description": "once 用带时区偏移的 ISO8601，重复用 HH:mm"
+        },
+        "weekdays": {
+          "type": "array",
+          "description": "每周计划必填。周一为 1，周日为 7。例如工作日填 [1,2,3,4,5]。每天计划省略。",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 7
+          },
+          "minItems": 1,
+          "maxItems": 7,
+          "uniqueItems": true
+        },
+        "timezone": {
+          "type": "string",
+          "description": "IANA 时区，如 Asia/Shanghai。用户使用本机时间时省略。"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "remind",
+            "work"
+          ]
+        },
+        "in_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "相对现在的秒数"
+        },
+        "id": {
+          "type": "string",
+          "description": "例行任务 ID"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "id",
+        "version"
       ],
       "additionalProperties": false
     }

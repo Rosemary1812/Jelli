@@ -223,6 +223,8 @@ impl Member {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Workspace {
+    #[serde(default)]
+    pub receipts: BTreeMap<String,Value>,
     pub sequence: u32,
     pub main: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -242,6 +244,7 @@ impl Workspace {
             ..Default::default()
         });
         Self {
+            receipts: Default::default(),
             local_engines: vec![],
             sequence: 0,
             main: main.id.clone(),
@@ -410,7 +413,7 @@ impl Workspace {
             pi_session: a.session.clone(),
             messages: a.messages.clone(),
             received_files: self.delegated_files(aid),
-            routines: self.identity_member(aid)?.routines.iter().map(|r| r.plan.clone()).collect(),
+            routines: self.identity_member(aid)?.routines.iter().map(|r| r.view(self.identity_member(aid).unwrap())).collect(),
             tasks,
             approvals,
             memories: a.memories.clone(),
@@ -712,6 +715,10 @@ impl Workspace {
                 other => other,
             }
             .into();
+        }
+        if !reason.is_empty() && let Some(rid)=q.id.strip_prefix("routine:").and_then(|v|v.split(':').next())
+            && let Some(r)=a.routines.iter_mut().find(|r|r.plan.id==rid) {
+            r.errors.insert(q.id.clone(),reason.into());
         }
         let output_id = format!("reply:{}", q.id);
         let streamed = a.messages.iter_mut().find(|m| m.id == output_id);

@@ -1,0 +1,163 @@
+use super::*;
+
+impl App {
+    pub fn mutate<T: Serialize + serde::de::DeserializeOwned>(
+        &self,
+        method: &str,
+        args: &Value,
+        aid: &str,
+        engine: Option<&str>,
+        f: impl FnOnce(&mut Workspace) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.edit(|w| {
+            if let Some(session) = args.get("session_id") {
+                let a = w.member(aid)?;
+                if *session != a.session || !a.owner_id.is_empty() {
+                    return Err("会话已切换或不属于此助手".into());
+                }
+            }
+            let Some(key) = args.get("request_id") else {
+                return f(w);
+            };
+            let key = key
+                .as_str()
+                .filter(|s| !s.trim().is_empty() && s.len() <= 160)
+                .ok_or("无效请求编号")?;
+            let key = format!("{}:{aid}:{key}", engine.is_some());
+            let mut input = args.clone();
+            if method.starts_with("routine_") && input["implicit_version"] == true {
+                input.as_object_mut().unwrap().remove("version");
+            }
+            if method == "complete_setup" {
+                input.as_object_mut().unwrap().remove("connection");
+            }
+            if let Some(receipt) = w.receipts.get(&key) {
+                if receipt["method"] != method || receipt["input"] != input {
+                    return Err("请求编号已用于其他操作".into());
+                }
+                return serde_json::from_value(receipt["result"].clone())
+                    .map_err(|e| e.to_string());
+            }
+            let result = f(w)?;
+            w.receipts
+                .insert(key, json!({"method":method,"input":input,"result":result}));
+            Ok(result)
+        })
+    }
+
+    pub fn sessions(&self, args: &Value) -> Result<Value, String> {
+        let db = self.db.lock().unwrap();
+        let agents = db.state.members.values().filter(|a| a.owner_id.is_empty());
+        let summary = |a: &Member| json!({"session_id":a.session,"agent_id":a.id,"name":a.settings.name,"status":a.status,"busy":!a.queue.is_empty(),"error":a.error});
+        if let Some(id) = args.get("session_id") {
+            let a = agents
+                .into_iter()
+                .find(|a| a.session == *id)
+                .ok_or("会话不存在或已切换")?;
+            let mut result = summary(a);
+            let offset = args["after"].as_u64().unwrap_or(0) as usize;
+            result["messages"] = json!(a.messages.get(offset..).ok_or("无效消息游标")?);
+            result["cursor"] = json!(
+                a.messages
+                    .iter()
+                    .position(|m| matches!(m.status.as_str(), "queued" | "sending" | "streaming"))
+                    .unwrap_or(a.messages.len())
+            );
+            return Ok(result);
+        }
+        Ok(json!(agents.map(summary).collect::<Vec<_>>()))
+    }
+
+    pub fn events(&self, args: &Value) -> Result<Value, String> {
+        let db = self.db.lock().unwrap();
+        let mut stmt=db.conn.prepare("SELECT id,body FROM events WHERE id>? AND (?='' OR session=?) AND (?='' OR task=?) AND (?='' OR schedule=?) ORDER BY id LIMIT 500").map_err(|e|e.to_string())?;
+        let session = text(args, "session_id");
+        let task = text(args, "task_id");
+        let schedule = text(args, "schedule_id");
+        let rows = stmt
+            .query_map(
+                rusqlite::params![
+                    args["after"].as_i64().unwrap_or(0),
+                    session,
+                    session,
+                    task,
+                    task,
+                    schedule,
+                    schedule
+                ],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+            )
+            .map_err(|e| e.to_string())?;
+        let mut events = vec![];
+        for row in rows {
+            let (id, body) = row.map_err(|e| e.to_string())?;
+            let mut event: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+            event["cursor"] = json!(id);
+            events.push(event);
+        }
+        Ok(json!(events))
+    }
+}
+
+pub fn record(conn: &Connection, before: &Workspace, after: &Workspace) -> rusqlite::Result<()> {
+    let mut stmt =
+        conn.prepare_cached("INSERT INTO events(session,task,schedule,body) VALUES (?,?,?,?)")?;
+    let mut log = |kind: &str, session: &str, task: &str, schedule: &str, detail: Value| {
+        let body = json!({"at":now(),"kind":kind,"session_id":session,"task_id":task,"schedule_id":schedule,"detail":detail});
+        stmt.execute((session, task, schedule, body.to_string()))
+            .map(|_| ())
+    };
+    for a in after.members.values() {
+        let old = before.members.get(&a.id);
+        for (i, m) in a.messages.iter().enumerate() {
+            if old
+                .and_then(|a| a.messages.get(i))
+                .is_some_and(|p| p.id == m.id && p.status == m.status)
+            {
+                continue;
+            }
+            let schedule =
+                m.id.trim_start_matches("reply:")
+                    .strip_prefix("routine:")
+                    .and_then(|v| v.split(':').next())
+                    .unwrap_or_default();
+            log(
+                "message",
+                &a.session,
+                &m.related_task_id,
+                schedule,
+                json!({"agent_id":a.identity(),"id":m.id,"status":m.status,"role":m.role}),
+            )?;
+        }
+        for (i, r) in a.routines.iter().enumerate() {
+            if old.and_then(|a| a.routines.get(i)).is_some_and(|p| {
+                p.plan.version == r.plan.version && p.plan.notification == r.plan.notification
+            }) {
+                continue;
+            }
+            let plan = r.view(a);
+            log(
+                "schedule",
+                &a.session,
+                "",
+                &plan.id,
+                json!({"state":plan.state,"version":plan.version,"notification":plan.notification,"next_at":plan.next_at}),
+            )?;
+        }
+    }
+    for (i, t) in after.tasks.iter().enumerate() {
+        if before.tasks.get(i).is_some_and(|p| {
+            p.id == t.id && p.status == t.status && p.revision == t.revision && p.review == t.review
+        }) {
+            continue;
+        }
+        log(
+            "task",
+            &t.session,
+            &t.id,
+            "",
+            json!({"status":t.status,"revision":t.revision,"error":t.error}),
+        )?;
+    }
+    Ok(())
+}
