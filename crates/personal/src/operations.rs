@@ -48,7 +48,7 @@ impl App {
     pub fn sessions(&self, args: &Value) -> Result<Value, String> {
         let db = self.db.lock().unwrap();
         let agents = db.state.members.values().filter(|a| a.owner_id.is_empty());
-        let summary = |a: &Member| json!({"session_id":a.session,"agent_id":a.id,"name":a.settings.name,"status":a.status,"busy":!a.queue.is_empty(),"error":a.error});
+        let summary = |a: &Member| json!({"session_id":a.session,"agent_id":a.id,"name":a.settings.name,"status":a.status,"busy":a.queue.iter().any(|q| matches!(q.status.as_str(), "sending" | "queued")),"error":a.error});
         if let Some(id) = args.get("session_id") {
             let a = agents
                 .into_iter()

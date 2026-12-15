@@ -176,7 +176,11 @@ impl Workspace {
                     && message
                         .id
                         .strip_prefix("reply:")
-                        .is_none_or(|turn| !member.usage.contains_key(turn))
+                        .is_none_or(|turn| {
+                            !member.usage.contains_key(turn)
+                                && !turn.strip_prefix("part:").and_then(|part| part.split_once(':'))
+                                    .is_some_and(|(_, source)| member.usage.contains_key(source))
+                        })
                 {
                     rows.push(UsageRow {
                         scope: "unconfirmed".into(),

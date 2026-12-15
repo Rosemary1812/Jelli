@@ -31,9 +31,18 @@ impl Turn {
         let mut thread = String::new();
         let mut turn = String::new();
         let mut steering = None;
+        let mut blocks = Vec::<(String, String)>::new();
         let mut total = Value::Null;
         loop {
-            let Some(v) = peer.receive()? else {
+            let Some(v) = peer.receive_with(|peer, input| {
+                let key = format!("steer:{}", id());
+                peer.send(json!({"id":key,"method":"turn/steer","params":{
+                    "threadId":thread,"expectedTurnId":turn,
+                    "input":[{"type":"text","text":input["message"]}]
+                }}))?;
+                steering = Some((key, input["id"].clone()));
+                Ok(())
+            })? else {
                 if thread.is_empty() {
                     return Ok(());
                 }
@@ -46,18 +55,12 @@ impl Turn {
             let p = &v["params"];
             let r = &v["result"];
             match field(&v, "method") {
-                "tidepool/steer" if !turn.is_empty() && !peer.cancelled => {
-                    let key = format!("steer:{}", id());
-                    peer.send(json!({"id":key,"method":"turn/steer","params":{
-                        "threadId":thread,"expectedTurnId":turn,
-                        "input":[{"type":"text","text":p["message"]}]
-                    }}))?;
-                    steering = Some((key, p["id"].clone()));
-                }
                 "" if steering.as_ref().is_some_and(|(key,_)| rid == key) => {
                     let (_, mid) = steering.take().unwrap();
-                    emit(json!({"type":"response","command":"steer","id":mid,
-                        "success":v.get("error").is_none() && r["turnId"] == turn}));
+                    if v.get("error").is_some() || r["turnId"] == turn {
+                        emit(json!({"type":"response","command":"steer","id":mid,
+                            "success":v.get("error").is_none()}));
+                    }
                 }
                 "" if v.get("error").is_some() => return Err(text(&v["error"], "message").into()),
                 "" if rid == "init" && thread.is_empty() => {
@@ -124,9 +127,25 @@ impl Turn {
                     peer.approve("Codex 请求本轮权限", p, answer(permissions), answer(json!({})));
                 }
                 _ if !rid.is_null() => peer.send(json!({"id":rid,"error":{"code":-32601,"message":"Unsupported Tidepool request"}}))?,
-                "item/agentMessage/delta" => peer.delta(field(p, "delta")),
+                "item/agentMessage/delta" => {
+                    let key = text(p, "itemId");
+                    if !peer.completed.contains(&key) {
+                        let delta = field(p, "delta");
+                        if let Some((_, body)) = blocks.iter_mut().find(|(k, _)| *k == key) {
+                            body.push_str(delta);
+                        } else {
+                            blocks.push((key, delta.into()));
+                        }
+                        peer.delta(delta);
+                    }
+                }
                 "item/completed" if p["item"]["type"] == "agentMessage" => {
-                    peer.complete(field(&p["item"], "id"), field(&p["item"], "text"));
+                    let key = field(&p["item"], "id");
+                    let buffered = blocks.iter().position(|(k, _)| k == key)
+                        .or_else(|| blocks.iter().position(|(k, _)| k.is_empty()))
+                        .map(|i| blocks.remove(i).1).unwrap_or_default();
+                    let content = field(&p["item"], "text");
+                    peer.complete(key, if content.is_empty() { &buffered } else { content });
                 }
                 "thread/tokenUsage/updated" if !turn.is_empty() && p["turnId"] == turn && p["threadId"] == thread => {
                     let u = &p["tokenUsage"];
@@ -137,6 +156,9 @@ impl Turn {
                     }
                 }
                 "turn/completed" if !turn.is_empty() && (p["turn"].get("id").is_none() || p["turn"]["id"] == turn) => {
+                    for (key, content) in blocks {
+                        peer.complete(&key, &content);
+                    }
                     match field(&p["turn"], "status") {
                         "interrupted" => peer.cancelled = true,
                         "completed" => peer.cancelled = false,

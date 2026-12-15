@@ -178,6 +178,9 @@ impl Peer {
         self.send(request)
     }
     fn receive(&mut self) -> Result<Option<Value>> {
+        self.receive_with(|_, _| Ok(()))
+    }
+    fn receive_with(&mut self, mut steer: impl FnMut(&mut Self, &Value) -> Result<()>) -> Result<Option<Value>> {
         loop {
             let event = match self.deadline {
                 Some(d) => {
@@ -195,7 +198,7 @@ impl Peer {
                 }
                 Event::Tool(v) => self.send(v)?,
                 Event::Parent(v) => match field(&v, "type") {
-                    "steer" => return Ok(Some(json!({"method":"tidepool/steer","params":v}))),
+                    "steer" if !self.cancelled => steer(self, &v)?,
                     "abort" => {
                         self.cancelled = true;
                         return Ok(None);
@@ -254,6 +257,7 @@ fn permission(mode: &str, detail: &str) {
 }
 
 struct Turn {
+    require_resume: bool,
     kernel: String,
     mode: String,
     binding: String,
@@ -311,13 +315,17 @@ impl Turn {
             Err(e) if e.to_string().is_empty() => "内核请求失败".into(),
             Err(e) => e.to_string(),
         };
-        let aborted = peer.cancelled && error.is_empty();
+        if peer.cancelled && !error.is_empty() && peer.prompt_sent {
+            return Err(error.into());
+        }
+        let unsent = !peer.prompt_sent && !error.is_empty();
+        let aborted = peer.cancelled;
         let body = std::mem::take(&mut peer.body);
         drop(peer);
         emit(
             json!({"type":"message_end","message":{"role":"assistant","content":body,"errorMessage":error}}),
         );
-        emit(json!({"type":"agent_settled","aborted":aborted}));
+        emit(json!({"type":"agent_settled","aborted":aborted,"unsent":unsent}));
         Ok(())
     }
     fn native_mode<'a>(&self, modes: [&'a str; 3]) -> &'a str {
@@ -368,6 +376,7 @@ pub fn run() -> Result<()> {
                 emit(json!({"type":"message_start","message":{"role":"assistant"}}));
                 let message = text(&v, "message");
                 return Turn {
+                    require_resume: v["requireResume"] == true,
                     kernel,
                     mode,
                     binding,

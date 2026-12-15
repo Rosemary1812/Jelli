@@ -334,7 +334,13 @@ impl Turn {
             }
             "session/new"
         };
+        if self.require_resume && method == "session/new" {
+            return Err("原会话无法恢复，补充尚未发送。请核查执行记录后再继续".into());
+        }
         let info = acp.open(method, json!([server]), session)?;
+        if self.require_resume && info.get("sessionId").is_some_and(|actual| actual != session) {
+            return Err("恢复的会话不匹配，补充尚未发送".into());
+        }
         let session = acp.session.clone();
         self.save(
             &session,

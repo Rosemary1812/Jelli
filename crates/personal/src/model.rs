@@ -24,6 +24,8 @@ pub struct EngineBinding {
 pub struct Input {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub parent: String,
+    #[serde(default)]
+    pub require_resume: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub joined: Vec<String>,
     pub id: String,
@@ -99,7 +101,7 @@ impl Member {
     }
     pub fn start_session(&mut self, outstanding: Vec<Value>) {
         self.session = id();
-        let context = self.messages.iter().rev().take(24).collect::<Vec<_>>();
+        let context = self.messages.iter().rev().filter(|m| guidance::delivered(m)).take(24).collect::<Vec<_>>();
         let context = context
             .into_iter()
             .rev()
@@ -108,6 +110,7 @@ impl Member {
             .join("\n");
         if !context.is_empty() || !outstanding.is_empty() {
             let handoff = Input {
+                require_resume: false,
                 parent: String::new(),
                 joined: vec![],
                 id: id(),
@@ -216,6 +219,7 @@ impl Member {
             ..Default::default()
         });
         self.queue.push(Input {
+            require_resume: false,
             parent: String::new(),
             joined: vec![],
             id: mid,
@@ -519,7 +523,7 @@ impl Workspace {
             self.supplement(idx, mid, text, body, reply, "user", None)?;
         } else {
             let a = self.member_mut(aid)?;
-            let active = a.queue.iter().find(|q| q.status == "sending" && q.assignment.is_none()
+            let active = a.queue.iter().find(|q| matches!(q.status.as_str(), "sending" | "queued") && q.assignment.is_none()
                 && !q.id.starts_with("routine:") && a.engine_for(Some(q)).1 == a.session)
                 .map(|q| q.id.clone());
             a.enqueue(mid.clone(), body, text, "user", reply, None);
@@ -714,12 +718,16 @@ impl Workspace {
                 self.uncertain_dirs.insert(dir, q.id.clone());
             }
         }
-        if q.status == "sending" {
+        if matches!(q.status.as_str(), "sending" | "queued") {
             a.finish_guidance(q, status);
         }
-        a.queue.retain(|i| i.id != q.id);
+        if status == "unsent" {
+            a.delivery(&q.id, "paused");
+        } else {
+            a.queue.retain(|i| i.id != q.id);
+        }
         if !a.queue.iter().any(|q| q.status == "sending") {
-            a.status = if matches!(status, "failed" | "unknown") {
+            a.status = if matches!(status, "failed" | "unknown" | "unsent") {
                 "error"
             } else {
                 "idle"
@@ -731,6 +739,7 @@ impl Workspace {
         for m in a.messages.iter_mut().filter(|m| m.id == q.id || q.joined.contains(&m.id)) {
             m.status = match status {
                 "review" => "sent",
+                "unsent" => continue,
                 "unknown" => "interrupted",
                 other => other,
             }

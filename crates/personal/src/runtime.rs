@@ -298,6 +298,7 @@ fn run_turn(
         let mut approval_ids = HashMap::new();
         let mut stream = String::new();
         let mut completed = std::collections::HashSet::new();
+        let mut last_anonymous = None;
         loop {
             for control in rx.try_iter() {
                 match control {
@@ -361,7 +362,9 @@ fn run_turn(
                     }
                     deadline = None;
                     sent = true;
-                    p.send(json!({"type":"prompt","id":q.id,"message":q.text}))?;
+                    let mut prompt = json!({"type":"prompt","id":q.id,"message":q.text});
+                    if q.require_resume { prompt["requireResume"] = json!(true); }
+                    p.send(prompt)?;
                 }
                 "response" if v["command"] == "steer" &&
                     steering.as_ref().is_some_and(|mid| v["id"] == format!("guide:{mid}")) => {
@@ -416,15 +419,21 @@ fn run_turn(
                     })?;
                 }
                 "message_start" if v["message"]["role"] == "assistant" => {
+                    last_anonymous = None;
+                    if sent && member.settings.kernel == "pi" { ready = true; }
                     stream.clear();
                 }
                 "message_update" if v["assistantMessageEvent"]["type"] == "text_delta" => {
+                    last_anonymous = None;
                     stale |= steering.is_some();
                     stream.push_str(&text(&v["assistantMessageEvent"], "delta"));
                 }
                 "message_end" if v["message"]["role"] == "assistant" => {
                     let key = text(&v["message"], "id");
-                    if !key.is_empty() && !completed.insert(key) {
+                    if key.is_empty() && member.settings.kernel == "pi" {
+                        if last_anonymous.as_ref() == Some(&v["message"]) { continue; }
+                        last_anonymous = Some(v["message"].clone());
+                    } else if !key.is_empty() && !completed.insert(key) {
                         continue;
                     }
                     if member.settings.kernel == "pi" {
@@ -441,7 +450,7 @@ fn run_turn(
                             let a = w.member_mut(aid)?;
                             let first = format!("reply:{}", q.id);
                             let mid = if a.messages.iter().any(|m| m.id == first) {
-                                format!("reply:{}", id())
+                                format!("reply:part:{}:{}", id(), q.id)
                             } else {
                                 first
                             };
@@ -508,6 +517,10 @@ fn run_turn(
                     })?;
                 }
                 "agent_settled" => {
+                    if v["unsent"] == true && !q.parent.is_empty() {
+                        sent = false;
+                        return Err(failure.clone());
+                    }
                     aborted = v["aborted"] == true;
                     return Ok(());
                 }
@@ -517,7 +530,7 @@ fn run_turn(
     })();
     match result {
         Err(reason) => Outcome {
-            status: if sent { "unknown" } else { "failed" },
+            status: if sent { "unknown" } else if !q.parent.is_empty() { "unsent" } else { "failed" },
             reason,
             body,
         },

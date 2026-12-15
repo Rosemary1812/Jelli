@@ -63,6 +63,8 @@ def peer(home):
                 "approvalPolicy": "on-request", "thread": {"id": "thread"}})
         elif method == "turn/start":
             recovery.send(id=v["id"], result={"turn": {"id": "turn"}})
+            if mode == "midstream":
+                recovery.send(method="item/agentMessage/delta", params={"itemId": "early", "delta": "EAR"})
             if mode == "progress":
                 output("FIRST")
             record(home, [method, v["params"]["input"][0]["text"]])
@@ -81,6 +83,8 @@ def peer(home):
                 continue
             recovery.send(id=v["id"], result={"turnId": "turn"})
             if message == "C":
+                if mode == "midstream":
+                    recovery.send(method="item/completed", params={"item": {"type": "agentMessage", "id": "early", "text": "EARLY"}})
                 output("LAST")
                 recovery.send(method="turn/completed", params={"turn": {"id": "turn", "status": "completed"}})
         elif method == "turn/interrupt":
@@ -210,6 +214,38 @@ class Steering(unittest.TestCase):
         self.send()
         self.assertEqual([m["status"] for m in self.messages()], ["interrupted", "unconfirmed", "paused"])
         self.assertEqual(len(self.log()), 2)
+
+    def test_midstream(self):
+        self.start("midstream")
+        self.send()
+        until(lambda: self.messages()[-1]["text"] == "LAST", "updated answer", 5)
+        self.assertEqual([m["text"] for m in self.messages()], ["A", "B", "C", "EARLY", "LAST"])
+        self.assertEqual([m["status"] for m in self.messages()[-2:]], ["outdated", "sent"])
+        self.assertEqual([v[1] for v in self.log()], ["A", "B", "C"])
+        self.assertEqual(len(self.rpc("local_usage")), 1)
+
+    def test_lost_resume_capability(self):
+        self.start("safe", "custom")
+        self.send()
+        until(lambda: len(self.log()) == 2, "cancel", 5)
+        (self.home / "unsafe").touch()
+        (self.home / "release").touch()
+        until(lambda: self.messages()[1]["status"] == "paused", "not delivered", 5)
+        self.assertEqual(len(self.log()), 2)
+        self.assertFalse(self.rpc("sessions")[0]["busy"])
+        self.rpc("resume_guidance", id="B")
+        until(lambda: len(self.log()) == 3, "manual continuation", 5)
+        self.assertTrue(self.log()[-1][1].endswith("B\nC"))
+
+    def test_stop_during_cancel(self):
+        self.start("safe", "custom")
+        self.send()
+        until(lambda: len(self.log()) == 2, "cancel", 5)
+        self.rpc("main_stop")
+        (self.home / "release").touch()
+        until(lambda: self.messages()[1]["status"] == "paused", "paused", 5)
+        self.assertEqual(len(self.log()), 2)
+        self.assertEqual(self.messages()[2]["status"], "saved")
 
     def test_confirmed_cancel(self):
         self.start("safe", "custom")

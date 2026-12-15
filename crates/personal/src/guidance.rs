@@ -1,5 +1,23 @@
 use super::*;
 
+pub fn delivered(m: &Message) -> bool {
+    !matches!(
+        m.status.as_str(),
+        "queued"
+            | "guiding"
+            | "dispatching"
+            | "accepted"
+            | "unconfirmed"
+            | "paused"
+            | "saved"
+            | "deferred"
+            | "outdated"
+            | "cancelled"
+            | "failed"
+            | "interrupted"
+    )
+}
+
 impl Member {
     pub fn delivery(&mut self, mid: &str, status: &str) {
         let Some(q) = self.queue.iter_mut().find(|q| q.id == mid) else {
@@ -60,6 +78,7 @@ impl Member {
             next.permission_cap = next.permission_cap.min(q.permission_cap);
         }
         next.text = text;
+        next.require_resume = outcome == "continued";
         let mid = next.id.clone();
         self.queue.insert(0, next);
         let safe =
