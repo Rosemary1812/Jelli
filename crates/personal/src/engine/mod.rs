@@ -89,6 +89,8 @@ struct Peer {
     prompt_sent: bool,
     cancelled: bool,
     body: String,
+    last_message: String,
+    completed: std::collections::HashSet<String>,
     approvals: HashMap<String, (Value, Value)>,
 }
 impl Drop for Peer {
@@ -158,6 +160,8 @@ impl Peer {
             prompt_sent: false,
             cancelled: false,
             body: String::new(),
+            last_message: String::new(),
+            completed: Default::default(),
             approvals: HashMap::new(),
         })
     }
@@ -220,6 +224,15 @@ impl Peer {
             json!({"type":"extension_ui_request","id":key,"method":"confirm","title":title,"message":format!("{title}\n{detail}")}),
         );
         self.approvals.insert(key, (yes, no));
+    }
+    fn complete(&mut self, key: &str, value: &str) {
+        let buffered = std::mem::take(&mut self.body);
+        let content = if value.is_empty() { &buffered } else { value };
+        if content.is_empty() || (!key.is_empty() && !self.completed.insert(key.into())) {
+            return;
+        }
+        self.last_message = content.to_owned();
+        emit(json!({"type":"message_end","message":{"role":"assistant","content":content,"id":key}}));
     }
     fn delta(&mut self, delta: &str) {
         self.body.push_str(delta);

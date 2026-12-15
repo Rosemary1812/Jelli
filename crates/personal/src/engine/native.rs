@@ -111,7 +111,9 @@ impl Turn {
                 }
                 _ if !rid.is_null() => peer.send(json!({"id":rid,"error":{"code":-32601,"message":"Unsupported Tidepool request"}}))?,
                 "item/agentMessage/delta" => peer.delta(field(p, "delta")),
-                "item/completed" if p["item"]["type"] == "agentMessage" => peer.body = text(&p["item"], "text"),
+                "item/completed" if p["item"]["type"] == "agentMessage" => {
+                    peer.complete(field(&p["item"], "id"), field(&p["item"], "text"));
+                }
                 "thread/tokenUsage/updated" if !turn.is_empty() && p["turnId"] == turn && p["threadId"] == thread => {
                     let u = &p["tokenUsage"];
                     if !u["total"].is_null() && u["total"] != total {
@@ -222,7 +224,15 @@ impl Turn {
                         peer.send(json!({"type":"control_response","response":{"subtype":"error","request_id":rid,"error":"Unsupported request"}}))?;
                     }
                 }
-                "assistant" => self.save(&binding, json!({}))?,
+                "assistant" => {
+                    self.save(&binding, json!({}))?;
+                    let message = &v["message"];
+                    let content = items(&message["content"])
+                        .filter(|b| b["type"] == "text")
+                        .map(|b| field(b, "text")).collect::<String>();
+                    let key = message["id"].as_str().unwrap_or_else(|| field(&v, "uuid"));
+                    peer.complete(key, &content);
+                }
                 "result" => {
                     let u = &v["usage"];
                     if u.is_object() {
@@ -248,7 +258,7 @@ impl Turn {
                         )
                         .into());
                     }
-                    if !field(&v, "result").is_empty() {
+                    if !field(&v, "result").is_empty() && peer.last_message != field(&v, "result") {
                         peer.body = text(&v, "result")
                     }
                     self.save(&binding, json!({}))?;

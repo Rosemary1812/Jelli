@@ -728,10 +728,12 @@ impl Workspace {
             "interrupted"
         };
         if let Some(existing) = streamed {
+            if existing.status == "streaming" {
             if !reply.is_empty() {
                 existing.text = reply.into()
             }
             existing.status = reply_status.into();
+            }
         } else if !reply.is_empty() {
             a.messages.push(Message {
                 id: output_id,

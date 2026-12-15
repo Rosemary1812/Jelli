@@ -291,7 +291,7 @@ fn run_turn(
         let mut deadline = Some(Instant::now() + Duration::from_secs(25));
         let mut approval_ids = HashMap::new();
         let mut stream = String::new();
-        let mut last = Instant::now();
+        let mut completed = std::collections::HashSet::new();
         loop {
             for control in rx.try_iter() {
                 match control {
@@ -360,40 +360,13 @@ fn run_turn(
                 }
                 "message_update" if v["assistantMessageEvent"]["type"] == "text_delta" => {
                     stream.push_str(&text(&v["assistantMessageEvent"], "delta"));
-                    if !confirmation::direct(q) && last.elapsed() > Duration::from_millis(220) {
-                        app.edit(|w| {
-                            let a = w.member_mut(aid)?;
-                            let mid = format!("reply:{}", q.id);
-                            if let Some(m) = a.messages.iter_mut().find(|m| m.id == mid) {
-                                m.text = format!("{body}{stream}")
-                            } else {
-                                a.messages.push(Message {
-                                    id: mid,
-                                    role: "assistant".into(),
-                                    text: format!("{body}{stream}"),
-                                    status: "streaming".into(),
-                                    at: now(),
-                                    reply_to: a
-                                        .messages
-                                        .iter()
-                                        .find(|m| m.id == q.id)
-                                        .map(|m| m.reply_to.clone())
-                                        .unwrap_or_default(),
-                                    related_task_id: q.assignment.clone().unwrap_or_default(),
-                                    ..Default::default()
-                                })
-                            }
-                            Ok(())
-                        })?;
-                        last = Instant::now()
-                    }
                 }
                 "message_end" if v["message"]["role"] == "assistant" => {
                     if member.settings.kernel == "pi" {
                         record_usage(app, aid, &q.id, &v["message"]["usage"])?;
                     }
                     let c = &v["message"]["content"];
-                    let txt = c.as_str().map(String::from).unwrap_or_else(|| {
+                    let mut txt = c.as_str().map(String::from).unwrap_or_else(|| {
                         c.as_array()
                             .into_iter()
                             .flatten()
@@ -401,6 +374,38 @@ fn run_turn(
                             .filter_map(|x| x["text"].as_str())
                             .collect::<String>()
                     });
+                    if txt.is_empty() && v["message"].get("errorMessage").is_none() {
+                        txt = std::mem::take(&mut stream);
+                    }
+                    stream.clear();
+                    let key = text(&v["message"], "id");
+                    if !key.is_empty() && !completed.insert(key) {
+                        continue;
+                    }
+                    if !txt.is_empty() && !confirmation::direct(q) {
+                        app.edit(|w| {
+                            let a = w.member_mut(aid)?;
+                            let first = format!("reply:{}", q.id);
+                            let mid = if a.messages.iter().any(|m| m.id == first) {
+                                format!("reply:{}", id())
+                            } else {
+                                first
+                            };
+                            a.messages.push(Message {
+                                id: mid,
+                                role: "assistant".into(),
+                                text: txt.clone(),
+                                status: if v["message"]["errorMessage"].as_str().is_some_and(|s| !s.is_empty())
+                                    || a.status == "stopping" { "interrupted" } else { "sent" }.into(),
+                                at: now(),
+                                reply_to: a.messages.iter().find(|m| m.id == q.id)
+                                    .map(|m| m.reply_to.clone()).unwrap_or_default(),
+                                related_task_id: q.assignment.clone().unwrap_or_default(),
+                                ..Default::default()
+                            });
+                            Ok(())
+                        })?;
+                    }
                     if !txt.is_empty() {
                         if !body.is_empty() {
                             body.push('\n')
