@@ -1,7 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-entry="$0"
-if [[ -L "$entry" ]]; then entry="$(readlink "$entry")"; fi
+entry="$(realpath "$0")"
 root="$(cd "$(dirname "$entry")/.." && pwd)"
 export PERSONAL_EXTENSION="$root/extensions/coordinator.mjs"
 daemon="$root/personal-daemon"
