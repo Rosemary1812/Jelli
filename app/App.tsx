@@ -17,7 +17,6 @@ import { taskCards } from "./task-cards";
 import { AgentActivity } from "./AgentActivity";
 import { clockTime, dayLabel, timestamp } from "./sidebar-dates";
 import { AgentLibrary } from "./AgentLibrary";
-import { RunningSessionCount } from "./RunningSessionCount";
 import { avatarState, type AvatarState } from "./avatar-state";
 
 type State = Awaited<ReturnType<typeof Personal.snapshot>>;
@@ -82,7 +81,6 @@ function MessageStatus(p: { message: () => Message }) {
   </View>;
 }
 const canStopTask = (status: string) => ["queued", "starting", "running", "approval", "waiting"].includes(status);
-const activeTask = (t: Task) => canStopTask(t.status) || t.status === "stopping";
 
 function Action(p: { label: string; onPress: () => void; primary?: boolean; disabled?: boolean; id?: string; icon?: string }) {
   return <Button testID={p.id} accessibilityLabel={p.label} disabled={p.disabled} onPress={p.onPress}
@@ -223,7 +221,6 @@ function App() {
   const chatColumn = signal({ x: 0, width: 640 });
   const width = () => viewport().width >= 1024 ? 768 : 640;
   const busy = () => ["running", "stopping"].includes(state()?.mainStatus ?? "");
-  const runningCount = () => connectionError() ? 0 : state()?.runningSessionCount ?? 0;
   const messages = () => state()?.messages.filter(m => m.text || m.content?.length || m.status === "streaming") ?? [];
   const cards = computed(() => taskCards(state()));
   const byId = computed(() => new Map(messages().map(m => [m.id, m])));
@@ -237,6 +234,9 @@ function App() {
   });
   const replies = () => messages().filter(m => m.replyTo === reply()?.id);
   const tasks = () => [...(state()?.tasks ?? [])].reverse();
+  const runningTasks = computed(() => connectionError() ? [] : tasks().filter(t =>
+    t.assigneeId === agentId() && t.status === "running" && t.title.trim()
+  ));
   const task = () => tasks().find(t => t.id === selected());
   const agentMascot = (id: string) => mascotForAgent(id, mainAgentId());
   const duplicateAttention = computed(() => {
@@ -581,11 +581,22 @@ function App() {
     const hasDraft = () => Boolean((p.inReply ? replyDraft() : draft()).trim());
     const stopping = () => state()?.mainStatus === "stopping";
     return <View style={{ width: "100%", maxWidth: width(), alignSelf: "center", paddingHorizontal: 20, paddingBottom: 18, paddingTop: 8 }}>
-      <If when={state()?.setup === "ready" && !p.inReply && !reply() && panel() !== "profile" && (busy() || tasks().some(activeTask))}>
-        <View style={{ alignSelf: "flex-start" }}><Action label="查看进展" onPress={() => openActivity()} /></View>
-      </If>
       <Scroll style={{ maxHeight: 180 }}><AttachmentPreview text={p.inReply ? replyDraft() : draft()} /></Scroll>
-      <If when={(panel() !== "profile" || profileTab() !== "activity") && Boolean(p.inReply) === Boolean(reply())}><RunningSessionCount count={runningCount()} placement="composer" /></If>
+      <If when={state()?.setup === "ready" && panel() !== "profile" && Boolean(p.inReply) === Boolean(reply()) && runningTasks().length > 0}>
+        <View testID="running-tasks" style={{ paddingHorizontal: 8, paddingBottom: 4 }}>
+          <Each of={runningTasks().slice(0, 2)} key={t => t.id}>{task =>
+            <Button accessibilityLabel={`查看进行中的事项 · ${task().title}`} onPress={() => openActivity(task().id)}>
+              <View style={{ ...row, height: 28 }}>
+                <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: c.accent }} />
+                <Text style={{ fontSize: 13, color: c.muted }}>进行中</Text>
+                <Text style={{ flexShrink: 1, fontSize: 13, color: c.text, numberOfLines: 1 }}>{task().title}</Text>
+                <Text style={{ fontSize: 14, color: c.muted }}>›</Text>
+              </View>
+            </Button>
+          }</Each>
+          <If when={runningTasks().length > 2}><Action label="查看全部事项" onPress={() => openActivity()} /></If>
+        </View>
+      </If>
       <View style={{ ...row, gap: 4, padding: 7, borderWidth: 1, borderColor: c.line, borderRadius: 27, backgroundColor: c.card, alignItems: "flex-end" }}>
         <Action label="添加文件" icon="＋" onPress={() => { void attach(Boolean(p.inReply)); }} />
         <Input ref={ref => { if (p.inReply) replyInput = ref; else mainInput = ref; }} autoFocus accessibilityLabel={p.inReply ? "引用回复内容" : `给${state()?.settings.name ?? ""}发消息`}
@@ -776,7 +787,6 @@ function App() {
             <Scroll style={{ flex: 1 }} contentStyle={{ padding: 22 }}><TaskDetail task={task} /></Scroll>
           </If>
         </If>
-        <If when={profileTab() === "activity" && runningCount() > 0}><View style={{ paddingHorizontal: 18, paddingBottom: 14 }}><RunningSessionCount count={runningCount()} placement="activity" /></View></If>
       </View>
     }</If>
     </View>

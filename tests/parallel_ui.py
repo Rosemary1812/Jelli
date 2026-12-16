@@ -23,6 +23,11 @@ def check(run):
     run.rpc("agent_create", name="阿青", duty="核验")
     first, second = run.task("first"), run.task("second")
     run.wait(lambda s: s["running_session_count"] == 2, "both tasks running")
+    third = run.task("third")
+    run.wait(lambda s: s["running_session_count"] == 3, "three tasks running")
+    native("show two titles")
+    run.rpc("task_stop", id=third)
+    run.wait(lambda s: s["running_session_count"] == 2, "third stopped")
     with ThreadPoolExecutor(max_workers=1) as pool:
         test = pool.submit(native, "direct a running task")
         run.wait(lambda s: test.done() or any(t["id"] == first and t["revision"] == 2 for t in s["tasks"]),
