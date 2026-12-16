@@ -34,6 +34,8 @@ pub struct SearchHit {
 #[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Message {
     #[serde(default)]
+    pub status_detail: String,
+    #[serde(default)]
     pub content: Vec<Presentation>,
     #[serde(default)]
     pub related_agent_id: String,

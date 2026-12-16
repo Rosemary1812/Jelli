@@ -107,8 +107,8 @@ impl Personal {
         uuid::Uuid::new_v4().to_string()
     }
     /// Queue user input with a stable id and optional quote identity.
-    pub async fn send(agent_id: String, id: String, text: String, reply_to: String) -> Result<(), String> {
-        call("chat", json!({"agentId":agent_id,"id":id,"text":text,"replyTo":reply_to})).await
+    pub async fn send(agent_id: String, id: String, text: String, reply_to: String, send_mode: String) -> Result<(), String> {
+        call("chat", json!({"agentId":agent_id,"id":id,"text":text,"replyTo":reply_to,"sendMode":send_mode})).await
     }
     /// Submit one explicitly confirmed GenUI action to its owning session.
     pub async fn submit_ui(agent_id: String, ui_id: String, revision: u32, event_id: String, action: String, data: String) -> Result<(), String> {

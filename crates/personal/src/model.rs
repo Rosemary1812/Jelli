@@ -1,6 +1,12 @@
 use super::*;
 use std::collections::BTreeMap;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SendMode {
+    Steer,
+    Queue,
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Permission {
@@ -465,6 +471,7 @@ impl Workspace {
         text: String,
         reply: String,
         task_id: String,
+        mode: SendMode,
     ) -> Result<(), String> {
         let member = self.member(aid)?;
         member.require_connection()?;
@@ -529,9 +536,11 @@ impl Workspace {
             a.enqueue(mid.clone(), body, text, "user", reply, None);
             if let Some(parent) = active {
                 let input = a.queue.last_mut().unwrap();
-                input.parent = parent;
                 input.permission_cap = Some(a.permission);
-                a.delivery(&mid, "guiding");
+                if mode == SendMode::Steer {
+                    input.parent = parent;
+                    a.delivery(&mid, "guiding");
+                }
             }
         }
         Ok(())
@@ -734,9 +743,10 @@ impl Workspace {
             }
             .into();
             a.activity.clear();
-            a.error = reason.into();
+            a.error = if status == "cancelled" { String::new() } else { reason.into() };
         }
         for m in a.messages.iter_mut().filter(|m| m.id == q.id || q.joined.contains(&m.id)) {
+            m.status_detail = reason.to_owned();
             m.status = match status {
                 "review" => "sent",
                 "unsent" => continue,
@@ -760,12 +770,16 @@ impl Workspace {
             if existing.status == "streaming" {
                 existing.status = reply_status.into();
             }
+            if existing.status == "interrupted" && existing.status_detail.is_empty() {
+                existing.status_detail = reason.to_owned();
+            }
         } else if !reply.is_empty() {
             a.messages.push(Message {
                 id: output_id,
                 role: "assistant".into(),
                 text: reply.into(),
                 status: reply_status.into(),
+                status_detail: reason.to_owned(),
                 at: now(),
                 reply_to: a
                     .messages
@@ -990,7 +1004,7 @@ mod tests {
             (settings.kernel.clone(), bound.to_owned())
         };
         assert_eq!(binding(&w), ("codex".into(), session.clone()));
-        w.chat(&worker, id(), "更新要求".into(), String::new(), task.clone()).unwrap();
+        w.chat(&worker, id(), "更新要求".into(), String::new(), task.clone(), SendMode::Steer).unwrap();
         assert_eq!(binding(&w), ("codex".into(), session));
         assert_eq!(w.members[&worker].settings.kernel, "pi");
     }
@@ -1013,6 +1027,23 @@ mod tests {
         }
         q
     }
+    #[test]
+    fn failure_detail_stays_with_its_turn() {
+        let mut w = configured_workspace();
+        let aid = w.main.clone();
+        for (mid, status, reason) in [("one", "failed", "连接超时"), ("two", "review", "")] {
+            w.chat(&aid, mid.into(), "你好".into(), String::new(), String::new(), SendMode::Steer).unwrap();
+            let input = begin(&mut w, &aid);
+            w.finish(&aid, &input, "回复", status, reason);
+        }
+        let a = &w.members[&aid];
+        assert!(a.error.is_empty());
+        for mid in ["one", "reply:one", "two", "reply:two"] {
+            let m = a.messages.iter().find(|m| m.id == mid).unwrap();
+            assert_eq!(m.status_detail, if mid.ends_with("one") { "连接超时" } else { "" });
+        }
+    }
+
     #[test]
     fn background_tasks_keep_sibling_conversations_and_permissions_separate() {
         let mut w = configured_workspace();
@@ -1072,7 +1103,7 @@ mod tests {
         assert_eq!(s.settings.name, "");
         assert_eq!(s.settings.kernel, "");
         assert!(
-            w.chat(&main, id(), "你好".into(), "".into(), "".into())
+            w.chat(&main, id(), "你好".into(), "".into(), "".into(), SendMode::Steer)
                 .is_err()
         );
         assert!(w.members[&main].queue.is_empty());
@@ -1225,6 +1256,7 @@ mod tests {
             "加上一项校验".into(),
             String::new(),
             String::new(),
+            SendMode::Steer,
         )
         .unwrap();
         w.finish(&dev, &first, "第一版", "review", "");
@@ -1278,6 +1310,7 @@ mod tests {
             "修改".into(),
             String::new(),
             String::new(),
+            SendMode::Steer,
         )
         .unwrap();
         begin(&mut w, &dev);

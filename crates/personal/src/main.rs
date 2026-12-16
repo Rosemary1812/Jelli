@@ -263,6 +263,11 @@ impl App {
                 let message = required(args, "text")?;
                 let mid = required(args, "id")?;
                 if mid.starts_with("routine:") || mid.starts_with("reply:"){return Err("保留的消息编号".into());}
+                let mode = match args.get("sendMode").map(Value::as_str) {
+                    None | Some(Some("steer")) => model::SendMode::Steer,
+                    Some(Some("queue")) => model::SendMode::Queue,
+                    _ => return Err("未知的发送模式".into()),
+                };
                 let attachments = self.attachment_data(&message);
                 self.mutate(method,args,&aid,engine,|w| {
                     w.chat(
@@ -271,6 +276,7 @@ impl App {
                         message,
                         text(args, "replyTo"),
                         text(args, "taskId"),
+                        mode,
                     )?;
                     let member = w.member_mut(&aid)?;
                     if attachments["files"]

@@ -50,11 +50,37 @@ function PermissionShield(p: { mode?: string; color: string }) {
   }} />;
 }
 const statuses: Record<string, string> = {
-  guiding: "正在补充", dispatching: "正在确认接收", guided: "本轮已接收", accepted: "内核已接收，待应用",
-  deferred: "暂未生效，当前回复结束后可继续", paused: "补充已保留，尚未生效", saved: "随上一条补充继续",
-  unconfirmed: "接收未确认，请核查后再发送", continued: "已接续", outdated: "未包含最新补充",
+  paused: "补充已保留，尚未生效", unconfirmed: "接收未确认，请核查后再发送",
   waiting: "等待协作结果", idle: "随时在这里", connecting: "正在连接", running: "正在处理", starting: "准备执行", approval: "需要你确认", stopping: "正在停止", review: "等待检查", completed: "已完成", failed: "执行失败", error: "连接有问题", cancelled: "已停止", unknown: "需要核查", queued: "等待发送", sent: "已发送", sending: "正在发送", interrupted: "已中断" };
 const status = (value: string) => statuses[value] ?? value;
+function MessageStatus(p: { message: () => Message }) {
+  const code = () => p.message().status;
+  const label = () => {
+    const detail = p.message().statusDetail?.trim();
+    return detail || status(code());
+  };
+  return <View testID={`status-${p.message().id}`} accessibilityLabel={label()}
+    style={{ width: 22, height: 26, alignItems: "center", justifyContent: "center" }}
+    tooltip={<Tooltip placement={p.message().role === "user" ? "left" : "top"} style={{ maxWidth: 300, padding: 8, borderRadius: 8, backgroundColor: c.text }}>
+      <Text style={{ color: c.paper, fontSize: 12, lineHeight: 17 }}>{label()}</Text>
+    </Tooltip>}>
+    <Canvas style={{ width: 16, height: 16 }} draw={ctx => {
+      const value = code();
+      const stopped = value === "cancelled", paused = value === "paused";
+      const uncertain = value === "unknown" || value === "unconfirmed";
+      ctx.strokeStyle = stopped || paused ? c.muted : uncertain ? (dark() ? "#efb766" : "#a26a19") : (dark() ? "#ff958a" : "#bd5147");
+      ctx.lineWidth = 1.45;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.arc(8, 8, 6.35, 0, Math.PI * 2);
+      ctx.stroke();
+      if (stopped) ctx.stroke(new Path2D("M6 6 H10 V10 H6 Z"));
+      else if (paused) ctx.stroke(new Path2D("M6.4 5.8 V10.2 M9.6 5.8 V10.2"));
+      else if (uncertain) ctx.stroke(new Path2D("M6.2 6 Q6.4 4.5 8 4.5 C10.2 4.5 10.5 6.8 9 7.6 Q8 8.2 8 9 M8 11.3 V11.4"));
+      else ctx.stroke(new Path2D("M8 4.7 V8.8 M8 11.2 V11.3"));
+    }} />
+  </View>;
+}
 const canStopTask = (status: string) => ["queued", "starting", "running", "approval", "waiting"].includes(status);
 const activeTask = (t: Task) => canStopTask(t.status) || t.status === "stopping";
 
@@ -433,7 +459,9 @@ function App() {
     if (!key || !value || savingPermission() || sending() || state()?.setup !== "ready") return;
     sending.set(true); notice.set("");
     try {
-      await Personal.send(agentId(), Personal.newId(), value, inReply ? key : "");
+      const aid = agentId();
+      await appSettings.modeReady;
+      await Personal.send(aid, Personal.newId(), value, inReply ? key : "", appSettings.sendMode());
       if (Personal.draft(key) === original) { Personal.saveDraft(key, ""); if (!inReply) draft.set(""); else if (reply()?.id === key) replyDraft.set(""); }
       await refresh();
       if (inReply) { replyList?.scrollToEnd({ animated: !reduceMotion() }); replyInput?.focus(); }
@@ -468,7 +496,7 @@ function App() {
     const entering = arrivals.delete(p.message().id) && Date.now() - arrivalTime < 350;
     const lift = entering ? createAnimatedValue(9) : undefined;
     let started = false;
-    const pending = () => !["sent", "streaming"].includes(p.message().status);
+    const showStatus = () => ["failed", "error", "unknown", "interrupted", "cancelled", "unconfirmed", "paused"].includes(p.message().status);
     return <View testID={`message-${p.message().id}`} style={{ width: "100%", maxWidth: width(), alignSelf: "center", backgroundColor: highlightedMessage() === p.message().id ? c.card : "transparent", paddingHorizontal: 20, paddingVertical: 7, alignItems: user() ? "flex-end" : "flex-start" }}>
       <If when={source()}><View style={{ alignSelf: source()?.role === "user" ? "flex-end" : "flex-start", maxWidth: "88%" }}>
         <Button ref={ref => { anchor = ref; }} testID={`quote-${p.message().id}`} accessibilityLabel="查看引用对话" onPress={() => { void quote(p.message(), anchor); }}
@@ -479,18 +507,20 @@ function App() {
           ...(source()?.role === "user" ? { borderRightWidth: 2, borderBottomRightRadius: 10 } : { borderLeftWidth: 2, borderBottomLeftRadius: 10 }) }} />
       </View></If>
       <View onMouseEnter={() => hovered.set(true)} onMouseLeave={() => hovered.set(false)} style={{ ...row, width: "100%", justifyContent: user() ? "flex-end" : "flex-start", gap: 8 }}>
+      <If when={user() && showStatus()}><MessageStatus message={p.message} /></If>
       <View ref={ref => { if (!source()) anchor = ref; }} onLayout={() => {
         if (!lift || started) return;
         started = true;
         if (reduceMotion()) lift.set(0);
         else lift.timing(0, { duration: 220, easing: Easing.out(Easing.cubic) });
-      }} style={{ transform: lift ? [{ translateY: lift }] : undefined, maxWidth: "88%", paddingHorizontal: 16, paddingVertical: 9, borderRadius: 22, backgroundColor: user() ? c.accent : c.bubble }}>
+      }} style={{ transform: lift ? [{ translateY: lift }] : undefined, maxWidth: "88%", flexShrink: 1, paddingHorizontal: 16, paddingVertical: 9, borderRadius: 22, backgroundColor: user() ? c.accent : c.bubble }}>
         <If when={p.message().text} else={<Text style={{ color: c.muted, fontSize: 15 }}>正在想…</Text>}>
           <If when={user()} else={<TextView markdown={p.message().text} options={{ streaming: p.message().status === "streaming" }} selectable styles={{ root: { color: c.text, fontSize: appSettings.fontSize(), lineHeight: appSettings.fontSize() + 6 } }} />}>
             <View selectable><Text style={{ fontSize: appSettings.fontSize(), lineHeight: appSettings.fontSize() + 6, color: "#ffffff" }}>{p.message().text}</Text></View>
           </If>
         </If>
       </View>
+      <If when={!user() && showStatus()}><MessageStatus message={p.message} /></If>
       <If when={!p.thread && !user()}><Button testID={`reply-${p.message().id}`} accessibilityLabel="引用回复" onPress={() => { void quote(p.message(), anchor); }}
         style={{ width: 28, height: 28, justifyContent: "center", alignItems: "center", borderRadius: 14, opacity: hovered() ? 1 : 0 }}
         focusVisibleStyle={{ opacity: 1, backgroundColor: c.bubble, borderWidth: 1, borderColor: c.accent }} hoverStyle={{ opacity: 1, backgroundColor: c.bubble }}>
@@ -517,15 +547,14 @@ function App() {
           <If when={previewError()}><Text style={{ color: c.muted, fontSize: 12 }}>{previewError()}</Text></If>
         </View>
       }</If>
-      <If when={(!p.thread && count() > 0) || pending()}><View style={{ ...row, gap: 6, marginTop: 5, paddingHorizontal: 4 }}>
+      <If when={(!p.thread && count() > 0) || p.message().status === "paused"}><View style={{ ...row, gap: 6, marginTop: 5, paddingHorizontal: 4 }}>
         <If when={!p.thread && count() > 0}><Button testID={`thread-${p.message().id}`} accessibilityLabel={`${count()} 条回复`} onPress={() => { void quote(p.message(), anchor); }}
           style={{ minHeight: 28, minWidth: 28, paddingHorizontal: 6, justifyContent: "center", alignItems: "center", borderRadius: 8 }}
           focusVisibleStyle={{ backgroundColor: c.bubble, borderWidth: 1, borderColor: c.accent }} hoverStyle={{ backgroundColor: c.bubble }}>
           <Text style={{ fontSize: 12, color: dark() ? "#91b2ff" : c.accent }}>{count()} 条回复</Text>
         </Button></If>
-        <If when={pending()}><Text style={{ fontSize: 11, color: c.muted }}>{status(p.message().status)}</Text></If>
         <If when={p.message().status === "paused"}>
-          <Action id={`resume-${p.message().id}`} label="继续补充" disabled={busy() || submitting()}
+          <Action id={`resume-${p.message().id}`} label="继续补充" disabled={busy() || sending()}
             onPress={() => { void act(() => Personal.resumeGuidance(agentId(), p.message().id)); }} />
         </If>
       </View></If>

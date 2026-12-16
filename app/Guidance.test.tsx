@@ -9,7 +9,7 @@ test("saved guidance follows its chat and can be continued after stopping", asyn
     await app.waitUntil(() => app.value("id:composer") === "");
     await app.waitFor(text);
   }
-  await app.waitFor("暂未生效，当前回复结束后可继续");
+  expect(app.shows("暂未生效，当前回复结束后可继续")).toBe(false);
   expect(app.shows("等待发送")).toBe(false);
   await app.press("id:agent-阿青");
   await app.waitFor("给阿青发消息");
@@ -18,6 +18,10 @@ test("saved guidance follows its chat and can be continued after stopping", asyn
   await app.waitFor("只保留室内活动");
   await app.press("id:stop");
   await app.waitFor("继续补充");
+  await app.waitFor("id:status-A");
+  expect(app.shows("text:执行已停止")).toBe(false);
+  await app.hover("id:status-A");
+  await app.waitFor("text:执行已停止");
   await app.press("继续补充");
   await app.waitFor("三天室内");
 });

@@ -23,7 +23,7 @@ test("changing state preserves the visible pose and pausing stops ambient motion
 });
 
 const idle: AvatarSnapshot = { mainStatus: "idle", error: "", messages: [], tasks: [], approvals: [] };
-const message = (status: string, text = "", role = "assistant") => ({ content: [], id: "message", relatedAgentId: "", relatedTaskId: "", role, status, text, replyTo: "", at: "" });
+const message = (status: string, text = "", role = "assistant") => ({ content: [], id: "message", relatedAgentId: "", relatedTaskId: "", statusDetail: "", role, status, text, replyTo: "", at: "" });
 
 test("avatar follows live work, not historical text or completed tasks", () => {
   expect(avatarState(idle)).toBe("idle");

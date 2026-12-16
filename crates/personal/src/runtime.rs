@@ -458,6 +458,7 @@ fn run_turn(
                                 id: mid,
                                 role: "assistant".into(),
                                 text: txt.clone(),
+                                status_detail: text(&v["message"], "errorMessage"),
                                 status: if previous || a.queue.iter().any(|i| i.parent == q.id) {
                                     "outdated"
                                 } else if v["message"]["errorMessage"].as_str().is_some_and(|s| !s.is_empty())

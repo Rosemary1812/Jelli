@@ -1,9 +1,9 @@
-"""Native chat integration with an ACP peer that cannot load sessions."""
+"""Native steering and queue integration with controlled ACP and Codex peers."""
 import os
 import subprocess
 
 from steering import Steering
-from agent_workspace import DAEMON, ROOT
+from agent_workspace import DAEMON, ROOT, until
 
 probe = Steering()
 probe.setUp()
@@ -19,5 +19,17 @@ try:
     original, stop, resumed = probe.log()
     assert original == ["session/prompt", "A"] and stop == ["session/cancel"]
     assert resumed[1].endswith("改成三天\n只保留室内活动")
+finally:
+    probe.doCleanups()
+
+probe = Steering()
+probe.setUp()
+try:
+    probe.start("midstream")
+    subprocess.run([cli, "test", "app/SendMode.test.tsx", "--target", "macos"],
+                   cwd=ROOT, check=True, env=dict(os.environ, PERSONAL_HOME=str(probe.home),
+                                                  PERSONAL_DAEMON=str(DAEMON)))
+    until(lambda: len(probe.log()) >= 3, "queued turn started", 5)
+    assert probe.log() == [["turn/start", "A"], ["turn/steer", "C"], ["turn/start", "B"]], probe.log()
 finally:
     probe.doCleanups()
