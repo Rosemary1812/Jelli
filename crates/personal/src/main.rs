@@ -320,6 +320,18 @@ impl App {
                     if member.setup() != "ready" {
                         return Err("请先完成本地 Agent 的连接".into());
                     }
+                    if args.get("mascot").is_some() || args.get("tint").is_some() {
+                        let mascot = required(args, "mascot")?;
+                        let tint = required(args, "tint")?;
+                        if !matches!(mascot.as_str(), "octopus" | "moon" | "bell" | "ribbon" | "ray" | "star")
+                            || tint.len() != 9 || !tint.starts_with('#')
+                            || !tint[1..].bytes().all(|b| b.is_ascii_hexdigit())
+                        {
+                            return Err("无效的助手形象或颜色".into());
+                        }
+                        member.mascot = mascot;
+                        member.tint = tint;
+                    }
                     member.settings.name = name;
                     Ok(json!(true))
                 })
