@@ -1,4 +1,5 @@
-import { signal, Text, View } from "nsh";
+import { marinePaint } from "./marine-paint";
+import { Canvas, signal, Text, View } from "nsh";
 import { Button, Dialog, Input } from "nsh/base";
 import { Avatar } from "./Avatar";
 import { mascots, type Mascot } from "./sea-mascots";
@@ -49,7 +50,13 @@ export function IdentityEditor(p: {
             <Button testID={tint() === color()[1] ? "selected-" + color()[0] : undefined} selected={tint() === color()[1]}
               accessibilityLabel={color()[0]} disabled={saving()} onPress={() => tint.set(color()[1])}
               style={{ padding: 3, borderWidth: 2, borderRadius: 24, borderColor: tint() === color()[1] ? c.text : "transparent" }}>
-              <View style={{ width: compact() ? 28 : 36, height: compact() ? 28 : 36, borderRadius: 20, backgroundColor: color()[1] }} />
+              <Canvas style={{ width: compact() ? 28 : 36, height: compact() ? 28 : 36 }} draw={(cx, size) => {
+                const radius = size.width / 2;
+                cx.fillStyle = marinePaint(cx, color()[1], size.width);
+                cx.beginPath();
+                cx.arc(radius, radius, radius, 0, Math.PI * 2);
+                cx.fill();
+              }} />
             </Button>}
           </Each>
         </View>

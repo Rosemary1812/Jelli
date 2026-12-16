@@ -1,3 +1,4 @@
+import { marinePaint } from "./marine-paint";
 import { Canvas, cleanup, computed, effect, Path2D, reduceMotion, signal, View } from "nsh";
 import { currentWindow } from "nsh/desktop";
 import { avatarLabels, type AvatarState } from "./avatar-state";
@@ -47,7 +48,7 @@ export function Avatar(p: { state: AvatarState; size: number; static?: boolean; 
       cx.rotate(pose.angle * Math.PI / 180);
       cx.scale(zoom, zoom);
       cx.translate(-53, -55);
-      cx.fillStyle = p.tint ?? art.fill;
+      cx.fillStyle = marinePaint(cx, p.tint ?? art.fill, 106);
       cx.fill(bodyPath(kind, time, moving));
       cx.fillStyle = "#292337";
       for (const [x, y] of art.eyes) {
