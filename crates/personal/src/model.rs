@@ -743,9 +743,10 @@ impl Workspace {
             }
             .into();
             a.activity.clear();
-            a.error = reason.into();
+            a.error = if status == "cancelled" { String::new() } else { reason.into() };
         }
         for m in a.messages.iter_mut().filter(|m| m.id == q.id || q.joined.contains(&m.id)) {
+            m.status_detail = reason.to_owned();
             m.status = match status {
                 "review" => "sent",
                 "unsent" => continue,
@@ -769,12 +770,16 @@ impl Workspace {
             if existing.status == "streaming" {
                 existing.status = reply_status.into();
             }
+            if existing.status == "interrupted" && existing.status_detail.is_empty() {
+                existing.status_detail = reason.to_owned();
+            }
         } else if !reply.is_empty() {
             a.messages.push(Message {
                 id: output_id,
                 role: "assistant".into(),
                 text: reply.into(),
                 status: reply_status.into(),
+                status_detail: reason.to_owned(),
                 at: now(),
                 reply_to: a
                     .messages
@@ -1022,6 +1027,23 @@ mod tests {
         }
         q
     }
+    #[test]
+    fn failure_detail_stays_with_its_turn() {
+        let mut w = configured_workspace();
+        let aid = w.main.clone();
+        for (mid, status, reason) in [("one", "failed", "连接超时"), ("two", "review", "")] {
+            w.chat(&aid, mid.into(), "你好".into(), String::new(), String::new(), SendMode::Steer).unwrap();
+            let input = begin(&mut w, &aid);
+            w.finish(&aid, &input, "回复", status, reason);
+        }
+        let a = &w.members[&aid];
+        assert!(a.error.is_empty());
+        for mid in ["one", "reply:one", "two", "reply:two"] {
+            let m = a.messages.iter().find(|m| m.id == mid).unwrap();
+            assert_eq!(m.status_detail, if mid.ends_with("one") { "连接超时" } else { "" });
+        }
+    }
+
     #[test]
     fn background_tasks_keep_sibling_conversations_and_permissions_separate() {
         let mut w = configured_workspace();

@@ -29,6 +29,7 @@ impl Member {
             .iter_mut()
             .filter(|m| m.id == mid || q.joined.contains(&m.id))
         {
+            m.status_detail.clear();
             m.status = if status == "queued" && !q.parent.is_empty() {
                 "guiding"
             } else if status == "paused" && m.id != mid {

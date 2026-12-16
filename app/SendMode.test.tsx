@@ -18,6 +18,7 @@ test("switching the global mode affects only new messages", async () => {
   }
   await app.waitFor("EARLY");
   await app.waitFor("LAST");
+  expect(app.shows("id:status-A")).toBe(false);
   expect(app.shows("未包含最新补充")).toBe(false);
   expect(app.shows("本轮已接收")).toBe(false);
 });
