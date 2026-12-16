@@ -68,6 +68,11 @@ def peer(home):
             if mode == "progress":
                 output("FIRST")
             record(home, [method, v["params"]["input"][0]["text"]])
+            if mode == "queue":
+                if v["params"]["input"][0]["text"] == "A":
+                    until((home / "release").exists, "release first turn", 10)
+                output("DONE")
+                recovery.send(method="turn/completed", params={"turn": {"id": "turn", "status": "completed"}})
         elif method == "turn/steer":
             assert v["params"]["expectedTurnId"] == "turn" and v["params"]["threadId"] == "thread"
             message = v["params"]["input"][0]["text"]
@@ -150,6 +155,16 @@ class Steering(unittest.TestCase):
     def send(self, quote=""):
         for key in ("B", "C", "B"):
             self.rpc("chat", id=key, text=key, replyTo=quote if key == "B" else "")
+
+    def test_queue(self):
+        self.start("queue")
+        for key in ("B", "C", "B"):
+            self.rpc("chat", id=key, text=key, sendMode="queue")
+        self.assertEqual([m["status"] for m in self.messages()[1:]], ["queued", "queued"])
+        (self.home / "release").touch()
+        until(lambda: len(self.log()) == 3 and self.rpc("snapshot")["main_status"] == "idle", "queue drained", 10)
+        self.assertEqual(self.log(), [["turn/start", key] for key in "ABC"])
+        self.assertEqual([m["status"] for m in self.messages()], ["sent"] * 6)
 
     def test_direct(self):
         self.start("direct")

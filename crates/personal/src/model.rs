@@ -1,6 +1,12 @@
 use super::*;
 use std::collections::BTreeMap;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SendMode {
+    Steer,
+    Queue,
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Permission {
@@ -465,6 +471,7 @@ impl Workspace {
         text: String,
         reply: String,
         task_id: String,
+        mode: SendMode,
     ) -> Result<(), String> {
         let member = self.member(aid)?;
         member.require_connection()?;
@@ -529,9 +536,11 @@ impl Workspace {
             a.enqueue(mid.clone(), body, text, "user", reply, None);
             if let Some(parent) = active {
                 let input = a.queue.last_mut().unwrap();
-                input.parent = parent;
                 input.permission_cap = Some(a.permission);
-                a.delivery(&mid, "guiding");
+                if mode == SendMode::Steer {
+                    input.parent = parent;
+                    a.delivery(&mid, "guiding");
+                }
             }
         }
         Ok(())
@@ -990,7 +999,7 @@ mod tests {
             (settings.kernel.clone(), bound.to_owned())
         };
         assert_eq!(binding(&w), ("codex".into(), session.clone()));
-        w.chat(&worker, id(), "更新要求".into(), String::new(), task.clone()).unwrap();
+        w.chat(&worker, id(), "更新要求".into(), String::new(), task.clone(), SendMode::Steer).unwrap();
         assert_eq!(binding(&w), ("codex".into(), session));
         assert_eq!(w.members[&worker].settings.kernel, "pi");
     }
@@ -1072,7 +1081,7 @@ mod tests {
         assert_eq!(s.settings.name, "");
         assert_eq!(s.settings.kernel, "");
         assert!(
-            w.chat(&main, id(), "你好".into(), "".into(), "".into())
+            w.chat(&main, id(), "你好".into(), "".into(), "".into(), SendMode::Steer)
                 .is_err()
         );
         assert!(w.members[&main].queue.is_empty());
@@ -1225,6 +1234,7 @@ mod tests {
             "加上一项校验".into(),
             String::new(),
             String::new(),
+            SendMode::Steer,
         )
         .unwrap();
         w.finish(&dev, &first, "第一版", "review", "");
@@ -1278,6 +1288,7 @@ mod tests {
             "修改".into(),
             String::new(),
             String::new(),
+            SendMode::Steer,
         )
         .unwrap();
         begin(&mut w, &dev);
