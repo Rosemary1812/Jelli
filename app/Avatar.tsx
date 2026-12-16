@@ -1,4 +1,4 @@
-import { Canvas, cleanup, colorScheme, computed, effect, Path2D, reduceMotion, signal, View } from "nsh";
+import { Canvas, cleanup, computed, effect, Path2D, reduceMotion, signal, View } from "nsh";
 import { currentWindow } from "nsh/desktop";
 import { avatarLabels, type AvatarState } from "./avatar-state";
 import { createAvatarMotion } from "./avatar-art";
@@ -49,7 +49,7 @@ export function Avatar(p: { state: AvatarState; size: number; static?: boolean; 
       cx.translate(-53, -55);
       cx.fillStyle = p.tint ?? art.fill;
       cx.fill(bodyPath(kind, time, moving));
-      cx.fillStyle = colorScheme() === "dark" ? "#f1eaf1" : "#514855";
+      cx.fillStyle = "#292337";
       for (const [x, y] of art.eyes) {
         cx.save();
         cx.translate(x + pose.gazeX, y + pose.gazeY);

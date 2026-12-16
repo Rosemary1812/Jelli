@@ -6,7 +6,7 @@ import { AttachmentPreview, Media } from "./Media";
 import { gear16, markGithub16 } from "./vendor/octicons/paths";
 import avatar from "./assets/avatar.svg";
 import { IdentityEditor } from "./IdentityEditor";
-import { mascots, mascotForAgent, type Mascot } from "./sea-mascots";
+import { mascots, mascotForAgent, mascotTint, type Mascot } from "./sea-mascots";
 import { GenUI } from "./GenUI";
 import { RoutinesSection } from "./RoutinesSection";
 import { GlobalSettings, createGlobalSettings } from "./GlobalSettings";
@@ -194,7 +194,7 @@ function App() {
     const kind = appearance(id)?.mascot;
     return kind && Object.prototype.hasOwnProperty.call(mascots, kind) ? kind as Mascot : mascotForAgent(id, mainAgentId());
   }
-  const agentTint = (id: string) => appearance(id)?.tint || mascots[agentMascot(id)].fill;
+  const agentTint = (id: string) => mascotTint(agentMascot(id), appearance(id)?.tint);
   const duplicateAttention = computed(() => {
     const seen = new Set<string>(), duplicates = new Set<string>();
     for (const item of state()?.attention ?? []) {
