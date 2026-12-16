@@ -174,6 +174,10 @@ pub struct UsageRow {
 #[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Agent {
     #[serde(default)]
+    pub mascot: String,
+    #[serde(default)]
+    pub tint: String,
+    #[serde(default)]
     pub last_message: String,
     pub id: String,
     pub name: String,
@@ -229,7 +233,7 @@ pub struct Endpoint {
     pub address: String,
     pub token: String,
 }
-pub const DAEMON_PROTOCOL: u64 = 7;
+pub const DAEMON_PROTOCOL: u64 = 8;
 
 pub fn compatible_daemon(snapshot: &serde_json::Value) -> bool {
     snapshot["daemon_protocol"].as_u64().is_some_and(|version| version >= DAEMON_PROTOCOL)

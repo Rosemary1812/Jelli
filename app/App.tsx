@@ -5,7 +5,8 @@ import { Personal } from "personal/native";
 import { AttachmentPreview, Media } from "./Media";
 import { gear16, markGithub16 } from "./vendor/octicons/paths";
 import avatar from "./assets/avatar.svg";
-import { mascotForAgent, type Mascot } from "./sea-mascots";
+import { IdentityEditor } from "./IdentityEditor";
+import { mascots, mascotForAgent, type Mascot } from "./sea-mascots";
 import { GenUI } from "./GenUI";
 import { RoutinesSection } from "./RoutinesSection";
 import { GlobalSettings, createGlobalSettings } from "./GlobalSettings";
@@ -72,12 +73,6 @@ function Field(p: { id?: string; label: string; value: string; onChange: (v: str
       style={{ height: 38, paddingHorizontal: 10, fontSize: 14, color: c.text, backgroundColor: c.bubble, borderRadius: 9 }} />
   </View>;
 }
-type WindowSize = { width: number; height: number };
-function centeredDialog(viewport: WindowSize, preferredWidth: number, preferredHeight: number): ViewStyle {
-  const width = Math.min(preferredWidth, viewport.width - 32);
-  const height = Math.min(preferredHeight, viewport.height - 32);
-  return { position: "absolute", left: (viewport.width - width) / 2, top: (viewport.height - height) / 2, width, height, padding: 24, gap: 18, borderRadius: 24, backgroundColor: c.card };
-}
 function EngineSummary(p: { value: Settings; open: () => void }) {
   return <View testID="settings-panel" style={{ alignItems: "center", maxWidth: "100%" }}>
     <Button testID="engine-settings" accessibilityLabel={`运行引擎 · ${engineSummary(p.value)}`} onPress={p.open}
@@ -87,27 +82,6 @@ function EngineSummary(p: { value: Settings; open: () => void }) {
       <Text style={{ fontSize: 16, color: c.muted }}>›</Text>
     </Button>
   </View>;
-}
-function IdentityEditor(p: { viewport: WindowSize; value: Settings; mascot: Mascot; save: (name: string) => Promise<void>; close: () => void }) {
-  const name = signal(p.value.name), saving = signal(false), error = signal("");
-  async function save() {
-    if (saving()) return;
-    saving.set(true); error.set("");
-    try { await p.save(name().trim() || p.value.name); p.close(); }
-    catch (e) { error.set(String(e)); } finally { saving.set(false); }
-  }
-  return <Dialog testID="settings-panel" accessibilityLabel="编辑助手" onOpenChange={e => { if (!e.open) p.close(); }} backdropStyle={{ backgroundColor: "#00000025" }}
-    style={centeredDialog(p.viewport, 360, 310)}>
-    <View style={row}><Text style={{ flex: 1, fontSize: 18, fontWeight: "600", color: c.text }}>Agent 身份</Text><Action label="关闭设置" icon="×" onPress={p.close} /></View>
-    <Scroll style={{ flex: 1 }} contentStyle={{ gap: 16 }}>
-      <View style={{ alignItems: "center", paddingBottom: 8 }}><Avatar mascot={p.mascot} size={80} state="idle" static /></View>
-      <Field label="名字" focus value={name()} onChange={name.set} />
-      <If when={error()}><Text style={{ fontSize: 13, color: "#b45147" }}>{error()}</Text></If>
-    </Scroll>
-    <View style={{ ...row, justifyContent: "flex-end" }}>
-      <Action label={saving() ? "正在保存…" : "保存"} primary disabled={saving()} onPress={() => { void save(); }} />
-    </View>
-  </Dialog>;
 }
 function App() {
   const mainAgentId = signal("");
@@ -126,16 +100,19 @@ function App() {
   const arrivals = new Set<string>();
   let arrivalTime = 0;
   const startupError = signal("");
-  let mounted = true, polling = false, started = false, starting = false;
+  let mounted = true, started = false, starting = false;
   const window = currentWindow();
   window.set({ title: "Tidepool", titleBar: { style: "hidden", height: 42 } });
   window.on("closePress", () => window.hide());
   window.focus();
   Tray.set({ icon: avatar, tooltip: "Tidepool", onClick: () => window.focus(), menu: [{ label: "打开 Tidepool", onSelect: () => window.focus() }, { label: "停止当前 Agent", onSelect: () => { void act(() => Personal.stop(agentId())); } }, { label: "退出客户端（后台继续）", role: "quit" }] });
   cleanup(() => { mounted = false; Tray.set(null); });
+  let polling: Promise<void> | undefined;
   async function refresh() {
-    if (!started || polling) return;
-    polling = true;
+    if (!started) return;
+    return polling ??= readSnapshot().finally(() => { polling = undefined; });
+  }
+  async function readSnapshot() {
     try { const requested = agentId();
       const next = await Personal.snapshot(requested);
       if (mounted && requested === agentId() && !(state()?.selectedAgentId === requested && next.sequence < (state()?.sequence ?? 0))) {
@@ -170,7 +147,7 @@ function App() {
         }
       }
     }
-    catch (e) { if (mounted) connectionError.set(String(e)); } finally { polling = false; }
+    catch (e) { if (mounted) connectionError.set(String(e)); }
   }
   async function act(work: () => Promise<void>) { notice.set(""); try { await work(); await refresh(); } catch (e) { notice.set(String(e)); } }
   async function start() {
@@ -212,7 +189,12 @@ function App() {
   const replies = () => messages().filter(m => m.replyTo === reply()?.id);
   const tasks = () => [...(state()?.tasks ?? [])].reverse();
   const task = () => tasks().find(t => t.id === selected());
-  const agentMascot = (id: string) => mascotForAgent(id, mainAgentId());
+  const appearance = (id: string) => roster().find(a => a.id === id);
+  function agentMascot(id: string): Mascot {
+    const kind = appearance(id)?.mascot;
+    return kind && Object.prototype.hasOwnProperty.call(mascots, kind) ? kind as Mascot : mascotForAgent(id, mainAgentId());
+  }
+  const agentTint = (id: string) => appearance(id)?.tint || mascots[agentMascot(id)].fill;
   const duplicateAttention = computed(() => {
     const seen = new Set<string>(), duplicates = new Set<string>();
     for (const item of state()?.attention ?? []) {
@@ -394,7 +376,7 @@ function App() {
       tooltip={small() || nameClipped() || previewClipped() ? <Tooltip><Text>{p.agent().name} · {preview(p.agent())}</Text></Tooltip> : undefined}
       hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }}
       style={{ flexDirection: p.pinned || small() ? "column" : "row", alignItems: "center", gap: 9, padding: small() ? 6 : 10, minHeight: small() ? 58 : 66, borderRadius: 16, backgroundColor: agentId() === p.agent().id ? c.bubble : "transparent", alignSelf: p.pinned ? "center" : "stretch", width: p.pinned ? (small() ? 58 : 108) : undefined }}>
-      <Avatar id={`roster-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} size={p.pinned && !small() ? 64 : 42} state={rosterState(p.agent())} static={rosterState(p.agent()) === "idle"} />
+      <Avatar id={`roster-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={p.pinned && !small() ? 64 : 42} state={rosterState(p.agent())} static={rosterState(p.agent()) === "idle"} />
       <If when={!small()}><View style={{ flex: p.pinned ? undefined : 1, gap: 4 }}>
         <Text onTextLayout={e => nameClipped.set(e.lines[0]?.text !== p.agent().name)} style={{ color: c.text, fontSize: p.pinned ? 14 : 15, fontWeight: "500", numberOfLines: 1 }}>{p.agent().name}</Text>
         <If when={!p.pinned}><Text onTextLayout={e => previewClipped.set(e.lines[0]?.text !== preview(p.agent()))} style={{ color: c.muted, fontSize: 13, numberOfLines: 1 }}>{preview(p.agent())}</Text></If>
@@ -692,7 +674,7 @@ function App() {
     <View onLayout={e => chatColumn.set({ x: e.bounds.origin.x, width: e.bounds.size.width })} style={{ flex: 1 }}>
     <View style={{ height: 116, paddingTop: 28, alignItems: "center", justifyContent: "center" }}>
       <If when={panel() !== "profile"}><View style={{ alignItems: "center", gap: 3 }}>
-        <View onFocusIn={() => avatarFocused.set(true)} onFocusOut={() => avatarFocused.set(false)}><Button testID="avatar" accessibilityLabel="打开事项面板" onPress={() => { openActivity(); }}><Avatar name={state()?.settings.name} mascot={agentMascot(agentId())} id="header-avatar" size={56} state={avatarActivity()} engaged={avatarFocused()} /></Button></View>
+        <View onFocusIn={() => avatarFocused.set(true)} onFocusOut={() => avatarFocused.set(false)}><Button testID="avatar" accessibilityLabel="打开事项面板" onPress={() => { openActivity(); }}><Avatar name={state()?.settings.name} mascot={agentMascot(agentId())} tint={agentTint(agentId())} id="header-avatar" size={56} state={avatarActivity()} engaged={avatarFocused()} /></Button></View>
         <Button disabled={state()?.setup !== "ready"} accessibilityLabel="编辑助手" hoverStyle={{ backgroundColor: c.bubble }} onPress={() => panel.set("identity")} style={{ paddingHorizontal: 10, paddingVertical: 2, borderRadius: 12, backgroundColor: c.card }}><Text style={{ fontSize: 12, color: c.text }}>{state()?.settings.name ?? ""}</Text></Button>
       </View></If>
       <If when={viewport().width < 640}><View style={{ position: "absolute", left: 8, top: 46 }}>
@@ -733,7 +715,7 @@ function App() {
         borderLeftWidth: 1, borderColor: c.line, backgroundColor: dark() ? c.sidebar : "#fffefa" }}>
         <View style={{ alignItems: "center", paddingTop: 24, paddingHorizontal: 24, paddingBottom: 16, borderBottomWidth: 1, borderColor: c.line }}>
           <View style={{ position: "absolute", top: 44, right: 14 }}><Action label="关闭事项面板" icon="×" onPress={closePanel} /></View>
-          <Avatar mascot={agentMascot(agentId())} size={60} state={avatarActivity()} />
+          <Avatar mascot={agentMascot(agentId())} tint={agentTint(agentId())} size={60} state={avatarActivity()} />
           <Text style={{ fontSize: 21, fontWeight: "600", color: c.text, numberOfLines: 1, maxWidth: "100%", marginTop: 4 }}>{current().settings.name}</Text>
           <If when={current().setup === "ready"} else={<Action label="选择新连接" onPress={() => { closePanel(); migrating.set(true); }} />}>
             <EngineSummary value={current().settings} open={() => engineOpen.set(true)} />
@@ -776,8 +758,13 @@ function App() {
       </View>
       <If when={state()?.setup === "ready"}><Composer inReply /></If>
     </Dialog></If>
-    <If when={engineOpen() && state()}><AgentEngineEditor manage={resume => appSettings.open("engines", resume)} agentId={agentId()} viewport={viewport()} mascot={agentMascot(agentId())} value={state()?.settings ?? defaultSettings} close={() => engineOpen.set(false)} /></If>
-    <If when={panel() === "identity" && state()}><IdentityEditor viewport={viewport()} mascot={agentMascot(agentId())} value={state()?.settings ?? defaultSettings} save={name => Personal.renameAgent(agentId(), name)} close={closePanel} /></If>
+    <If when={engineOpen() && state()}><AgentEngineEditor manage={resume => appSettings.open("engines", resume)} agentId={agentId()} viewport={viewport()} mascot={agentMascot(agentId())} tint={agentTint(agentId())} value={state()?.settings ?? defaultSettings} close={() => engineOpen.set(false)} /></If>
+    <If when={panel() === "identity" && state()}><IdentityEditor viewport={viewport()} mascot={agentMascot(agentId())} tint={agentTint(agentId())} name={state()?.settings.name ?? ""}
+      save={async (name, mascot, tint) => {
+        await Personal.renameAgent(agentId(), name, mascot, tint);
+        await polling;
+        await refresh();
+      }} close={closePanel} /></If>
     <If when={searchOpen()}><Dialog testID="agent-search" accessibilityLabel="搜索工作区" closeOnEscape={!composing()} onOpenChange={e => { if (!e.open) closeSearch(); }} backdropStyle={{ backgroundColor: "#00000030" }} style={{ position: "absolute", top: Math.max(48, viewport().height * 0.12), left: Math.max(16, (viewport().width - 480) / 2), width: Math.min(480, viewport().width - 32), maxHeight: viewport().height * 0.75, padding: 16, gap: 12, borderRadius: 22, backgroundColor: c.card }}>
       <View style={row}><Input testID="agent-search-input" accessibilityLabel="搜索工作区" autoFocus value={searchQuery()}
         onChange={e => searchQuery.set(e.value)} onCompositionChange={e => composing.set(e.composing)}
@@ -796,7 +783,7 @@ function App() {
       <Text style={{ fontSize: 11, color: c.muted }}>↑ ↓ 选择 · Enter 打开 · Esc 关闭</Text>
     </Dialog></If>
     </>}>
-      <AgentSetup width={viewport().width} height={viewport().height} agentId={agentId()} initial={state()?.settings ?? defaultSettings} migration={state()?.setup === "migration"} mascot={agentMascot(agentId())} refresh={refresh} history={() => migrating.set(false)} />
+      <AgentSetup width={viewport().width} height={viewport().height} agentId={agentId()} initial={state()?.settings ?? defaultSettings} migration={state()?.setup === "migration"} mascot={agentMascot(agentId())} tint={agentTint(agentId())} refresh={refresh} history={() => migrating.set(false)} />
     </If></If>
   </View>;
 }

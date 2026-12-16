@@ -26,7 +26,7 @@ function subscribe(read: (now: number) => void) {
   timer ??= setInterval(() => { const now = Date.now(); for (const reader of readers) reader(now); }, 1000 / 30);
   return () => { readers.delete(read); if (!readers.size) { if (timer !== undefined) clearInterval(timer); timer = undefined; } };
 }
-export function Avatar(p: { state: AvatarState; size: number; static?: boolean; engaged?: boolean; id?: string; mascot?: Mascot; name?: string }) {
+export function Avatar(p: { state: AvatarState; size: number; static?: boolean; engaged?: boolean; id?: string; mascot?: Mascot; tint?: string; name?: string }) {
   const hovered = signal(false), window = currentWindow();
   const live = computed(() => !p.static && !reduceMotion() && (window.state()?.visible ?? true) && !(window.state()?.minimized ?? false));
   const elapsed = signal(0);
@@ -47,7 +47,7 @@ export function Avatar(p: { state: AvatarState; size: number; static?: boolean; 
       cx.rotate(pose.angle * Math.PI / 180);
       cx.scale(zoom, zoom);
       cx.translate(-53, -55);
-      cx.fillStyle = art.fill;
+      cx.fillStyle = p.tint ?? art.fill;
       cx.fill(bodyPath(kind, time, moving));
       cx.fillStyle = colorScheme() === "dark" ? "#f1eaf1" : "#514855";
       for (const [x, y] of art.eyes) {

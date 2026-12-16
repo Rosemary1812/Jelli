@@ -168,9 +168,9 @@ impl Personal {
             Ok(data)
         }).await.map_err(|e|e.to_string())?
     }
-    /// Rename an assistant without changing its engine settings.
-    pub async fn rename_agent(agent_id: String, name: String) -> Result<(), String> {
-        call("rename_agent", json!({"agentId":agent_id, "name":name})).await
+    /// Save the assistant's identity without reconnecting the engine.
+    pub async fn rename_agent(agent_id: String, name: String, mascot: String, tint: String) -> Result<(), String> {
+        call("rename_agent", json!({"agentId":agent_id, "name":name, "mascot":mascot, "tint":tint})).await
     }
     /// Persist settings and reconnect the idle coordinator.
     pub async fn save_settings(agent_id: String, settings: Settings) -> Result<(), String> {

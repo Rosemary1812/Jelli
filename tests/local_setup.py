@@ -191,9 +191,16 @@ def test_engine_switch():
             assert current['pi_session'] != old['pi_session']
             assert rpc('snapshot', agentId=other)['settings']['acp_name'] == 'Local fixture'
             rejected(rpc, 'rename_agent', name='测试员')
-            rpc('rename_agent', name='小满 · 工作中')
+            rejected(rpc, 'rename_agent', name='错误', mascot='ray', tint='bad')
+            assert rpc('snapshot')['settings'] == config
+            rpc('rename_agent', name='小满 · 工作中', mascot='ray', tint='#83b9dd85')
             assert rpc('snapshot')['settings'] == dict(config, name='小满 · 工作中')
             rpc('rename_agent', name='小满')
+            saved = rpc('snapshot')
+            agents = {a['id']: a for a in saved['agents']}
+            main = agents[saved['main_agent_id']]
+            assert (main['mascot'], main['tint']) == ('ray', '#83b9dd85')
+            assert not agents[other]['mascot'] and not agents[other]['tint']
             rpc('approval', id=first['id'], decision='decline')
             rpc('approval', id=until(lambda: approval(first['id']), 'queued turn reached approval', 12)['id'], decision='decline')
             until(lambda: rpc('snapshot')['main_status'] == 'idle', 'queued turn settled', 10)
@@ -201,6 +208,9 @@ def test_engine_switch():
             assert replies == {'reply:first': 'False:reject_once', 'reply:second': 'True:reject_once'}, replies
         with running(home) as rpc:
             assert rpc('snapshot')['settings'] == config
+            restored = rpc('snapshot')
+            main = next(a for a in restored['agents'] if a['id'] == restored['main_agent_id'])
+            assert (main['mascot'], main['tint']) == ('ray', '#83b9dd85')
             rpc('chat', id='third', text='permission check')
             rpc('approval', id=until(approval, 'new engine approval', 12)['id'], decision='decline')
             until(lambda: rpc('snapshot')['main_status'] == 'idle', 'new turn settled', 10)

@@ -59,7 +59,7 @@ function Choice(p: { id: string; label: string; items: { value: string; title: s
   </View>;
 }
 
-export function AgentEngineEditor(p: { agentId: string; value: Settings; mascot: Mascot; viewport: { width: number; height: number }; manage: (resume: () => void) => void; close: () => void }) {
+export function AgentEngineEditor(p: { agentId: string; value: Settings; mascot: Mascot; tint: string; viewport: { width: number; height: number }; manage: (resume: () => void) => void; close: () => void }) {
   const id = p.agentId, original = p.value;
   const draft = signal<Settings>({ ...original });
   const managing = signal(false);
@@ -183,7 +183,7 @@ export function AgentEngineEditor(p: { agentId: string; value: Settings; mascot:
       borderRadius: 20, borderColor: color.line, backgroundColor: color.card, gap: 15 }}>
     <View style={{ ...row, gap: 14, paddingBottom: 14, borderBottomWidth: 1, borderColor: color.line }}>
       <View style={{ width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: dark() ? color.field : "#f7ece6" }}>
-        <Avatar name={original.name} size={38} mascot={p.mascot} state="idle" static />
+        <Avatar name={original.name} size={38} mascot={p.mascot} tint={p.tint} state="idle" static />
       </View>
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}><Text style={{ fontSize: 21, fontWeight: "600", color: color.ink, numberOfLines: 1 }}>{`${original.name}的运行引擎`}</Text>
         <Text style={{ fontSize: 13, color: color.muted, numberOfLines: 1 }}>{`当前使用 ${engineSummary(original)}`}</Text>

@@ -42,6 +42,10 @@ pub struct Input {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Member {
+    #[serde(default)]
+    pub mascot: String,
+    #[serde(default)]
+    pub tint: String,
     pub id: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub owner_id: String,
@@ -78,6 +82,8 @@ impl Member {
     pub fn new(settings: Settings) -> Self {
         Self {
             id: id(),
+            mascot: String::new(),
+            tint: String::new(),
             owner_id: String::new(),
             worktree: None,
             in_flight: false,
@@ -176,6 +182,8 @@ impl Member {
     }
     pub fn summary(&self) -> Agent {
         Agent {
+            mascot: self.mascot.clone(),
+            tint: self.tint.clone(),
             last_message: self.messages.iter().rev()
                 .find(|m| !m.text.trim().is_empty())
                 .map(|m| m.text.split_whitespace().collect::<Vec<_>>().join(" ")
