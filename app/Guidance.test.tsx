@@ -9,7 +9,7 @@ test("saved guidance follows its chat and can be continued after stopping", asyn
     await app.waitUntil(() => app.value("id:composer") === "");
     await app.waitFor(text);
   }
-  await app.waitFor("暂未生效，当前回复结束后可继续");
+  expect(app.shows("暂未生效，当前回复结束后可继续")).toBe(false);
   expect(app.shows("等待发送")).toBe(false);
   await app.press("id:agent-阿青");
   await app.waitFor("给阿青发消息");

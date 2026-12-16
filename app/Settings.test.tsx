@@ -12,6 +12,8 @@ for (const scheme of ["light", "dark"] satisfies ("light" | "dark")[]) {
     await app.waitUntil(() => app.viewStyle("id:agent-roster")?.backgroundColor === "#202023ff");
     await app.press("大字号");
     await app.waitUntil(() => app.storage().chatFontSize === "19");
+    await app.press("排队发送");
+    await app.waitUntil(() => app.storage().chatSendMode === "queue");
     await app.press("快捷键");
     await app.waitFor("打开首个搜索结果");
     await app.press("关于");
@@ -35,6 +37,9 @@ for (const scheme of ["light", "dark"] satisfies ("light" | "dark")[]) {
     await next.waitUntil(() => next.viewStyle("id:agent-roster")?.backgroundColor === "#202023ff");
     await next.press("设置");
     await next.waitFor("id:app-settings");
+    await next.waitUntil(() => next.viewStyle("id:chat-mode-queue")?.backgroundColor === "#303034ff");
+    await next.press("立即引导");
+    await next.waitUntil(() => next.storage().chatSendMode === "steer");
     expect(next.storage().appearance).toBe("dark");
     expect(next.storage().chatFontSize).toBe("19");
     await next.waitUntil(() => next.viewStyle("id:chat-font-19")?.backgroundColor === "#303034ff");

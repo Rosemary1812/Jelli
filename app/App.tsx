@@ -50,9 +50,7 @@ function PermissionShield(p: { mode?: string; color: string }) {
   }} />;
 }
 const statuses: Record<string, string> = {
-  guiding: "正在补充", dispatching: "正在确认接收", guided: "本轮已接收", accepted: "内核已接收，待应用",
-  deferred: "暂未生效，当前回复结束后可继续", paused: "补充已保留，尚未生效", saved: "随上一条补充继续",
-  unconfirmed: "接收未确认，请核查后再发送", continued: "已接续", outdated: "未包含最新补充",
+  paused: "补充已保留，尚未生效", unconfirmed: "接收未确认，请核查后再发送",
   waiting: "等待协作结果", idle: "随时在这里", connecting: "正在连接", running: "正在处理", starting: "准备执行", approval: "需要你确认", stopping: "正在停止", review: "等待检查", completed: "已完成", failed: "执行失败", error: "连接有问题", cancelled: "已停止", unknown: "需要核查", queued: "等待发送", sent: "已发送", sending: "正在发送", interrupted: "已中断" };
 const status = (value: string) => statuses[value] ?? value;
 const canStopTask = (status: string) => ["queued", "starting", "running", "approval", "waiting"].includes(status);
@@ -433,7 +431,9 @@ function App() {
     if (!key || !value || savingPermission() || sending() || state()?.setup !== "ready") return;
     sending.set(true); notice.set("");
     try {
-      await Personal.send(agentId(), Personal.newId(), value, inReply ? key : "");
+      const aid = agentId();
+      await appSettings.modeReady;
+      await Personal.send(aid, Personal.newId(), value, inReply ? key : "", appSettings.sendMode());
       if (Personal.draft(key) === original) { Personal.saveDraft(key, ""); if (!inReply) draft.set(""); else if (reply()?.id === key) replyDraft.set(""); }
       await refresh();
       if (inReply) { replyList?.scrollToEnd({ animated: !reduceMotion() }); replyInput?.focus(); }
@@ -468,7 +468,7 @@ function App() {
     const entering = arrivals.delete(p.message().id) && Date.now() - arrivalTime < 350;
     const lift = entering ? createAnimatedValue(9) : undefined;
     let started = false;
-    const pending = () => !["sent", "streaming"].includes(p.message().status);
+    const showStatus = () => ["failed", "error", "unknown", "interrupted", "cancelled", "unconfirmed", "paused"].includes(p.message().status);
     return <View testID={`message-${p.message().id}`} style={{ width: "100%", maxWidth: width(), alignSelf: "center", backgroundColor: highlightedMessage() === p.message().id ? c.card : "transparent", paddingHorizontal: 20, paddingVertical: 7, alignItems: user() ? "flex-end" : "flex-start" }}>
       <If when={source()}><View style={{ alignSelf: source()?.role === "user" ? "flex-end" : "flex-start", maxWidth: "88%" }}>
         <Button ref={ref => { anchor = ref; }} testID={`quote-${p.message().id}`} accessibilityLabel="查看引用对话" onPress={() => { void quote(p.message(), anchor); }}
@@ -517,15 +517,15 @@ function App() {
           <If when={previewError()}><Text style={{ color: c.muted, fontSize: 12 }}>{previewError()}</Text></If>
         </View>
       }</If>
-      <If when={(!p.thread && count() > 0) || pending()}><View style={{ ...row, gap: 6, marginTop: 5, paddingHorizontal: 4 }}>
+      <If when={(!p.thread && count() > 0) || showStatus()}><View style={{ ...row, gap: 6, marginTop: 5, paddingHorizontal: 4 }}>
         <If when={!p.thread && count() > 0}><Button testID={`thread-${p.message().id}`} accessibilityLabel={`${count()} 条回复`} onPress={() => { void quote(p.message(), anchor); }}
           style={{ minHeight: 28, minWidth: 28, paddingHorizontal: 6, justifyContent: "center", alignItems: "center", borderRadius: 8 }}
           focusVisibleStyle={{ backgroundColor: c.bubble, borderWidth: 1, borderColor: c.accent }} hoverStyle={{ backgroundColor: c.bubble }}>
           <Text style={{ fontSize: 12, color: dark() ? "#91b2ff" : c.accent }}>{count()} 条回复</Text>
         </Button></If>
-        <If when={pending()}><Text style={{ fontSize: 11, color: c.muted }}>{status(p.message().status)}</Text></If>
+        <If when={showStatus()}><Text style={{ fontSize: 11, color: c.muted }}>{status(p.message().status)}</Text></If>
         <If when={p.message().status === "paused"}>
-          <Action id={`resume-${p.message().id}`} label="继续补充" disabled={busy() || submitting()}
+          <Action id={`resume-${p.message().id}`} label="继续补充" disabled={busy() || sending()}
             onPress={() => { void act(() => Personal.resumeGuidance(agentId(), p.message().id)); }} />
         </If>
       </View></If>

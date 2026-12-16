@@ -13,12 +13,18 @@ const sections = [
 type Section = typeof sections[number]["id"];
 type Appearance = "system" | "light" | "dark";
 const appearances = [{ value: "system", label: "跟随系统" }, { value: "light", label: "浅色" }, { value: "dark", label: "深色" }] as const;
+const sendModes = [{ value: "steer", label: "立即引导" }, { value: "queue", label: "排队发送" }] as const;
+type SendMode = typeof sendModes[number]["value"];
 const sizes = [{ value: 14, label: "小" }, { value: 16, label: "标准" }, { value: 19, label: "大" }] as const;
 
 export function createGlobalSettings() {
   const section = signal<Section | null>(null), error = signal("");
   const appearance = signal<Appearance>("system"), fontSize = signal<number>(16);
   const changingAppearance = signal(false), changingSize = signal(false);
+  const sendMode = signal<SendMode>("steer"), changingMode = signal(false);
+  const modeReady = Storage.getItem("chatSendMode").then(value => {
+    if (value === "queue") sendMode.set(value);
+  }).catch(() => error.set("无法读取发送方式"));
   let returnTo: (() => void) | undefined;
   let appearanceTouched = false, sizeTouched = false;
   void Storage.getItem("appearance").then(value => {
@@ -32,6 +38,16 @@ export function createGlobalSettings() {
   }).catch(() => error.set("无法读取聊天字号"));
   return {
     section, error, appearance, fontSize, changingAppearance, changingSize,
+    sendMode, changingMode, modeReady,
+    async chooseMode(value: SendMode) {
+      if (changingMode()) return;
+      changingMode.set(true);
+      await modeReady;
+      error.set("");
+      try { await Storage.setItem("chatSendMode", value); sendMode.set(value); }
+      catch { error.set("无法保存发送方式，请重试"); }
+      finally { changingMode.set(false); }
+    },
     open(target: Section = "general", onReturn?: () => void) { returnTo = onReturn; section.set(target); },
     close() { if (!section()) return; section.set(null); const back = returnTo; returnTo = undefined; back?.(); },
     async chooseAppearance(value: Appearance) {
@@ -83,6 +99,11 @@ export function GlobalSettings(p: { settings: ReturnType<typeof createGlobalSett
           <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>聊天字号</Text>
           <View style={row}><Each of={[...sizes]}>{item => <SettingButton id={`chat-font-${item().value}`} label={`${item().label}字号`} text={item().label} selected={s.fontSize() === item().value} disabled={s.changingSize()} onPress={() => { void s.chooseSize(item().value); }} />}</Each></View>
           <Text testID="font-preview" style={{ padding: 10, fontSize: s.fontSize(), lineHeight: s.fontSize() + 6, color: c.text, backgroundColor: c.paper, borderRadius: 8 }}>今天，想一起处理什么？</Text></View>
+        <View style={{ borderTopWidth: 1, borderColor: c.line, paddingTop: 15, gap: 6 }}>
+          <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>Agent 工作时发送消息</Text>
+          <View style={row}><Each of={[...sendModes]}>{item => <SettingButton id={`chat-mode-${item().value}`} label={item().label}
+            selected={s.sendMode() === item().value} disabled={s.changingMode()} onPress={() => { void s.chooseMode(item().value); }} />}</Each></View>
+        </View>
       </Scroll></If>
       <If when={s.section() === "shortcuts"}><Scroll style={{ flex: 1 }}><Each of={[
         { action: "搜索 Agent", keys: "⌘ K" }, { action: "打开首个搜索结果", keys: "Return" },
