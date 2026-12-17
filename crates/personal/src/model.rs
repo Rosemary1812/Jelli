@@ -85,6 +85,20 @@ pub struct Member {
 }
 
 impl Member {
+    pub fn set_appearance(&mut self, args: &Value) -> Result<(), String> {
+        let mascot = required(args, "mascot")?;
+        let tint = required(args, "tint")?;
+        if !matches!(mascot.as_str(), "octopus" | "moon" | "bell" | "ribbon" | "ray" | "star")
+            || tint.len() != 9 || !tint.starts_with('#')
+            || !tint[1..].bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err("无效的助手形象或颜色".into());
+        }
+        self.mascot = mascot;
+        self.tint = tint;
+        Ok(())
+    }
+
     pub fn new(settings: Settings) -> Self {
         Self {
             id: id(),
@@ -448,9 +462,6 @@ impl Workspace {
     pub fn create(&mut self, caller: &str, args: &Value) -> Result<Value, String> {
         self.member(caller)?.require_connection()?;
         let name = required(args, "name")?;
-        if self.members.values().any(|a| a.owner_id.is_empty() && a.settings.name == name) {
-            return Err("已有同名 Agent，请选择该身份或使用新名字".into());
-        }
         let mut settings = self.member(caller)?.settings.clone();
         settings.name = name;
         settings.duty.clear();
@@ -464,13 +475,20 @@ impl Workspace {
         settings.validate_acp()?;
         let member = Member::new(settings);
         let summary = member.summary();
+        self.insert_agent(member)?;
         self.member_mut(caller)?.link(
             format!("已创建 {}", summary.name),
             &summary.id,
             "",
         );
-        self.members.insert(member.id.clone(), member);
         Ok(json!(summary))
+    }
+    pub fn insert_agent(&mut self, member: Member) -> Result<(), String> {
+        if self.members.values().any(|a| a.owner_id.is_empty() && a.settings.name == member.settings.name) {
+            return Err("已有同名 Agent，请选择该身份或使用新名字".into());
+        }
+        self.members.insert(member.id.clone(), member);
+        Ok(())
     }
     pub fn chat(
         &mut self,

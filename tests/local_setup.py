@@ -161,6 +161,36 @@ def test_multiple_connections():
             assert rpc('snapshot')['settings']['kernel'] == 'devin'
 
 
+def test_manual_creation():
+    with tempfile.TemporaryDirectory() as directory:
+        home = Path(directory)
+        look = dict(mascot='star', tint='#20d6a5ff')
+        with running(home) as rpc:
+            cfg = custom(rpc('snapshot')['settings'])
+            proof = rpc('connect_agent', **cfg)
+            rpc('complete_setup', **dict(cfg, name='小满', connection=proof))
+            before = rpc('snapshot')
+            for name in ['   ', ' 小满 ']:
+                rejected(rpc, 'create_assistant', name=name, **look)
+            rejected(rpc, 'create_assistant', name='小星', mascot='star', tint='bad')
+            rejected(rpc, 'create_assistant', name='小星', engine='missing', **look)
+            assert len(rpc('snapshot')['agents']) == 1
+            aid = rpc('create_assistant', name=' 小星 ', **look)
+            key = rpc('save_local_engine', id='', name='第二内核', command=cfg['acp_command'],
+                      args=cfg['acp_args'], model='')
+            other = rpc('create_assistant', name='阿青', engine=key, **look)
+            assert rpc('snapshot', agentId=other)['settings']['acp_name'] == '第二内核'
+            assert rpc('snapshot')['messages'] == before['messages']
+        with running(home) as rpc:
+            view = rpc('snapshot', agentId=aid)
+            assert view['settings'] == dict(before['settings'], name='小星', duty='')
+            assert not view['messages'] and view['pi_session'] != before['pi_session']
+            agent = next(a for a in view['agents'] if a['id'] == aid)
+            assert all(agent[k] == v for k, v in look.items())
+            rpc('agent_create', name='聊天创建')
+            assert rpc('snapshot')['messages'][-1]['text'] == '已创建 聊天创建'
+
+
 def test_engine_switch():
     with tempfile.TemporaryDirectory() as directory:
         home = Path(directory)
@@ -269,6 +299,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--previous-daemon', type=Path, help='also exercise hot upgrade from the previous release')
     options = parser.parse_args()
+    test_manual_creation()
     test_multiple_connections()
     test_setup()
     test_engine_switch()

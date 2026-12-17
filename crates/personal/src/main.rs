@@ -257,6 +257,28 @@ impl App {
                     member.set_routine_enabled(args, ceiling, now)
                 }
             }).and_then(|row|self.synced(row)),
+            "create_assistant" => {
+                let original = snapshot()?.settings;
+                let mut settings = original.clone();
+                let key = text(args, "engine");
+                if !key.is_empty() {
+                    self.select_local_engine(&mut settings, &key)?;
+                    connection::probe(&settings)?;
+                }
+                self.mutate(method,args,&aid,engine,|w| {
+                    if aid != w.main || w.member(&aid)?.settings != original {
+                        return Err("主 Agent 配置已变化，请重新打开创建窗口".into());
+                    }
+                    w.member(&aid)?.require_connection()?;
+                    settings.name = required(args, "name")?;
+                    settings.duty.clear();
+                    let mut member = model::Member::new(settings);
+                    member.set_appearance(args)?;
+                    let id = member.id.clone();
+                    w.insert_agent(member)?;
+                    Ok(json!(id))
+                })
+            }
             "agent_list" => Ok(json!(snapshot()?.agents)),
             "agent_create" => self.mutate(method,args,&aid,engine,|w| w.create(&aid, args)),
             "chat" => {
@@ -321,16 +343,7 @@ impl App {
                         return Err("请先完成本地 Agent 的连接".into());
                     }
                     if args.get("mascot").is_some() || args.get("tint").is_some() {
-                        let mascot = required(args, "mascot")?;
-                        let tint = required(args, "tint")?;
-                        if !matches!(mascot.as_str(), "octopus" | "moon" | "bell" | "ribbon" | "ray" | "star")
-                            || tint.len() != 9 || !tint.starts_with('#')
-                            || !tint[1..].bytes().all(|b| b.is_ascii_hexdigit())
-                        {
-                            return Err("无效的助手形象或颜色".into());
-                        }
-                        member.mascot = mascot;
-                        member.tint = tint;
+                        member.set_appearance(args)?;
                     }
                     member.settings.name = name;
                     Ok(json!(true))
@@ -898,7 +911,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if engine.is_some(){app.record_schedule(&auth,&method,&request["args"],&result);}
                 respond(req,result);
             });
-        } else if matches!(method.as_str(), "diagnose_local_engine" | "local_engines" | "connect_agent" | "engine_models" | "switch_engine") && engine.is_none() {
+        } else if matches!(method.as_str(), "create_assistant" | "diagnose_local_engine" | "local_engines" | "connect_agent" | "engine_models" | "switch_engine") && engine.is_none() {
             // A CLI handshake can take seconds. Keep snapshots and active engines responsive.
             let app = app.clone();
             std::thread::spawn(move || respond(req, app.api(&method, &request["args"], None)));
