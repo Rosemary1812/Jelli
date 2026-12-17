@@ -43,7 +43,7 @@ function Link(p: { label: string; press: () => void; danger?: boolean }) {
     <If when={p.danger}><Canvas style={{ width: 14, height: 14 }} draw={ctx => {
       ctx.strokeStyle = "#d43841"; ctx.lineWidth = 1.15; ctx.stroke(new Path2D("M1 3h12M5 3V1h4v2M3 3v10h8V3M6 5v6M8 5v6"));
     }} /></If>
-    <Text style={{ fontSize: p.danger ? 14 : 12, color: p.danger ? "#d43841" : muted() }}>{p.label}</Text>
+    <Text style={{ fontSize: 13, color: p.danger ? "#d43841" : muted() }}>{p.label}</Text>
   </Button>;
 }
 
@@ -101,11 +101,11 @@ function RoutineRow(p: { viewport: Size; routine: () => Routine; refresh: () => 
   }
   const once = () => r().frequency === "once";
   const width = () => Math.min(440, p.viewport.width - 32);
-  const height = () => Math.min(p.viewport.height - 32, editing() || r().history.length ? 600 : more() ? 530 : 464);
+  const height = () => Math.min(p.viewport.height - 32, editing() || r().history.length ? 600 : more() ? 520 : 480);
   const long = signal(false);
   const active = () => !ended(r()) && r().enabled;
-  const label = () => ({ fontSize: 13, color: dark() ? "#b4b4b4" : "#808080" });
-  const value = () => ({ fontSize: 14, color: c.text });
+  const label = () => ({ fontSize: 13, color: muted() });
+  const value = () => ({ fontSize: 15, lineHeight: 22, color: c.text });
   return <View>
     <View style={{ ...row, paddingHorizontal: 7, minHeight: 49 }}>
       <Button testID={`schedule-${r().id}`} accessibilityLabel={"查看定时任务 " + r().title} onPress={select}
@@ -130,10 +130,10 @@ function RoutineRow(p: { viewport: Size; routine: () => Routine; refresh: () => 
       <Dialog testID="routine-detail" accessibilityLabel="定时任务详情" onOpenChange={e => { if (!e.open) select(); }}
         backdropStyle={{ backgroundColor: "#00000080" }}
         style={{ position: "absolute", top: (p.viewport.height - height()) / 2, left: (p.viewport.width - width()) / 2,
-          width: width(), height: height(), backgroundColor: c.card, borderRadius: 22, padding: 16, gap: 14 }}>
+          width: width(), height: height(), backgroundColor: c.card, borderRadius: 22, padding: 20, gap: 14 }}>
         <View style={{ ...row, justifyContent: "space-between" }}>
           <View style={{ flex: 1, gap: 4 }}>
-            <Text style={{ ...value(), fontWeight: "600", numberOfLines: 2 }}>{r().title}</Text>
+            <Text style={{ fontSize: 18, fontWeight: "600", color: c.text, numberOfLines: 2 }}>{r().title}</Text>
             <Text style={{ fontSize: 13, color: muted() }}>{active() ? "已启用" : schedule(r())}</Text>
           </View>
           <Button accessibilityLabel="关闭详情" onPress={select} style={{ width: 26, height: 26, alignItems: "center", justifyContent: "center" }}>
@@ -177,7 +177,7 @@ function RoutineRow(p: { viewport: Size; routine: () => Routine; refresh: () => 
             </Button></If>
             </View>}>
               <Input multiline testID="schedule-prompt" accessibilityLabel="任务指令内容" value={draft()} onChange={e => draft.set(e.value)}
-                style={{ height: 126, backgroundColor: c.bubble, color: c.text, borderRadius: 8, fontSize: 14, padding: 8 }} />
+                style={{ height: 126, backgroundColor: c.bubble, color: c.text, borderRadius: 8, fontSize: 15, padding: 8 }} />
             </If>
           </View>
           <If when={!!r().lastResult}><View style={{ gap: 5 }}>
@@ -196,7 +196,7 @@ function RoutineRow(p: { viewport: Size; routine: () => Routine; refresh: () => 
             </View>
           </View>}>
             <If when={!editing()}><Input testID="schedule-time" accessibilityLabel="任务时间" value={draft()} onChange={e => draft.set(e.value)}
-              style={{ height: 32, backgroundColor: c.bubble, color: c.text, borderRadius: 8, fontSize: 13, paddingHorizontal: 7 }} /></If>
+              style={{ height: 32, backgroundColor: c.bubble, color: c.text, borderRadius: 8, fontSize: 15, paddingHorizontal: 7 }} /></If>
             <View style={row}><Action label={editing() ? "保存指令" : "保存时间"} press={() => void save(editing() ? "prompt" : once() ? "reschedule" : "edit", draft(), version())} /><Link label="放弃修改" press={() => { editing.set(false); version.set(0); }} /></View>
           </If>
         </If>
@@ -214,6 +214,6 @@ function Action(p: { label: string; press: () => void }) {
       ctx.strokeStyle = c.text; ctx.lineWidth = 1.25; ctx.lineJoin = "round"; ctx.lineCap = "round";
       ctx.stroke(new Path2D(p.label === "暂停" ? "M4 2v10M10 2v10" : p.label === "恢复" ? "M3 2l9 5-9 5Z" : p.label === "保存时间" ? "M2 7l3 3 7-7" : "M2 12V8l7-7 4 4-7 7ZM8 2l4 4"));
     }} />
-    <Text style={{ fontSize: 14, color: c.text }}>{p.label}</Text>
+    <Text style={{ fontSize: 13, color: c.text }}>{p.label}</Text>
   </Button>;
 }
