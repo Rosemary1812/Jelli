@@ -33,14 +33,16 @@ const permissionChoices = [
   { mode: "full", label: "完全访问", detail: "允许执行内核支持的全部操作" },
 ] as const;
 const permissionLabel = (mode: string | undefined) => permissionChoices.find(choice => choice.mode === mode)?.label ?? "待确认";
-function PermissionShield(p: { mode?: string; color: string }) {
+function PermissionShield(p: { mode?: string; color: string; size?: number }) {
+  const size = p.size ?? 16;
   const outline = new Path2D("M8 1.5 L14 3.6 V8 Q14 12 8 15 Q2 12 2 8 V3.6 Z");
   const marks = {
     ask: new Path2D("M5 8 L7 10 L11 6"),
     auto: new Path2D("M9 4.5 L6 8.5 H9.5 L7.5 12"),
     full: new Path2D("M8 5 V8.5 M8 11 V11.2"),
   };
-  return <Canvas style={{ width: 16, height: 16 }} draw={ctx => {
+  return <Canvas style={{ width: size, height: size }} draw={ctx => {
+    ctx.scale(size / 16, size / 16);
     ctx.strokeStyle = p.color;
     ctx.lineWidth = 1.4;
     ctx.lineCap = "round";
@@ -551,6 +553,8 @@ function App() {
     const toggleId = p.inReply ? "reply-permission" : "permission";
     const open = () => Boolean(agentId()) && menuFor() === agentId();
     const activeMode = () => state()?.effectivePermissionMode || state()?.permissionMode;
+    const showPermissionNote = () => busy() || activeMode() !== state()?.permissionMode || Boolean(state()?.permissionDetail);
+    const permissionColor = () => activeMode() === "full" ? (dark() ? "#ffad66" : "#af5316") : open() ? c.accent : c.text;
     const selectedTint = () => dark() ? "#273655" : "#edf2ff";
     async function selectPermission(mode: typeof permissionChoices[number]["mode"]) {
       if (savingPermission()) return;
@@ -592,36 +596,37 @@ function App() {
           <Popover open={open()} onOpenChange={e => menuFor.set(e.open ? agentId() : "")}
             placement="top" align="end" offset={8} margin={8}
             trigger={<Button testID={toggleId} accessibilityLabel={`对话权限，${permissionLabel(activeMode())}`}
+              tooltip={<Tooltip placement="top" style={{ padding: 7, borderRadius: 7, backgroundColor: c.text }}><Text style={{ fontSize: 12, color: c.paper }}>{permissionLabel(activeMode())}</Text></Tooltip>}
               focusVisibleStyle={{ borderColor: c.accent, borderWidth: 1 }}
               hoverStyle={{ backgroundColor: selectedTint() }}
-              style={{ ...row, gap: 5, height: 32, paddingHorizontal: 9, borderRadius: 16, backgroundColor: open() ? selectedTint() : c.bubble }}>
-              <PermissionShield mode={activeMode()} color={open() ? c.accent : c.text} />
-              <Text style={{ fontSize: 13, color: c.text }}>{permissionLabel(activeMode())}</Text>
-              <Text style={{ fontSize: 10, color: c.muted }}>▾</Text>
+              style={{ ...row, gap: 4, height: 32, paddingHorizontal: 8, borderRadius: 16, backgroundColor: open() ? selectedTint() : "transparent" }}>
+              <PermissionShield size={14} mode={activeMode()} color={permissionColor()} />
+              <Text style={{ fontSize: 10, color: permissionColor() }}>▾</Text>
             </Button>}>
-            <View style={{ width: 248, gap: 3, padding: 8, borderRadius: 14, borderWidth: 1, borderColor: c.line, backgroundColor: c.card }}>
-              <Text style={{ padding: 5, color: c.muted, fontSize: 12 }}>当前对话权限</Text>
+            <View style={{ width: showPermissionNote() ? 218 : 152, padding: 4, borderRadius: 11, borderWidth: 1, borderColor: c.line, backgroundColor: c.card }}>
               <Each of={permissionChoices.slice()}>{choice => {
                 const selected = () => state()?.permissionMode === choice().mode;
                 return <Button testID={`${toggleId}-${choice().mode}`} accessibilityLabel={choice().label}
                   selected={selected()} disabled={savingPermission()} onPress={() => { void selectPermission(choice().mode); }}
+                  tooltip={<Tooltip placement="left" style={{ maxWidth: 200, padding: 7, borderRadius: 7, backgroundColor: c.text }}>
+                    <Text style={{ color: c.paper, fontSize: 12 }}>{choice().detail}</Text>
+                  </Tooltip>}
                   hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
-                  style={{ ...row, padding: 8, borderRadius: 8, backgroundColor: selected() ? selectedTint() : "transparent" }}>
-                  <PermissionShield mode={choice().mode} color={selected() ? c.accent : c.muted} />
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={{ color: c.text, fontSize: 14 }}>{choice().label}</Text>
-                    <Text style={{ color: c.muted, fontSize: 11 }}>{choice().detail}</Text>
-                  </View>
-                  <If when={selected()}><Text style={{ color: c.accent }}>✓</Text></If>
+                  style={{ ...row, height: 30, paddingHorizontal: 9, borderRadius: 7 }}>
+                  <PermissionShield size={14} mode={choice().mode} color={c.text} />
+                  <Text style={{ flex: 1, color: c.text, fontSize: 13 }}>{choice().label}</Text>
+                  <If when={selected()}><Text style={{ color: c.text, fontSize: 13 }}>✓</Text></If>
                 </Button>;
               }}</Each>
-              <View style={{ borderTopWidth: 1, borderColor: c.line, padding: 5, gap: 4 }}>
-                <Text style={{ color: c.muted, fontSize: 12 }}>更改从下一轮对话生效</Text>
-                <If when={activeMode() !== state()?.permissionMode}>
-                  <Text style={{ color: c.text, fontSize: 12 }}>已选{permissionLabel(state()?.permissionMode)}，实际使用{permissionLabel(activeMode())}</Text>
-                </If>
-                <If when={state()?.permissionDetail}><Text style={{ color: c.muted, fontSize: 12 }}>{state()?.permissionDetail}</Text></If>
-              </View>
+              <If when={showPermissionNote()}>
+                <View style={{ borderTopWidth: 1, borderColor: c.line, padding: 7, gap: 4 }}>
+                  <If when={busy()}><Text style={{ color: c.muted, fontSize: 12 }}>更改从下一轮对话生效</Text></If>
+                  <If when={activeMode() !== state()?.permissionMode}>
+                    <Text style={{ color: c.text, fontSize: 12 }}>已选{permissionLabel(state()?.permissionMode)}，实际使用{permissionLabel(activeMode())}</Text>
+                  </If>
+                  <If when={state()?.permissionDetail}><Text style={{ color: c.muted, fontSize: 12 }}>{state()?.permissionDetail}</Text></If>
+                </View>
+              </If>
             </View>
           </Popover>
         </If>

@@ -33,9 +33,19 @@ test("open the delegated task from its conversation", async () => {
 test("permission selection follows the active conversation", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
   await app.waitFor("id:permission");
+  expect(app.shows("text:需要确认")).toBe(false);
+  await app.hover("id:permission");
+  await app.waitFor("text:需要确认");
   await app.press("id:permission");
+  await app.waitFor("id:permission-auto");
+  expect(app.shows("text:由当前内核判断是否需要询问")).toBe(false);
+  await app.hover("id:permission-auto");
+  await app.waitFor("text:由当前内核判断是否需要询问");
   await app.press("id:permission-auto");
   await app.waitFor("对话权限，自动审批");
+  await app.hover("id:composer");
+  await app.hover("id:permission");
+  await app.waitFor("text:自动审批");
   await app.press("id:agent-阿青");
   await app.waitFor("对话权限，需要确认");
   await app.press("id:permission");
