@@ -222,10 +222,8 @@ impl App {
                     let db = self.db.lock().unwrap();
                     let owner = db.state.identity_member(&aid)?;
                     if engine.is_some() {
-                        let actor=db.state.member(&aid)?;
-                        if actor.queue.iter().any(|q| q.status == "sending" && q.id.starts_with("routine:")
-                            && q.id.split(':').nth(1).is_some_and(|rid| actor.routines.iter()
-                                .any(|r| r.plan.id == rid && r.plan.mode == "standalone"))) {
+                        let actor = db.state.member(&aid)?;
+                        if actor.queue.iter().any(|q| q.status == "sending" && q.standalone) {
                             s.messages.clear();
                         }
                         let (running, _) = actor.running_engine();
@@ -246,11 +244,15 @@ impl App {
             "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel" => self.mutate(method,args,&aid,engine,|w| {
                 let caller = w.member(&aid)?;
                 let owner = caller.identity().to_owned();
-                let source=if engine.is_some(){
-                    let active=caller.queue.iter().find(|q|q.status=="sending").ok_or("回合已结束")?;
-                    if active.id.starts_with("routine:"){return Err("自动化执行期间不能再安排计划".into())}
-                    caller.messages.iter().find(|m|m.id==active.id && m.role=="user").cloned()
-                }else{None};
+                let source = if engine.is_some() {
+                    let active = caller.queue.iter().find(|q| q.status == "sending").ok_or("回合已结束")?;
+                    if active.id.starts_with("routine:") {
+                        return Err("自动化执行期间不能再安排计划".into());
+                    }
+                    caller.messages.iter().find(|m| m.id == active.id && m.role == "user").cloned()
+                } else {
+                    None
+                };
                 let ceiling = if engine.is_some() {
                     caller.effective_permission.unwrap_or_default().min(caller.permission)
                 } else { caller.permission };

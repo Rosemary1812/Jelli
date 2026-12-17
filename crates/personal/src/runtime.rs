@@ -242,18 +242,22 @@ pub fn schedule(app: App, jobs: mpsc::Receiver<()>) {
                 let mut outcome = run_turn(&app, &member, &input, &token, &rx);
                 // Only retry when the engine never received the prompt.
                 for delay in [2, 5] {
-                    if outcome.status!="unstarted" {break}
+                    if outcome.status != "unstarted" { break; }
                     if rx.recv_timeout(Duration::from_secs(delay)).is_ok() {
-                        outcome.status="cancelled";
-                        outcome.reason="等待重试时已停止".into();
-                        break
+                        outcome.status = "cancelled";
+                        outcome.reason = "等待重试时已停止".into();
+                        break;
                     }
-                    outcome=run_turn(&app,&member,&input,&token,&rx);
+                    outcome = run_turn(&app, &member, &input, &token, &rx);
                 }
-                if outcome.status=="unstarted"{outcome.status="failed";}
-                if input.id.starts_with("routine:") && outcome.status=="review" && outcome.body.trim().is_empty(){
-                    outcome.status="failed";
-                    outcome.reason="内核未返回结果".into();
+                if outcome.status == "unstarted" {
+                    outcome.status = "failed";
+                }
+                if input.id.starts_with("routine:") && outcome.status == "review"
+                    && outcome.body.trim().is_empty()
+                {
+                    outcome.status = "failed";
+                    outcome.reason = "内核未返回结果".into();
                 }
                 app.tokens.lock().unwrap().remove(&token);
                 app.controls.lock().unwrap().remove(&member.id);
@@ -268,7 +272,7 @@ pub fn schedule(app: App, jobs: mpsc::Receiver<()>) {
                     std::thread::sleep(Duration::from_secs(2));
                 }
                 app.wake_pending();
-                app.notify_result(&member.id,&input.id);
+                app.notify_result(&member.id, &input.id);
             });
         }
     }
@@ -286,7 +290,7 @@ fn run_turn(
     rx: &mpsc::Receiver<Control>,
 ) -> Outcome {
     let mut sent = false;
-    let mut submitted=false;
+    let mut submitted = false;
     let mut body = String::new();
     let mut failure = String::new();
     let mut aborted = false;
@@ -371,7 +375,7 @@ fn run_turn(
                     }
                     deadline = None;
                     sent = true;
-                    submitted=true;
+                    submitted = true;
                     let mut prompt = json!({"type":"prompt","id":q.id,"message":q.text});
                     if q.require_resume { prompt["requireResume"] = json!(true); }
                     p.send(prompt)?;
@@ -455,7 +459,7 @@ fn run_turn(
                     }
                     stream.clear();
                     let previous = std::mem::take(&mut stale);
-                    if !txt.is_empty() {
+                    if !txt.is_empty() && !q.standalone {
                         app.edit(|w| {
                             let a = w.member_mut(aid)?;
                             let first = format!("reply:{}", q.id);
@@ -482,6 +486,7 @@ fn run_turn(
                         })?;
                     }
                     if !txt.is_empty() {
+                        if q.standalone { body.clear(); }
                         if !body.is_empty() {
                             body.push('\n')
                         }
@@ -545,7 +550,15 @@ fn run_turn(
     })();
     match result {
         Err(reason) => Outcome {
-            status: if !submitted && q.id.starts_with("routine:") {"unstarted"} else if sent { "unknown" } else if !q.parent.is_empty() { "unsent" } else { "failed" },
+            status: if !submitted && q.id.starts_with("routine:") {
+                "unstarted"
+            } else if sent {
+                "unknown"
+            } else if !q.parent.is_empty() {
+                "unsent"
+            } else {
+                "failed"
+            },
             reason,
             body,
         },

@@ -28,6 +28,8 @@ pub struct EngineBinding {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Input {
+    #[serde(default)]
+    pub standalone: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub parent: String,
     #[serde(default)]
@@ -128,6 +130,7 @@ impl Member {
             .join("\n");
         if !context.is_empty() || !outstanding.is_empty() {
             let handoff = Input {
+                standalone: false,
                 require_resume: false,
                 parent: String::new(),
                 joined: vec![],
@@ -239,6 +242,7 @@ impl Member {
             ..Default::default()
         });
         self.queue.push(Input {
+            standalone: false,
             require_resume: false,
             parent: String::new(),
             joined: vec![],
@@ -769,10 +773,13 @@ impl Workspace {
             }
             .into();
         }
-        if let Some(rid)=q.id.strip_prefix("routine:").and_then(|v|v.split(':').next())
-            && let Some(r)=a.routines.iter_mut().find(|r|r.plan.id==rid) {
-            r.plan.last_result=if reason.is_empty(){reply.into()}else{
-                r.errors.insert(q.id.clone(),reason.into());
+        if let Some(rid) = q.id.strip_prefix("routine:").and_then(|v| v.split(':').next())
+            && let Some(r) = a.routines.iter_mut().find(|r| r.plan.id == rid)
+        {
+            r.plan.last_result = if reason.is_empty() {
+                reply.into()
+            } else {
+                r.errors.insert(q.id.clone(), reason.into());
                 format!("执行未完成 · {reason}")
             };
         }

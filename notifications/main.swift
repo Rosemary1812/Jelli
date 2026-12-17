@@ -35,13 +35,17 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
             let allowed = status == .authorized || status == .provisional
             let permission = allowed ? "authorized" : status == .denied ? "denied" : "not_determined"
             results["permission"] = permission
+            let delivered = await center.deliveredNotifications()
             for plan in batch.plans {
+                let message = "routine:\(plan.id):\(plan.due)"
                 center.removePendingNotificationRequests(withIdentifiers: [plan.id])
                 guard plan.active, allowed else {
-                    results[plan.id] = plan.active ? "in_app_only" : "removed"
+                    let fired = delivered.contains {
+                        $0.request.identifier == plan.id && $0.request.content.userInfo["message"] as? String == message
+                    }
+                    results[plan.id] = plan.active ? "in_app_only" : fired ? "already_delivered" : "removed"
                     continue
                 }
-                let message = "routine:\(plan.id):\(plan.due)"
                 let content = UNMutableNotificationContent()
                 content.title = "水族馆"
                 content.body = plan.body

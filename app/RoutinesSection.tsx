@@ -12,6 +12,7 @@ const muted = () => dark() ? "#b5b2bc" : "#706e76";
 const ended = (r: Routine) => ["completed", "cancelled"].includes(r.state);
 
 function schedule(r: Routine) {
+  if (r.state === "queued") return "排队中";
   if (r.state === "cancelled") return "已取消";
   if (r.state === "completed") return r.history[0]?.includes("failed") ? "执行失败" : "已触发";
   if (!r.enabled) return "已暂停";
@@ -32,7 +33,7 @@ function historyLine(value: string) {
   const [seconds, detail] = value.split(" · ");
   const time = Number(seconds) * 1000;
   const status = detail.trim().split(" ")[0];
-  const labels: Record<string,string> = { queued: "排队中", sending: "执行中", failed: "失败", interrupted: "已中断", sent: "已送达", cancelled: "已取消" };
+  const labels: Record<string,string> = { queued: "排队中", skipped: "已跳过", sending: "执行中", failed: "失败", interrupted: "已中断", sent: "已送达", cancelled: "已取消" };
   return `${dayLabel(time)} ${clockTime(time)} · ${detail.replace(status, labels[status] ?? status)}`;
 }
 
@@ -161,7 +162,7 @@ function RoutineRow(p: { viewport: Size; routine: () => Routine; refresh: () => 
           <View style={{ gap: 5 }}>
             <View style={{ ...row, justifyContent: "space-between" }}>
               <Text style={label()}>任务指令</Text>
-              <If when={!ended(r()) && !version()}><Link label="编辑指令" press={() => {
+              <If when={!ended(r()) && r().state !== "queued" && !version()}><Link label="编辑指令" press={() => {
                 confirm.set(false); draft.set(r().prompt); editing.set(true); version.set(r().version);
               }} /></If>
             </View>
@@ -191,7 +192,7 @@ function RoutineRow(p: { viewport: Size; routine: () => Routine; refresh: () => 
             <Link label={confirm() ? "确认取消" : "取消任务"} danger press={() => confirm() ? void save("cancel", "", r().version) : confirm.set(true)} />
             <View style={row}>
               <If when={!once()}><Action label={r().enabled ? "暂停" : "恢复"} press={() => void save("toggle", String(!r().enabled), r().version)} /></If>
-              <Action label="修改时间" press={() => { confirm.set(false); draft.set(once() ? r().nextAt.slice(0, 16).replace("T", " ") : r().time); version.set(r().version); }} />
+              <If when={r().state !== "queued"}><Action label="修改时间" press={() => { confirm.set(false); draft.set(once() ? r().nextAt.slice(0, 16).replace("T", " ") : r().time); version.set(r().version); }} /></If>
             </View>
           </View>}>
             <If when={!editing()}><Input testID="schedule-time" accessibilityLabel="任务时间" value={draft()} onChange={e => draft.set(e.value)}

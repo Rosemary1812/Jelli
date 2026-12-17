@@ -91,14 +91,8 @@ impl App {
             .iter()
             .filter_map(|plan| {
                 let rid = plan["id"].as_str()?;
-                let state = result[rid].as_str().unwrap_or(
-                    if plan["active"] == false || plan["previous"] == "accepted" {
-                        "unknown"
-                    } else {
-                        "in_app_only"
-                    },
-                );
-                (plan["previous"] != state).then_some((plan, rid, state))
+                let state = result[rid].as_str()?;
+                matches!(state, "removed" | "already_delivered").then_some((plan, rid, state))
             })
             .collect::<Vec<_>>();
         if changes.is_empty() {
@@ -112,8 +106,16 @@ impl App {
                     .iter_mut()
                     .find(|r| r.plan.id == rid && r.plan.version == plan["version"])
                 {
-                    if state == "removed" || state == "already_delivered" {
-                        r.plan.notification = state.into();
+                    r.plan.notification = state.into();
+                    if state == "already_delivered" && r.plan.enabled {
+                        r.plan.last_result = "此轮旧系统通知已投递，未重复执行".into();
+                        if r.plan.frequency == "once" {
+                            r.plan.enabled = false;
+                            r.plan.state = "completed".into();
+                        } else {
+                            r.next_due = routines::next_due(&r.plan, jiff::Timestamp::now())?;
+                        }
+                        r.plan.version += 1;
                     }
                 }
             }

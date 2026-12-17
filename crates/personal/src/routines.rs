@@ -37,6 +37,14 @@ impl ScheduledRoutine {
             plan.next_at.clear();
         }
         let prefix = format!("routine:{}:", plan.id);
+        if plan.state == "completed"
+            && owner
+                .queue
+                .iter()
+                .any(|q| q.id.starts_with(&prefix) && q.status == "queued")
+        {
+            plan.state = "queued".into();
+        }
         plan.history = owner
             .messages
             .iter()
@@ -73,7 +81,7 @@ fn clock_time(time: &str) -> Result<Time, String> {
     .map_err(|_| error.into())
 }
 
-fn next_due(plan: &Routine, now: Timestamp) -> Result<i64, String> {
+pub(super) fn next_due(plan: &Routine, now: Timestamp) -> Result<i64, String> {
     let zone = TimeZone::get(&plan.timezone).map_err(|_| "无法读取计划的时区")?;
     if plan.frequency == "once" {
         let at = plan
@@ -273,7 +281,7 @@ impl Member {
         if args["version"] != old.version {
             return Err("版本冲突，请刷新计划".into());
         }
-        if !matches!(old.state.as_str(), "active" | "paused") {
+        if !(matches!(old.state.as_str(), "active" | "paused") || cancel && old.state == "queued") {
             return Err("计划已结束".into());
         }
         if cancel {
@@ -443,6 +451,7 @@ impl Member {
         let q = self.queue.last_mut().unwrap();
         q.permission_cap = Some(cap);
         if standalone {
+            q.standalone = true;
             q.engine = Some(model::EngineBinding {
                 settings: self.settings.clone(),
                 session: id(),
@@ -454,7 +463,11 @@ impl Member {
 
 pub fn start(app: App) {
     std::thread::spawn(move || {
-        let mut poll = 0;
+        // Retire legacy timers before admitting overdue occurrences.
+        if let Err(error) = app.reconcile() {
+            eprintln!("清理旧通知失败：{error}");
+        }
+        let mut poll = 1;
         loop {
             let now = Timestamp::now();
             let due = {
@@ -602,6 +615,43 @@ mod tests {
         .unwrap();
         assert!(a.queue.is_empty());
         assert_eq!(a.routines[0].plan.original_request, "查看我的事项");
+    }
+
+    #[test]
+    fn a_one_shot_waiting_for_the_agent_can_be_cancelled() {
+        let now = instant("2025-04-05T01:09:00Z");
+        let mut a = member();
+        let row = a
+            .create_routine(
+                &json!({"title":"一次","frequency":"once","in_seconds":2,"prompt":"提醒我"}),
+                Permission::Ask,
+                now,
+            )
+            .unwrap();
+        let rid = text(&row, "id");
+        assert!(
+            a.enqueue_routine(&rid, instant("2025-04-05T01:09:03Z"))
+                .unwrap()
+        );
+        assert_eq!(a.routines[0].view(&a).state, "queued");
+        a.change_routine(&json!({"id":rid,"version":2}), Permission::Ask, now, true)
+            .unwrap();
+        assert!(a.queue.is_empty());
+        assert_eq!(a.routines[0].view(&a).state, "cancelled");
+    }
+
+    #[test]
+    fn missing_session_pauses_instead_of_rerouting() {
+        let now = instant("2025-04-05T01:09:00Z");
+        let mut a = member();
+        let row = a.create_routine(&daily(), Permission::Ask, now).unwrap();
+        a.session = id();
+        assert!(
+            !a.enqueue_routine(&text(&row, "id"), instant("2025-04-05T01:10:00Z"))
+                .unwrap()
+        );
+        assert_eq!(a.routines[0].view(&a).state, "paused");
+        assert!(a.routines[0].plan.last_result.contains("原对话"));
     }
 
     fn daily() -> Value {
