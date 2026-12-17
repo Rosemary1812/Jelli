@@ -177,7 +177,7 @@ function RoutineRow(p: { viewport: Size; routine: () => Routine; refresh: () => 
             </Button></If>
             </View>}>
               <Input multiline testID="schedule-prompt" accessibilityLabel="任务指令内容" value={draft()} onChange={e => draft.set(e.value)}
-                style={{ height: 126, backgroundColor: c.bubble, color: c.text, borderRadius: 8, fontSize: 15, padding: 8 }} />
+                style={{ height: 126, backgroundColor: dark() ? "#1c1c20" : "#dcdee2", color: c.text, borderRadius: 8, fontSize: 15, padding: 8 }} />
             </If>
           </View>
           <If when={!!r().lastResult}><View style={{ gap: 5 }}>
