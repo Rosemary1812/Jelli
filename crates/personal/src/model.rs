@@ -472,7 +472,7 @@ impl Workspace {
     pub fn create(&mut self, caller: &str, args: &Value) -> Result<Value, String> {
         self.member(caller)?.require_connection()?;
         let name = required(args, "name")?;
-        let mut settings = self.member(caller)?.settings.clone();
+        let mut settings = self.identity_member(caller)?.settings.clone();
         settings.name = name;
         settings.duty.clear();
         if let Some(k) = args["kernel"].as_str() {
@@ -554,7 +554,7 @@ impl Workspace {
                 t.assignee_id == aid && self.executor(t) == aid
                     && matches!(
                         t.status.as_str(),
-                        "queued" | "running" | "waiting" | "review"
+                        "queued" | "running" | "waiting"
                     )
             });
             let first = iter.next().map(|(idx, _)| idx);
@@ -1363,5 +1363,82 @@ mod tests {
         assert!(w.writer_blocked(&main).is_none());
         let a = &w.members[&dev];
         assert_eq!(a.messages.last().unwrap().status, "interrupted");
+    }
+    #[test]
+    fn model_dtos_exclude_ui_previews_and_internal_task_fields() {
+        let mut w = configured_workspace();
+        let main = w.main.clone();
+        let other = create(&mut w, &main, "旁观者", "pi");
+        w.member_mut(&other).unwrap().messages.push(Message {
+            id: "secret-1".into(),
+            role: "user".into(),
+            text: "TOP_SECRET_CHAT".into(),
+            status: "queued".into(),
+            ..Default::default()
+        });
+        let view = w.view(&main).unwrap();
+        let agents: Vec<ModelAgent> = view.agents.iter().map(ModelAgent::from).collect();
+        let serialized = json!(agents);
+        for item in serialized.as_array().unwrap() {
+            let obj = item.as_object().unwrap();
+            let mut keys: Vec<_> = obj.keys().cloned().collect();
+            keys.sort();
+            assert_eq!(keys, vec!["duty", "id", "kernel", "name"]);
+        }
+        assert!(!serialized.to_string().contains("TOP_SECRET_CHAT"));
+
+        let tid = assign(&mut w, &main, &other);
+        let task = w.view(&other).unwrap().tasks.into_iter().find(|t| t.id == tid).unwrap();
+        let model_task = json!(ModelTask::from(&task));
+        let obj = model_task.as_object().unwrap();
+        for forbidden in ["cwd", "session", "trace", "permission_ceiling"] {
+            assert!(!obj.contains_key(forbidden), "unexpected field {forbidden}");
+        }
+    }
+    #[test]
+    fn delivered_excludes_in_flight_superseded_and_skipped_messages() {
+        for status in ["queued", "sending", "streaming", "superseded", "skipped", "cancelled", "paused", "failed"] {
+            let m = Message { status: status.into(), ..Default::default() };
+            assert!(!guidance::delivered(&m), "status {status} must not be delivered");
+        }
+        for status in ["", "sent", "guided"] {
+            let m = Message { status: status.into(), ..Default::default() };
+            assert!(guidance::delivered(&m), "status {status} should be delivered");
+        }
+    }
+    #[test]
+    fn review_stage_delegation_does_not_hijack_private_chat_into_supplement() {
+        let mut w = configured_workspace();
+        let main = w.main.clone();
+        let dev = create(&mut w, &main, "执行", "pi");
+        let task = assign(&mut w, &main, &dev);
+        let run = begin(&mut w, &dev);
+        w.finish(&dev, &run, "已完成", "review", "");
+        let main_len_before = w.members[&main].messages.len();
+        w.chat(
+            &dev,
+            "private-chat".into(),
+            "私聊内容".into(),
+            String::new(),
+            String::new(),
+            SendMode::Steer,
+        )
+        .unwrap();
+        assert_eq!(w.members[&main].messages.len(), main_len_before);
+        assert!(w.members[&main].messages.iter().all(|m| !m.text.contains("私聊内容")));
+        assert_eq!(w.tasks.iter().find(|t| t.id == task).unwrap().revision, 1);
+    }
+    #[test]
+    fn background_agent_create_inherits_owner_workspace_not_worktree() {
+        let mut w = configured_workspace();
+        let owner = w.main.clone();
+        let owner_ws = std::env::temp_dir().to_string_lossy().into_owned();
+        w.member_mut(&owner).unwrap().settings.workspace = owner_ws.clone();
+        let spawned = w.assign(&owner, &json!({"title":"后台","goal":"任务"}), false, true, std::path::Path::new(&owner_ws)).unwrap();
+        let bg_id = text(&spawned, "id");
+        w.member_mut(&bg_id).unwrap().settings.workspace = "/tmp/worktree-ephemeral".into();
+        let created = w.create(&bg_id, &json!({"name":"新助手"})).unwrap();
+        let new_id = text(&created, "id");
+        assert_eq!(w.members[&new_id].settings.workspace, owner_ws);
     }
 }

@@ -195,6 +195,78 @@ pub struct Agent {
     pub activity: String,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
+pub struct ModelAgent {
+    pub id: String,
+    pub name: String,
+    pub duty: String,
+    pub kernel: String,
+}
+impl From<&Agent> for ModelAgent {
+    fn from(a: &Agent) -> Self {
+        Self {
+            id: a.id.clone(),
+            name: a.name.clone(),
+            duty: a.duty.clone(),
+            kernel: a.kernel.clone(),
+        }
+    }
+}
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct ModelTask {
+    pub id: String,
+    #[serde(default)]
+    pub parent_id: String,
+    pub requester_id: String,
+    pub assignee_id: String,
+    pub title: String,
+    pub goal: String,
+    pub status: String,
+    pub turn: String,
+    pub revision: u32,
+    pub result: String,
+    pub review: String,
+    pub error: String,
+}
+impl From<&Task> for ModelTask {
+    fn from(t: &Task) -> Self {
+        Self {
+            id: t.id.clone(),
+            parent_id: t.parent_id.clone(),
+            requester_id: t.requester_id.clone(),
+            assignee_id: t.assignee_id.clone(),
+            title: t.title.clone(),
+            goal: t.goal.clone(),
+            status: t.status.clone(),
+            turn: t.turn.clone(),
+            revision: t.revision,
+            result: t.result.clone(),
+            review: t.review.clone(),
+            error: t.error.clone(),
+        }
+    }
+}
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct ModelMessage {
+    pub role: String,
+    pub text: String,
+}
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct ModelDocuments {
+    pub profile: String,
+    pub memory: String,
+    pub memory_revision: Option<String>,
+}
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct ModelContext {
+    pub agent_documents: ModelDocuments,
+    pub agent_id: String,
+    pub name: String,
+    pub kernel: String,
+    pub workspace: String,
+    pub recent_messages: Vec<ModelMessage>,
+    pub agents: Vec<ModelAgent>,
+}
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
 pub struct AttentionItem {
     pub kind: String,

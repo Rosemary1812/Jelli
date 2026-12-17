@@ -174,6 +174,8 @@ impl App {
             return Err("请选择 1–10 个文件，说明不超过 4000 字节".into());
         }
         let workspace = self.db.lock().unwrap().state.view(aid)?.settings.workspace;
+        let canonical_root = fs::canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
+        let canonical_workspace = fs::canonicalize(&workspace).ok();
         let pid = id();
         let dir = self.root.join("presentations").join(&pid);
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -186,6 +188,23 @@ impl App {
                 } else {
                     PathBuf::from(&workspace).join(source)
                 };
+                if let Ok(canonical_source) = fs::canonicalize(&source) {
+                    if let Ok(rel) = canonical_source.strip_prefix(&canonical_root) {
+                        let first = rel.components().next().and_then(|c| c.as_os_str().to_str());
+                        let inside_workspace = canonical_workspace
+                            .as_ref()
+                            .is_some_and(|ws| canonical_source.starts_with(ws));
+                        if !inside_workspace
+                            && matches!(
+                                first,
+                                Some("agents" | "presentations" | "endpoint.json" | "daemon.lock" | "daemon.log")
+                            )
+                            || first.is_some_and(|n| n.starts_with("personal.sqlite"))
+                        {
+                            return Err("不能展示工作空间内部状态文件".into());
+                        }
+                    }
+                }
                 let mut file = OpenOptions::new()
                     .read(true)
                     .custom_flags(libc::O_NONBLOCK)
