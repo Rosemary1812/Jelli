@@ -27,7 +27,8 @@ with tempfile.TemporaryDirectory() as tmp:
             weekdays=[1, 2, 3, 4, 5],
             time="09:00",
             title="每日新闻",
-            prompt="每日新闻",
+            action="work",
+            prompt="查阅官方公告，整理过去 24 小时的 AI 新闻。每条附来源链接和发布时间，合并重复报道。\n没有更新时请说明。",
             agentId=other,
         )
         subprocess.run(

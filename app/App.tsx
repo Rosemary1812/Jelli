@@ -771,7 +771,7 @@ function App() {
           </View>
         </View>
         <If when={profileTab() === "activity"} else={<View style={{ flex: 1, paddingHorizontal: 24, paddingVertical: 18 }}><AgentLibrary state={current()} /></View>}>
-          <If when={selected()} else={<AgentActivity state={state} colors={c} statusLabel={status} onTask={openActivity} onApproval={closePanel} routines={<RoutinesSection snapshot={state} refresh={refresh} />} />}>
+          <If when={selected()} else={<AgentActivity state={state} colors={c} statusLabel={status} onTask={openActivity} onApproval={closePanel} routines={<RoutinesSection viewport={viewport()} snapshot={state} refresh={refresh} />} />}>
             <Scroll style={{ flex: 1 }} contentStyle={{ padding: 22 }}><TaskDetail task={task} /></Scroll>
           </If>
         </If>

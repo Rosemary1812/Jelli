@@ -29,6 +29,16 @@ test("Activity keeps reminders, history and switches scoped to the open assistan
   await app.press("id:avatar");
   await app.waitFor("暂停 每日新闻");
   expect(app.shows("查看定时任务 晒衣服")).toBe(false);
+  await app.press("查看定时任务 每日新闻");
+  await app.waitFor("显示更多");
+  await app.press("显示更多");
+  await app.waitFor("id:routine-full-prompt");
+  await app.press("收起指令");
+  await app.waitFor("id:routine-full-prompt", { state: "gone" });
+  await app.press("查看任务指令");
+  await app.waitFor("id:routine-full-prompt");
+  await app.press("关闭详情");
+  await app.waitFor("id:routine-detail", { state: "gone" });
   await app.press("暂停 每日新闻");
   await app.waitFor("启用 每日新闻");
   expect(app.shows("查看已结束的任务")).toBe(false);
