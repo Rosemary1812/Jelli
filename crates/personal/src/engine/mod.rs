@@ -275,11 +275,8 @@ impl Turn {
         Ok(())
     }
     fn run(&mut self, message: &str) -> Result<()> {
-        let system = format!(
-            "{}{}",
-            include_str!("instructions.txt"),
-            tools::call("context", json!({}))?
-        );
+        let context = tools::call("context", json!({}))?;
+        let system = format!("{}{}", include_str!("instructions.txt"), context);
         let bridge = tools::bridge()?;
         let address = bridge.path().join("mcp");
         let mut argv = self.argv.clone();
@@ -305,7 +302,7 @@ impl Turn {
         let result = match self.kernel.as_str() {
             "codex" => self.codex(&mut peer, message, &system),
             "claude" => self.claude(&mut peer, message),
-            _ => self.acp(&mut peer, message, system, &address),
+            _ => self.acp(&mut peer, message, system, &context, &address),
         };
         if peer.lost && peer.prompt_sent {
             return result;

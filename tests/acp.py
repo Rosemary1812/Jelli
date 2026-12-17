@@ -83,10 +83,17 @@ def fixture():
             result = {}
         elif method == 'session/prompt':
             assert params['sessionId'] == 'fixture-session'
-            assert 'agent_documents' in params['prompt'][0]['text']
-            assert '# 记忆' in params['prompt'][0]['text']
-            assert '# Agent 身份' in params['prompt'][0]['text']
-            if params['prompt'][-1]['text'] == 'memory conflict check':
+            prompt = params['prompt'][-1]['text']
+            if not loaded or prompt == 'after memory change' or (kernel == 'amp' and prompt == 'preset check full'):
+                assert len(params['prompt']) == 2
+                assert 'agent_documents' in params['prompt'][0]['text']
+                assert '# 记忆' in params['prompt'][0]['text']
+                assert '# Agent 身份' in params['prompt'][0]['text']
+                if prompt == 'after memory change':
+                    assert '- first edit' in params['prompt'][0]['text']
+            else:
+                assert len(params['prompt']) == 1
+            if prompt == 'memory conflict check':
                 def memory_tool(name, **arguments):
                     packet = {'jsonrpc':'2.0','id':1,'method':'tools/call',
                               'params':{'name':name,'arguments':arguments}}
@@ -195,6 +202,11 @@ def test():
                     (home/'endpoint.json').unlink(missing_ok=True)
                     proc = start()
             assert rpc('memory_read')['content'].endswith('- first edit\n- merged')
+            rpc('chat', id='after-memory', text='after memory change')
+            approval = until(permission, 'after memory change permission', 12)
+            rpc('approval', id=approval['id'], decision='accept')
+            until(lambda: rpc('snapshot')['messages'][-1]['text'] == 'True:allow_once', 'after memory change result', 12)
+            until(lambda: rpc('snapshot')['main_status'] == 'idle', 'after memory change settled', 10)
             for kernel in presets:
                 rpc('settings', **{**settings, 'kernel':kernel})
                 for mode in ('ask', 'auto', 'full'):
