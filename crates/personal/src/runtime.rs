@@ -528,6 +528,10 @@ fn run_turn(
                     })?;
                 }
                 "agent_settled" => {
+                    if v["unsent"] == true && q.id.starts_with("routine:") && v["aborted"] != true {
+                        submitted = false;
+                        return Err(failure.clone());
+                    }
                     if v["unsent"] == true && !q.parent.is_empty() {
                         sent = false;
                         return Err(failure.clone());

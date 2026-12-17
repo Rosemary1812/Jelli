@@ -223,7 +223,11 @@ impl App {
                     let owner = db.state.identity_member(&aid)?;
                     if engine.is_some() {
                         let actor=db.state.member(&aid)?;
-                        if actor.queue.iter().any(|q|q.status=="sending" && q.id.starts_with("routine:") && q.engine.is_some()) { s.messages.clear(); }
+                        if actor.queue.iter().any(|q| q.status == "sending" && q.id.starts_with("routine:")
+                            && q.id.split(':').nth(1).is_some_and(|rid| actor.routines.iter()
+                                .any(|r| r.plan.id == rid && r.plan.mode == "standalone"))) {
+                            s.messages.clear();
+                        }
                         let (running, _) = actor.running_engine();
                         s.settings.kernel.clone_from(&running.kernel);
                         s.settings.workspace.clone_from(&running.workspace);
@@ -255,13 +259,7 @@ impl App {
                 let ceiling = ceiling.min(member.permission);
                 let now = jiff::Timestamp::now();
                 if method == "routine_create" {
-                    let row=member.create_routine(args, ceiling, now)?;
-                    if let Some(m)=source && let Some(r)=member.routines.iter_mut().find(|r|r.plan.id==row["id"] && r.plan.source_id.is_empty()){
-                        r.plan.source_id=m.id;
-                        r.plan.original_request=m.text;
-                        return Ok(json!(member.routines.iter().find(|r|r.plan.id==row["id"]).unwrap().view(member)))
-                    }
-                    Ok(row)
+                    member.create_from_message(args, ceiling, now, source.as_ref())
                 } else if matches!(method,"routine_cancel"|"routine_edit") {
                     member.change_routine(args,ceiling,now,method=="routine_cancel")
                 } else {

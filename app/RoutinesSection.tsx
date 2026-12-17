@@ -59,7 +59,7 @@ export function RoutinesSection(p: { viewport: Size; snapshot: () => Snapshot | 
   return <View testID="routines-section" style={{ gap: 7 }}>
     <Text style={{ fontSize: 13, color: muted(), paddingHorizontal: 12 }}>定时任务</Text>
     <View style={{ backgroundColor: c.card, borderRadius: 14, borderWidth: 1, borderColor: dark() ? c.line : "#ebebeb", paddingVertical: 4, paddingHorizontal: 5 }}>
-      <If when={!routines().length}><Text style={{ color: muted(), fontSize: 13, padding: 12 }}>试试在聊天里说「半小时后提醒我晒衣服」</Text></If>
+      <If when={!routines().length}><Text style={{ color: muted(), fontSize: 13, padding: 12 }}>试试在聊天里说「每晚九点发今天的资讯」</Text></If>
       <Each of={visible()} key={r => r.id}>{r => <RoutineRow viewport={p.viewport} routine={r} refresh={p.refresh}
         open={selected() === r().id} select={() => select(r().id)} />}</Each>
       <If when={routines().length > 5}>
@@ -80,6 +80,7 @@ export function RoutinesSection(p: { viewport: Size; snapshot: () => Snapshot | 
 
 function RoutineRow(p: { viewport: Size; routine: () => Routine; refresh: () => Promise<void>; open: boolean; select: () => void }) {
   const r = p.routine;
+  const editing = signal(false);
   const saving = signal(false), error = signal(""), draft = signal(""), version = signal(0), confirm = signal(false);
   async function save(operation: string, value: string, expected: number) {
     if (saving()) return;
@@ -88,18 +89,18 @@ function RoutineRow(p: { viewport: Size; routine: () => Routine; refresh: () => 
       await Personal.changeSchedule(r().agentId, r().id, expected, operation, value);
       if (operation === "cancel") p.select();
       await p.refresh();
-      confirm.set(false); version.set(0);
+      confirm.set(false); version.set(0); editing.set(false);
     } catch (e) { error.set("未能更改例行任务：" + String(e)); }
     finally { saving.set(false); }
   }
   const more = signal(false);
   function select() {
-    more.set(false);
+    more.set(false); editing.set(false);
     version.set(0); confirm.set(false); error.set(""); p.select();
   }
   const once = () => r().frequency === "once";
   const width = () => Math.min(440, p.viewport.width - 32);
-  const height = () => Math.min(p.viewport.height - 32, r().history.length ? 520 : more() ? 390 : 324);
+  const height = () => Math.min(p.viewport.height - 32, editing() || r().history.length ? 600 : more() ? 530 : 464);
   const long = signal(false);
   const active = () => !ended(r()) && r().enabled;
   const label = () => ({ fontSize: 13, color: dark() ? "#b4b4b4" : "#808080" });
@@ -150,7 +151,21 @@ function RoutineRow(p: { viewport: Size; routine: () => Routine; refresh: () => 
             <Text style={value()}>{r().nextAt.slice(0, 16).replace("T", " ") + " · " + r().timezone}</Text>
           </View></If>
           <View style={{ gap: 5 }}>
-            <Text style={label()}>{r().action === "work" ? "任务指令" : "提醒内容"}</Text>
+            <Text style={label()}>执行方式</Text>
+            <Text style={value()}>{r().mode === "standalone" ? "独立执行，结果发回本对话" : "在本对话执行，忙时排队"}</Text>
+          </View>
+          <View style={{ gap: 5 }}>
+            <Text style={label()}>原始需求</Text>
+            <Text style={value()}>{r().originalRequest}</Text>
+          </View>
+          <View style={{ gap: 5 }}>
+            <View style={{ ...row, justifyContent: "space-between" }}>
+              <Text style={label()}>任务指令</Text>
+              <If when={!ended(r()) && !version()}><Link label="编辑指令" press={() => {
+                confirm.set(false); draft.set(r().prompt); editing.set(true); version.set(r().version);
+              }} /></If>
+            </View>
+            <If when={editing()} else={<View>
             <If when={more()} else={<Button accessibilityLabel="查看任务指令" disabled={!long()} onPress={() => more.set(true)}>
               <Text onTextLayout={e => long.set(e.lines[0]?.text !== r().prompt)} style={{ ...value(), numberOfLines: 1 }}>{r().prompt}</Text>
             </Button>}>
@@ -159,8 +174,15 @@ function RoutineRow(p: { viewport: Size; routine: () => Routine; refresh: () => 
             <If when={long()}><Button accessibilityLabel={more() ? "收起指令" : "显示更多"} onPress={() => more.set(!more())} style={{ alignSelf: "flex-start", paddingVertical: 4 }}>
               <Text style={{ color: muted(), fontSize: 13 }}>{more() ? "收起" : "显示更多"}</Text>
             </Button></If>
+            </View>}>
+              <Input multiline testID="schedule-prompt" accessibilityLabel="任务指令内容" value={draft()} onChange={e => draft.set(e.value)}
+                style={{ height: 126, backgroundColor: c.bubble, color: c.text, borderRadius: 8, fontSize: 14, padding: 8 }} />
+            </If>
           </View>
-          <If when={r().action !== "work"}><Text style={label()}>{r().notification === "accepted" ? "系统已登记" : r().notification === "already_delivered" ? "系统已投递" : r().notification === "unknown" ? "系统状态未知" : "应用内提醒"}</Text></If>
+          <If when={!!r().lastResult}><View style={{ gap: 5 }}>
+            <Text style={label()}>最近结果</Text>
+            <Text style={value()}>{r().lastResult}</Text>
+          </View></If>
           <If when={r().history.length > 0}><Text style={label()}>执行记录</Text></If>
           <Each of={r().history} key={line => line}>{line => <Text style={value()}>{historyLine(line())}</Text>}</Each>
         </Scroll>
@@ -172,9 +194,9 @@ function RoutineRow(p: { viewport: Size; routine: () => Routine; refresh: () => 
               <Action label="修改时间" press={() => { confirm.set(false); draft.set(once() ? r().nextAt.slice(0, 16).replace("T", " ") : r().time); version.set(r().version); }} />
             </View>
           </View>}>
-            <Input testID="schedule-time" accessibilityLabel="任务时间" value={draft()} onChange={e => draft.set(e.value)}
-              style={{ height: 32, backgroundColor: c.bubble, color: c.text, borderRadius: 8, fontSize: 13, paddingHorizontal: 7 }} />
-            <View style={row}><Action label="保存时间" press={() => void save(once() ? "reschedule" : "edit", draft(), version())} /><Link label="放弃修改" press={() => version.set(0)} /></View>
+            <If when={!editing()}><Input testID="schedule-time" accessibilityLabel="任务时间" value={draft()} onChange={e => draft.set(e.value)}
+              style={{ height: 32, backgroundColor: c.bubble, color: c.text, borderRadius: 8, fontSize: 13, paddingHorizontal: 7 }} /></If>
+            <View style={row}><Action label={editing() ? "保存指令" : "保存时间"} press={() => void save(editing() ? "prompt" : once() ? "reschedule" : "edit", draft(), version())} /><Link label="放弃修改" press={() => { editing.set(false); version.set(0); }} /></View>
           </If>
         </If>
         <If when={error()}><Text style={{ color: "#ce5145", fontSize: 12 }}>{error()}</Text></If>

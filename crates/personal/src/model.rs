@@ -112,7 +112,13 @@ impl Member {
         }
     }
     pub fn start_session(&mut self, outstanding: Vec<Value>) {
-        self.session = id();
+        // Engine switches continue the same conversation under a new session.
+        let previous = std::mem::replace(&mut self.session, id());
+        for routine in &mut self.routines {
+            if routine.plan.target_id == previous {
+                routine.plan.target_id.clone_from(&self.session);
+            }
+        }
         let context = self.messages.iter().rev().filter(|m| guidance::delivered(m)).take(24).collect::<Vec<_>>();
         let context = context
             .into_iter()

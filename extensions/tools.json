@@ -102,6 +102,10 @@
             "standalone"
           ],
           "description": "默认 heartbeat 回到当前对话排队，standalone 每次新上下文，仅回传结果。独立于日程。"
+        },
+        "original_request": {
+          "type": "string",
+          "description": "仅无法关联真实用户消息时填写原话，不改写。"
         }
       },
       "required": [

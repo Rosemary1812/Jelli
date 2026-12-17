@@ -112,7 +112,7 @@ impl Member {
                 continue;
             }
             p.mode = "heartbeat".into();
-            p.target_id = self.id.clone();
+            p.target_id = self.session.clone();
             p.original_request = p.prompt.clone();
             if p.legacy_action == "remind" {
                 p.prompt = format!("请现在简短提醒用户：{}", p.original_request);
@@ -202,24 +202,48 @@ impl Member {
         })
     }
 
+    #[cfg(test)]
     pub fn create_routine(
         &mut self,
         args: &Value,
         ceiling: Permission,
         now: Timestamp,
     ) -> Result<Value, String> {
+        self.create_from_message(args, ceiling, now, None)
+    }
+
+    pub fn create_from_message(
+        &mut self,
+        args: &Value,
+        ceiling: Permission,
+        now: Timestamp,
+        source: Option<&Message>,
+    ) -> Result<Value, String> {
         let mut new = Self::parse_schedule(args, ceiling, now)?;
-        new.plan.target_id = self.id.clone();
-        new.plan.original_request = new.plan.prompt.clone();
+        new.plan.target_id = self.session.clone();
+        if let Some(m) = source {
+            new.plan.source_id = m.id.clone();
+            new.plan.original_request = m.text.clone();
+        } else {
+            new.plan.original_request = args["original_request"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(&new.plan.prompt)
+                .to_owned();
+        }
         let plan = &new.plan;
         if let Some(existing) = self.routines.iter().find(|r| {
             let old = &r.plan;
-            old.mode == plan.mode
+            old.target_id == plan.target_id
+                && old.mode == plan.mode
                 && !matches!(old.state.as_str(), "completed" | "cancelled")
                 && old.title == plan.title
                 && old.prompt == plan.prompt
                 && old.frequency == plan.frequency
-                && old.time == plan.time
+                && (old.time == plan.time
+                    || (args.get("in_seconds").is_some()
+                        && !plan.source_id.is_empty()
+                        && old.source_id == plan.source_id))
                 && old.timezone == plan.timezone
                 && old.weekdays == plan.weekdays
         }) {
@@ -341,7 +365,7 @@ impl Member {
             routine.next_due = routine.next_due.max(next_due(&routine.plan, now)?);
             routine.ceiling = routine.ceiling.min(ceiling);
         }
-        if enabled && routine.plan.target_id != self.id {
+        if enabled && routine.plan.target_id != self.session {
             return Err("原对话不存在".into());
         }
         routine.plan.enabled = enabled;
@@ -371,7 +395,7 @@ impl Member {
         };
         let mid = format!("routine:{}:{}", r.plan.id, r.next_due);
         let late = now.as_second() - r.next_due;
-        if r.plan.target_id != self.id {
+        if r.plan.target_id != self.session {
             r.plan.enabled = false;
             r.plan.state = "paused".into();
             r.plan.last_result = "原对话不存在，已暂停".into();

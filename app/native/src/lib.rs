@@ -140,6 +140,10 @@ impl Personal {
                 args["enabled"] = json!(value.parse::<bool>().map_err(|_|"无效开关状态")?);
                 "routine_set_enabled"
             }
+            "prompt" => {
+                args["prompt"] = json!(value);
+                "routine_edit"
+            }
             "reschedule" => {
                 args["local_time"] = json!(value);
                 "routine_edit"
