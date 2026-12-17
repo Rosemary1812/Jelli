@@ -194,7 +194,7 @@ function App() {
   cleanup(keymap.bind("mod+k", () => { if (!appSettings.section() && !composing()) { if (searchOpen()) closeSearch(); else searchOpen.set(true); } }, { when: "always" }));
   const threadOffset = createAnimatedValue(0);
   let sourceTop: number | undefined, followThreadEnd = true;
-  const headerHeight = 116;
+  const headerHeight = 96;
   const transcriptTop = signal(headerHeight);
   // Keep the first message below the avatar at rest. Banners need their own space.
   const underlap = () => transcriptTop() === headerHeight ? headerHeight : 0;
@@ -742,7 +742,7 @@ function App() {
     </Scroll></If>
     <If when={state()?.setup === "ready"}><Composer /></If>
     </View>
-    <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: headerHeight, pointerEvents: "box-none", paddingTop: 28, alignItems: "center", justifyContent: "center" }}>
+    <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: headerHeight, pointerEvents: "box-none", paddingTop: 8, alignItems: "center", justifyContent: "center" }}>
       <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, pointerEvents: "none",
         backgroundColor: c.paper, maskImage: "linear-gradient(white, #ffffff88 40%, transparent)" }} />
       <If when={panel() !== "profile"}><View style={{ alignItems: "center", gap: 3 }}>
