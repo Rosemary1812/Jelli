@@ -1,7 +1,6 @@
 mod cli;
 mod engine;
 mod login;
-mod confirmation;
 mod notifications;
 mod operations;
 mod connection;
@@ -69,7 +68,6 @@ struct App {
     address: String,
     tokens: Arc<Mutex<HashMap<String, String>>>,
     workspace_approvals: Arc<Mutex<HashMap<String, mpsc::Sender<bool>>>>,
-    confirmations: Arc<Mutex<HashMap<String,HashMap<String,String>>>>,
     controls: Arc<Mutex<HashMap<String, mpsc::Sender<runtime::Control>>>>,
     connections: Arc<Mutex<HashMap<String, HashMap<String, ConnectionCheck>>>>,
     scheduler: mpsc::SyncSender<()>,
@@ -842,7 +840,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         address: endpoint.address.clone(),
         tokens: Default::default(),
         workspace_approvals: Default::default(),
-        confirmations: Default::default(),
         controls: Default::default(),
         connections: Default::default(),
     };
@@ -888,14 +885,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let args = &request["args"];
                 let result = app.approve_workspace(&aid, &token, &method, args)
                     .and_then(|_| app.api(&method, args, Some(&aid)));
-                app.record_schedule(&token,&method,args,&result);
                 respond(req, result);
             });
         } else if matches!(method.as_str(),"routine_create"|"routine_set_enabled"|"routine_edit"|"routine_cancel"|"status") {
             let app=app.clone();
             std::thread::spawn(move || {
                 let result=app.api(&method,&request["args"],engine.as_deref());
-                if engine.is_some(){app.record_schedule(&auth,&method,&request["args"],&result);}
                 respond(req,result);
             });
         } else if matches!(method.as_str(), "diagnose_local_engine" | "local_engines" | "connect_agent" | "engine_models" | "switch_engine") && engine.is_none() {
