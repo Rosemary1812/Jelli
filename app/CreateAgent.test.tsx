@@ -1,0 +1,44 @@
+import { expect, open, test } from "nsh/test";
+
+test("create an assistant from either sidebar and preserve the original draft", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, colorScheme: "light", reducedMotion: true });
+  await app.waitFor("新建 Agent");
+  await app.press("收起侧栏");
+  await app.waitFor("展开侧栏");
+  await app.press("新建 Agent");
+  await app.waitFor("id:identity-name");
+  await app.type("id:identity-name", "取消创建");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:identity-name"));
+  expect(app.shows("id:agent-取消创建")).toBe(false);
+  await app.press("展开侧栏");
+  await app.type("id:composer", "保留未发出的草稿");
+  await app.press("新建 Agent");
+  await app.waitFor("id:identity-name");
+  expect(app.value("id:identity-name")).toBe("");
+  await app.type("id:identity-name", "小满");
+  await app.press("创建 Agent");
+  await app.waitFor("已有同名 Agent，请选择该身份或使用新名字");
+  await app.clear("id:identity-name");
+  await app.type("id:identity-name", "小星");
+  await app.press("薄荷");
+  await app.press("海星");
+  await app.press("创建 Agent");
+  await app.waitFor("给小星发消息");
+  expect(app.value("id:composer")).toBe("");
+  await app.press("id:agent-小满");
+  await app.waitFor("给小满发消息");
+  expect(app.value("id:composer")).toBe("保留未发出的草稿");
+});
+
+test("create with Return on a narrow dark window", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 480, height: 780, colorScheme: "dark", reducedMotion: true });
+  await app.waitFor("编辑助手");
+  await app.setViewport(480, 780);
+  if (app.shows("切换 Agent")) await app.press("切换 Agent");
+  await app.press("新建 Agent");
+  await app.waitFor("id:identity-name");
+  await app.type("id:identity-name", "小蓝");
+  await app.keyboard.press("enter");
+  await app.waitFor("给小蓝发消息");
+});

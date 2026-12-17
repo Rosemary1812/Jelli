@@ -74,6 +74,14 @@ impl App {
 
     pub fn diagnose_local_engine(&self, key: &str) -> Result<Value, String> {
         let mut settings = self.machine_settings();
+        self.select_local_engine(&mut settings, key)?;
+        connection::probe(&settings)?;
+        Ok(json!(true))
+    }
+
+    pub fn select_local_engine(&self, settings: &mut Settings, key: &str) -> Result<(), String> {
+        settings.thinking_effort.clear();
+        settings.acp_model.clear();
         if let Some(profile) = self
             .db
             .lock()
@@ -95,8 +103,7 @@ impl App {
             }
             settings.kernel = key.into();
         }
-        connection::probe(&settings)?;
-        Ok(json!(true))
+        settings.validate_acp()
     }
 }
 

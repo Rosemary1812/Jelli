@@ -376,12 +376,21 @@ function App() {
       if (hit.kind === "message") revealMessage(hit.agentId, hit.id);
     } catch (e) { if (current()) searchError.set(String(e)); }
   }
-  function SidebarIcon(p: { kind: "search" | "collapse" | "settings" | "github"; label: string; onPress: () => void }) {
-    const paths = { search: "M16 10a6 6 0 1 1-12 0a6 6 0 0 1 12 0M14.5 14.5L20 20", collapse: "M4 5h16v14H4ZM9 5v14", settings: gear16, github: markGithub16 };
+  const creating = signal<Mascot | null>(null);
+  function startCreating() {
+    if (sending()) return;
+    const all = Object.keys(mascots) as Mascot[];
+    const used = new Set(roster().map(a => agentMascot(a.id)));
+    const unused = all.filter(m => !used.has(m));
+    const options = unused.length ? unused : all;
+    creating.set(options[Math.floor(Math.random() * options.length)]);
+  }
+  function SidebarIcon(p: { kind: "add" | "search" | "collapse" | "settings" | "github"; label: string; onPress: () => void }) {
+    const paths = { add: "M4 11h14M11 4v14", search: "M16 10a6 6 0 1 1-12 0a6 6 0 0 1 12 0M14.5 14.5L20 20", collapse: "M4 5h16v14H4ZM9 5v14", settings: gear16, github: markGithub16 };
     const path = new Path2D(paths[p.kind]);
     const footer = p.kind === "settings" || p.kind === "github";
     const size = p.kind === "settings" ? 19 : p.kind === "github" ? 17 : 22;
-    return <Button accessibilityLabel={p.label} onPress={p.onPress} tooltip={<Tooltip><Text>{p.label}</Text></Tooltip>} hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }} style={{ width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: p.kind === "search" ? c.card : "transparent" }}>
+    return <Button accessibilityLabel={p.label} onPress={p.onPress} tooltip={<Tooltip><Text>{p.label}</Text></Tooltip>} hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }} style={{ width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: p.kind === "search" || p.kind === "add" ? c.card : "transparent" }}>
       <Canvas style={{ width: size, height: size }} draw={cx => {
         if (footer) {
           cx.fillStyle = dark() ? "#B8B6BE" : "#65636B";
@@ -685,6 +694,7 @@ function App() {
       <If when={!compact()}><View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8 }}>
         <SidebarIcon kind="collapse" label={compact() ? "展开侧栏" : "收起侧栏"} onPress={() => compact.set(!compact())} />
         <SidebarIcon kind="search" label="搜索 Agent" onPress={() => searchOpen.set(true)} />
+        <If when={state()?.setup === "ready"}><SidebarIcon kind="add" label="新建 Agent" onPress={startCreating} /></If>
       </View></If>
       <Each of={roster().filter(a => a.id === mainAgentId())}>{a => <AgentEntry agent={a} pinned />}</Each>
       <If when={state()?.attention.length}><View testID="attention" style={{ gap: 3, maxHeight: viewport().height * 0.24 }}>
@@ -705,6 +715,7 @@ function App() {
       <If when={compact()}><View style={{ alignItems: "center", gap: 12 }}>
         <SidebarIcon kind="collapse" label="展开侧栏" onPress={() => compact.set(false)} />
         <SidebarIcon kind="search" label="搜索 Agent" onPress={() => searchOpen.set(true)} />
+        <If when={state()?.setup === "ready"}><SidebarIcon kind="add" label="新建 Agent" onPress={startCreating} /></If>
       </View></If>
       <View style={{ flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "space-between", gap: 4, borderTopWidth: 1, borderColor: c.line, paddingTop: 10 }}>
         <SidebarIcon kind="settings" label="设置" onPress={() => appSettings.open()} />
@@ -798,6 +809,13 @@ function App() {
       <If when={state()?.setup === "ready"}><Composer inReply /></If>
     </Dialog></If>
     <If when={engineOpen() && state()}><AgentEngineEditor manage={resume => appSettings.open("engines", resume)} agentId={agentId()} viewport={viewport()} mascot={agentMascot(agentId())} tint={agentTint(agentId())} value={state()?.settings ?? defaultSettings} close={() => engineOpen.set(false)} /></If>
+    <If when={creating()}>{animal => <IdentityEditor viewport={viewport()} mascot={animal()} tint={mascots[animal()].fill} name=""
+      mainKernel={appearance(mainAgentId())?.kernel}
+      save={async (name, mascot, tint, engine) => {
+        const id = await Personal.createAssistant(name, mascot, tint, engine);
+        await polling;
+        openAgent(id);
+      }} close={() => creating.set(null)} />}</If>
     <If when={panel() === "identity" && state()}><IdentityEditor viewport={viewport()} mascot={agentMascot(agentId())} tint={agentTint(agentId())} name={state()?.settings.name ?? ""}
       save={async (name, mascot, tint) => {
         await Personal.renameAgent(agentId(), name, mascot, tint);

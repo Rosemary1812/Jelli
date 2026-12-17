@@ -168,6 +168,12 @@ impl Personal {
             Ok(data)
         }).await.map_err(|e|e.to_string())?
     }
+    /// Create an independent assistant without posting to a conversation.
+    pub async fn create_assistant(name: String, mascot: String, tint: String, engine: String) -> Result<String, String> {
+        blocking(move || serde_json::from_value(request("create_assistant", json!({
+            "name": name, "mascot": mascot, "tint": tint, "engine": engine
+        }))?).map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?
+    }
     /// Save the assistant's identity without reconnecting the engine.
     pub async fn rename_agent(agent_id: String, name: String, mascot: String, tint: String) -> Result<(), String> {
         call("rename_agent", json!({"agentId":agent_id, "name":name, "mascot":mascot, "tint":tint})).await

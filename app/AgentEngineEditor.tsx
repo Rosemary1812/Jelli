@@ -45,7 +45,7 @@ function Command(p: { id: string; label: string; title?: string; disabled?: bool
     <Text style={{ fontSize: 13, fontWeight: "500", color: p.primary ? "#ffffff" : p.link ? color.link : color.ink }}>{p.title ?? p.label}</Text>
   </Button>;
 }
-function Choice(p: { id: string; label: string; items: { value: string; title: string; disabled?: boolean }[]; value: string; change: (v: string) => void; disabled: boolean }) {
+export function Choice(p: { id: string; label: string; items: { value: string; title: string; disabled?: boolean }[]; value: string; change: (v: string) => void; disabled: boolean }) {
   const title = () => p.items.find(item => item.value === p.value)?.title ?? p.items[0]?.title;
   return <View style={{ gap: 6 }}><Text style={{ fontSize: 13, color: color.muted }}>{p.label}</Text>
     <Select testID={p.id} accessibilityLabel={p.label} items={p.items} value={p.value} disabled={p.disabled} searchable={p.items.length > 12} searchPlaceholder="搜索模型"
