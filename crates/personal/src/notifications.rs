@@ -39,6 +39,32 @@ fn run(root: &std::path::Path, batch: Value) -> Option<Value> {
 }
 
 impl App {
+    pub fn notify_result(&self, aid: &str, mid: &str) {
+        let Some((rid, due)) = mid.strip_prefix("routine:").and_then(|s| s.split_once(':')) else {
+            return;
+        };
+        let body = {
+            let db = self.db.lock().unwrap();
+            let Some(r) = db
+                .state
+                .members
+                .get(aid)
+                .and_then(|a| a.routines.iter().find(|r| r.plan.id == rid))
+            else {
+                return;
+            };
+            format!(
+                "{} · {}",
+                r.plan.title,
+                r.plan.last_result.chars().take(160).collect::<String>()
+            )
+        };
+        run(
+            &self.root,
+            json!({"home":self.root,"plans":[{"agent":aid,"id":rid,"due":due.parse::<i64>().unwrap_or_default(),"active":true,"body":body}]}),
+        );
+    }
+
     pub fn notification_status(&self) -> String {
         run(&self.root, json!({"home":self.root,"plans":[]}))
             .and_then(|v| v["permission"].as_str().map(String::from))
@@ -52,8 +78,8 @@ impl App {
         let _guard = SYNC.lock().unwrap();
         let plans = {
             let db = self.db.lock().unwrap();
-            db.state.members.values().flat_map(|a|a.routines.iter().filter(|r|r.plan.action=="remind" || r.plan.notification=="removing").map(|r|{
-                json!({"id":r.plan.id,"agent":a.id,"version":r.plan.version,"active":r.plan.enabled && r.plan.action=="remind","due":r.next_due,"body":r.plan.prompt,"previous":r.plan.notification})
+            db.state.members.values().flat_map(|a|a.routines.iter().filter(|r|r.plan.notification=="removing").map(|r|{
+                json!({"id":r.plan.id,"agent":a.id,"version":r.plan.version,"active":false,"due":r.next_due,"body":"","previous":r.plan.notification})
             })).collect::<Vec<_>>()
         };
         if plans.is_empty() {
@@ -86,7 +112,9 @@ impl App {
                     .iter_mut()
                     .find(|r| r.plan.id == rid && r.plan.version == plan["version"])
                 {
-                    r.plan.notification = state.into();
+                    if state == "removed" || state == "already_delivered" {
+                        r.plan.notification = state.into();
+                    }
                 }
             }
             Ok(())
@@ -94,7 +122,7 @@ impl App {
     }
 
     pub fn synced(&self, mut receipt: Value) -> Result<Value, String> {
-        if receipt["action"] == "remind" || receipt["notification"] == "removing" {
+        if receipt["notification"] == "removing" {
             self.reconcile()?;
             let db = self.db.lock().unwrap();
             let member = db.state.member(&text(&receipt, "agent_id"))?;

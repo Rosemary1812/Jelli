@@ -763,9 +763,12 @@ impl Workspace {
             }
             .into();
         }
-        if !reason.is_empty() && let Some(rid)=q.id.strip_prefix("routine:").and_then(|v|v.split(':').next())
+        if let Some(rid)=q.id.strip_prefix("routine:").and_then(|v|v.split(':').next())
             && let Some(r)=a.routines.iter_mut().find(|r|r.plan.id==rid) {
-            r.errors.insert(q.id.clone(),reason.into());
+            r.plan.last_result=if reason.is_empty(){reply.into()}else{
+                r.errors.insert(q.id.clone(),reason.into());
+                format!("执行未完成 · {reason}")
+            };
         }
         let output_id = format!("reply:{}", q.id);
         let streamed = a.messages.iter_mut().find(|m| m.id == output_id);
@@ -881,6 +884,7 @@ impl Workspace {
         msg.related_task_id = tid.clone();
     }
     pub fn recover(&mut self) {
+        for member in self.members.values_mut(){ member.migrate_routines(); }
         // Freeze every interrupted task before generating any child reports. Both
         // sides of a nested delegation may have been running when the daemon died.
         for member in self.members.values() {

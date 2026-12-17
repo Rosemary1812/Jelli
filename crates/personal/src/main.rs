@@ -222,7 +222,9 @@ impl App {
                     let db = self.db.lock().unwrap();
                     let owner = db.state.identity_member(&aid)?;
                     if engine.is_some() {
-                        let (running, _) = db.state.member(&aid)?.running_engine();
+                        let actor=db.state.member(&aid)?;
+                        if actor.queue.iter().any(|q|q.status=="sending" && q.id.starts_with("routine:") && q.engine.is_some()) { s.messages.clear(); }
+                        let (running, _) = actor.running_engine();
                         s.settings.kernel.clone_from(&running.kernel);
                         s.settings.workspace.clone_from(&running.workspace);
                     }
@@ -240,6 +242,11 @@ impl App {
             "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel" => self.mutate(method,args,&aid,engine,|w| {
                 let caller = w.member(&aid)?;
                 let owner = caller.identity().to_owned();
+                let source=if engine.is_some(){
+                    let active=caller.queue.iter().find(|q|q.status=="sending").ok_or("回合已结束")?;
+                    if active.id.starts_with("routine:"){return Err("自动化执行期间不能再安排计划".into())}
+                    caller.messages.iter().find(|m|m.id==active.id && m.role=="user").cloned()
+                }else{None};
                 let ceiling = if engine.is_some() {
                     caller.effective_permission.unwrap_or_default().min(caller.permission)
                 } else { caller.permission };
@@ -248,7 +255,13 @@ impl App {
                 let ceiling = ceiling.min(member.permission);
                 let now = jiff::Timestamp::now();
                 if method == "routine_create" {
-                    member.create_routine(args, ceiling, now)
+                    let row=member.create_routine(args, ceiling, now)?;
+                    if let Some(m)=source && let Some(r)=member.routines.iter_mut().find(|r|r.plan.id==row["id"] && r.plan.source_id.is_empty()){
+                        r.plan.source_id=m.id;
+                        r.plan.original_request=m.text;
+                        return Ok(json!(member.routines.iter().find(|r|r.plan.id==row["id"]).unwrap().view(member)))
+                    }
+                    Ok(row)
                 } else if matches!(method,"routine_cancel"|"routine_edit") {
                     member.change_routine(args,ceiling,now,method=="routine_cancel")
                 } else {

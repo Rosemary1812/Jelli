@@ -50,7 +50,7 @@
   },
   {
     "name": "routine_create",
-    "description": "创建一次或周期计划。提醒用 remind，实际执行工作用 work。once 传 in_seconds 或带偏移的 time，二选一。只按回执确认时间和通知状态。",
+    "description": "创建一次或周期自动化。由你在本回合直接写好独立可执行的指令，不另请模型改写。用已有记忆作背景，不虚构偏好或扩大授权。只追问执行必需的缺失信息，确认时说明重要选择。once 使用 in_seconds 或带时区偏移的 time，二选一。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -60,7 +60,7 @@
         },
         "prompt": {
           "type": "string",
-          "description": "直接提醒的正文或交给 Agent 的具体工作"
+          "description": "到点由 Agent 执行。简单提醒一句即可，如「提醒我去晒衣服」。复杂任务写清输入、步骤、输出和失败处理。如每晚资讯，按执行时计划时区取当天，依据已知兴趣界定范围，否则用综合要闻，优先官方和可靠媒体，核对发布日期与事实、合并重复报道，中文按主题列要点和原文链接，无法联网或证据不足时说明缺口，不编造。"
         },
         "frequency": {
           "type": "string",
@@ -90,24 +90,24 @@
           "type": "string",
           "description": "IANA 时区，如 Asia/Shanghai。用户使用本机时间时省略。"
         },
-        "action": {
-          "type": "string",
-          "enum": [
-            "remind",
-            "work"
-          ]
-        },
         "in_seconds": {
           "type": "integer",
           "minimum": 1,
           "description": "相对现在的秒数"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "heartbeat",
+            "standalone"
+          ],
+          "description": "默认 heartbeat 回到当前对话排队，standalone 每次新上下文，仅回传结果。独立于日程。"
         }
       },
       "required": [
         "title",
         "prompt",
-        "frequency",
-        "action"
+        "frequency"
       ],
       "additionalProperties": false
     }
@@ -173,7 +173,7 @@
   },
   {
     "name": "routine_edit",
-    "description": "修改现有计划，先查询当前 id 和 version。只传变化字段。",
+    "description": "从 routine_list 读取 id、version 和完整指令。仅提交要改的字段，改指令时合并局部要求并保留其余约束、来源和格式。once 使用 in_seconds 或带时区偏移的 time，二选一。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -183,7 +183,7 @@
         },
         "prompt": {
           "type": "string",
-          "description": "直接提醒的正文或交给 Agent 的具体工作"
+          "description": "到点由 Agent 执行。简单提醒一句即可，如「提醒我去晒衣服」。复杂任务写清输入、步骤、输出和失败处理。如每晚资讯，按执行时计划时区取当天，依据已知兴趣界定范围，否则用综合要闻，优先官方和可靠媒体，核对发布日期与事实、合并重复报道，中文按主题列要点和原文链接，无法联网或证据不足时说明缺口，不编造。"
         },
         "frequency": {
           "type": "string",
@@ -213,13 +213,6 @@
           "type": "string",
           "description": "IANA 时区，如 Asia/Shanghai。用户使用本机时间时省略。"
         },
-        "action": {
-          "type": "string",
-          "enum": [
-            "remind",
-            "work"
-          ]
-        },
         "in_seconds": {
           "type": "integer",
           "minimum": 1,
@@ -232,6 +225,14 @@
         "version": {
           "type": "integer",
           "minimum": 1
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "heartbeat",
+            "standalone"
+          ],
+          "description": "默认 heartbeat 回到当前对话排队，standalone 每次新上下文，仅回传结果。独立于日程。"
         }
       },
       "required": [

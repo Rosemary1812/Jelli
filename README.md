@@ -130,9 +130,9 @@ tidepool events watch --session "$session" --timeout 60 --json
 审阅需匹配报告的 `revision` 和 `turn`。有疑问可把 `--accept` 换为 `--question '待核查的问题'`。事件按游标分页，支持 `--session`、`--task`、`--schedule`。
 
 ```sh
-tidepool schedules create --in 30m --remind 晒衣服 --request-id laundry-001
+tidepool schedules create --in 30m --prompt 提醒我晒衣服 --request-id laundry-001
 tidepool schedules create --daily 09:00 --prompt 整理新闻
-tidepool schedules create --weekly 09:00 --weekdays 1,2,3,4,5 --timezone Asia/Shanghai --remind 查看邮件
+tidepool schedules create --weekly 09:00 --weekdays 1,2,3,4,5 --timezone Asia/Shanghai --mode standalone --prompt 提醒我查看邮件
 tidepool schedules list --json
 tidepool schedules show "$id"
 tidepool schedules edit "$id" --at '2030-01-02T16:30:00+08:00' --version 1
@@ -143,7 +143,7 @@ tidepool schedules history "$id"
 tidepool schedules cancel "$id"
 ```
 
-`test` 只读取当前计划。直接提醒不运行模型，`notification=accepted` 仅表示系统接受了登记。通知未获准时，后台仍会在聊天里写入提醒。重复提醒每次登记下一次时间。后台退出期间不能运行模型或继续登记后续时间。恢复时错过的周期合并为一次。已送达的通知无法撤回。活动页只显示当前助手的定时任务。打开任务可调整时间、取消或查看执行记录。切换助手即可查看对方的任务。
+`test` 只读取计划。所有计划均由助手到点执行。默认 `heartbeat` 在原对话排队，`--mode standalone` 每次新开内核上下文并把结果带回。CLI 原样保存 `--prompt`。后台离线时一次性任务在 24 小时内补跑一次，周期任务超过 60 秒的调度宽限期就跳过，按原时区继续。仅在确认未提交时最多重试两次。系统通知依赖打包的通知助手和用户授权，已投递通知无法撤回。
 
 写操作可用 `--request-id` 重试同一请求。按命令加 `--help` 查看选项，`--json` 输出紧凑 JSON。退出码 0 表示命令成功，1 表示操作失败，2 表示参数解析失败，124 表示等待超时。会话和任务的执行结果请以返回状态为准。
 

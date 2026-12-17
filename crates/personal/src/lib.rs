@@ -53,7 +53,13 @@ pub struct Message {
 #[serde(default)]
 pub struct Routine {
     pub version: u32,
-    pub action: String,
+    #[serde(rename="action", skip_serializing)]
+    pub legacy_action: String,
+    pub mode: String,
+    pub original_request: String,
+    pub source_id: String,
+    pub target_id: String,
+    pub last_result: String,
     pub state: String,
     pub next_at: String,
     pub notification: String,
@@ -235,7 +241,7 @@ pub struct Endpoint {
     pub address: String,
     pub token: String,
 }
-pub const DAEMON_PROTOCOL: u64 = 8;
+pub const DAEMON_PROTOCOL: u64 = 9;
 
 pub fn compatible_daemon(snapshot: &serde_json::Value) -> bool {
     snapshot["daemon_protocol"].as_u64().is_some_and(|version| version >= DAEMON_PROTOCOL)
