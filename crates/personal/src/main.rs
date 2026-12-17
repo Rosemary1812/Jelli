@@ -267,7 +267,9 @@ impl App {
                     recent_messages,
                     agents: s.agents.iter().map(ModelAgent::from).collect(),
                 };
-                Ok(json!(ctx))
+                let mut context = json!(ctx);
+                context["system_prompt"] = json!(engine::prompt::render(&context));
+                Ok(context)
             }
             "routine_list" if engine.is_none() && args["all"]==true => {
                 let db=self.db.lock().unwrap();

@@ -74,7 +74,7 @@ impl Member {
         }
         let mut next = pending.remove(0);
         let mut text = format!(
-            "原任务（仅供参考，勿重新执行）：\n{}\n请先核对已有进度，不重复已完成的操作，无法确认时先询问。按以下补充继续：\n{}",
+            "原任务：\n{}\n上一轮可能已部分执行，请先核对当前实际进度，避免重复已完成的操作，再按以下补充继续：\n{}",
             turn.text, next.text
         );
         for q in pending {
