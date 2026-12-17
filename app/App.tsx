@@ -194,7 +194,10 @@ function App() {
   cleanup(keymap.bind("mod+k", () => { if (!appSettings.section() && !composing()) { if (searchOpen()) closeSearch(); else searchOpen.set(true); } }, { when: "always" }));
   const threadOffset = createAnimatedValue(0);
   let sourceTop: number | undefined, followThreadEnd = true;
-  const transcriptTop = signal(116);
+  const headerHeight = 96;
+  const transcriptTop = signal(headerHeight);
+  // Keep the first message below the avatar at rest. Banners need their own space.
+  const underlap = () => transcriptTop() === headerHeight ? headerHeight : 0;
   const chatColumn = signal({ x: 0, width: 640 });
   const width = () => viewport().width >= 1024 ? 768 : 640;
   const busy = () => ["running", "stopping"].includes(state()?.mainStatus ?? "");
@@ -712,15 +715,7 @@ function App() {
       </View>
     </View></If>
     <View onLayout={e => chatColumn.set({ x: e.bounds.origin.x, width: e.bounds.size.width })} style={{ flex: 1 }}>
-    <View style={{ height: 116, paddingTop: 28, alignItems: "center", justifyContent: "center" }}>
-      <If when={panel() !== "profile"}><View style={{ alignItems: "center", gap: 3 }}>
-        <View onFocusIn={() => avatarFocused.set(true)} onFocusOut={() => avatarFocused.set(false)}><Button testID="avatar" accessibilityLabel="打开事项面板" onPress={() => { openActivity(); }}><Avatar name={state()?.settings.name} mascot={agentMascot(agentId())} tint={agentTint(agentId())} id="header-avatar" size={56} state={avatarActivity()} engaged={avatarFocused()} /></Button></View>
-        <Button disabled={state()?.setup !== "ready"} accessibilityLabel="编辑助手" hoverStyle={{ backgroundColor: c.bubble }} onPress={() => panel.set("identity")} style={{ paddingHorizontal: 10, paddingVertical: 2, borderRadius: 12, backgroundColor: c.card }}><Text style={{ fontSize: 12, color: c.text }}>{state()?.settings.name ?? ""}</Text></Button>
-      </View></If>
-      <If when={viewport().width < 640}><View style={{ position: "absolute", left: 8, top: 46 }}>
-        <Action label="切换 Agent" onPress={() => rosterOpen.set(!rosterOpen())} />
-      </View></If>
-    </View>
+    <View style={{ height: headerHeight }} />
     <If when={state()?.setup === "migration"}><View style={{ ...row, flexWrap: "wrap", paddingHorizontal: 20, paddingVertical: 12, backgroundColor: c.card }}>
       <Text style={{ flex: 1, fontSize: 14, color: c.text }}>这位助手需要更换本地 Agent 才能继续工作。</Text>
       <Action id="migrate-agent" label="选择新连接" primary onPress={() => { panel.set("closed"); reply.set(null); migrating.set(true); }} />
@@ -729,7 +724,7 @@ function App() {
     <View onLayout={e => transcriptTop.set(e.bounds.origin.y)} style={{ flex: 1, opacity: reply() ? 0.30 : 1,
       transitionProperty: "opacity", transitionDuration: reduceMotion() ? 0 : 280 }}>
     <If when={messages().length > 0} else={<View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 10, paddingHorizontal: 28, paddingBottom: 72 }}><Text style={{ fontSize: 20, color: c.text }}>{state()?.setup === "ready" ? "今天，想一起处理什么？" : "这里还没有聊天记录"}</Text><If when={state()?.setup === "ready"}><Text style={{ fontSize: 14, color: c.muted }}>给助手发一条消息，或从这个问题开始。</Text><Action id="conversation-starter" label="你能帮我做什么？" onPress={() => { if (!draft().trim()) edit("你能帮我做什么？"); mainInput?.focus(); }} /></If></View>}>
-      <List testID="messages" ref={list} each={messages()} keyExtractor={m => m.id} estimatedItemSize={100} initialScrollAtEnd maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 60 }} style={{ flex: 1 }} contentStyle={{ paddingTop: 10, paddingBottom: 12 }}>{item => <MessageRow message={item} />}</List>
+      <List testID="messages" ref={list} each={messages()} keyExtractor={m => m.id} estimatedItemSize={100} initialScrollAtEnd maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 60 }} style={{ flex: 1, marginTop: -underlap() }} contentStyle={{ paddingTop: underlap() + 10, paddingBottom: 12 }}>{item => <MessageRow message={item} />}</List>
     </If>
     <If when={state()?.approvals.some(a => a.status === "pending")}><Scroll style={{ maxHeight: viewport().height * 0.32, flexShrink: 1 }} contentStyle={{ gap: 6 }}>
       <Each of={state()?.approvals.filter(a => a.status === "pending") ?? []} key={a => a.id}>{a => <View
@@ -746,6 +741,17 @@ function App() {
       </View>}</Each>
     </Scroll></If>
     <If when={state()?.setup === "ready"}><Composer /></If>
+    </View>
+    <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: headerHeight, pointerEvents: "box-none", paddingTop: 8, alignItems: "center", justifyContent: "center" }}>
+      <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, pointerEvents: "none",
+        backgroundColor: c.paper, maskImage: "linear-gradient(white, #ffffff88 40%, transparent)" }} />
+      <If when={panel() !== "profile"}><View style={{ alignItems: "center", gap: 3 }}>
+        <View onFocusIn={() => avatarFocused.set(true)} onFocusOut={() => avatarFocused.set(false)}><Button testID="avatar" accessibilityLabel="打开事项面板" onPress={() => { openActivity(); }}><Avatar name={state()?.settings.name} mascot={agentMascot(agentId())} tint={agentTint(agentId())} id="header-avatar" size={56} state={avatarActivity()} engaged={avatarFocused()} /></Button></View>
+        <Button disabled={state()?.setup !== "ready"} accessibilityLabel="编辑助手" hoverStyle={{ backgroundColor: c.bubble }} onPress={() => panel.set("identity")} style={{ paddingHorizontal: 10, paddingVertical: 2, borderRadius: 12, backgroundColor: c.card }}><Text style={{ fontSize: 12, color: c.text }}>{state()?.settings.name ?? ""}</Text></Button>
+      </View></If>
+      <If when={viewport().width < 640}><View style={{ position: "absolute", left: 8, top: 46 }}>
+        <Action label="切换 Agent" onPress={() => rosterOpen.set(!rosterOpen())} />
+      </View></If>
     </View>
     <If when={reply()}><View style={{ position: "absolute", top: transcriptTop(), bottom: 0, right: 0, left: 0, pointerEvents: "none",
       backdropFilter: "blur(14px)", maskImage: "linear-gradient(white, white)" }} /></If>
