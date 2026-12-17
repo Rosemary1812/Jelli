@@ -12,6 +12,10 @@ fn context_fingerprint(context: &Value) -> String {
             })
         })
         .collect();
+    let reminders: Vec<_> = items(&context["recent_messages"])
+        .filter(|m| m["role"] == "assistant" && field(m, "text").starts_with("提醒你："))
+        .map(|m| m["text"].clone())
+        .collect();
     let stable = json!({
         "instructions": include_str!("instructions.txt"),
         "agent_id": context["agent_id"],
@@ -20,6 +24,7 @@ fn context_fingerprint(context: &Value) -> String {
         "workspace": context["workspace"],
         "agent_documents": context["agent_documents"],
         "agents": agents,
+        "reminders": reminders,
     });
     format!("{:x}", Sha256::digest(stable.to_string().as_bytes()))
 }
@@ -493,17 +498,26 @@ fn resumed_acp_session_skips_system_prompt_unless_stable_context_changes() {
     }]);
     let mut memory_changed = base.clone();
     memory_changed["agent_documents"]["memory"] = json!("m2");
+    let mut reminder_fired = only_messages_changed.clone();
+    reminder_fired["recent_messages"] = json!([
+        {"role": "user", "text": "turn 1"},
+        {"role": "assistant", "text": "reply 1"},
+        {"role": "assistant", "text": "提醒你：喝水"}
+    ]);
 
     let fp1 = context_fingerprint(&base);
     let fp2 = context_fingerprint(&only_messages_changed);
     let fp3 = context_fingerprint(&memory_changed);
+    let fp4 = context_fingerprint(&reminder_fired);
     assert_eq!(fp1, fp2);
     assert_ne!(fp1, fp3);
+    assert_ne!(fp2, fp4);
 
     assert!(should_send_system("session/new", "s1", "s1", &fp1, &fp1));
     assert!(!should_send_system("session/load", "s1", "s1", &fp1, &fp2));
     assert!(!should_send_system("session/resume", "s1", "s1", &fp1, &fp2));
     assert!(should_send_system("session/load", "s1", "s1", &fp1, &fp3));
+    assert!(should_send_system("session/load", "s1", "s1", &fp2, &fp4));
     assert!(should_send_system("session/load", "s1", "s2", &fp1, &fp2));
     assert!(should_send_system("session/load", "s1", "s1", "", &fp1));
 }
