@@ -141,7 +141,7 @@ impl Member {
                 joined: vec![],
                 id: id(),
                 text: format!(
-                    "内核交接历史（供参考，不重做任何既往动作）：\n{context}\n未完成事项：{}" ,json!(outstanding)
+                    "内核交接历史（供衔接上下文，已完成的动作无需重复）：\n{context}\n未完成事项：{}" ,json!(outstanding)
                 ),
                 assignment: None,
                 engine: None,

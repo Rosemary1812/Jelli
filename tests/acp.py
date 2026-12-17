@@ -83,7 +83,9 @@ def fixture():
             result = {}
         elif method == 'session/prompt':
             assert params['sessionId'] == 'fixture-session'
-            assert 'agent_documents' in params['prompt'][0]['text']
+            assert '<tidepool_instructions>' in params['prompt'][0]['text']
+            assert '<agent_profile>' in params['prompt'][0]['text']
+            assert '<agent_memory ' in params['prompt'][0]['text']
             assert '# 记忆' in params['prompt'][0]['text']
             assert '# Agent 身份' in params['prompt'][0]['text']
             if params['prompt'][-1]['text'] == 'memory conflict check':

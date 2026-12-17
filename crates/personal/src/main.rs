@@ -230,9 +230,21 @@ impl App {
                     }
                     (owner.id.clone(), documents::load(&self.root, owner)?)
                 };
-                Ok(
-                    json!({"agent_documents":{"profile": documents.profile, "memory": documents.memory, "memory_revision":documents.memory_revision},"agent_id":identity,"name":s.settings.name,"kernel":s.settings.kernel,"workspace":s.settings.workspace,"recent_messages":s.messages.iter().rev().filter(|m| engine.is_none() || guidance::delivered(m)).take(24).collect::<Vec<_>>().into_iter().rev().map(|m| json!({"role":m.role,"text":m.text})).collect::<Vec<_>>(),"agents":s.agents}),
-                )
+                let mut context = json!({
+                    "agent_documents": {
+                        "profile": documents.profile,
+                        "memory": documents.memory,
+                        "memory_revision": documents.memory_revision
+                    },
+                    "agent_id": identity,
+                    "name": s.settings.name,
+                    "kernel": s.settings.kernel,
+                    "workspace": s.settings.workspace,
+                    "recent_messages": s.messages.iter().rev().filter(|m| engine.is_none() || guidance::delivered(m)).take(24).collect::<Vec<_>>().into_iter().rev().map(|m| json!({"role":m.role,"text":m.text})).collect::<Vec<_>>(),
+                    "agents": s.agents
+                });
+                context["system_prompt"] = json!(engine::prompt::render(&context));
+                Ok(context)
             }
             "routine_list" if engine.is_none() && args["all"]==true => {
                 let db=self.db.lock().unwrap();
