@@ -37,6 +37,10 @@ test("permission selection follows the active conversation", async () => {
   await app.hover("id:permission");
   await app.waitFor("text:需要确认");
   await app.press("id:permission");
+  await app.waitFor("id:permission-auto");
+  expect(app.shows("text:由当前内核判断是否需要询问")).toBe(false);
+  await app.hover("id:permission-auto");
+  await app.waitFor("text:由当前内核判断是否需要询问");
   await app.press("id:permission-auto");
   await app.waitFor("对话权限，自动审批");
   await app.hover("id:composer");
