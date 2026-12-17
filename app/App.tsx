@@ -194,7 +194,8 @@ function App() {
   cleanup(keymap.bind("mod+k", () => { if (!appSettings.section() && !composing()) { if (searchOpen()) closeSearch(); else searchOpen.set(true); } }, { when: "always" }));
   const threadOffset = createAnimatedValue(0);
   let sourceTop: number | undefined, followThreadEnd = true;
-  const transcriptTop = signal(116);
+  const headerHeight = 61;
+  const transcriptTop = signal(headerHeight);
   const chatColumn = signal({ x: 0, width: 640 });
   const width = () => viewport().width >= 1024 ? 768 : 640;
   const busy = () => ["running", "stopping"].includes(state()?.mainStatus ?? "");
@@ -712,12 +713,12 @@ function App() {
       </View>
     </View></If>
     <View onLayout={e => chatColumn.set({ x: e.bounds.origin.x, width: e.bounds.size.width })} style={{ flex: 1 }}>
-    <View style={{ height: 116, paddingTop: 28, alignItems: "center", justifyContent: "center" }}>
-      <If when={panel() !== "profile"}><View style={{ alignItems: "center", gap: 3 }}>
-        <View onFocusIn={() => avatarFocused.set(true)} onFocusOut={() => avatarFocused.set(false)}><Button testID="avatar" accessibilityLabel="打开事项面板" onPress={() => { openActivity(); }}><Avatar name={state()?.settings.name} mascot={agentMascot(agentId())} tint={agentTint(agentId())} id="header-avatar" size={56} state={avatarActivity()} engaged={avatarFocused()} /></Button></View>
-        <Button disabled={state()?.setup !== "ready"} accessibilityLabel="编辑助手" hoverStyle={{ backgroundColor: c.bubble }} onPress={() => panel.set("identity")} style={{ paddingHorizontal: 10, paddingVertical: 2, borderRadius: 12, backgroundColor: c.card }}><Text style={{ fontSize: 12, color: c.text }}>{state()?.settings.name ?? ""}</Text></Button>
+    <View style={{ height: headerHeight, flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
+      <If when={panel() !== "profile"}><View style={{ ...row, gap: 4, maxWidth: viewport().width < 640 ? "50%" : "90%" }}>
+        <View onFocusIn={() => avatarFocused.set(true)} onFocusOut={() => avatarFocused.set(false)}><Button testID="avatar" accessibilityLabel="打开事项面板" onPress={() => { openActivity(); }}><Avatar name={state()?.settings.name} mascot={agentMascot(agentId())} tint={agentTint(agentId())} id="header-avatar" size={40} state={avatarActivity()} engaged={avatarFocused()} /></Button></View>
+        <Button disabled={state()?.setup !== "ready"} accessibilityLabel="编辑助手" hoverStyle={{ backgroundColor: c.bubble }} onPress={() => panel.set("identity")} style={{ flexShrink: 1, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 12 }}><Text style={{ fontSize: 14, fontWeight: "600", numberOfLines: 1, color: c.text }}>{state()?.settings.name ?? ""}</Text></Button>
       </View></If>
-      <If when={viewport().width < 640}><View style={{ position: "absolute", left: 8, top: 46 }}>
+      <If when={viewport().width < 640}><View style={{ position: "absolute", left: 8, top: 14 }}>
         <Action label="切换 Agent" onPress={() => rosterOpen.set(!rosterOpen())} />
       </View></If>
     </View>
