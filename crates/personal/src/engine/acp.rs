@@ -281,6 +281,8 @@ impl<'a> Acp<'a> {
         if k == "dsh" {
             if self.full {
                 permission("full", "DSH 完全访问")
+            } else if self.readonly {
+                permission("readonly", "DSH 只读模式")
             } else {
                 permission("ask", "DSH 只读，扩大权限需要确认")
             }
@@ -319,7 +321,7 @@ impl<'a> Acp<'a> {
             permission(if wanted == "readonly" { "readonly" } else { &effective }, detail)
         } else if self.full {
             permission("full", fallback)
-        } else if matches!(k.as_str(), "kiro" | "cursor") {
+        } else if !self.readonly && matches!(k.as_str(), "kiro" | "cursor") {
             permission("ask", "此内核按自身规则执行，发给水族馆的授权请求逐次询问")
         } else {
             return Err("当前 ACP 内核未提供可确认的受限权限模式，本轮未发送".into());
