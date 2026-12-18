@@ -114,6 +114,9 @@ fn format_message(seq: usize, msg: &Message, owner_agent_id: &str) -> Value {
         "reply_to": msg.reply_to,
         "related_agent_id": msg.related_agent_id,
         "related_task_id": msg.related_task_id,
+        "edited": !msg.edited_at.is_empty(),
+        "edited_at": msg.edited_at,
+        "edit_history_count": msg.edit_history.len(),
         "attachments": attachments,
     })
 }
@@ -135,6 +138,11 @@ fn format_approval(
         .find(|t| t.id == approval.task_id)
         .map(|t| t.title.as_str())
         .unwrap_or("");
+    let opts = if approval.options.is_empty() {
+        vec!["accept".to_owned(), "decline".to_owned()]
+    } else {
+        approval.options.clone()
+    };
     json!({
         "id": approval.id,
         "agent_id": agent_id,
@@ -143,9 +151,12 @@ fn format_approval(
         "task_id": approval.task_id,
         "blocked_title": blocked_title,
         "method": approval.method,
+        "category": approval.category,
         "detail": approval.detail,
-        "options": ["accept", "decline"],
+        "options": opts,
         "status": approval.status,
+        "answer": approval.answer,
+        "answered_by": approval.answered_by,
     })
 }
 
@@ -857,6 +868,7 @@ mod tests {
             method: "confirm".into(),
             detail: "允许运行测试脚本？".into(),
             status: "pending".into(),
+            ..Default::default()
         });
 
         let all = w.session_list(&json!({})).unwrap();

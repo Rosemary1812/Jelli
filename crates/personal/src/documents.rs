@@ -86,6 +86,74 @@ pub fn profile_summary(root: &Path, member: &Member) -> (String, String) {
     (duty, bio)
 }
 
+/// Update structured identity sections in PROFILE.md while preserving MEMORY.md and existing prose.
+pub fn update_profile(
+    root: &Path,
+    member: &Member,
+    bio: Option<&str>,
+    duty: Option<&str>,
+    preferences: Option<&str>,
+) -> Result<(), String> {
+    let dir = root.join("agents").join(&member.id);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    let profile = dir.join("PROFILE.md");
+    let marker = dir.join(".profile-initialized");
+    if !profile.exists() {
+        initialize(
+            &profile,
+            &format!(
+                "# Agent 身份\n\n<!-- tidepool-name:start -->\n{}\n<!-- tidepool-name:end -->\n",
+                member.settings.name
+            ),
+        )?;
+        let _ = initialize(&marker, "1\n");
+    }
+    let current = file::read(&profile)?;
+    let mut text = current.content.unwrap_or_else(|| {
+        format!(
+            "# Agent 身份\n\n<!-- tidepool-name:start -->\n{}\n<!-- tidepool-name:end -->\n",
+            member.settings.name
+        )
+    });
+    // Sync name block
+    let start = "<!-- tidepool-name:start -->\n";
+    let end = "\n<!-- tidepool-name:end -->";
+    if let (Some(b), Some(e_rel)) = (text.find(start), text.find(start).and_then(|s| text[s + start.len()..].find(end))) {
+        let begin = b + start.len();
+        text.replace_range(begin..begin + e_rel, &member.settings.name);
+    }
+    fn upsert_section(doc: &mut String, heading: &str, body: &str) {
+        let header = format!("## {heading}\n");
+        let clean = body.trim();
+        if let Some(pos) = doc.find(&header) {
+            let body_start = pos + header.len();
+            let rest = &doc[body_start..];
+            let body_end = rest
+                .find("\n## ")
+                .map(|rel| body_start + rel)
+                .unwrap_or(doc.len());
+            doc.replace_range(body_start..body_end, &format!("{clean}\n"));
+        } else {
+            if !doc.ends_with('\n') {
+                doc.push('\n');
+            }
+            doc.push_str(&format!("\n## {heading}\n{clean}\n"));
+        }
+    }
+    if let Some(b) = bio {
+        upsert_section(&mut text, "简介", b);
+    }
+    if let Some(d) = duty {
+        upsert_section(&mut text, "职责", d);
+    }
+    if let Some(p) = preferences {
+        upsert_section(&mut text, "偏好", p);
+    }
+    fs::write(&profile, text).map_err(|e| format!("写入 PROFILE.md 失败：{e}"))?;
+    Ok(())
+}
+
 pub fn load(root: &Path, member: &Member) -> Result<Documents, String> {
     let dir = root.join("agents").join(&member.id);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;

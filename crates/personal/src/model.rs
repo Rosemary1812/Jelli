@@ -1129,7 +1129,10 @@ impl Workspace {
             });
         }
         for p in &mut a.approvals {
-            if p.status == "pending" && !a.queue.iter().any(|q| q.status == "sending") {
+            if p.status == "pending"
+                && p.method != "task_question"
+                && !a.queue.iter().any(|q| q.status == "sending")
+            {
                 p.status = "expired".into()
             }
         }
@@ -1270,7 +1273,9 @@ impl Workspace {
             let a = self.members.get_mut(&aid).unwrap();
             a.in_flight = false;
             for approval in &mut a.approvals {
-                if approval.status == "pending" { approval.status = "expired".into(); }
+                if approval.status == "pending" && approval.method != "task_question" {
+                    approval.status = "expired".into();
+                }
             }
             if a.status != "error" {
                 a.status = "idle".into();
