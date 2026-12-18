@@ -1,3 +1,4 @@
+import type { Personal } from "personal/native";
 import { AssistantPicker, type AssistantChoice } from "./AssistantPicker";
 import { marineColors, marinePaint } from "./marine-paint";
 import { cleanup, keymap, Canvas, signal, Text, View } from "nsh";
@@ -11,7 +12,7 @@ const animals = [
   ["moon", "海月水母"], ["bell", "钟形水母"], ["ribbon", "丝带水母"],
 ] as const;
 
-export function IdentityEditor(p: {
+export function IdentityEditor(p: { client: typeof Personal;
   viewport: { width: number; height: number };
   name: string; mascot: Mascot; tint: string;
   mainKernel?: string;
@@ -93,7 +94,7 @@ export function IdentityEditor(p: {
       <If when={!expanded()}><View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
         <Avatar id="identity-preview" name={name()} mascot={animal()} tint={tint()} size={Math.min(compact() ? 122 : creating ? 126 : 160, tile() * 2)} state="idle" />
       </View></If>
-      <If when={creating}><AssistantPicker kernel={p.mainKernel ?? ""} expanded={expanded()} saving={saving()}
+      <If when={creating}><AssistantPicker client={p.client} kernel={p.mainKernel ?? ""} expanded={expanded()} saving={saving()}
         expand={expanded.set} change={choice => { engine.set(choice); error.set(""); }} /></If>
       <If when={error()}><Text style={{ fontSize: 13, color: "#d45c54", marginBottom: 8 }}>{error()}</Text></If>
       <Button accessibilityLabel={action} disabled={disabled()} onPress={() => { void save(); }}

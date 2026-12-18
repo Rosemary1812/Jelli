@@ -1,6 +1,6 @@
 import { Canvas, Path2D, Scroll, Text, View, cleanup, signal } from "nsh";
 import { Button } from "nsh/base";
-import { Personal } from "personal/native";
+import type { Personal } from "personal/native";
 import { AgentMark } from "./AgentMark";
 import { modelId } from "./AgentEngineEditor";
 import { kernelLabels } from "./engine-labels";
@@ -32,6 +32,7 @@ function Option(p: { id: string; label: string; brand?: string; selected: boolea
 }
 
 export function AssistantPicker(p: {
+  client: typeof Personal;
   kernel: string; expanded: boolean; saving: boolean;
   expand: (open: boolean) => void; change: (choice: AssistantChoice) => void;
 }) {
@@ -41,7 +42,7 @@ export function AssistantPicker(p: {
   const loading = signal(false), problem = signal(""), scanFailed = signal(false);
   let active = true, generation = 0;
   cleanup(() => { active = false; });
-  const main = Personal.snapshot("").then(({ settings }) => {
+  const main = p.client.snapshot("").then(({ settings }) => {
     if (!active) return;
     initial.name = settings.kernel === "custom" ? settings.acpName : initial.name;
     initial.model = modelId(settings);
@@ -52,7 +53,7 @@ export function AssistantPicker(p: {
 
   async function discover() {
     try {
-      const list = await Personal.localEngines();
+      const list = await p.client.localEngines();
       const settings = await main;
       if (active) engines.set(list.filter(e => e.kernel === "custom"
         ? !(p.kernel === "custom" && e.command === settings?.acpCommand && e.name === settings.acpName
@@ -75,7 +76,7 @@ export function AssistantPicker(p: {
       const settings: Settings = e ? { ...original, kernel: e.kernel, thinkingEffort: "", acpModel: e.model,
         codexModel: "", provider: "", model: "",
         ...(e.kernel === "custom" ? { acpCommand: e.command, acpArgs: e.args, acpName: e.name } : {}) } : original;
-      const list = await Personal.engineModels("", settings);
+      const list = await p.client.engineModels("", settings);
       if (!active || request !== generation) return;
       models.set(list);
       const current = list.find(matches);

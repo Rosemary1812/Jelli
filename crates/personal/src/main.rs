@@ -1,4 +1,5 @@
 mod cli;
+mod debug;
 mod engine;
 mod login;
 mod notifications;
@@ -53,6 +54,7 @@ fn required(v: &Value, k: &str) -> Result<String, String> {
     }
 }
 struct Database {
+    trace: debug::Trace,
     conn: Connection,
     state: Workspace,
 }
@@ -79,14 +81,16 @@ impl App {
         let result = f(&mut next)?;
         next.sequence = next.sequence.wrapping_add(1);
         let bytes = serde_json::to_string(&next).map_err(|e| e.to_string())?;
+        let mut pending = db.trace.pending();
         let tx=db.conn.unchecked_transaction().map_err(|e|e.to_string())?;
-        operations::record(&tx,&db.state,&next).map_err(|e|e.to_string())?;
+        operations::record(&tx,&db.state,&next,&mut pending).map_err(|e|e.to_string())?;
         tx.execute(
                 "INSERT OR REPLACE INTO agents_workspace VALUES(1,?1)",
                 [bytes],
             )
             .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e|e.to_string())?;
+        db.trace.commit(pending);
         db.state = next;
         Ok(result)
     }
@@ -169,8 +173,32 @@ impl App {
         {
             return Err("此操作只允许用户使用".into());
         }
+        let tool = if engine.is_some() && method != "context" {
+            let mut db = self.db.lock().unwrap();
+            let Database { state, trace, .. } = &mut *db;
+            if trace.enabled() && let Ok(member) = state.member(&aid) {
+                let task = member.queue.iter().find(|q| q.status == "sending")
+                    .and_then(|q| q.assignment.as_deref()).unwrap_or_default();
+                trace.push("tool", member.identity(), "", task, "started", method);
+                Some((member.identity().to_owned(), task.to_owned()))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let result = self.dispatch(method, args, engine, aid);
+        if let Some((agent, task)) = tool {
+            let status = if result.is_ok() { "completed" } else { "failed" };
+            self.db.lock().unwrap().trace.push("tool", &agent, "", &task, status, method);
+        }
+        result
+    }
+
+    fn dispatch(&self, method: &str, args: &Value, engine: Option<&str>, aid: String) -> Result<Value, String> {
         let snapshot = || self.db.lock().unwrap().state.view(&aid);
         match method {
+            "debug_events" => self.db.lock().unwrap().trace.command(&required(args,"action")?),
             "workspace_search" => Ok(json!(self.db.lock().unwrap().state.search(&text(args, "query")))),
             "setup_receipt" => {
                 let key = format!("false:{aid}:{}", required(args, "request_id")?);
@@ -937,7 +965,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (scheduler, jobs) = mpsc::sync_channel(1);
     let app = App {
         scheduler,
-        db: Arc::new(Mutex::new(Database { conn, state })),
+        db: Arc::new(Mutex::new(Database { conn, state, trace: debug::Trace::default() })),
         root: root.clone(),
         address: endpoint.address.clone(),
         tokens: Default::default(),
