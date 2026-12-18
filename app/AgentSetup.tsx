@@ -203,7 +203,7 @@ export function AgentSetup(p: { agentId: string; initial: Settings; migration: b
     if (page() === "results") return "为首位助手选一个 Agent。以后可以在助手设置中切换。";
     if (page() === "custom") return "添加支持 ACP 协议的本地程序。连接后可在「本机引擎」中管理。";
     if (page() === "checking") return "正在验证所选 Agent 的连接。";
-    if (!found().length) return "选择已安装并登录的 Agent，水族馆会验证连接。";
+    if (!found().length) return "选择已安装并登录的 Agent，水母会验证连接。";
     return "默认全选本机找到的 Agent。\n点一下不想连接的 Agent 即可取消。";
   };
   return <Scroll testID="agent-setup" style={{ flex: 1, backgroundColor: c.paper }}

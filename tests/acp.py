@@ -1,4 +1,4 @@
-"""Run the real daemon against a subprocess speaking ACP v1 and Tidepool MCP."""
+"""Run the real daemon against a subprocess speaking ACP v1 and Jelli MCP."""
 import json
 import os
 from pathlib import Path

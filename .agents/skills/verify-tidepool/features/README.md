@@ -1,4 +1,4 @@
-# Tidepool feature map
+# Jelli feature map
 
 Use the [verification skill](../SKILL.md) for launch, doctor, evidence and cleanup. These recipes describe user paths, not a claim that each has passed. Start with the app visible. Preserve real user data and do not expose private chat content in shared evidence. The main data directory may require migration or an engine connection; record unavailable paths.
 

@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app="$PWD/build/Tidepool.app"
+app="$PWD/build/Jelli.app"
 daemon="$app/Contents/MacOS/personal-daemon"
 sandbox=(/usr/bin/sandbox-exec -f "$PWD/tests/no-python.sb")
 codesign --verify --deep --strict "$app"
@@ -31,7 +31,7 @@ for mode in fresh upgrade; do
     echo '{"providers":{"openai-codex":{"apiKey":"!python3 /old/codex-access.py"},"other":{"apiKey":"keep"}}}' > "$profile/models.json"
     echo '{"openai-codex":{"type":"api_key","key":"!python3 /old/codex-access.py"},"other":{"type":"api_key","key":"keep"}}' > "$profile/auth.json"
   fi
-  "${sandbox[@]}" "$app/Contents/MacOS/Tidepool" &
+  "${sandbox[@]}" "$app/Contents/MacOS/Jelli" &
   pid=$!
   for i in {1..100}; do
     [[ -s "$PERSONAL_HOME/endpoint.json" ]] && break

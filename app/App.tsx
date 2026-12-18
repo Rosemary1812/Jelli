@@ -128,10 +128,10 @@ function App() {
   const startupError = signal("");
   let mounted = true, started = false, starting = false;
   const window = currentWindow();
-  window.set({ title: "Tidepool", titleBar: { style: "hidden", height: 42 } });
+  window.set({ title: "Jelli", titleBar: { style: "hidden", height: 42 } });
   window.on("closePress", () => window.hide());
   window.focus();
-  Tray.set({ icon: avatar, tooltip: "Tidepool", onClick: () => window.focus(), menu: [{ label: "打开 Tidepool", onSelect: () => window.focus() }, { label: "停止当前 Agent", onSelect: () => { void act(() => Personal.stop(agentId())); } }, { label: "退出客户端（后台继续）", role: "quit" }] });
+  Tray.set({ icon: avatar, tooltip: "Jelli", onClick: () => window.focus(), menu: [{ label: "打开 Jelli", onSelect: () => window.focus() }, { label: "停止当前 Agent", onSelect: () => { void act(() => Personal.stop(agentId())); } }, { label: "退出客户端（后台继续）", role: "quit" }] });
   cleanup(() => { mounted = false; Tray.set(null); });
   let polling: Promise<void> | undefined;
   async function refresh() {
@@ -693,7 +693,7 @@ function App() {
     </Button>;
   }
   return <View onLayout={e => viewport.set(e.bounds.size)} style={{ flex: 1, backgroundColor: c.paper }}>
-    <If when={state()} else={<View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12 }}><Text style={{ color: c.muted }}>{startupError() || connectionError() || "正在打开 Tidepool…"}</Text><If when={startupError()}><Action label="重试启动" primary onPress={() => { void start(); }} /></If></View>}>
+    <If when={state()} else={<View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12 }}><Text style={{ color: c.muted }}>{startupError() || connectionError() || "正在打开 Jelli…"}</Text><If when={startupError()}><Action label="重试启动" primary onPress={() => { void start(); }} /></If></View>}>
     <If when={state()?.setup === "new" || (state()?.setup === "migration" && migrating())} else={<>
     <View style={{ flex: 1, flexDirection: "row" }}>
     <If when={viewport().width >= 640 || rosterOpen()}><View testID="agent-roster" style={{ width: compact() ? 80 : 248, paddingTop: 44, paddingHorizontal: 10, paddingBottom: 14, gap: 18, borderRightWidth: 1, borderColor: c.line, backgroundColor: c.sidebar }}>

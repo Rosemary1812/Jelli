@@ -1,11 +1,11 @@
 ---
 name: verify-tidepool
-description: Verify Tidepool's macOS desktop app through its real user interface, with evidence of actions and results. Use when checking a Tidepool feature or regression.
+description: Verify Jelli's macOS desktop app through its real user interface, with evidence of actions and results. Use when checking a Jelli feature or regression.
 ---
 
-# Verify Tidepool
+# Verify Jelli
 
-Read [the feature map](features/README.md) and the relevant feature file. Test the checkout that contains the change; record `git rev-parse HEAD`. Tidepool is an NSH native macOS app with a Rust daemon. UI results do not prove an engine request or persistence unless those effects are also checked.
+Read [the feature map](features/README.md) and the relevant feature file. Test the checkout that contains the change; record `git rev-parse HEAD`. Jelli is an NSH native macOS app with a Rust daemon. UI results do not prove an engine request or persistence unless those effects are also checked.
 
 ## Launch
 
@@ -15,11 +15,11 @@ From the repository root, run `PERSONAL_HOME="$HOME/Library/Application Support/
 
 ## Doctor
 
-Check `git rev-parse HEAD`, the launch output, the Tidepool window's accessibility tree, and the daemon's executable path with `ps -axo pid=,command= | rg '[p]ersonal-daemon'`. The native window must show the expected screen. Check both client and daemon versions; if either differs from the checkout, report which components were tested and do not make claims about the untested components. A migration notice or absent engine connection is a precondition failure for chat tests, not a passing chat test.
+Check `git rev-parse HEAD`, the launch output, the Jelli window's accessibility tree, and the daemon's executable path with `ps -axo pid=,command= | rg '[p]ersonal-daemon'`. The native window must show the expected screen. Check both client and daemon versions; if either differs from the checkout, report which components were tested and do not make claims about the untested components. A migration notice or absent engine connection is a precondition failure for chat tests, not a passing chat test.
 
 ## Drive
 
-Use the available native computer-use tool to select the Tidepool app, inspect its accessibility tree, and click controls by their current accessible names or IDs. After each action inspect the new tree. Fall back to screenshots and coordinates only when necessary, recording that choice. Test the user-visible path, not an internal RPC or test-only state setter. Use [features](features/README.md) for exact entry points and expected results. Real engine calls can incur cost and write messages or files; use them only as needed for the requested verification. Do not delete or rewrite existing user data during cleanup.
+Use the available native computer-use tool to select the Jelli app, inspect its accessibility tree, and click controls by their current accessible names or IDs. After each action inspect the new tree. Fall back to screenshots and coordinates only when necessary, recording that choice. Test the user-visible path, not an internal RPC or test-only state setter. Use [features](features/README.md) for exact entry points and expected results. Real engine calls can incur cost and write messages or files; use them only as needed for the requested verification. Do not delete or rewrite existing user data during cleanup.
 
 ## Automated macOS smoke test
 
