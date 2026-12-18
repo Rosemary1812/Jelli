@@ -1044,7 +1044,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         let method = text(&request, "method");
         if let Some(aid) = &engine
-            && matches!(method.as_str(), "agent_create" | "task_start" | "task_continue" | "task_stop" | "task_review" | "memory_update" | "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel")
+            && matches!(method.as_str(), "agent_create" | "agent_update_profile" | "task_start" | "task_continue" | "task_stop" | "task_review" | "memory_update" | "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel")
             && app.db.lock().unwrap().state.member(aid).ok().and_then(|a| a.effective_permission) != Some(model::Permission::Full)
         {
             let token = auth;
