@@ -61,7 +61,13 @@ impl Member {
                     }
                 }
                 "deferred" => {
-                    uncertain = true;
+                    let is_agent = self
+                        .messages
+                        .iter()
+                        .any(|m| m.id == q.id && m.role == "agent");
+                    if !is_agent {
+                        uncertain = true;
+                    }
                     pending.push(q.clone());
                 }
                 "guiding" => pending.push(q.clone()),
