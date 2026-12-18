@@ -307,10 +307,16 @@ impl Workspace {
             None => inferred_task.unwrap_or_default(),
         };
         let task_revision = if !task_id.is_empty() {
-            self.tasks
-                .iter()
-                .find(|t| t.id == task_id)
-                .map(|t| t.revision)
+            self.members
+                .get(caller)
+                .and_then(|m| {
+                    m.queue
+                        .iter()
+                        .find(|q| q.status == "sending" && q.assignment.as_deref() == Some(task_id.as_str()))
+                        .map(|q| q.revision)
+                        .filter(|&r| r > 0)
+                })
+                .or_else(|| self.tasks.iter().find(|t| t.id == task_id).map(|t| t.revision))
                 .unwrap_or(0)
         } else {
             0

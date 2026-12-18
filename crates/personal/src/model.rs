@@ -267,11 +267,13 @@ impl Member {
             }
             !retire
         });
+    }
+    pub fn expire_task_questions(&mut self, tid: &str, max_revision: Option<u32>) {
         for p in &mut self.approvals {
             if p.status == "pending"
                 && p.method == "task_question"
                 && p.task_id == tid
-                && (revision == 0 || p.task_revision == 0 || p.task_revision <= revision)
+                && max_revision.is_none_or(|rev| p.task_revision == 0 || p.task_revision <= rev)
             {
                 p.status = "expired".into();
             }
@@ -1067,6 +1069,9 @@ impl Workspace {
             let cap = task_ceiling(task).min(worker.effective_permission.unwrap_or_default());
             self.tasks[idx].status = "cancelled".into();
             self.tasks[idx].error = "事项已取消".into();
+            if let Some(m) = self.members.get_mut(&target) {
+                m.expire_task_questions(&tid, None);
+            }
             self.report(idx, cap);
             return Ok(None);
         }
@@ -1189,10 +1194,12 @@ impl Workspace {
             t.status = "waiting".into();
             return;
         }
-        let has_pending_question = a
-            .approvals
-            .iter()
-            .any(|p| p.status == "pending" && p.method == "task_question");
+        let has_pending_question = a.approvals.iter().any(|p| {
+            p.status == "pending"
+                && p.method == "task_question"
+                && p.task_id == *tid
+                && (p.task_revision == 0 || p.task_revision == t.revision)
+        });
         if t.handoff && status == "review" && has_pending_question {
             t.status = "waiting".into();
             t.result = reply.into();
@@ -1209,6 +1216,9 @@ impl Workspace {
             t.error = reason.into();
             if matches!(status, "failed" | "cancelled" | "unknown") {
                 a.retire_task_inputs(tid, t.revision);
+            }
+            if matches!(status, "failed" | "cancelled") {
+                a.expire_task_questions(tid, Some(t.revision));
             }
             let assignee_id = t.assignee_id.clone();
             let title = t.title.clone();
@@ -1229,6 +1239,9 @@ impl Workspace {
         t.error = reason.into();
         if matches!(status, "failed" | "cancelled" | "unknown") {
             a.retire_task_inputs(tid, t.revision);
+        }
+        if matches!(status, "failed" | "cancelled") {
+            a.expire_task_questions(tid, Some(t.revision));
         }
         // A user-authored revision may have no input cap. Carry the task ceiling
         // and the worker's confirmed mode onto the automatic report turn.
