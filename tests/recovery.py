@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the real daemon with deterministic protocol faults, without model calls."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -256,7 +257,9 @@ class ProtocolFaults(unittest.TestCase):
         bindings = list((self.home / "agents" / tid).glob("codex-*.json"))
         self.assertEqual(len(bindings), 1)
         binding = json.loads(bindings[0].read_text())
-        self.assertEqual(binding["tool_schema"], "02cde1c206c2f87b0ad5ffdfe84430265788fd5dac3309ef731d500c3a197dfb")
+        tools = json.loads((ROOT / "extensions/tools.json").read_text())
+        schema = json.dumps(tools, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        self.assertEqual(binding["tool_schema"], hashlib.sha256(schema.encode()).hexdigest())
         self.rpc("task_continue", id=tid, goal="A new explicit request")
         self.status(tid, "review")
         self.assertEqual(self.rpc("task_read", id=tid)["revision"], 2)

@@ -1,10 +1,117 @@
 [
   {
     "name": "agent_list",
-    "description": "列出已有 Agent 的稳定 ID、名字及内核",
+    "description": "列出当前工作区所有 Agent（含未启动）的 ID、名称、职责、简介、内核、运行状态、当前活动、最近工作时间及会话统计。",
     "inputSchema": {
       "type": "object",
       "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "session_list",
+    "description": "列出并筛选工作区内的主会话与独立后台任务会话，包含状态、当前操作、最近工作时间、父子任务树和待确认事项汇总。只读，不打断目标工作。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "description": "按 Agent ID 或名称筛选"
+        },
+        "workspace": {
+          "type": "string",
+          "description": "按工作目录或项目路径关键字筛选"
+        },
+        "project": {
+          "type": "string",
+          "description": "按项目路径关键字筛选（与 workspace 等效）"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "all",
+            "active",
+            "idle",
+            "queued",
+            "starting",
+            "running",
+            "waiting_input",
+            "waiting_approval",
+            "stopping",
+            "interrupted",
+            "completed",
+            "failed"
+          ],
+          "description": "按会话状态筛选；active 表示所有进行中/等待中状态"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "all",
+            "main",
+            "background"
+          ],
+          "description": "筛选主会话、后台任务会话或全部"
+        },
+        "root_task_id": {
+          "type": "string",
+          "description": "按根任务 ID 返回该任务及其所有下级子任务"
+        },
+        "include_approvals": {
+          "type": "boolean",
+          "description": "是否汇总待确认事项（默认 true）"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "session_read",
+    "description": "只读查阅任意可见会话（主会话或后台任务）的聊天原文、最后一条有效回复、附件摘要与历史分页。不修改对方状态或最后工作时间。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "description": "目标会话 ID（也可传 task_id 或 agent_id）"
+        },
+        "agent_id": {
+          "type": "string",
+          "description": "按 Agent ID 或名称读取其主会话"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "读取指定后台任务会话"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "单页最多返回消息条数（默认 20，最大 100）"
+        },
+        "before": {
+          "type": "string",
+          "description": "稳定消息 ID 游标：向前翻阅早于该消息的记录"
+        },
+        "after": {
+          "type": "string",
+          "description": "稳定消息 ID 游标：向后翻阅晚于该消息的记录"
+        },
+        "around": {
+          "type": "string",
+          "description": "消息 ID：读取该消息的前后文"
+        },
+        "query": {
+          "type": "string",
+          "description": "按关键字在该会话历史消息中定位相关记录"
+        },
+        "only_last_reply": {
+          "type": "boolean",
+          "description": "为 true 时仅快速返回最近一条已完成回复及最新回复状态"
+        }
+      },
       "required": [],
       "additionalProperties": false
     }

@@ -12,6 +12,80 @@ pub struct Documents {
     pub memory_revision: Option<String>,
 }
 
+/// Pure read-only extraction of (duty, bio) from PROFILE.md and settings without touching disk state.
+pub fn profile_summary(root: &Path, member: &Member) -> (String, String) {
+    let fallback_duty = member.settings.duty.trim().to_owned();
+    let mut duty = String::new();
+    let mut bio = String::new();
+    let profile_path = root.join("agents").join(&member.id).join("PROFILE.md");
+    let Ok(raw) = file::read(&profile_path) else {
+        return (fallback_duty, bio);
+    };
+    let Some(content) = raw.content else {
+        return (fallback_duty, bio);
+    };
+    let mut in_name_block = false;
+    let mut section = "";
+    let mut fallback_lines = Vec::new();
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed == "<!-- tidepool-name:start -->" {
+            in_name_block = true;
+            continue;
+        }
+        if trimmed == "<!-- tidepool-name:end -->" {
+            in_name_block = false;
+            continue;
+        }
+        if in_name_block || trimmed.is_empty() {
+            continue;
+        }
+        if let Some(heading) = trimmed.strip_prefix('#') {
+            let h = heading.trim_start_matches('#').trim();
+            section = if h.contains("职责") || h.eq_ignore_ascii_case("duty") || h.eq_ignore_ascii_case("role") {
+                "duty"
+            } else if h.contains("简介") || h.eq_ignore_ascii_case("bio") || h.eq_ignore_ascii_case("summary") {
+                "bio"
+            } else {
+                ""
+            };
+            continue;
+        }
+        let plain = trimmed.strip_prefix("- ").unwrap_or(trimmed).trim();
+        if let Some(rest) = plain.strip_prefix("职责：").or_else(|| plain.strip_prefix("职责:")) {
+            if duty.is_empty() {
+                duty = rest.trim().chars().take(160).collect();
+            }
+            continue;
+        }
+        if let Some(rest) = plain.strip_prefix("简介：").or_else(|| plain.strip_prefix("简介:")) {
+            if bio.is_empty() {
+                bio = rest.trim().chars().take(240).collect();
+            }
+            continue;
+        }
+        match section {
+            "duty" if duty.is_empty() => duty = plain.chars().take(160).collect(),
+            "bio" if bio.is_empty() => bio = plain.chars().take(240).collect(),
+            _ => {
+                if plain != member.settings.name {
+                    fallback_lines.push(plain.to_owned());
+                }
+            }
+        }
+    }
+    if bio.is_empty() && !fallback_lines.is_empty() {
+        bio = fallback_lines.join(" ").chars().take(240).collect();
+    }
+    if duty.is_empty() && !fallback_lines.is_empty() {
+        duty = fallback_lines[0].chars().take(160).collect();
+    }
+    if duty.is_empty() {
+        duty = fallback_duty;
+    }
+    (duty, bio)
+}
+
 pub fn load(root: &Path, member: &Member) -> Result<Documents, String> {
     let dir = root.join("agents").join(&member.id);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
