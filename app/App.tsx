@@ -411,15 +411,13 @@ function App() {
   }
   function AgentEntry(p: { agent: () => Agent; pinned?: boolean; result?: boolean }) {
     const small = () => compact() && !p.result;
-    const nameClipped = signal(false), previewClipped = signal(false);
     return <Button testID={`${p.result ? "search-agent" : "agent"}-${p.agent().name}`} accessibilityLabel={`打开 ${p.agent().name}`} onPress={() => openAgent(p.agent().id)}
-      tooltip={small() || nameClipped() || previewClipped() ? <Tooltip><Text>{p.agent().name} · {preview(p.agent())}</Text></Tooltip> : undefined}
       hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }}
       style={{ flexDirection: p.pinned || small() ? "column" : "row", alignItems: "center", gap: 9, padding: small() ? 6 : 10, minHeight: small() ? 58 : 66, borderRadius: 16, backgroundColor: agentId() === p.agent().id ? c.bubble : "transparent", alignSelf: p.pinned ? "center" : "stretch", width: p.pinned ? (small() ? 58 : 108) : undefined }}>
       <Avatar id={`roster-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={p.pinned && !small() ? 64 : 42} state={rosterState(p.agent())} static={rosterState(p.agent()) === "idle"} />
       <If when={!small()}><View style={{ flex: p.pinned ? undefined : 1, gap: 4 }}>
-        <Text onTextLayout={e => nameClipped.set(e.lines[0]?.text !== p.agent().name)} style={{ color: c.text, fontSize: p.pinned ? 14 : 15, fontWeight: "500", numberOfLines: 1 }}>{p.agent().name}</Text>
-        <If when={!p.pinned}><Text onTextLayout={e => previewClipped.set(e.lines[0]?.text !== preview(p.agent()))} style={{ color: c.muted, fontSize: 13, numberOfLines: 1 }}>{preview(p.agent())}</Text></If>
+        <Text style={{ color: c.text, fontSize: p.pinned ? 14 : 15, fontWeight: "500", numberOfLines: 1 }}>{p.agent().name}</Text>
+        <If when={!p.pinned}><Text style={{ color: c.muted, fontSize: 13, numberOfLines: 1 }}>{preview(p.agent())}</Text></If>
       </View></If>
     </Button>;
   }

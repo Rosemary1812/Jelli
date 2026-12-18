@@ -26,7 +26,7 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
     await app.press("id:avatar");
     await app.waitFor("id:task-panel");
     await app.waitFor("id:agent-activity");
-    expect(app.shows("id:routines-section")).toBe(true);
+    expect(app.shows("id:routines-section")).toBe(false);
     await app.press("整理项目进展 7");
     expect(app.shows("UI_FIXTURE_TRACE: this is fixture output, not an engine execution.")).toBe(false);
     await app.press("查看执行记录 ›");

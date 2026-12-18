@@ -36,7 +36,6 @@ export function AgentActivity(p: {
   });
   return <Scroll testID="agent-activity" style={{ flex: 1 }} contentStyle={{ paddingHorizontal: 24, paddingVertical: 18, gap: 18 }}>
     {p.routines}
-    <If when={!groups().length}><Text style={{ fontSize: 14, color: p.colors.muted }}>暂无活动</Text></If>
     <Each of={groups()} key={g => g.heading}>{group => <View style={{ gap: 4 }}>
       <Text style={{ fontSize: 14, fontWeight: "600", color: p.colors.muted }}>{group().heading}</Text>
       <Each of={group().entries} key={entry => entry.id}>{entry => <Button

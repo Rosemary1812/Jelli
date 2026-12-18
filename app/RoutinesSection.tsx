@@ -57,26 +57,27 @@ export function RoutinesSection(p: { viewport: Size; snapshot: () => Snapshot | 
   const archived = computed(() => (p.snapshot()?.routines ?? []).filter(ended));
   const visible = () => expanded() ? routines() : routines().slice(0, 5);
   function select(id: string) { selected.set(selected() === id ? "" : id); }
-  return <View testID="routines-section" style={{ gap: 7 }}>
-    <Text style={{ fontSize: 13, color: muted(), paddingHorizontal: 12 }}>定时任务</Text>
-    <View style={{ backgroundColor: c.card, borderRadius: 14, borderWidth: 1, borderColor: dark() ? c.line : "#ebebeb", paddingVertical: 4, paddingHorizontal: 5 }}>
-      <If when={!routines().length}><Text style={{ color: muted(), fontSize: 13, padding: 12 }}>试试在聊天里说「每晚九点发今天的资讯」</Text></If>
-      <Each of={visible()} key={r => r.id}>{r => <RoutineRow viewport={p.viewport} routine={r} refresh={p.refresh}
-        open={selected() === r().id} select={() => select(r().id)} />}</Each>
-      <If when={routines().length > 5}>
-        <View style={{ alignItems: "center", paddingTop: 4 }}><Link label={expanded() ? "收起" : "查看更多"} press={() => expanded.set(!expanded())} /></View>
-      </If>
-      <If when={archived().length > 0}>
-        <View style={{ alignItems: "center" }}>
-          <Link label={showArchive() ? "收起已结束的任务" : "查看已结束的任务"} press={() => showArchive.set(!showArchive())} />
-        </View>
-        <If when={showArchive()}>
-          <Each of={archived()} key={r => r.id}>{r => <RoutineRow viewport={p.viewport} routine={r} refresh={p.refresh}
-            open={selected() === r().id} select={() => select(r().id)} />}</Each>
+  return <If when={routines().length > 0 || archived().length > 0}>
+    <View testID="routines-section" style={{ gap: 7 }}>
+      <Text style={{ fontSize: 13, color: muted(), paddingHorizontal: 12 }}>定时任务</Text>
+      <View style={{ backgroundColor: c.card, borderRadius: 14, borderWidth: 1, borderColor: dark() ? c.line : "#ebebeb", paddingVertical: 4, paddingHorizontal: 5 }}>
+        <Each of={visible()} key={r => r.id}>{r => <RoutineRow viewport={p.viewport} routine={r} refresh={p.refresh}
+          open={selected() === r().id} select={() => select(r().id)} />}</Each>
+        <If when={routines().length > 5}>
+          <View style={{ alignItems: "center", paddingTop: 4 }}><Link label={expanded() ? "收起" : "查看更多"} press={() => expanded.set(!expanded())} /></View>
         </If>
-      </If>
+        <If when={archived().length > 0}>
+          <View style={{ alignItems: "center" }}>
+            <Link label={showArchive() ? "收起已结束的任务" : "查看已结束的任务"} press={() => showArchive.set(!showArchive())} />
+          </View>
+          <If when={showArchive()}>
+            <Each of={archived()} key={r => r.id}>{r => <RoutineRow viewport={p.viewport} routine={r} refresh={p.refresh}
+              open={selected() === r().id} select={() => select(r().id)} />}</Each>
+          </If>
+        </If>
+      </View>
     </View>
-  </View>;
+  </If>;
 }
 
 function RoutineRow(p: { viewport: Size; routine: () => Routine; refresh: () => Promise<void>; open: boolean; select: () => void }) {
