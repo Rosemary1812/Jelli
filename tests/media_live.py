@@ -9,7 +9,7 @@ home=ROOT/'.local'/('media-live-'+kernel+'-'+time.strftime('%Y%m%d-%H%M%S'));hom
 source=home/'sample.gif';source.write_bytes(base64.b64decode('R0lGODlhAQABAIAAAAAAAP///yH5BAAAAAAALAAAAAABAAEAAAIBRAA7'))
 with wave.open(str(home/'sample.wav'),'wb') as audio:
  audio.setparams((1,2,8000,0,'NONE','not compressed'));audio.writeframes(b'\0\0'*8000)
-(home/'report.txt').write_text('Tidepool persistent presentation acceptance\n')
+(home/'report.txt').write_text('Jelli persistent presentation acceptance\n')
 env=dict(os.environ,PERSONAL_HOME=str(home),PERSONAL_EXTENSION=str(ROOT/'extensions/coordinator.mjs'))
 binary=str(ROOT/'target/debug/personal-daemon');log=(home/'daemon.log').open('a')
 def boot():

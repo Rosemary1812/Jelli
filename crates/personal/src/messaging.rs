@@ -64,7 +64,7 @@ fn delivery_stage(status: &str) -> &'static str {
         "queued" => "queued",
         "guiding" => "guiding",
         "sending" | "dispatching" => "delivering",
-        "accepted" | "sent" => "delivered",
+        "accepted" | "sent" | "guided" => "delivered",
         "deferred" => "deferred_to_next_turn",
         "paused" | "saved" => "paused",
         "failed" => "failed",
@@ -126,21 +126,17 @@ impl Workspace {
             .map(|c| c.min(sender_base))
             .unwrap_or(sender_base);
 
-        let (target_member_id, target_task_id, target_agent_id, target_agent_name, target_session) = {
+        let (
+            target_member_id,
+            target_task_id,
+            target_task_status,
+            target_agent_id,
+            target_agent_name,
+            target_session,
+        ) = {
             let (target, task) = resolve_target_member(self, args)?;
             if target.id == sender_aid || (task.is_none() && target.identity() == sender_identity) {
                 return Err("不能通过 agent_message 给自己发送消息".into());
-            }
-            if let Some(t) = task
-                && !matches!(
-                    t.status.as_str(),
-                    "queued" | "starting" | "running" | "waiting" | "approval"
-                )
-            {
-                return Err(format!(
-                    "任务 {} 已处于 {} 状态，不能通过 agent_message 直接发送；如需继续请使用 task_continue，或发往目标 Agent 主会话",
-                    t.id, t.status
-                ));
             }
             target.require_connection()?;
             let agent_id = target.identity().to_owned();
@@ -152,13 +148,15 @@ impl Workspace {
             (
                 target.id.clone(),
                 task.map(|t| t.id.clone()),
+                task.map(|t| t.status.clone()),
                 agent_id,
                 agent_name,
-                target.session.clone(),
+                self.conversation_id(target, task).to_owned(),
             )
         };
 
         // Idempotency: if message ID already exists on target, return its current status
+        // (checked before task-active guard so retries after task completion still return delivery status)
         if let Some(existing) = self
             .member(&target_member_id)?
             .messages
@@ -180,6 +178,17 @@ impl Workspace {
                 "deduplicated": true,
                 "note": "该消息已发送，返回当前投递状态",
             }));
+        }
+
+        if let (Some(tid), Some(tstatus)) = (&target_task_id, &target_task_status)
+            && !matches!(
+                tstatus.as_str(),
+                "queued" | "starting" | "running" | "waiting" | "approval"
+            )
+        {
+            return Err(format!(
+                "任务 {tid} 已处于 {tstatus} 状态，不能通过 agent_message 直接发送；如需继续请使用 task_continue，或发往目标 Agent 主会话"
+            ));
         }
 
         // Loop protection: cap consecutive back-and-forth agent messages without user intervention
@@ -327,10 +336,21 @@ impl Workspace {
             .ok_or_else(|| format!("未找到消息：{mid}"))?;
         let msg = &target.messages[pos];
 
-        // Look for the first assistant reply following this message
+        // The runtime keys each assistant message to the input that drove the turn.
+        // Adjacent queued inputs may both precede the first assistant response.
+        let turn = target.agent_turns.get(&mid).unwrap_or(&mid);
+        let first = format!("reply:{turn}");
         let reply = target.messages[pos + 1..]
             .iter()
-            .find(|m| m.role == "assistant")
+            .rev()
+            .find(|m| {
+                m.role == "assistant"
+                    && m.status != "outdated"
+                    && (m.id == first
+                        || m.id.strip_prefix("reply:part:")
+                            .and_then(|part| part.split_once(':'))
+                            .is_some_and(|(_, input)| input == turn))
+            })
             .map(|m| {
                 json!({
                     "id": m.id,
@@ -352,7 +372,7 @@ impl Workspace {
             "message_id": msg.id,
             "target_agent_id": target_agent_id,
             "target_agent_name": target_agent_name,
-            "session_id": target.session,
+            "session_id": self.conversation_id(target, task),
             "task_id": task.map(|t| t.id.as_str()).unwrap_or(""),
             "delivery_status": msg.status,
             "delivery_stage": delivery_stage(&msg.status),
@@ -453,6 +473,20 @@ mod tests {
             .unwrap();
         assert_eq!(steer_input.parent, "turn-1");
         assert!(steer_input.text.contains("即时补充"));
+        let target = w.member_mut(&mush).unwrap();
+        target.delivery(s_res["message_id"].as_str().unwrap(), "guided");
+        target.messages.push(Message {
+            id: "reply:turn-1".into(),
+            role: "assistant".into(),
+            text: "已按补充执行".into(),
+            status: "sent".into(),
+            ..Default::default()
+        });
+        let status = |mid: &Value| w.agent_message_status(&json!({
+            "target_id": mush, "message_id": mid
+        })).unwrap();
+        assert_eq!(status(&s_res["message_id"])["reply"]["text"], "已按补充执行");
+        assert!(status(&q_res["message_id"])["reply"].is_null());
     }
 
     #[test]
@@ -487,9 +521,10 @@ mod tests {
             .unwrap_err();
         assert!(err.contains("防循环保护"), "{err}");
 
+        let second = w.member(&mush).unwrap().messages[1].id.clone();
         // Status query returns delivery status & reply when present
         w.member_mut(&mush).unwrap().messages.push(Message {
-            id: "rep-1".into(),
+            id: "reply:msg-fixed".into(),
             role: "assistant".into(),
             text: "收到，还差单测".into(),
             status: "sent".into(),
@@ -500,6 +535,20 @@ mod tests {
             .agent_message_status(&json!({"target_id": mush, "message_id": "msg-fixed"}))
             .unwrap();
         assert_eq!(st["reply"]["text"], "收到，还差单测");
+        let query = json!({"target_id": mush, "message_id": second});
+        let waiting = w.agent_message_status(&query).unwrap();
+        assert_eq!(waiting["delivery_status"], "queued");
+        assert!(waiting["reply"].is_null());
+        let m = w.member_mut(&mush).unwrap();
+        m.delivery(&second, "sending");
+        m.messages.push(Message {
+            id: format!("reply:part:example:{second}"),
+            role: "assistant".into(),
+            text: "第二条回复".into(),
+            status: "sent".into(),
+            ..Default::default()
+        });
+        assert_eq!(w.agent_message_status(&query).unwrap()["reply"]["text"], "第二条回复");
     }
 
     #[test]
@@ -543,6 +592,7 @@ mod tests {
                 &json!({"task_id": tid, "text": "只改接口", "mode": "steer"}),
             )
             .unwrap();
+        assert_eq!(steer_task["session_id"], w.member(&tid).unwrap().session);
         let q_item = w
             .member(&tid)
             .unwrap()

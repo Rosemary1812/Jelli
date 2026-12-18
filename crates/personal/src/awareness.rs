@@ -455,13 +455,9 @@ impl Workspace {
                         }
                     })
                     .unwrap_or_default();
-                let session_id = if !isolated {
-                    task.id.as_str()
-                } else if !task.session.is_empty() {
-                    task.session.as_str()
-                } else {
-                    exec_member.map(|m| m.session.as_str()).unwrap_or(task.id.as_str())
-                };
+                let session_id = exec_member
+                    .map(|m| self.conversation_id(m, Some(task)))
+                    .unwrap_or(task.id.as_str());
                 let result_preview: String = task.result.chars().take(240).collect();
                 sessions.push(json!({
                     "session_id": session_id,
@@ -496,6 +492,14 @@ impl Workspace {
             "sessions": sessions,
             "pending_approvals": all_pending_approvals,
         }))
+    }
+
+    pub fn conversation_id<'a>(&self, member: &'a Member, task: Option<&'a Task>) -> &'a str {
+        match task {
+            Some(t) if !self.members.contains_key(&t.id) => &t.id,
+            Some(t) if !t.session.is_empty() => &t.session,
+            _ => &member.session,
+        }
     }
 
     pub fn session_read(&self, args: &Value) -> Result<Value, String> {
@@ -642,7 +646,7 @@ impl Workspace {
 
         if only_last_reply {
             return Ok(json!({
-                "session_id": target_member.session,
+                "session_id": self.conversation_id(target_member, target_task),
                 "kind": if target_task.is_some() { "background" } else { "main" },
                 "agent_id": owner_agent_id,
                 "agent_name": owner_name,
@@ -667,45 +671,70 @@ impl Workspace {
         let around = text(args, "around");
         let query = text(args, "query").trim().to_lowercase();
 
-        let pool: Vec<(usize, &Message)> = if !query.is_empty() {
-            all_msgs
-                .iter()
-                .copied()
-                .filter(|(_, m)| m.text.to_lowercase().contains(&query))
-                .collect()
-        } else {
-            all_msgs.clone()
+        let matches_query = |m: &Message| -> bool {
+            query.is_empty() || m.text.to_lowercase().contains(&query)
         };
 
         let (slice, has_more_before, has_more_after): (Vec<(usize, &Message)>, bool, bool) =
             if !around.is_empty() {
-                let pos = pool
+                let pos = all_msgs
                     .iter()
                     .position(|(_, m)| m.id == around)
                     .ok_or_else(|| format!("未找到消息：{around}"))?;
-                let half = limit / 2;
-                let start = pos.saturating_sub(half);
-                let end = (start + limit).min(pool.len());
-                let start = end.saturating_sub(limit);
-                (pool[start..end].to_vec(), start > 0, end < pool.len())
+                if query.is_empty() {
+                    let half = limit / 2;
+                    let start = pos.saturating_sub(half);
+                    let end = (start + limit).min(all_msgs.len());
+                    let start = end.saturating_sub(limit);
+                    (all_msgs[start..end].to_vec(), start > 0, end < all_msgs.len())
+                } else {
+                    let matched: Vec<_> = all_msgs
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, (_, m))| matches_query(m))
+                        .collect();
+                    let center = matched.partition_point(|(idx, _)| *idx < pos).min(matched.len());
+                    let half = limit / 2;
+                    let start = center.saturating_sub(half);
+                    let end = (start + limit).min(matched.len());
+                    let start = end.saturating_sub(limit);
+                    let items = matched[start..end].iter().map(|(_, item)| **item).collect();
+                    (items, start > 0, end < matched.len())
+                }
             } else if !before.is_empty() {
-                let pos = pool
+                let pos = all_msgs
                     .iter()
                     .position(|(_, m)| m.id == before)
                     .ok_or_else(|| format!("未找到游标消息：{before}"))?;
-                let start = pos.saturating_sub(limit);
-                (pool[start..pos].to_vec(), start > 0, pos < pool.len())
+                let matched_before: Vec<_> = all_msgs[..pos]
+                    .iter()
+                    .copied()
+                    .filter(|(_, m)| matches_query(m))
+                    .collect();
+                let start = matched_before.len().saturating_sub(limit);
+                let more_after = all_msgs[pos..].iter().any(|(_, m)| matches_query(m));
+                (matched_before[start..].to_vec(), start > 0, more_after)
             } else if !after.is_empty() {
-                let pos = pool
+                let pos = all_msgs
                     .iter()
                     .position(|(_, m)| m.id == after)
                     .ok_or_else(|| format!("未找到游标消息：{after}"))?;
-                let start = (pos + 1).min(pool.len());
-                let end = (start + limit).min(pool.len());
-                (pool[start..end].to_vec(), start > 0, end < pool.len())
+                let matched_after: Vec<_> = all_msgs[(pos + 1).min(all_msgs.len())..]
+                    .iter()
+                    .copied()
+                    .filter(|(_, m)| matches_query(m))
+                    .collect();
+                let end = limit.min(matched_after.len());
+                let more_before = all_msgs[..=pos].iter().any(|(_, m)| matches_query(m));
+                (matched_after[..end].to_vec(), more_before, end < matched_after.len())
             } else {
-                let start = pool.len().saturating_sub(limit);
-                (pool[start..].to_vec(), start > 0, false)
+                let matched: Vec<_> = all_msgs
+                    .iter()
+                    .copied()
+                    .filter(|(_, m)| matches_query(m))
+                    .collect();
+                let start = matched.len().saturating_sub(limit);
+                (matched[start..].to_vec(), start > 0, false)
             };
 
         let oldest_id = slice.first().map(|(_, m)| m.id.clone()).unwrap_or_default();
@@ -716,7 +745,7 @@ impl Workspace {
             .collect();
 
         Ok(json!({
-            "session_id": target_member.session,
+            "session_id": self.conversation_id(target_member, target_task),
             "kind": if target_task.is_some() { "background" } else { "main" },
             "agent_id": owner_agent_id,
             "agent_name": owner_name,
@@ -1050,6 +1079,13 @@ mod tests {
         let read_parent = w
             .session_read(&json!({"session_id": parent_entry["session_id"]}))
             .unwrap();
+        for compact in [false, true] {
+            let page = w.session_read(&json!({"task_id": parent, "only_last_reply": compact})).unwrap();
+            assert_eq!(page["session_id"], parent_entry["session_id"]);
+            let next = w.session_read(&json!({"session_id": page["session_id"]})).unwrap();
+            assert_eq!(next["kind"], "background");
+            assert_eq!(next["messages"], read_parent["messages"]);
+        }
         let texts: Vec<_> = read_parent["messages"]
             .as_array()
             .unwrap()
@@ -1058,6 +1094,19 @@ mod tests {
             .collect();
         assert!(!texts.contains(&"MAIN_CHAT_UNRELATED"), "{texts:?}");
         assert!(texts.contains(&"CHILD_REPORT_OK"), "{texts:?}");
+
+        // Workspaces saved before isolated execution still use a shared worker.
+        let mut legacy = w.clone();
+        let old = legacy.members.remove(&parent).unwrap();
+        legacy.member_mut(&mushroom).unwrap().messages.extend(old.messages);
+        for compact in [false, true] {
+            let page = legacy.session_read(&json!({"task_id": parent, "only_last_reply": compact})).unwrap();
+            assert_eq!(page["session_id"], parent);
+            let next = legacy.session_read(&json!({"session_id": page["session_id"]})).unwrap();
+            assert_eq!(next["kind"], "background");
+            assert!(!next["messages"].to_string().contains("MAIN_CHAT_UNRELATED"));
+            assert!(next["messages"].to_string().contains("CHILD_REPORT_OK"));
+        }
 
         // BUG_0002: live streaming / failed turn updates latest_reply_state even without saved assistant text
         w.member_mut(&mushroom).unwrap().in_flight = true;
@@ -1114,5 +1163,30 @@ mod tests {
             .collect();
         assert_eq!(qids2, vec!["q1", "q2"]);
         assert_eq!(qp2["pagination"]["has_more_before"], false);
+
+        // Searching before a valid non-matching cursor message still finds matches
+        w.member_mut(&mushroom).unwrap().messages.push(Message {
+            id: "non-match".into(),
+            role: "user".into(),
+            text: "unrelated trailing note".into(),
+            status: "sent".into(),
+            at: "1700000199".into(),
+            ..Default::default()
+        });
+        let qp_nonmatch = w
+            .session_read(&json!({
+                "agent_id": mushroom,
+                "query": "MATCH_KEY",
+                "before": "non-match",
+                "limit": 2
+            }))
+            .unwrap();
+        let qids_nm: Vec<_> = qp_nonmatch["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(qids_nm, vec!["q3", "q4"]);
     }
 }

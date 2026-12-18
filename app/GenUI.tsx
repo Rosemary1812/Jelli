@@ -1,6 +1,6 @@
 import { cleanup, colorScheme, effect, platform, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { Personal } from "personal/native";
+import type { Personal } from "personal/native";
 import { GenUIWebView } from "./GenUIWebView";
 import { genuiPage, parsePageEvent, type Submission } from "./genui-page";
 
@@ -22,7 +22,7 @@ const muted = () => colorScheme() === "dark" ? "#b5afb9" : "#68616c";
 const paper = () => colorScheme() === "dark" ? "#242428" : "#ffffff";
 const border = () => colorScheme() === "dark" ? "#48424d" : "#ded9e1";
 
-export function GenUI(p: { content: () => Presentation }) {
+export function GenUI(p: { client: typeof Personal; content: () => Presentation }) {
   if (platform.os !== "macos") return <Text>此平台暂不支持隔离交互页面，请使用聊天摘要。</Text>;
   const open = signal(false);
   const page = () => p.content().version === 1 ? parsePage(p.content().data) : null;
@@ -39,17 +39,17 @@ export function GenUI(p: { content: () => Presentation }) {
       </View>
       <Text style={{ color: ink(), fontSize: 14, width: "100%" }}>{page()?.title ?? "此版本的交互页面暂不支持，请查看聊天摘要。"}</Text>
     </Button>
-    <If when={open()}><PagePanel content={p.content} /></If>
+    <If when={open()}><PagePanel client={p.client} content={p.content} /></If>
   </View>;
 }
 
-function PagePanel(p: { content: () => Presentation }) {
+function PagePanel(p: { client: typeof Personal; content: () => Presentation }) {
   const content = p.content();
   const page = parsePage(content.data);
   if (!page) return <Text>页面记录无法读取</Text>;
   const revision = page.revision;
-  const token = Personal.newId();
-  let eventId = Personal.newId();
+  const token = p.client.newId();
+  let eventId = p.client.newId();
   const pending = signal<Submission | null>(null), error = signal(""), loaded = signal(false), sending = signal(false), sent = signal(page.submitted);
   effect(() => { if (parsePage(p.content().data)?.submitted) { sent.set(true); pending.set(null); } });
   const source = genuiPage(page.html, page.state, token);
@@ -60,7 +60,7 @@ function PagePanel(p: { content: () => Presentation }) {
     if (!value || sending() || sent()) return;
     sending.set(true); error.set("");
     try {
-      await Personal.submitUi(content.agentId, content.id, revision, eventId, value.action, JSON.stringify(value.data));
+      await p.client.submitUi(content.agentId, content.id, revision, eventId, value.action, JSON.stringify(value.data));
       sent.set(true); pending.set(null);
     } catch (e) { error.set(String(e)); } finally { sending.set(false); }
   }
@@ -69,7 +69,7 @@ function PagePanel(p: { content: () => Presentation }) {
     <If when={!loaded() && !error()}><Text style={{ color: muted(), fontSize: 12 }}>正在加载页面…</Text></If>
     <GenUIWebView testID={`ui-web-${p.content().id}`} html={source} style={{ height: 340, width: "100%", backgroundColor: "#ffffff" }}
       onLoad={() => loaded.set(true)} onError={e => error.set(`页面不可用：${e.message}`)}
-      onMessage={e => { if (!sent() && !sending() && !pending()) { const event = parsePageEvent(e.data, token); if (event?.kind === "error") error.set(`页面脚本错误：${event.message}`); else if (event?.kind === "submission") { eventId = Personal.newId(); pending.set(event.value); error.set(""); } } }} />
+      onMessage={e => { if (!sent() && !sending() && !pending()) { const event = parsePageEvent(e.data, token); if (event?.kind === "error") error.set(`页面脚本错误：${event.message}`); else if (event?.kind === "submission") { eventId = p.client.newId(); pending.set(event.value); error.set(""); } } }} />
     <If when={pending() && !sent()}><View style={{ gap: 8, padding: 10, borderWidth: 1, borderColor: border(), borderRadius: 8 }}>
       <Text style={{ fontSize: 12, color: muted() }}>{`确认操作 · ${pending()?.action}`}</Text>
       <Text style={{ fontSize: 12, color: muted() }}>以下数据已固定。要修改，请先返回调整，再提交。</Text>

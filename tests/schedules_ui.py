@@ -1,4 +1,4 @@
-"""Exercise Activity against a daemon with two agents, without model calls."""
+"""Exercise the profile against a daemon with two agents, without model calls."""
 
 import os
 import subprocess

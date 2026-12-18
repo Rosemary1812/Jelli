@@ -1,11 +1,11 @@
 {
-  "name": "Tidepool",
+  "name": "Jelli",
   "icon": "assets/icon.png",
   "id": "local.personal.nsh",
   "version": "0.1.0",
   "rust": "native",
   "window": {
-    "title": "Tidepool · Preview",
+    "title": "Jelli · Preview",
     "defaultSize": {
       "width": 1000,
       "height": 780

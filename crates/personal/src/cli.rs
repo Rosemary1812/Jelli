@@ -126,7 +126,7 @@ fn rpc(method: &str, mut data: Value) -> Result<Value> {
         if env::var_os("PERSONAL_ENGINE_TOKEN").is_none()
             || env::var_os("PERSONAL_ENDPOINT").is_none()
         {
-            return Err("请使用本回合的 Tidepool 工具".into());
+            return Err("请使用本回合的 Jelli 工具".into());
         }
         return tools::call(method, data);
     }

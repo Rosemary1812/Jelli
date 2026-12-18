@@ -130,6 +130,16 @@ impl Workspace {
                 .map(|m| m.settings.name.clone())
                 .unwrap_or_default();
             for msg in &member.messages {
+                // A cross-agent file delivery also appears in the owner's conversation.
+                // Prefer the task's original record for workspace and task searches.
+                if member.owner_id.is_empty() && session_filter.is_none()
+                    && !msg.content.is_empty()
+                    && self.members.get(&msg.related_task_id).is_some_and(|task| {
+                        task.owner_id == member.id && task.messages.iter().any(|m| m.id == msg.id)
+                    })
+                {
+                    continue;
+                }
                 if let Some(tf) = effective_task_filter
                     && member.id != tf
                     && msg.related_task_id != tf
