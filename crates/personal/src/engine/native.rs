@@ -139,10 +139,7 @@ impl Turn {
                                 }
                                 _ => kind,
                             };
-                            let detail = field(item, "command")
-                                .trim();
-                            let detail = if detail.is_empty() { field(item, "query") } else { detail };
-                            emit(json!({"type":"tool_execution_start","toolName":name,"detail":detail}));
+                            emit(json!({"type":"tool_execution_start","toolName":name}));
                         }
                         _ => {}
                     }
