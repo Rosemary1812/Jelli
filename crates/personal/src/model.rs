@@ -855,6 +855,19 @@ impl Workspace {
         task.goal = goal.clone();
         task.status = "queued".into();
         task.revision += 1;
+        let new_rev = task.revision;
+        let task_id_for_expire = task.id.clone();
+        if let Some(exec_member) = self.members.get_mut(&target) {
+            for p in &mut exec_member.approvals {
+                if p.status == "pending"
+                    && p.method == "task_question"
+                    && p.task_id == task_id_for_expire
+                    && p.task_revision < new_rev
+                {
+                    p.status = "expired".into();
+                }
+            }
+        }
         task.result.clear();
         task.review.clear();
         task.error.clear();
