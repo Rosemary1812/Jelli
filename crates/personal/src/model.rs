@@ -1158,6 +1158,16 @@ impl Workspace {
             t.status = "waiting".into();
             return;
         }
+        let has_pending_question = a
+            .approvals
+            .iter()
+            .any(|p| p.status == "pending" && p.method == "task_question");
+        if t.handoff && status == "review" && has_pending_question {
+            t.status = "waiting".into();
+            t.result = reply.into();
+            t.error = reason.into();
+            return;
+        }
         if t.handoff {
             t.status = if status == "review" {
                 "completed".into()
