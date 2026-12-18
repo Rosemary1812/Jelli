@@ -234,7 +234,7 @@ class ProtocolFaults(unittest.TestCase):
         bindings = list((self.home / "agents" / tid).glob("codex-*.json"))
         self.assertEqual(len(bindings), 1)
         binding = json.loads(bindings[0].read_text())
-        self.assertEqual(binding["tool_schema"], "ebfc227b26dc23eb87b4feed66216891199639746cb5ecfaafebc4d15ee5e184")
+        self.assertEqual(binding["tool_schema"], "02cde1c206c2f87b0ad5ffdfe84430265788fd5dac3309ef731d500c3a197dfb")
         self.rpc("task_continue", id=tid, goal="A new explicit request")
         self.status(tid, "review")
         self.assertEqual(self.rpc("task_read", id=tid)["revision"], 2)

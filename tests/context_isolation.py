@@ -164,10 +164,20 @@ def spy():
             send(id=rpc["id"], result=result)
 
 
+def extract_section(system_text, tag):
+    start = system_text.find(f"<{tag}>\n")
+    assert start != -1, f"missing <{tag}> in system_text"
+    start += len(f"<{tag}>\n")
+    end = system_text.find(f"\n</{tag}>", start)
+    assert end != -1, f"missing </{tag}> in system_text"
+    return system_text[start:end]
+
+
 def extract_context(system_text):
-    idx = system_text.find('{"agent_documents"')
-    obj, _ = json.JSONDecoder().raw_decode(system_text[idx:])
-    return obj
+    return {
+        "agents": json.loads(extract_section(system_text, "workspace_agents")),
+        "recent_messages": json.loads(extract_section(system_text, "recent_messages")),
+    }
 
 
 def test():
