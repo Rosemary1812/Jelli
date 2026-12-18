@@ -4,44 +4,15 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 fn is_sensitive_approval(a: &Approval) -> bool {
+    // Only structured `task_question` prompts with category "question" can be answered by a superior Agent.
+    // All engine/workspace tool permission prompts and any "sensitive" question require the user directly.
+    if a.method != "task_question" {
+        return true;
+    }
     if a.category.eq_ignore_ascii_case("sensitive") {
         return true;
     }
-    if a.category.eq_ignore_ascii_case("question") {
-        return false;
-    }
-    let hay = format!("{} {}", a.method, a.detail).to_lowercase();
-    for kw in [
-        "delete",
-        "remove",
-        "destroy",
-        "drop",
-        "rm ",
-        "sudo",
-        "exec",
-        "shell",
-        "bash",
-        "credential",
-        "secret",
-        "token",
-        "password",
-        "payment",
-        "purchase",
-        "publish",
-        "deploy",
-        "force",
-        "删除",
-        "凭据",
-        "密钥",
-        "密码",
-        "支付",
-        "发布",
-    ] {
-        if hay.contains(kw) {
-            return true;
-        }
-    }
-    false
+    !a.category.eq_ignore_ascii_case("question")
 }
 
 impl Workspace {
