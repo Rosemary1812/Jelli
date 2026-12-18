@@ -336,9 +336,20 @@ impl Workspace {
             answered_by: String::new(),
             task_revision,
         };
+        let source_identity = self.member(caller)?.identity().to_owned();
         let member = self.member_mut(caller)?;
         member.approvals.push(approval);
         member.last_active_at = now();
+
+        self.dispatch_event_internal(
+            None,
+            "approval_pending",
+            &source_identity,
+            &task_id,
+            json!({"approval_id": aid, "category": category, "question": question, "options": options}),
+            &format!("approval_pending:{aid}"),
+            0,
+        );
 
         Ok(json!({
             "approval_id": aid,
@@ -535,6 +546,16 @@ impl Workspace {
         } else {
             runtime_ctrl = Some((target_member_id.clone(), approval_id.clone(), accept));
         }
+
+        self.dispatch_event_internal(
+            None,
+            "approval_answered",
+            &answered_by,
+            &approval_snap.task_id,
+            json!({"approval_id": approval_id, "answer": effective_answer, "answered_by": answered_by}),
+            &format!("approval_answered:{approval_id}"),
+            0,
+        );
 
         Ok((
             runtime_ctrl,

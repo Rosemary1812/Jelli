@@ -61,6 +61,8 @@ pub struct Input {
     pub status: String,
     #[serde(default)]
     pub revision: u32,
+    #[serde(default)]
+    pub event_chain_depth: u8,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -175,6 +177,7 @@ impl Member {
                 permission_cap: None,
                 status: "handoff".into(),
                 revision: 0,
+                event_chain_depth: 0,
             };
             self.queue.retain(|q| q.status != "handoff");
             self.queue.insert(0, handoff);
@@ -310,6 +313,7 @@ impl Member {
             engine: None,
             permission_cap: None,
             revision: 0,
+            event_chain_depth: 0,
         });
     }
 }
@@ -326,6 +330,10 @@ pub struct Workspace {
     pub tasks: Vec<Task>,
     #[serde(default)]
     pub uncertain_dirs: BTreeMap<PathBuf, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub event_rules: Vec<crate::events::EventRule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub event_log: Vec<crate::events::EventRecord>,
 }
 impl Workspace {
     pub fn new(root: &std::path::Path) -> Self {
@@ -344,6 +352,8 @@ impl Workspace {
             members: BTreeMap::from([(main.id.clone(), main)]),
             tasks: vec![],
             uncertain_dirs: Default::default(),
+            event_rules: vec![],
+            event_log: vec![],
         }
     }
     pub fn writer_blocked(&self, aid: &str) -> Option<String> {
@@ -1223,6 +1233,7 @@ impl Workspace {
             let assignee_id = t.assignee_id.clone();
             let title = t.title.clone();
             let tid_owned = t.id.clone();
+            let rev = t.revision;
             let final_status = t.status.clone();
             let summary = if reason.is_empty() {
                 format!("独立移交任务「{title}」已完成（{final_status}）：\n{reply}")
@@ -1232,6 +1243,19 @@ impl Workspace {
             if let Some(main_assignee) = self.members.get_mut(&assignee_id) {
                 main_assignee.link(summary, &assignee_id, &tid_owned);
             }
+            if matches!(final_status.as_str(), "completed" | "failed" | "cancelled") {
+                let ev = format!("task_{final_status}");
+                let dk = format!("task:{tid_owned}:{rev}:{final_status}");
+                self.dispatch_event_internal(
+                    None,
+                    &ev,
+                    &assignee_id,
+                    &tid_owned,
+                    json!({"title": title, "status": final_status, "result": reply}),
+                    &dk,
+                    q.event_chain_depth,
+                );
+            }
             return;
         }
         t.status = status.into();
@@ -1240,15 +1264,37 @@ impl Workspace {
         if matches!(status, "failed" | "cancelled" | "unknown") {
             a.retire_task_inputs(tid, t.revision);
         }
+<<<<<<< HEAD
         if matches!(status, "failed" | "cancelled") {
             a.expire_task_questions(tid, Some(t.revision));
         }
+||||||| parent of 3e0306b (wip: PR 6 event-driven collaboration engine)
+=======
+        let ev_assignee = t.assignee_id.clone();
+        let ev_tid = t.id.clone();
+        let ev_title = t.title.clone();
+        let ev_rev = t.revision;
+        let ev_status = t.status.clone();
+>>>>>>> 3e0306b (wip: PR 6 event-driven collaboration engine)
         // A user-authored revision may have no input cap. Carry the task ceiling
         // and the worker's confirmed mode onto the automatic report turn.
         let report_permission = q.permission_cap.unwrap_or(Permission::Full)
             .min(task_ceiling(t))
             .min(a.effective_permission.unwrap_or_default());
         self.report(idx, report_permission);
+        if matches!(ev_status.as_str(), "completed" | "review" | "failed" | "cancelled") {
+            let ev = format!("task_{ev_status}");
+            let dk = format!("task:{ev_tid}:{ev_rev}:{ev_status}");
+            self.dispatch_event_internal(
+                None,
+                &ev,
+                &ev_assignee,
+                &ev_tid,
+                json!({"title": ev_title, "status": ev_status, "result": reply}),
+                &dk,
+                q.event_chain_depth,
+            );
+        }
     }
     fn report(&mut self, idx: usize, report_permission: Permission) {
         let t = &self.tasks[idx];

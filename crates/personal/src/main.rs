@@ -1,6 +1,7 @@
 mod attachments;
 mod awareness;
 mod collaboration;
+mod events;
 mod cli;
 mod messaging;
 mod engine;
@@ -162,6 +163,10 @@ impl App {
                     | "message_edit"
                     | "task_ask"
                     | "approval_answer"
+                    | "event_rule_create"
+                    | "event_rule_list"
+                    | "event_rule_update"
+                    | "event_emit"
                     | "session_list"
                     | "session_read"
                     | "attachment_list"
@@ -627,33 +632,70 @@ impl App {
                     }
                 }
             }
-            "task_review" => self.mutate(method,args,&aid,engine,|w| {
-                let tid = required(args, "id")?;
+            "event_rule_create" => {
+                let is_user = engine.is_none();
+                self.edit(|w| w.create_event_rule(&aid, args, is_user))
+            }
+            "event_rule_list" => {
+                let db = self.db.lock().unwrap();
+                db.state.list_event_rules(args)
+            }
+            "event_rule_update" => {
+                let is_user = engine.is_none();
+                self.edit(|w| w.update_event_rule(&aid, args, is_user))
+            }
+            "event_emit" => {
+                let root = self.root.clone();
+                let is_user = engine.is_none();
+                let out = self.edit(|w| w.emit_event(&root, &aid, args, is_user))?;
+                self.wake_pending();
+                Ok(out)
+            }
+            "task_review" => {
+                let out = self.mutate(method,args,&aid,engine,|w| {
+                    let tid = required(args, "id")?;
 
-                let idx = w.tasks.iter()
-                    .position(|t| t.id == tid && w.can_direct(t, &aid, false))
-                    .ok_or("找不到自己派发的事项")?;
-                let t = &mut w.tasks[idx];
-                if t.status != "review" {
-                    return Err("事项尚不可审阅".into());
-                }
-                let decision = review(args, t)?;
-                t.review = format!(
-                    "{}\n{}",
-                    text(&decision, "summary"),
-                    decision["evidence"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                );
-                if args["accept"] == true {
-                    t.status = "completed".into()
-                }
-                Ok(json!(true))
-            }),
+                    let idx = w.tasks.iter()
+                        .position(|t| t.id == tid && w.can_direct(t, &aid, false))
+                        .ok_or("找不到自己派发的事项")?;
+                    let t = &mut w.tasks[idx];
+                    if t.status != "review" {
+                        return Err("事项尚不可审阅".into());
+                    }
+                    let decision = review(args, t)?;
+                    t.review = format!(
+                        "{}\n{}",
+                        text(&decision, "summary"),
+                        decision["evidence"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    );
+                    if args["accept"] == true {
+                        t.status = "completed".into();
+                        let ev_assignee = t.assignee_id.clone();
+                        let ev_tid = t.id.clone();
+                        let ev_title = t.title.clone();
+                        let ev_rev = t.revision;
+                        let ev_res = t.result.clone();
+                        w.dispatch_event_internal(
+                            None,
+                            "task_completed",
+                            &ev_assignee,
+                            &ev_tid,
+                            json!({"title": ev_title, "status": "completed", "result": ev_res}),
+                            &format!("task:{ev_tid}:{ev_rev}:completed"),
+                            0,
+                        );
+                    }
+                    Ok(json!(true))
+                })?;
+                self.wake_pending();
+                Ok(out)
+            }
             "task_stop" => {
                 let tid = required(args, "id")?;
                 let cascade = args.get("cascade").and_then(Value::as_bool).unwrap_or(false);
