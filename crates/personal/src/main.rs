@@ -218,11 +218,16 @@ impl App {
             "attachment_preview" => Ok(self.attachment_data(&text(args, "text"))),
             "context" => {
                 let mut s = snapshot()?;
-                let (identity, documents) = {
+                let (identity, documents, suppress_recent) = {
                     let db = self.db.lock().unwrap();
+                    let actor = db.state.member(&aid)?;
                     let owner = db.state.identity_member(&aid)?;
+                    let suppress = engine.is_some()
+                        && (args["include_recent_messages"] == false
+                            || actor.queue.iter().any(|q| {
+                                q.status == "sending" && q.text.starts_with("内核交接历史（")
+                            }));
                     if engine.is_some() {
-                        let actor = db.state.member(&aid)?;
                         if actor.queue.iter().any(|q| q.status == "sending" && q.standalone) {
                             s.messages.clear();
                         }
@@ -230,11 +235,39 @@ impl App {
                         s.settings.kernel.clone_from(&running.kernel);
                         s.settings.workspace.clone_from(&running.workspace);
                     }
-                    (owner.id.clone(), documents::load(&self.root, owner)?)
+                    (owner.id.clone(), documents::load(&self.root, owner)?, suppress)
                 };
-                Ok(
-                    json!({"agent_documents":{"profile": documents.profile, "memory": documents.memory, "memory_revision":documents.memory_revision},"agent_id":identity,"name":s.settings.name,"kernel":s.settings.kernel,"workspace":s.settings.workspace,"recent_messages":s.messages.iter().rev().filter(|m| engine.is_none() || guidance::delivered(m)).take(24).collect::<Vec<_>>().into_iter().rev().map(|m| json!({"role":m.role,"text":m.text})).collect::<Vec<_>>(),"agents":s.agents}),
-                )
+                let recent_messages = if suppress_recent {
+                    Vec::new()
+                } else {
+                    s.messages
+                        .iter()
+                        .rev()
+                        .filter(|m| engine.is_none() || guidance::delivered(m))
+                        .take(24)
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
+                        .map(|m| ModelMessage {
+                            role: m.role.clone(),
+                            text: m.text.clone(),
+                        })
+                        .collect()
+                };
+                let ctx = ModelContext {
+                    agent_documents: ModelDocuments {
+                        profile: documents.profile,
+                        memory: documents.memory,
+                        memory_revision: documents.memory_revision,
+                    },
+                    agent_id: identity,
+                    name: s.settings.name,
+                    kernel: s.settings.kernel,
+                    workspace: s.settings.workspace,
+                    recent_messages,
+                    agents: s.agents.iter().map(ModelAgent::from).collect(),
+                };
+                Ok(json!(ctx))
             }
             "routine_list" if engine.is_none() && args["all"]==true => {
                 let db=self.db.lock().unwrap();
@@ -243,6 +276,9 @@ impl App {
             "routine_list" => Ok(json!(snapshot()?.routines)),
             "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel" => self.mutate(method,args,&aid,engine,|w| {
                 let caller = w.member(&aid)?;
+                if engine.is_some() && !caller.owner_id.is_empty() {
+                    return Err("独立后台任务不能修改主身份的定时任务".into());
+                }
                 let owner = caller.identity().to_owned();
                 let source = if engine.is_some() {
                     let active = caller.queue.iter().find(|q| q.status == "sending").ok_or("回合已结束")?;
@@ -290,8 +326,23 @@ impl App {
                     Ok(json!(id))
                 })
             }
-            "agent_list" => Ok(json!(snapshot()?.agents)),
-            "agent_create" => self.mutate(method,args,&aid,engine,|w| w.create(&aid, args)),
+            "agent_list" => {
+                let agents = snapshot()?.agents;
+                if engine.is_some() {
+                    Ok(json!(agents.iter().map(ModelAgent::from).collect::<Vec<_>>()))
+                } else {
+                    Ok(json!(agents))
+                }
+            }
+            "agent_create" => {
+                let created = self.mutate(method, args, &aid, engine, |w| w.create(&aid, args))?;
+                if engine.is_some() {
+                    let agent: Agent = serde_json::from_value(created).map_err(|e| e.to_string())?;
+                    Ok(json!(ModelAgent::from(&agent)))
+                } else {
+                    Ok(created)
+                }
+            }
             "chat" => {
                 let message = required(args, "text")?;
                 let mid = required(args, "id")?;
@@ -487,11 +538,18 @@ impl App {
                 let s = snapshot()?;
                 let tid = text(args, "id");
                 if tid.is_empty() {
-                    Ok(json!(s.tasks))
+                    if engine.is_some() {
+                        Ok(json!(s.tasks.iter().map(ModelTask::from).collect::<Vec<_>>()))
+                    } else {
+                        Ok(json!(s.tasks))
+                    }
                 } else {
-                    Ok(json!(
-                        s.tasks.iter().find(|t| t.id == tid).ok_or("事项不存在")?
-                    ))
+                    let found = s.tasks.iter().find(|t| t.id == tid).ok_or("事项不存在")?;
+                    if engine.is_some() {
+                        Ok(json!(ModelTask::from(found)))
+                    } else {
+                        Ok(json!(found))
+                    }
                 }
             }
             "task_review" => self.mutate(method,args,&aid,engine,|w| {
@@ -610,6 +668,9 @@ impl App {
                 let revision = args["revision"].as_str().ok_or("请先调用 memory_read 获取当前 revision")?;
                 let content = args["content"].as_str().ok_or("缺少新的记忆文档")?;
                 let db = self.db.lock().unwrap();
+                if engine.is_some() && !db.state.member(&aid)?.owner_id.is_empty() {
+                    return Err("独立后台任务不能修改主身份的长期记忆".into());
+                }
                 documents::update_memory(&self.root, db.state.identity_member(&aid)?, revision, content)?;
                 Ok(json!(true))
             }

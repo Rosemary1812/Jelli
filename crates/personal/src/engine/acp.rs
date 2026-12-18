@@ -328,6 +328,11 @@ impl Turn {
             "session/resume"
         } else {
             if self.state.is_object() {
+                if !history.is_empty() {
+                    if let Ok(clean) = tools::call("context", json!({"include_recent_messages": false})) {
+                        system = format!("{}{clean}", include_str!("instructions.txt"));
+                    }
+                }
                 system.push_str(&format!(
                     "\n原内核无法恢复会话。以下是近期已完成的对话，仅作为背景：\n{history}"
                 ))

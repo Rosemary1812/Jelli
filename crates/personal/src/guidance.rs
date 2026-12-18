@@ -4,6 +4,8 @@ pub fn delivered(m: &Message) -> bool {
     !matches!(
         m.status.as_str(),
         "queued"
+            | "sending"
+            | "streaming"
             | "guiding"
             | "dispatching"
             | "accepted"
@@ -12,6 +14,8 @@ pub fn delivered(m: &Message) -> bool {
             | "saved"
             | "deferred"
             | "outdated"
+            | "superseded"
+            | "skipped"
             | "cancelled"
             | "failed"
             | "interrupted"
