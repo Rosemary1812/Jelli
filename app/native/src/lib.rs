@@ -6,6 +6,15 @@ async fn call(method: &'static str, args: Value) -> Result<(), String> {
         .await
         .map_err(|e| e.to_string())?
 }
+#[derive(JsObject)]
+pub struct AssistantEngine {
+    pub engine: String,
+    pub kernel: String,
+    pub override_model: bool,
+    pub model: String,
+    pub provider: String,
+}
+
 /// Native access to the local Personal coordinator.
 #[module]
 pub struct Personal;
@@ -177,9 +186,11 @@ impl Personal {
         }).await.map_err(|e|e.to_string())?
     }
     /// Create an independent assistant without posting to a conversation.
-    pub async fn create_assistant(name: String, mascot: String, tint: String, engine: String) -> Result<String, String> {
+    pub async fn create_assistant(name: String, mascot: String, tint: String, choice: AssistantEngine) -> Result<String, String> {
         blocking(move || serde_json::from_value(request("create_assistant", json!({
-            "name": name, "mascot": mascot, "tint": tint, "engine": engine
+            "name": name, "mascot": mascot, "tint": tint, "engine": choice.engine,
+            "kernel": choice.kernel, "model": choice.override_model.then_some(choice.model),
+            "provider": choice.provider
         }))?).map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?
     }
     /// Save the assistant's identity without reconnecting the engine.

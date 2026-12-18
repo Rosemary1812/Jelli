@@ -94,6 +94,9 @@ def codex(home, mode):
             if method == "thread/resume":
                 assert params["threadId"] == "fixture-thread"
                 (home / "resumed").touch()
+                if mode == "active-writer":
+                    send(id=packet["id"], error={"code": -1, "message": "thread fixture-thread already has an active writer"})
+                    continue
             send(id=packet["id"], result={"sandbox": {"type": "readOnly"},
                  "approvalsReviewer": "user", "approvalPolicy": "on-request",
                  "thread": {"id": "fixture-thread"}})
@@ -190,6 +193,25 @@ class ProtocolFaults(unittest.TestCase):
         self.start("messages")
         self.assertEqual(self.rpc("snapshot")["messages"], messages)
 
+    def test_writer_conflict_can_retry_after_restart(self):
+        self.start("complete")
+        self.rpc("chat", id="first", text="first")
+        until(lambda: self.rpc("snapshot")["main_status"] == "idle", "first reply", 8)
+        self.mode.write_text("active-writer")
+        self.rpc("chat", id="blocked", text="retry me")
+        until(lambda: self.rpc("snapshot")["main_status"] == "error", "writer conflict", 8)
+        failed = self.rpc("snapshot")["messages"][-1]
+        self.assertEqual(failed["status"], "not_sent")
+        self.assertIn("active writer", failed["status_detail"])
+        self.stop()
+        self.start("complete")
+        self.assertEqual(self.rpc("snapshot")["messages"][-1], failed)
+        self.rpc("resume_guidance", id="blocked")
+        self.rpc("resume_guidance", id="blocked")
+        until(lambda: any(m["id"] == "reply:blocked" for m in self.rpc("snapshot")["messages"]), "retry", 8)
+        messages = self.rpc("snapshot")["messages"]
+        self.assertEqual([m["text"] for m in messages], ["first", "OK", "retry me", "OK"])
+
     def dispatch(self):
         return self.rpc("task_start", title="Fault fixture", goal="Write marker")["id"]
 
@@ -279,7 +301,7 @@ class ProtocolFaults(unittest.TestCase):
             until(lambda: self.rpc("snapshot")["main_status"] in ("error", "idle"), "stop or timeout", 30)
         first = next(m for m in self.rpc("snapshot")["messages"] if m["id"] == "first")
         self.assertEqual(first["status"], "interrupted" if mode == "turn-stall" else
-                         "failed" if action == "timeout" else "cancelled")
+                         "not_sent" if action == "timeout" else "cancelled")
         self.mode.write_text("complete")
         self.rpc("chat", id="second", text="New input")
         until(lambda: self.rpc("snapshot")["main_status"] == "idle" and "second" in path.read_text(), "new input", 6)

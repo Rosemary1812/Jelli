@@ -766,13 +766,15 @@ impl Workspace {
         if matches!(q.status.as_str(), "sending" | "queued") {
             a.finish_guidance(q, status);
         }
-        if status == "unsent" {
+        if status == "not_sent" {
+            a.delivery(&q.id, "not_sent");
+        } else if status == "unsent" {
             a.delivery(&q.id, "paused");
         } else {
             a.queue.retain(|i| i.id != q.id);
         }
         if !a.queue.iter().any(|q| q.status == "sending") {
-            a.status = if matches!(status, "failed" | "unknown" | "unsent") {
+            a.status = if matches!(status, "failed" | "unknown" | "unsent" | "not_sent") {
                 "error"
             } else {
                 "idle"

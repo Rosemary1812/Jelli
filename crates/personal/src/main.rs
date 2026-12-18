@@ -340,6 +340,25 @@ impl App {
                 let key = text(args, "engine");
                 if !key.is_empty() {
                     self.select_local_engine(&mut settings, &key)?;
+                }
+                if args["kernel"].as_str().is_some_and(|k| k != settings.kernel) {
+                    return Err("内核已变化，请重新打开创建窗口".into());
+                }
+                // A missing model inherits the profile. An explicit empty value requests CLI defaults.
+                let selected = args["model"].as_str();
+                if let Some(id) = selected {
+                    settings.thinking_effort.clear();
+                    match settings.kernel.as_str() {
+                        "codex" => id.clone_into(&mut settings.codex_model),
+                        "pi" => {
+                            id.clone_into(&mut settings.model);
+                            settings.provider = if id.is_empty() { String::new() } else { text(args, "provider") };
+                        }
+                        "claude" if !id.is_empty() => return Err("Claude Code 仅支持默认模型".into()),
+                        _ => id.clone_into(&mut settings.acp_model),
+                    }
+                }
+                if !key.is_empty() || selected.is_some() {
                     connection::probe(&settings)?;
                 }
                 self.mutate(method,args,&aid,engine,|w| {
@@ -621,13 +640,7 @@ impl App {
             "resume_guidance" => {
                 let mid = required(args, "id")?;
                 self.mutate(method,args,&aid,engine,|w| {
-                    let a = w.member_mut(&aid)?;
-                    if a.sending() { return Err("请等待当前执行结束".into()); }
-                    if let Some(q) = a.queue.iter_mut().find(|q| q.id == mid && q.status == "paused") {
-                        q.require_resume = false;
-                        a.delivery(&mid, "queued");
-                    }
-                    Ok(())
+                    w.member_mut(&aid)?.resume_input(&mid)
                 })?;
                 self.wake_pending();
                 Ok(json!(true))
@@ -844,7 +857,7 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
             }
             // Address this exact instance, even if another client has since replaced endpoint.json.
             call(&endpoint, "daemon_exit", json!({})).map_err(|detail| {
-                format!("旧版后台暂时无法退出（{detail}）。请在旧版 Tidepool 中处理待确认的请求，等待当前任务结束后重试启动。")
+                format!("旧版后台暂时无法退出（{detail}）。请在旧版 Jelli 中处理待确认的请求，等待当前任务结束后重试启动。")
             })?;
             exiting = Some(endpoint.token);
         }

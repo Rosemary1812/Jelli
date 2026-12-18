@@ -6,7 +6,7 @@ import type { Mascot } from "./sea-mascots";
 import { c, dark, row } from "./palette";
 import { kernelLabels } from "./engine-labels";
 import { Note, SettingField } from "./SettingsControls";
-import { agentMarks } from "./agent-marks";
+import { AgentMark } from "./AgentMark";
 
 type Settings = Awaited<ReturnType<typeof Personal.snapshot>>["settings"];
 type Verified = { settings: Settings; proof: string };
@@ -26,25 +26,12 @@ function Control(p: { id?: string; label: string; press: () => void; primary?: b
   </Button>;
 }
 
-function Mark(p: { engine: string }) {
-  return <Canvas style={{ width: 22, height: 22 }} draw={ctx => {
-    const mark = agentMarks[p.engine];
-    ctx.scale(22 / 24, 22 / 24);
-    ctx.fillStyle = mark?.color ?? (dark() ? "#dddddf" : "#454653");
-    if (mark) ctx.fill(new Path2D(mark.path));
-    else {
-      ctx.font = "bold 16px sans-serif";
-      ctx.fillText(p.engine === "custom" ? "›_" : p.engine.slice(0, 2).toUpperCase(), 0, 18);
-    }
-  }} />;
-}
-
 function Tile(p: { id: string; engine: string; title: string; selected: boolean; width: number; toggle: () => void }) {
   return <Button testID={p.id} accessibilityLabel={p.title + (p.selected ? "，已选" : "，未选")} onPress={p.toggle}
     focusVisibleStyle={{ borderColor: c.accent, borderWidth: 2 }} hoverStyle={{ backgroundColor: c.bubble }}
     style={{ ...row, gap: 11, width: p.width, height: 60, borderRadius: 16, paddingHorizontal: 15, borderWidth: 1,
       borderColor: p.selected ? "transparent" : c.line, backgroundColor: p.selected ? (dark() ? "#303b35" : "#f2f4f1") : c.card }}>
-    <View style={{ opacity: p.selected ? 1 : 0.55 }}><Mark engine={p.engine} /></View>
+    <View style={{ opacity: p.selected ? 1 : 0.55 }}><AgentMark engine={p.engine} /></View>
     <Text style={{ flex: 1, numberOfLines: 1, fontSize: 15, fontWeight: p.selected ? "500" : "400", color: p.selected ? c.text : muted() }}>{p.title}</Text>
     <Canvas style={{ width: 18, height: 18 }} draw={ctx => {
       ctx.strokeStyle = p.selected ? green() : muted();
@@ -203,7 +190,7 @@ export function AgentSetup(p: { client: typeof Personal; agentId: string; initia
     if (page() === "results") return "为首位助手选一个 Agent。以后可以在助手设置中切换。";
     if (page() === "custom") return "添加支持 ACP 协议的本地程序。连接后可在「本机引擎」中管理。";
     if (page() === "checking") return "正在验证所选 Agent 的连接。";
-    if (!found().length) return "选择已安装并登录的 Agent，水族馆会验证连接。";
+    if (!found().length) return "选择已安装并登录的 Agent，水母会验证连接。";
     return "默认全选本机找到的 Agent。\n点一下不想连接的 Agent 即可取消。";
   };
   return <Scroll testID="agent-setup" style={{ flex: 1, backgroundColor: c.paper }}
@@ -281,13 +268,13 @@ export function AgentSetup(p: { client: typeof Personal; agentId: string; initia
           <Each of={successes()}>{k =>
             <Button testID={"use-" + k()} accessibilityLabel={"使用 " + label(k())} disabled={saving()} onPress={() => primary.set(k())}
               focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }} style={{ ...row, height: 54, paddingHorizontal: 15, borderRadius: 15, backgroundColor: first() === k() ? (dark() ? "#303b35" : "#f2f4f1") : c.card }}>
-              <Mark engine={k()} /><Text style={{ flex: 1, fontSize: 15, color: c.text }}>{label(k())}</Text>
+              <AgentMark engine={k()} /><Text style={{ flex: 1, fontSize: 15, color: c.text }}>{label(k())}</Text>
               <Text style={{ fontSize: 17, color: green() }}>{first() === k() ? "◉" : "○"}</Text>
             </Button>
           }</Each>
           <If when={failures().length}><Text style={{ fontSize: 14, color: muted() }}>尚未连接</Text></If>
           <Each of={failures()}>{k =>
-            <View style={row}><Mark engine={k()} /><View style={{ flex: 1, gap: 4 }}>
+            <View style={row}><AgentMark engine={k()} /><View style={{ flex: 1, gap: 4 }}>
               <Text style={{ color: c.text, fontSize: 15 }}>{label(k())}</Text>
               <Note error text={failed()[k()]} />
             </View><Control id={"retry-" + k()} label="重试" disabled={saving()} press={() => { void check([k()], true); }} /></View>
