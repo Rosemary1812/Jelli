@@ -260,7 +260,7 @@ impl<'a> Acp<'a> {
             && items(&info["configOptions"])
                 .any(|o| o["id"] == "execution-environment" && o["currentValue"] == "orb")
         {
-            return Err("Amp Orb 在远端项目控制权限，水族馆无法确认本轮权限".into());
+            return Err("Amp Orb 在远端项目控制权限，水母无法确认本轮权限".into());
         }
         self.full = wanted == "full";
         if k == "dsh" {
@@ -303,7 +303,7 @@ impl<'a> Acp<'a> {
         } else if self.full {
             permission("full", fallback)
         } else if matches!(k.as_str(), "kiro" | "cursor") {
-            permission("ask", "此内核按自身规则执行，发给水族馆的授权请求逐次询问")
+            permission("ask", "此内核按自身规则执行，发给水母的授权请求逐次询问")
         } else {
             return Err("当前 ACP 内核未提供可确认的受限权限模式，本轮未发送".into());
         }
@@ -322,7 +322,7 @@ impl Turn {
                 let mut cfg: Value = serde_json::from_str(
                     &env::var("OPENCODE_CONFIG_CONTENT").unwrap_or("{}".into()),
                 )?;
-                cfg["agent"]["tidepool-supervised"] = json!({"mode":"primary","description":"Tidepool supervised conversation","permission":"ask"});
+                cfg["agent"]["tidepool-supervised"] = json!({"mode":"primary","description":"Jelli supervised conversation","permission":"ask"});
                 cmd.env("OPENCODE_CONFIG_CONTENT", cfg.to_string());
             }
             "goose" => {

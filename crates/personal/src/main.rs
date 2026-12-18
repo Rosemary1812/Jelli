@@ -810,7 +810,7 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
             }
             // Address this exact instance, even if another client has since replaced endpoint.json.
             call(&endpoint, "daemon_exit", json!({})).map_err(|detail| {
-                format!("旧版后台暂时无法退出（{detail}）。请在旧版 Tidepool 中处理待确认的请求，等待当前任务结束后重试启动。")
+                format!("旧版后台暂时无法退出（{detail}）。请在旧版 Jelli 中处理待确认的请求，等待当前任务结束后重试启动。")
             })?;
             exiting = Some(endpoint.token);
         }
