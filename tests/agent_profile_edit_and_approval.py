@@ -102,7 +102,7 @@ def spy():
                 })["content"][0]["text"])
                 out = {"edited": edited, "prof": prof}
                 reply = "PR5_EDIT_PROFILE_DONE"
-            elif any(l.startswith("RUN_PR5_TASK_ASK") or "RUN_PR5_TASK_ASK" in l for l in lines) and tag == "MUSH":
+            elif any(l.strip() == "RUN_PR5_TASK_ASK" for l in lines) and tag == "MUSH":
                 q = json.loads(call_mcp("task_ask", {
                     "question": "缓存策略选择哪个？",
                     "options": ["LRU", "LFU"],
@@ -231,6 +231,15 @@ def test():
             qid = mush_out["q"]["approval_id"]
             sid = mush_out["sens"]["approval_id"]
 
+            # Verify task_question surfaces as a normal chat message (NOT an approval card in snapshot.approvals)
+            mush_snap = rpc("snapshot", agentId=mush_id)
+            assert not any(a["method"] == "task_question" for a in mush_snap["approvals"]), (
+                f"task_question must not render as an approval card: {mush_snap['approvals']}"
+            )
+            assert any("【任务提问" in m["text"] and "LRU" in m["text"] for m in mush_snap["messages"]), (
+                f"task_question should appear as direct chat message: {mush_snap['messages']}"
+            )
+
             # 3. Superior Agent answers normal question, but is REJECTED on sensitive confirmation
             res2 = chat_wait(star_id, f"RUN_PR5_ANSWER|{qid}|{sid}|", "STAR")["out"]
             assert res2["ans_q"]["status"] == "answered"
@@ -238,9 +247,9 @@ def test():
             assert res2["ans_s_err"] is True and "敏感操作" in res2["ans_s_text"]
             until(lambda: any("来源：上级代答" in e["text"] and "LRU" in e["text"] for e in records("MUSH")), "child received superior answer", 15)
 
-            # 4. User can approve the sensitive confirmation directly
-            user_ans = rpc("approval_answer", agentId=star_id, id=sid, answer="确认")
-            assert user_ans["answered_by"] == "user"
+            # 4. User replies directly in normal chat to answer the remaining sensitive question
+            rpc("chat", agentId=mush_id, id=str(uuid.uuid4()), text="确认清空旧缓存")
+            until(lambda: any("来源：用户答复" in e["text"] and "确认清空旧缓存" in e["text"] for e in records("MUSH")), "child received direct user chat answer", 15)
 
             print("PASS PR 5 message_edit, agent_update_profile, and superior approval_answer end-to-end test")
         finally:

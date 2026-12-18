@@ -431,7 +431,11 @@ impl Workspace {
         let titles: HashMap<_, _> = self.tasks.iter().map(|t| (&t.id, &t.title)).collect();
         let mut items = Vec::new();
         for member in self.members.values() {
-            for request in member.approvals.iter().filter(|a| a.status == "pending") {
+            for request in member
+                .approvals
+                .iter()
+                .filter(|a| a.status == "pending" && a.method != "task_question")
+            {
                 items.push(AttentionItem {
                     kind: "approval".into(),
                     agent_id: member.identity().into(),
@@ -459,18 +463,26 @@ impl Workspace {
         let mut approvals = Vec::new();
         let (mut running, mut approving, mut queued) = (0, 0, 0);
         for context in contexts {
-            if context.approvals.iter().any(|p| p.status == "pending") {
+            let ui_approvals = context
+                .approvals
+                .iter()
+                .filter(|p| p.method != "task_question");
+            if ui_approvals.clone().any(|p| p.status == "pending") {
                 approving += 1;
             } else if context.in_flight {
                 running += 1;
             } else if !context.sending() && context.queue.iter().any(|q| q.status == "queued") {
                 queued += 1;
             }
-            approvals.extend(context.approvals.iter().cloned());
+            approvals.extend(ui_approvals.cloned());
         }
         let tasks = self.tasks.iter().filter(|t| self.visible_task(t, aid)).cloned().map(|mut t| {
             let executor = &self.members[self.executor(&t)];
-            if executor.approvals.iter().any(|p| p.task_id == t.id && p.status == "pending") {
+            if executor
+                .approvals
+                .iter()
+                .any(|p| p.task_id == t.id && p.status == "pending" && p.method != "task_question")
+            {
                 t.status = "approval".into();
             } else if executor.sending() && executor.queue.iter().any(|q| q.id == t.turn) {
                 if executor.status == "stopping" {
@@ -577,6 +589,51 @@ impl Workspace {
                 .map(|m| m.related_task_id.clone())
                 .filter(|id| !id.is_empty())
         };
+        let pending_question = {
+            let candidates: Vec<(String, String)> = self
+                .members
+                .values()
+                .filter(|m| m.id == aid || m.owner_id == aid)
+                .flat_map(|m| {
+                    m.approvals
+                        .iter()
+                        .filter(|p| p.status == "pending" && p.method == "task_question")
+                        .map(|p| (p.id.clone(), p.task_id.clone()))
+                })
+                .collect();
+            if let Some(ref tid) = explicit {
+                candidates
+                    .into_iter()
+                    .find(|(_, qtid)| qtid == tid)
+            } else if reply.is_empty() && candidates.len() == 1 {
+                candidates.into_iter().next()
+            } else {
+                None
+            }
+        };
+        if let Some((qid, qtid)) = pending_question {
+            let ts = now();
+            {
+                let a = self.member_mut(aid)?;
+                a.messages.push(Message {
+                    id: mid,
+                    role: "user".into(),
+                    text: text.clone(),
+                    status: "sent".into(),
+                    at: ts.clone(),
+                    reply_to: reply,
+                    related_task_id: qtid,
+                    ..Default::default()
+                });
+                a.last_active_at = ts;
+            }
+            self.answer_approval(
+                aid,
+                &json!({"id": qid, "decision": "accept", "answer": text}),
+                true,
+            )?;
+            return Ok(());
+        }
         let target = if let Some(tid) = explicit {
             let target = self.tasks.iter().position(|t| {
                 t.id == tid && self.visible_task(t, aid)
