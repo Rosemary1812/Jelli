@@ -205,10 +205,11 @@
         },
         "attachments": {
           "type": "array",
+          "maxItems": 10,
           "items": {
             "type": "string"
           },
-          "description": "可选：要转发的原始附件 ID（来自 attachment_list / session_read）或本地文件路径列表"
+          "description": "可选：要转发的原始附件 ID（来自 attachment_list / session_read）或当前工作区目录内的文件路径列表（单次最多 10 个）"
         },
         "mode": {
           "type": "string",
