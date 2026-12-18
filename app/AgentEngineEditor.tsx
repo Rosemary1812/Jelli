@@ -1,4 +1,4 @@
-import { cleanup, colorScheme, Scroll, signal, Text, View, type ViewStyle } from "nsh";
+import { cleanup, colorScheme, effect, keymap, Scroll, signal, Text, View, type ViewStyle } from "nsh";
 import { Button, Dialog, Select } from "nsh/base";
 import type { Personal } from "personal/native";
 import { kernelLabels } from "./engine-labels";
@@ -151,6 +151,10 @@ export function AgentEngineEditor(p: { client: typeof Personal; agentId: string;
     finally { if (active) saving.set(false); }
   }
   function dismiss() { if (!saving()) p.close(); }
+  effect(() => {
+    if (managing()) return;
+    return keymap.bind("escape", dismiss, { when: "always" });
+  });
   void discover();
   void probe();
 
@@ -177,7 +181,7 @@ export function AgentEngineEditor(p: { client: typeof Personal; agentId: string;
   const problem = () => { const c = catalog(); return c.kind === "error" ? c.message : ""; };
   const pad = () => width() < 500 ? 14 : 22;
   return <If when={!managing()}><Dialog testID="engine-dialog" accessibilityLabel={`${original.name}的运行引擎`}
-    closeOnEscape={!saving()} closeOnBackdropPress={!saving()} onOpenChange={e => { if (!e.open) dismiss(); }}
+    closeOnEscape={false} closeOnBackdropPress={!saving()} onOpenChange={e => { if (!e.open) dismiss(); }}
     backdropStyle={{ backgroundColor: "#181b213c" }} style={{ position: "absolute", left: (p.viewport.width - width()) / 2,
       top: (p.viewport.height - height()) / 2, width: width(), height: height(), padding: pad(), borderWidth: 1,
       borderRadius: 20, borderColor: color.line, backgroundColor: color.card, gap: 15 }}>
