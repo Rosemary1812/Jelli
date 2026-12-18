@@ -1,4 +1,5 @@
 use super::*;
+use std::path::Path;
 
 const MAX_CONSECUTIVE_AGENT_EXCHANGES: usize = 6;
 
@@ -74,8 +75,21 @@ fn delivery_stage(status: &str) -> &'static str {
 }
 
 impl Workspace {
-    pub fn agent_message(&mut self, sender_aid: &str, args: &Value) -> Result<Value, String> {
-        let content = required(args, "text")?;
+    pub fn agent_message(&mut self, root: &Path, sender_aid: &str, args: &Value) -> Result<Value, String> {
+        let raw_attachments: Vec<String> = args
+            .get("attachments")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let content_raw = text(args, "text").trim().to_owned();
+        if content_raw.is_empty() && raw_attachments.is_empty() {
+            return Err("text 和 attachments 不能同时为空".into());
+        }
         let mode = match args.get("mode").and_then(Value::as_str).unwrap_or("queue") {
             "queue" => model::SendMode::Queue,
             "steer" => model::SendMode::Steer,
@@ -197,16 +211,35 @@ impl Workspace {
             Some((m.id.clone(), m.text.clone()))
         };
 
+        let forwarded = self.resolve_forwarded_attachments(root, sender_aid, &raw_attachments)?;
+        let content = if content_raw.is_empty() {
+            format!("转发了 {} 个附件", forwarded.len())
+        } else {
+            content_raw
+        };
+
         let header = if mode == model::SendMode::Steer {
             format!("[来自 Agent {sender_name}（{sender_identity}）的即时补充]")
         } else {
             format!("[来自 Agent {sender_name}（{sender_identity}）的直接消息]")
         };
-        let body = if let Some((qid, qtext)) = quoted {
+        let mut body = if let Some((qid, qtext)) = quoted {
             format!("{header}\n引用消息 [{qid}]：\n{qtext}\n\n{content}")
         } else {
             format!("{header}\n{content}")
         };
+        if !forwarded.is_empty() {
+            body.push_str("\n\n转发的原始附件（可用 attachment_read 查看图片或直接读取路径）：");
+            for f in &forwarded {
+                body.push_str(&format!(
+                    "\n- `{}`（名称：{}，类型：{}，attachment_id：{}）",
+                    f["path"].as_str().unwrap_or_default(),
+                    f["name"].as_str().unwrap_or_default(),
+                    f["kind"].as_str().unwrap_or_default(),
+                    f["id"].as_str().unwrap_or_default(),
+                ));
+            }
+        }
 
         let was_idle = awareness::member_status(target_ref) == "idle";
         let target_permission = target_ref.permission;
@@ -234,6 +267,16 @@ impl Workspace {
         );
         if let Some(msg) = a.messages.last_mut() {
             msg.related_agent_id = sender_identity;
+            if !forwarded.is_empty() {
+                msg.content.push(Presentation {
+                    id: id(),
+                    kind: "files".into(),
+                    version: 1,
+                    agent_id: target_agent_id.clone(),
+                    session: target_session.clone(),
+                    data: json!({"files": forwarded, "caption": "转发附件"}).to_string(),
+                });
+            }
         }
         if let Some(input) = a.queue.last_mut() {
             input.permission_cap = Some(effective_cap);
@@ -278,6 +321,7 @@ impl Workspace {
             "target_status": target_status,
             "waking": was_idle,
             "deduplicated": false,
+            "forwarded_attachments": forwarded.len(),
             "note": note,
         }))
     }
@@ -364,9 +408,10 @@ mod tests {
 
     #[test]
     fn direct_message_wakes_idle_agent_sets_source_and_enforces_permission_ceiling() {
-        let (_dir, mut w, star, mush) = setup_pair();
+        let (dir, mut w, star, mush) = setup_pair();
         let res = w
             .agent_message(
+                dir.path(),
                 &star,
                 &json!({"target_id": "Mushroom", "text": "问问你还差什么？"}),
             )
@@ -388,7 +433,7 @@ mod tests {
 
     #[test]
     fn steer_attaches_to_running_turn_while_queue_waits_in_line() {
-        let (_dir, mut w, star, mush) = setup_pair();
+        let (dir, mut w, star, mush) = setup_pair();
         // Simulate Mushroom actively running a turn
         {
             let m = w.member_mut(&mush).unwrap();
@@ -401,6 +446,7 @@ mod tests {
         // Queue mode does not interrupt
         let q_res = w
             .agent_message(
+                dir.path(),
                 &star,
                 &json!({"target_id": mush, "text": "做完后发我总结", "mode": "queue"}),
             )
@@ -411,6 +457,7 @@ mod tests {
         // Steer mode attaches to active turn-1 with status "guiding"
         let s_res = w
             .agent_message(
+                dir.path(),
                 &star,
                 &json!({"target_id": mush, "text": "先别改数据库，其他继续", "mode": "steer"}),
             )
@@ -444,15 +491,17 @@ mod tests {
 
     #[test]
     fn loop_breaker_and_idempotency_protect_agent_messaging() {
-        let (_dir, mut w, star, mush) = setup_pair();
+        let (dir, mut w, star, mush) = setup_pair();
         let first = w
             .agent_message(
+                dir.path(),
                 &star,
                 &json!({"target_id": mush, "id": "msg-fixed", "text": "第 1 条"}),
             )
             .unwrap();
         let dup = w
             .agent_message(
+                dir.path(),
                 &star,
                 &json!({"target_id": mush, "id": "msg-fixed", "text": "第 1 条"}),
             )
@@ -463,12 +512,12 @@ mod tests {
 
         // Send 5 more (reaching 6 total without user intervention)
         for i in 2..=6 {
-            w.agent_message(&star, &json!({"target_id": mush, "text": format!("第 {i} 条")}))
+            w.agent_message(dir.path(), &star, &json!({"target_id": mush, "text": format!("第 {i} 条")}))
                 .unwrap();
         }
         // 7th consecutive message triggers loop protection
         let err = w
-            .agent_message(&star, &json!({"target_id": mush, "text": "第 7 条"}))
+            .agent_message(dir.path(), &star, &json!({"target_id": mush, "text": "第 7 条"}))
             .unwrap_err();
         assert!(err.contains("防循环保护"), "{err}");
 
@@ -508,7 +557,7 @@ mod tests {
         // SEC_0001: downgraded effective_permission (Ask < Auto) caps forwarded message
         w.member_mut(&star).unwrap().permission = model::Permission::Auto;
         w.member_mut(&star).unwrap().effective_permission = Some(model::Permission::Ask);
-        w.agent_message(&star, &json!({"target_id": mush, "text": "受限请求"}))
+        w.agent_message(dir.path(), &star, &json!({"target_id": mush, "text": "受限请求"}))
             .unwrap();
         assert!(w.member(&mush).unwrap().queue[0].permission_cap == Some(model::Permission::Ask));
         w.member_mut(&mush).unwrap().queue.clear();
@@ -538,6 +587,7 @@ mod tests {
         }
         let steer_task = w
             .agent_message(
+                dir.path(),
                 &star,
                 &json!({"task_id": tid, "text": "只改接口", "mode": "steer"}),
             )
@@ -556,7 +606,7 @@ mod tests {
         // Completed task rejects agent_message
         w.tasks[0].status = "completed".into();
         let err = w
-            .agent_message(&star, &json!({"task_id": tid, "text": "追问"}))
+            .agent_message(dir.path(), &star, &json!({"task_id": tid, "text": "追问"}))
             .unwrap_err();
         assert!(err.contains("task_continue"), "{err}");
 

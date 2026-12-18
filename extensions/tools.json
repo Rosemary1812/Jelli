@@ -117,6 +117,71 @@
     }
   },
   {
+    "name": "attachment_list",
+    "description": "按会话、Agent、任务、类型或关键字检索工作区历史聊天中的图片和文件附件，返回附件 ID、名称、类型、大小、原文件是否存在及所属消息摘要。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "description": "可选：按 Agent ID 或名称筛选"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "可选：按会话 ID 筛选"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "可选：按后台任务 ID 筛选"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "all",
+            "image",
+            "file",
+            "video",
+            "audio"
+          ],
+          "description": "可选：按附件类型筛选"
+        },
+        "query": {
+          "type": "string",
+          "description": "可选：按文件名或所属消息内容关键字筛选"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "最多返回条数（默认 20）"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "attachment_read",
+    "description": "读取指定历史附件的原始信息与内容；若为图片会自动附带视觉输入（MCP image content）供直接查看，原文件缺失时如实返回 exists: false。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "attachment_id": {
+          "type": "string",
+          "description": "由 session_read 或 attachment_list 返回的附件 ID"
+        },
+        "include_image_data": {
+          "type": "boolean",
+          "description": "图片附件是否附带视觉图像数据（默认 true）"
+        }
+      },
+      "required": [
+        "attachment_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "agent_message",
     "description": "直接向其他 Agent 的主会话或指定后台任务会话发送消息，无需新建任务。支持排队发送（queue）或工作中即时补充（steer），若对方未启动会自动唤醒。权限不超过双方下限。",
     "inputSchema": {
@@ -136,7 +201,15 @@
         },
         "text": {
           "type": "string",
-          "description": "要发送的消息内容"
+          "description": "要发送的消息内容（若提供了 attachments 可省略，支持纯附件转发）"
+        },
+        "attachments": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "string"
+          },
+          "description": "可选：要转发的原始附件 ID（来自 attachment_list / session_read）或当前工作区目录内的文件路径列表（单次最多 10 个）"
         },
         "mode": {
           "type": "string",
@@ -155,9 +228,7 @@
           "description": "可选：幂等消息编号，重复提交同一 id 不会重复发送"
         }
       },
-      "required": [
-        "text"
-      ],
+      "required": [],
       "additionalProperties": false
     }
   },
