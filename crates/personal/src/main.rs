@@ -1,5 +1,6 @@
 mod attachments;
 mod awareness;
+mod collaboration;
 mod cli;
 mod debug;
 mod messaging;
@@ -113,6 +114,7 @@ impl App {
                     id: key.clone(), task_id: turn.assignment.clone().unwrap_or_default(),
                     method: format!("workspace/{method}"), detail: format!("{method}（4 分钟后过期）\n{args}"),
                     status: "pending".into(),
+                    ..Default::default()
                 });
                 Ok(())
             })?;
@@ -160,6 +162,10 @@ impl App {
                     | "routine_set_enabled" | "routine_edit" | "routine_cancel"
                     | "agent_list"
                     | "agent_create"
+                    | "agent_update_profile"
+                    | "message_edit"
+                    | "task_ask"
+                    | "approval_answer"
                     | "session_list"
                     | "session_read"
                     | "attachment_list"
@@ -432,6 +438,23 @@ impl App {
             "agent_message_status" => {
                 let db = self.db.lock().unwrap();
                 db.state.agent_message_status(args)
+            }
+            "message_edit" => self.edit(|w| w.edit_message(&aid, args)),
+            "agent_update_profile" => {
+                let root = self.root.clone();
+                let is_user = engine.is_none();
+                self.edit(|w| w.update_agent_profile(&root, &aid, args, is_user))
+            }
+            "task_ask" => self.edit(|w| w.task_ask(&aid, args)),
+            "approval_answer" => {
+                let is_user = engine.is_none();
+                let (ctrl, out) = self.edit(|w| w.answer_approval(&aid, args, is_user))?;
+                if let Some((target, approval_id, accept)) = ctrl {
+                    let decision = if accept { "accept" } else { "decline" }.to_owned();
+                    let _ = self.control(&target, runtime::Control::Approval(approval_id, decision));
+                }
+                self.wake_pending();
+                Ok(out)
             }
             "agent_create" => {
                 let created = self.mutate(method, args, &aid, engine, |w| w.create(&aid, args))?;
@@ -794,7 +817,22 @@ impl App {
                             .map(|p| (m.id.clone(), p.clone())))
                         .ok_or("请求已过期")?
                 };
-                if approval.method.starts_with("workspace/") {
+                if approval.method == "task_question" {
+                    let answer_text = args
+                        .get("answer")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(decision.as_str());
+                    self.edit(|w| {
+                        w.answer_approval(
+                            &aid,
+                            &json!({"id": mid, "decision": decision, "answer": answer_text}),
+                            true,
+                        )
+                    })?;
+                    self.wake_pending();
+                } else if approval.method.starts_with("workspace/") {
                     let sender = self.workspace_approvals.lock().unwrap().remove(&mid).ok_or("请求已过期")?;
                     sender.send(decision == "accept").map_err(|_| "请求已过期")?;
                 } else {
@@ -1062,7 +1100,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         let method = text(&request, "method");
         if let Some(aid) = &engine
-            && matches!(method.as_str(), "agent_create" | "task_start" | "task_continue" | "task_stop" | "task_review" | "memory_update" | "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel")
+            && matches!(method.as_str(), "agent_create" | "agent_update_profile" | "task_start" | "task_continue" | "task_stop" | "task_review" | "memory_update" | "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel")
             && app.db.lock().unwrap().state.member(aid).ok().and_then(|a| a.effective_permission) != Some(model::Permission::Full)
         {
             let token = auth;

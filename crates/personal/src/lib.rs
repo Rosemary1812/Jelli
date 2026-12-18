@@ -32,6 +32,14 @@ pub struct SearchHit {
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
+pub struct MessageRevision {
+    pub text: String,
+    pub edited_at: String,
+    #[serde(default)]
+    pub reason: String,
+}
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Message {
     #[serde(default)]
     pub status_detail: String,
@@ -41,6 +49,10 @@ pub struct Message {
     pub related_agent_id: String,
     #[serde(default)]
     pub related_task_id: String,
+    #[serde(default)]
+    pub edited_at: String,
+    #[serde(default)]
+    pub edit_history: Vec<MessageRevision>,
     pub id: String,
     pub role: String,
     pub text: String,
@@ -110,6 +122,16 @@ pub struct Approval {
     pub method: String,
     pub detail: String,
     pub status: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub answer: String,
+    #[serde(default)]
+    pub answered_by: String,
+    #[serde(default)]
+    pub task_revision: u32,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]

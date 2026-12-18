@@ -731,5 +731,137 @@
       ],
       "additionalProperties": false
     }
+  },
+  {
+    "name": "message_edit",
+    "description": "主动修改自己在当前会话中已发出的上一条（或指定 message_id 的）助手回复，自动保留编辑前版本历史并标记已编辑；不可修改用户或其他 Agent 的消息。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "message_id": {
+          "type": "string",
+          "description": "可选，要修改的本人回复 ID；省略时默认修改当前会话中最近一条已完成的本人回复"
+        },
+        "text": {
+          "type": "string",
+          "description": "修改后的完整回复正文"
+        },
+        "reason": {
+          "type": "string",
+          "description": "可选，修改原因说明（记入版本历史）"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "agent_update_profile",
+    "description": "修改指定主 Agent（或自己）的名称、头像/形象、颜色、职责、简介与偏好，同步更新 PROFILE.md 并完整保留其历史记忆与聊天记录；只读权限下不可使用。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "description": "目标主 Agent 的 ID 或名称；省略时修改当前主 Agent"
+        },
+        "name": {
+          "type": "string",
+          "description": "新的显示名称（不可与其他主 Agent 重名）"
+        },
+        "mascot": {
+          "type": "string",
+          "description": "新的头像形象标识"
+        },
+        "avatar": {
+          "type": "string",
+          "description": "mascot 的别名"
+        },
+        "tint": {
+          "type": "string",
+          "description": "新的主题色"
+        },
+        "color": {
+          "type": "string",
+          "description": "tint 的别名"
+        },
+        "duty": {
+          "type": "string",
+          "description": "新的职责描述"
+        },
+        "bio": {
+          "type": "string",
+          "description": "新的简介"
+        },
+        "preferences": {
+          "type": "string",
+          "description": "新的协作/回复偏好"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "task_ask",
+    "description": "子任务执行中需要上级 Agent 或用户做选择/澄清时发起结构化提问（可附可选项列表）；涉及高危或敏感决策时设 sensitive=true 强制由用户本人确认。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "question": {
+          "type": "string",
+          "description": "需要确认或澄清的问题"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "可选，推荐候选项列表"
+        },
+        "sensitive": {
+          "type": "boolean",
+          "description": "是否涉及敏感操作（为 true 时禁止上级 Agent 代答，必须由用户确认）"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "可选，关联任务 ID（默认当前后台任务）"
+        }
+      },
+      "required": [
+        "question"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "approval_answer",
+    "description": "作为有权限的上级 Agent 代答子会话发起的提问或非敏感待确认事项；涉及敏感操作时系统会拒绝并要求用户本人确认。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "待确认或提问的 approval_id（可从 session_list.pending_approvals 获取）"
+        },
+        "answer": {
+          "type": "string",
+          "description": "答复内容或选中的候选项"
+        },
+        "decision": {
+          "type": "string",
+          "enum": [
+            "accept",
+            "decline"
+          ],
+          "description": "针对工具确认时的批准/拒绝决定，默认 accept"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
   }
 ]

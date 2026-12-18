@@ -268,6 +268,17 @@ impl Member {
             !retire
         });
     }
+    pub fn expire_task_questions(&mut self, tid: &str, max_revision: Option<u32>) {
+        for p in &mut self.approvals {
+            if p.status == "pending"
+                && p.method == "task_question"
+                && p.task_id == tid
+                && max_revision.is_none_or(|rev| p.task_revision == 0 || p.task_revision <= rev)
+            {
+                p.status = "expired".into();
+            }
+        }
+    }
     pub fn enqueue(
         &mut self,
         mid: String,
@@ -425,7 +436,11 @@ impl Workspace {
         let titles: HashMap<_, _> = self.tasks.iter().map(|t| (&t.id, &t.title)).collect();
         let mut items = Vec::new();
         for member in self.members.values() {
-            for request in member.approvals.iter().filter(|a| a.status == "pending") {
+            for request in member
+                .approvals
+                .iter()
+                .filter(|a| a.status == "pending" && a.method != "task_question")
+            {
                 items.push(AttentionItem {
                     kind: "approval".into(),
                     agent_id: member.identity().into(),
@@ -453,18 +468,26 @@ impl Workspace {
         let mut approvals = Vec::new();
         let (mut running, mut approving, mut queued) = (0, 0, 0);
         for context in contexts {
-            if context.approvals.iter().any(|p| p.status == "pending") {
+            let ui_approvals = context
+                .approvals
+                .iter()
+                .filter(|p| p.method != "task_question");
+            if ui_approvals.clone().any(|p| p.status == "pending") {
                 approving += 1;
             } else if context.in_flight {
                 running += 1;
             } else if !context.sending() && context.queue.iter().any(|q| q.status == "queued") {
                 queued += 1;
             }
-            approvals.extend(context.approvals.iter().cloned());
+            approvals.extend(ui_approvals.cloned());
         }
         let tasks = self.tasks.iter().filter(|t| self.visible_task(t, aid)).cloned().map(|mut t| {
             let executor = &self.members[self.executor(&t)];
-            if executor.approvals.iter().any(|p| p.task_id == t.id && p.status == "pending") {
+            if executor
+                .approvals
+                .iter()
+                .any(|p| p.task_id == t.id && p.status == "pending" && p.method != "task_question")
+            {
                 t.status = "approval".into();
             } else if executor.sending() && executor.queue.iter().any(|q| q.id == t.turn) {
                 if executor.status == "stopping" {
@@ -571,6 +594,83 @@ impl Workspace {
                 .map(|m| m.related_task_id.clone())
                 .filter(|id| !id.is_empty())
         };
+        let pending_question = if task_id_was_inferred && !reply.starts_with("question:") {
+            // Ordinary chat, including a quote of another message, is not a task answer.
+            None
+        } else {
+            let quoted_qid = reply.strip_prefix("question:");
+            let candidates: Vec<(String, String, bool)> = self
+                .members
+                .values()
+                .filter(|m| m.id == aid || m.owner_id == aid)
+                .flat_map(|m| {
+                    m.approvals
+                        .iter()
+                        .filter(|p| {
+                            if p.status != "pending" || p.method != "task_question" {
+                                return false;
+                            }
+                            if !p.task_id.is_empty() {
+                                let Some(t) = self.tasks.iter().find(|t| t.id == p.task_id) else {
+                                    return false;
+                                };
+                                if matches!(t.status.as_str(), "completed" | "cancelled" | "failed") {
+                                    return false;
+                                }
+                                if p.task_revision != 0 && t.revision != p.task_revision {
+                                    return false;
+                                }
+                            }
+                            true
+                        })
+                        .map(|p| {
+                            let is_sensitive = p.category.eq_ignore_ascii_case("sensitive");
+                            (p.id.clone(), p.task_id.clone(), is_sensitive)
+                        })
+                })
+                .collect();
+            if let Some(exact_qid) = quoted_qid {
+                candidates
+                    .into_iter()
+                    .find(|(qid, _, _)| qid == exact_qid)
+                    .map(|(qid, qtid, _)| (qid, qtid))
+            } else if let Some(ref tid) = explicit {
+                let matching: Vec<_> = candidates
+                    .into_iter()
+                    .filter(|(_, qtid, is_sens)| qtid == tid && !*is_sens)
+                    .collect();
+                if matching.len() == 1 {
+                    matching.into_iter().next().map(|(qid, qtid, _)| (qid, qtid))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        if let Some((qid, qtid)) = pending_question {
+            let ts = now();
+            {
+                let a = self.member_mut(aid)?;
+                a.messages.push(Message {
+                    id: mid,
+                    role: "user".into(),
+                    text: text.clone(),
+                    status: "sent".into(),
+                    at: ts.clone(),
+                    reply_to: reply,
+                    related_task_id: qtid,
+                    ..Default::default()
+                });
+                a.last_active_at = ts;
+            }
+            self.answer_approval(
+                aid,
+                &json!({"id": qid, "decision": "accept", "answer": text}),
+                true,
+            )?;
+            return Ok(());
+        }
         let target = if let Some(tid) = explicit {
             let target = self.tasks.iter().position(|t| {
                 t.id == tid && self.visible_task(t, aid)
@@ -632,6 +732,15 @@ impl Workspace {
         let requester = task.requester_id.clone();
         let instructions = format!("事项 {tid} 第 {revision} 版：\n{}\n当前输入：{body}", task.goal);
         let member = self.member_mut(&target)?;
+        for p in &mut member.approvals {
+            if p.status == "pending"
+                && p.method == "task_question"
+                && p.task_id == tid
+                && p.task_revision < revision
+            {
+                p.status = "expired".into();
+            }
+        }
         let mut superseded = Vec::new();
         member.queue.retain(|q| {
             if q.assignment.as_ref() == Some(&tid) && q.status == "queued" {
@@ -837,6 +946,19 @@ impl Workspace {
         task.goal = goal.clone();
         task.status = "queued".into();
         task.revision += 1;
+        let new_rev = task.revision;
+        let task_id_for_expire = task.id.clone();
+        if let Some(exec_member) = self.members.get_mut(&target) {
+            for p in &mut exec_member.approvals {
+                if p.status == "pending"
+                    && p.method == "task_question"
+                    && p.task_id == task_id_for_expire
+                    && p.task_revision < new_rev
+                {
+                    p.status = "expired".into();
+                }
+            }
+        }
         task.result.clear();
         task.review.clear();
         task.error.clear();
@@ -1036,6 +1158,9 @@ impl Workspace {
             let cap = task_ceiling(task).min(worker.effective_permission.unwrap_or_default());
             self.tasks[idx].status = "cancelled".into();
             self.tasks[idx].error = "事项已取消".into();
+            if let Some(m) = self.members.get_mut(&target) {
+                m.expire_task_questions(&tid, None);
+            }
             self.report(idx, cap);
             return Ok(None);
         }
@@ -1131,7 +1256,10 @@ impl Workspace {
             });
         }
         for p in &mut a.approvals {
-            if p.status == "pending" && !a.queue.iter().any(|q| q.status == "sending") {
+            if p.status == "pending"
+                && p.method != "task_question"
+                && !a.queue.iter().any(|q| q.status == "sending")
+            {
                 p.status = "expired".into()
             }
         }
@@ -1157,6 +1285,18 @@ impl Workspace {
             t.status = "waiting".into();
             return;
         }
+        let has_pending_question = a.approvals.iter().any(|p| {
+            p.status == "pending"
+                && p.method == "task_question"
+                && p.task_id == *tid
+                && (p.task_revision == 0 || p.task_revision == t.revision)
+        });
+        if t.handoff && status == "review" && has_pending_question {
+            t.status = "waiting".into();
+            t.result = reply.into();
+            t.error = reason.into();
+            return;
+        }
         if t.handoff {
             t.status = if status == "review" {
                 "completed".into()
@@ -1167,6 +1307,9 @@ impl Workspace {
             t.error = reason.into();
             if matches!(status, "failed" | "cancelled" | "unknown") {
                 a.retire_task_inputs(tid, t.revision);
+            }
+            if matches!(status, "failed" | "cancelled") {
+                a.expire_task_questions(tid, Some(t.revision));
             }
             let assignee_id = t.assignee_id.clone();
             let title = t.title.clone();
@@ -1187,6 +1330,9 @@ impl Workspace {
         t.error = reason.into();
         if matches!(status, "failed" | "cancelled" | "unknown") {
             a.retire_task_inputs(tid, t.revision);
+        }
+        if matches!(status, "failed" | "cancelled") {
+            a.expire_task_questions(tid, Some(t.revision));
         }
         // A user-authored revision may have no input cap. Carry the task ceiling
         // and the worker's confirmed mode onto the automatic report turn.
@@ -1280,7 +1426,9 @@ impl Workspace {
             let a = self.members.get_mut(&aid).unwrap();
             a.in_flight = false;
             for approval in &mut a.approvals {
-                if approval.status == "pending" { approval.status = "expired".into(); }
+                if approval.status == "pending" && approval.method != "task_question" {
+                    approval.status = "expired".into();
+                }
             }
             if a.status != "error" {
                 a.status = "idle".into();
@@ -1400,6 +1548,23 @@ mod tests {
         }
         q
     }
+    #[test]
+    fn ordinary_chat_does_not_answer_a_lone_background_question() {
+        for mode in [SendMode::Steer, SendMode::Queue] {
+            let mut w = configured_workspace();
+            let owner = w.main.clone();
+            let tid = assign(&mut w, &owner, &owner);
+            let question = w.task_ask(&tid, &json!({"question":"LRU or LFU?"})).unwrap();
+            let quote = format!("question:{}", text(&question, "approval_id"));
+            w.chat(&owner, id(), "翻译论文".into(), String::new(), String::new(), mode).unwrap();
+            assert_eq!(w.members[&owner].queue.last().unwrap().text, "翻译论文");
+            assert_eq!(w.members[&tid].approvals[0].status, "pending");
+            assert!(!w.members[&tid].queue.iter().any(|q| q.text.contains("翻译论文")));
+            w.chat(&owner, id(), "LRU".into(), quote, String::new(), mode).unwrap();
+            assert_eq!(w.members[&tid].approvals[0].answer, "LRU");
+        }
+    }
+
     #[test]
     fn stopping_waiting_handoff_reports_only_to_assignee() {
         let mut w = configured_workspace();

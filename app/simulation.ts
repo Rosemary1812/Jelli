@@ -13,7 +13,7 @@ const main = "demo-main", helper = "demo-helper";
 const unsupported = async (): Promise<never> => { throw new Error("模拟会话不支持此操作。"); };
 
 function message(id: string, role: string, text: string, status = "completed"): Message {
-  return { id, role, text, status, at: new Date().toISOString(), replyTo: "", statusDetail: "",
+  return { id, role, text, status, editedAt: "", editHistory: [], at: new Date().toISOString(), replyTo: "", statusDetail: "",
     relatedAgentId: "", relatedTaskId: "", content: [] };
 }
 
@@ -64,6 +64,7 @@ export function createSimulation(scene: string): PersonalModule {
   const files = ["观测记录.csv", "站点目录.csv", "历史水温.csv"];
   let approvals = files.slice(0, count).map((file, index) => ({
     id: "approval-" + (index + 1), taskId: task?.id ?? "", status: "pending",
+    category: "", options: [], answer: "", answeredBy: "", taskRevision: task?.revision ?? 0,
     method: "item/commandExecution/requestApproval",
     detail: scene === "超长命令" ? "cat " + Array.from({ length: 48 }, (_, i) => "站点-" + (i + 1) + "/观测记录.csv").join(" ") : "cat " + file,
   }));

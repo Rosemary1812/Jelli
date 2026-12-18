@@ -552,6 +552,7 @@ fn run_turn(
                             method: text(&v, "method"),
                             detail,
                             status: "pending".into(),
+                            ..Default::default()
                         });
                         Ok(())
                     })?;
