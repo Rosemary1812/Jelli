@@ -10,8 +10,8 @@ pub enum SendMode {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Permission {
-    ReadOnly,
     #[default]
+    #[serde(alias = "readonly")]
     Ask,
     Auto,
     Full,
@@ -19,7 +19,6 @@ pub enum Permission {
 impl Permission {
     pub fn label(self) -> &'static str {
         match self {
-            Self::ReadOnly => "readonly",
             Self::Ask => "ask",
             Self::Auto => "auto",
             Self::Full => "full",
@@ -27,11 +26,10 @@ impl Permission {
     }
     pub fn parse(raw: &str) -> Result<Self, String> {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "readonly" | "read_only" | "read-only" => Ok(Self::ReadOnly),
             "ask" => Ok(Self::Ask),
             "auto" => Ok(Self::Auto),
             "full" => Ok(Self::Full),
-            other => Err(format!("未知的权限模式：{other}（仅支持 readonly / ask / auto / full）")),
+            other => Err(format!("未知的权限模式：{other}（仅支持 ask / auto / full）")),
         }
     }
 }
@@ -225,9 +223,7 @@ impl Member {
         self.engine_for(self.queue.iter().find(|q| q.status == "sending"))
     }
     pub fn writes_project(&self) -> bool {
-        self.permission != Permission::ReadOnly
-            && self.effective_permission != Some(Permission::ReadOnly)
-            && !matches!(self.settings.kernel.as_str(), "" | "pi")
+        !matches!(self.settings.kernel.as_str(), "" | "pi")
     }
     pub fn task_session(&self, task_id: &str) -> &str {
         self.task_engines.get(task_id).map_or(&self.session, |b| &b.session)
@@ -446,7 +442,11 @@ impl Workspace {
         let titles: HashMap<_, _> = self.tasks.iter().map(|t| (&t.id, &t.title)).collect();
         let mut items = Vec::new();
         for member in self.members.values() {
-            for request in member.approvals.iter().filter(|a| a.status == "pending") {
+            for request in member
+                .approvals
+                .iter()
+                .filter(|a| a.status == "pending" && a.method != "task_question")
+            {
                 items.push(AttentionItem {
                     kind: "approval".into(),
                     agent_id: member.identity().into(),
@@ -474,18 +474,26 @@ impl Workspace {
         let mut approvals = Vec::new();
         let (mut running, mut approving, mut queued) = (0, 0, 0);
         for context in contexts {
-            if context.approvals.iter().any(|p| p.status == "pending") {
+            let ui_approvals = context
+                .approvals
+                .iter()
+                .filter(|p| p.method != "task_question");
+            if ui_approvals.clone().any(|p| p.status == "pending") {
                 approving += 1;
             } else if context.in_flight {
                 running += 1;
             } else if !context.sending() && context.queue.iter().any(|q| q.status == "queued") {
                 queued += 1;
             }
-            approvals.extend(context.approvals.iter().cloned());
+            approvals.extend(ui_approvals.cloned());
         }
         let tasks = self.tasks.iter().filter(|t| self.visible_task(t, aid)).cloned().map(|mut t| {
             let executor = &self.members[self.executor(&t)];
-            if executor.approvals.iter().any(|p| p.task_id == t.id && p.status == "pending") {
+            if executor
+                .approvals
+                .iter()
+                .any(|p| p.task_id == t.id && p.status == "pending" && p.method != "task_question")
+            {
                 t.status = "approval".into();
             } else if executor.sending() && executor.queue.iter().any(|q| q.id == t.turn) {
                 if executor.status == "stopping" {
@@ -592,6 +600,51 @@ impl Workspace {
                 .map(|m| m.related_task_id.clone())
                 .filter(|id| !id.is_empty())
         };
+        let pending_question = {
+            let candidates: Vec<(String, String)> = self
+                .members
+                .values()
+                .filter(|m| m.id == aid || m.owner_id == aid)
+                .flat_map(|m| {
+                    m.approvals
+                        .iter()
+                        .filter(|p| p.status == "pending" && p.method == "task_question")
+                        .map(|p| (p.id.clone(), p.task_id.clone()))
+                })
+                .collect();
+            if let Some(ref tid) = explicit {
+                candidates
+                    .into_iter()
+                    .find(|(_, qtid)| qtid == tid)
+            } else if reply.is_empty() && candidates.len() == 1 {
+                candidates.into_iter().next()
+            } else {
+                None
+            }
+        };
+        if let Some((qid, qtid)) = pending_question {
+            let ts = now();
+            {
+                let a = self.member_mut(aid)?;
+                a.messages.push(Message {
+                    id: mid,
+                    role: "user".into(),
+                    text: text.clone(),
+                    status: "sent".into(),
+                    at: ts.clone(),
+                    reply_to: reply,
+                    related_task_id: qtid,
+                    ..Default::default()
+                });
+                a.last_active_at = ts;
+            }
+            self.answer_approval(
+                aid,
+                &json!({"id": qid, "decision": "accept", "answer": text}),
+                true,
+            )?;
+            return Ok(());
+        }
         let target = if let Some(tid) = explicit {
             let target = self.tasks.iter().position(|t| {
                 t.id == tid && self.visible_task(t, aid)
@@ -1412,7 +1465,6 @@ pub fn task_ceiling(task: &Task) -> Permission {
     match task.permission_ceiling.as_str() {
         "full" | "" => Permission::Full,
         "auto" => Permission::Auto,
-        "readonly" | "read_only" | "read-only" => Permission::ReadOnly,
         _ => Permission::Ask,
     }
 }
@@ -1886,7 +1938,7 @@ mod tests {
     }
 
     #[test]
-    fn pr4_covers_parallel_cross_agent_tasks_readonly_config_handoff_cascade_stop_and_continue_warnings() {
+    fn pr4_covers_parallel_cross_agent_tasks_config_handoff_cascade_stop_and_continue_warnings() {
         let dir = tempfile::tempdir().unwrap();
         let proj_a = dir.path().join("proj-a");
         let proj_b = dir.path().join("proj-b");
@@ -1909,10 +1961,10 @@ mod tests {
                 &star,
                 &json!({
                     "target_id": "Mushroom",
-                    "title": "只读排查",
+                    "title": "受限排查",
                     "goal": "排查性能问题",
                     "model": "o3-mini",
-                    "permission": "readonly",
+                    "permission": "ask",
                     "cwd": proj_a.to_string_lossy(),
                 }),
                 false,
@@ -1939,11 +1991,10 @@ mod tests {
         assert_ne!(t1["session_id"], t2["session_id"]);
         assert!(w.members[&mush].queue.is_empty());
         assert_eq!(w.members[&tid1].settings.codex_model, "o3-mini");
-        assert_eq!(w.members[&tid1].permission, Permission::ReadOnly);
-        assert!(!w.members[&tid1].writes_project());
-        assert_eq!(t1["permission"], "readonly");
+        assert_eq!(w.members[&tid1].permission, Permission::Ask);
+        assert_eq!(t1["permission"], "ask");
 
-        // 2. ReadOnly caller cannot escalate a child task to full permission
+        // 2. Ask-capped caller cannot escalate a child task to full permission
         let err = w
             .assign(
                 &tid1,

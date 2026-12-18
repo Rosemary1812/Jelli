@@ -331,7 +331,7 @@ impl Turn {
     }
     fn native_mode<'a>(&self, modes: [&'a str; 3]) -> &'a str {
         modes[match self.mode.as_str() {
-            "readonly" | "ask" => 0,
+            "ask" => 0,
             "auto" => 1,
             "full" => 2,
             _ => unreachable!(),
@@ -341,7 +341,7 @@ impl Turn {
 pub fn run() -> Result<()> {
     let kernel = env::var("PERSONAL_KERNEL")?;
     let mode = env::var("PERSONAL_PERMISSION_MODE")?;
-    if !matches!(mode.as_str(), "readonly" | "ask" | "auto" | "full") {
+    if !matches!(mode.as_str(), "ask" | "auto" | "full") {
         return Err("未知的对话权限".into());
     }
     let argv = command(

@@ -138,11 +138,7 @@ impl Workspace {
         let caller_perm = if user {
             Permission::Full
         } else {
-            let p = self.event_caller_permission(caller)?;
-            if p <= Permission::ReadOnly {
-                return Err("只读权限下不能创建事件触发规则".into());
-            }
-            p
+            self.event_caller_permission(caller)?
         };
 
         let event_type = args
@@ -312,12 +308,7 @@ impl Workspace {
         args: &Value,
         user: bool,
     ) -> Result<Value, String> {
-        if !user {
-            let p = self.event_caller_permission(caller)?;
-            if p <= Permission::ReadOnly {
-                return Err("只读权限下不能修改或删除事件规则".into());
-            }
-        }
+        let _ = (caller, user);
         let rule_id = args
             .get("id")
             .or_else(|| args.get("rule_id"))
@@ -370,12 +361,6 @@ impl Workspace {
         args: &Value,
         user: bool,
     ) -> Result<Value, String> {
-        if !user {
-            let p = self.event_caller_permission(caller)?;
-            if p <= Permission::ReadOnly {
-                return Err("只读权限下不能主动发送触发事件".into());
-            }
-        }
         let event_type = args
             .get("event_type")
             .and_then(Value::as_str)
@@ -505,8 +490,8 @@ impl Workspace {
                 Permission::Full
             } else {
                 match self.members.get(&rule.creator_id).map(|m| m.permission) {
-                    Some(p) if p > Permission::ReadOnly => p,
-                    _ => {
+                    Some(p) => p,
+                    None => {
                         skipped_rules.push(format!("{}:creator_revoked", rule.id));
                         continue;
                     }

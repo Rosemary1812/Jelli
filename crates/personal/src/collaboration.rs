@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::{Permission, Workspace};
+use crate::model::Workspace;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -96,17 +96,6 @@ impl Workspace {
         }))
     }
 
-    fn caller_effective_permission(&self, caller: &str) -> Result<Permission, String> {
-        let m = self.member(caller)?;
-        let owner_perm = self
-            .members
-            .get(m.identity())
-            .map(|o| o.permission)
-            .unwrap_or(m.permission);
-        let eff = m.effective_permission.unwrap_or(m.permission);
-        Ok(eff.min(m.permission).min(owner_perm))
-    }
-
     fn resolve_main_agent_id(&self, raw: &str) -> Result<String, String> {
         if let Some(m) = self.members.get(raw)
             && m.owner_id.is_empty()
@@ -135,12 +124,7 @@ impl Workspace {
         args: &Value,
         user: bool,
     ) -> Result<Value, String> {
-        if !user {
-            let caller_perm = self.caller_effective_permission(caller)?;
-            if caller_perm <= Permission::ReadOnly {
-                return Err("只读权限下不能修改 Agent 身份信息".into());
-            }
-        }
+        let _ = (caller, user);
 
         let target_raw = args
             .get("agent_id")
@@ -345,9 +329,46 @@ impl Workspace {
             event_chain_depth: chain_depth as u32,
         };
         let source_identity = self.member(caller)?.identity().to_owned();
+        let identity_id = source_identity.clone();
+        let task_title = if !task_id.is_empty() {
+            self.tasks
+                .iter()
+                .find(|t| t.id == task_id)
+                .map(|t| t.title.clone())
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
         let member = self.member_mut(caller)?;
         member.approvals.push(approval);
-        member.last_active_at = now();
+        let ts = now();
+        member.last_active_at = ts.clone();
+
+        // Post the question directly as a normal chat message in the owner's main session
+        // instead of surfacing a binary approval card in the desktop UI.
+        let mut chat_text = if !task_title.is_empty() {
+            format!("【任务提问 · {task_title}】\n{question}")
+        } else {
+            question.clone()
+        };
+        if !options.is_empty() {
+            chat_text.push_str("\n\n可选项：");
+            for (idx, opt) in options.iter().enumerate() {
+                chat_text.push_str(&format!("\n{}. {opt}", idx + 1));
+            }
+        }
+        let owner = self.member_mut(&identity_id)?;
+        owner.messages.push(Message {
+            id: id(),
+            role: "assistant".into(),
+            text: chat_text,
+            status: "sent".into(),
+            at: ts.clone(),
+            related_agent_id: caller.to_owned(),
+            related_task_id: task_id.clone(),
+            ..Default::default()
+        });
+        owner.last_active_at = ts;
 
         self.dispatch_event_internal(
             None,
@@ -450,10 +471,6 @@ impl Workspace {
         }
 
         if !user {
-            let caller_perm = self.caller_effective_permission(caller)?;
-            if caller_perm <= Permission::ReadOnly {
-                return Err("只读权限下不能代答子会话提问或确认".into());
-            }
             if is_sensitive_approval(&approval_snap) {
                 return Err("该确认涉及敏感操作，必须由用户本人确认".into());
             }
@@ -531,8 +548,13 @@ impl Workspace {
                 None
             };
             let msg_id = id();
+            let header = if user {
+                "[来源：用户答复]".to_owned()
+            } else {
+                format!("[来源：上级代答 · {caller_name}]")
+            };
             let prompt = format!(
-                "[来源：上级代答 · {caller_name}]\n针对提问「{}」的答复：\n{}",
+                "{header}\n针对提问「{}」的答复：\n{}",
                 approval_snap.detail, effective_answer
             );
             let m = self.member_mut(&target_member_id)?;
@@ -585,7 +607,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Workspace;
+    use crate::model::{Permission, Workspace};
     use serde_json::json;
 
     #[test]
@@ -675,19 +697,6 @@ mod tests {
         // History and memory preserved
         assert_eq!(w.member(&mush).unwrap().memories.len(), 1);
         assert_eq!(w.member(&mush).unwrap().messages.len(), 1);
-
-        // ReadOnly caller cannot modify profiles
-        w.member_mut(&star).unwrap().permission = Permission::ReadOnly;
-        w.member_mut(&star).unwrap().effective_permission = Some(Permission::ReadOnly);
-        let err = w
-            .update_agent_profile(
-                dir.path(),
-                &star,
-                &json!({"agent_id": "墨鱼", "duty": "越权修改"}),
-                false,
-            )
-            .unwrap_err();
-        assert!(err.contains("只读"), "{err}");
     }
 
     #[test]
