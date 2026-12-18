@@ -188,6 +188,12 @@ fn admit(w: &mut Workspace) -> Result<Vec<(Member, Input)>, String> {
         if let Some(history) = handoff {
             q.text = format!("{history}\n\n当前输入：\n{}", q.text);
         }
+        let mode = q.permission_cap.unwrap_or(owner_permission)
+            .min(owner_permission).min(member.permission).min(assigned_cap);
+        // A manual retry must never gain permissions granted after this attempt.
+        if q.assignment.is_none() && q.parent.is_empty() && !q.id.starts_with("routine:") {
+            q.permission_cap = Some(mode);
+        }
         q.status = "sending".into();
         let q = q.clone();
         member.status = "running".into();
@@ -195,8 +201,6 @@ fn admit(w: &mut Workspace) -> Result<Vec<(Member, Input)>, String> {
         member.activity = "正在连接内核".into();
         member.last_active_at = now();
         member.delivery(&q.id, "sending");
-        let mode = q.permission_cap.unwrap_or(owner_permission)
-            .min(owner_permission).min(member.permission).min(assigned_cap);
         member.effective_permission = None;
         member.permission_detail.clear();
         let (engine, session) = member.engine_for(Some(&q));
@@ -288,6 +292,23 @@ struct Outcome {
     status: &'static str,
     reason: String,
 }
+fn failure_status(member: &Member, q: &Input, submitted: bool, sent: bool) -> &'static str {
+    if !submitted && q.id.starts_with("routine:") {
+        "unstarted"
+    } else if !submitted && q.parent.is_empty() && q.assignment.is_none()
+        && q.joined.is_empty() && !q.standalone && !q.id.starts_with("ui-event-")
+        && member.messages.iter().any(|m| m.id == q.id && m.role == "user")
+    {
+        "not_sent"
+    } else if sent {
+        "unknown"
+    } else if !q.parent.is_empty() {
+        "unsent"
+    } else {
+        "failed"
+    }
+}
+
 fn run_turn(
     app: &App,
     member: &Member,
@@ -296,6 +317,8 @@ fn run_turn(
     rx: &mpsc::Receiver<Control>,
 ) -> Outcome {
     let mut sent = false;
+    // Process startup failures are safe to retry. Once a prompt is submitted,
+    // only a local adapter that never wrote it to its peer can attest non-delivery.
     let mut submitted = false;
     let mut body = String::new();
     let mut failure = String::new();
@@ -546,8 +569,12 @@ fn run_turn(
                     })?;
                 }
                 "agent_settled" => {
-                    if v["unsent"] == true && q.id.starts_with("routine:") && v["aborted"] != true {
+                    if v["unsent"] == true && v["aborted"] != true
+                        && (q.id.starts_with("routine:") || (member.settings.kernel != "pi"
+                            && q.parent.is_empty() && !failure.is_empty() && body.is_empty()))
+                    {
                         submitted = false;
+                        sent = false;
                         return Err(failure.clone());
                     }
                     if v["unsent"] == true && !q.parent.is_empty() {
@@ -563,15 +590,7 @@ fn run_turn(
     })();
     match result {
         Err(reason) => Outcome {
-            status: if !submitted && q.id.starts_with("routine:") {
-                "unstarted"
-            } else if sent {
-                "unknown"
-            } else if !q.parent.is_empty() {
-                "unsent"
-            } else {
-                "failed"
-            },
+            status: failure_status(member, q, submitted, sent),
             reason,
             body,
         },
@@ -654,4 +673,71 @@ fn record_usage(app: &App, aid: &str, turn: &str, raw: &Value) -> Result<(), Str
         usage.report(raw);
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+
+    fn setup() -> (Workspace, String, Member, Input) {
+        let mut w = Workspace::new(std::path::Path::new("/tmp"));
+        let aid = w.main.clone();
+        let a = w.member_mut(&aid).unwrap();
+        a.settings.name = "小满".into();
+        a.settings.kernel = "codex".into();
+        a.permission = model::Permission::Ask;
+        a.enqueue("m".into(), "引用原文和消息".into(), "消息".into(), "user", "source".into(), None);
+        let (member, q) = admit(&mut w).unwrap().pop().unwrap();
+        (w, aid, member, q)
+    }
+
+    #[test]
+    fn retry_only_applies_to_confirmed_non_delivery_of_direct_messages() {
+        let (_, _, a, mut q) = setup();
+        assert_eq!(failure_status(&a, &q, false, false), "not_sent");
+        assert_eq!(failure_status(&a, &q, true, true), "unknown");
+        assert_eq!(failure_status(&a, &q, true, false), "failed");
+        q.assignment = Some("task".into());
+        assert_eq!(failure_status(&a, &q, false, false), "failed");
+        q.assignment = None;
+        q.parent = "original".into();
+        assert_eq!(failure_status(&a, &q, false, false), "unsent");
+        q.id = "routine:one:123".into();
+        assert_eq!(failure_status(&a, &q, false, false), "unstarted");
+    }
+
+    #[test]
+    fn retry_preserves_quote_and_permissions_without_automatic_or_duplicate_send() {
+        let (mut w, aid, _, mut input) = setup();
+        w.member_mut(&aid).unwrap().permission = model::Permission::Full;
+        for _ in 0..2 {
+            w.finish(&aid, &input, "", "not_sent", "会话已在别处打开");
+            w = serde_json::from_value(json!(w)).unwrap();
+            w.recover();
+            assert!(admit(&mut w).unwrap().is_empty());
+            let a = w.member_mut(&aid).unwrap();
+            assert_eq!(a.messages.len(), 1);
+            assert_eq!(a.messages[0].status, "not_sent");
+            assert_eq!(a.messages[0].status_detail, "会话已在别处打开");
+            assert!(!guidance::delivered(&a.messages[0]));
+            a.resume_input("m").unwrap();
+            a.resume_input("m").unwrap();
+            assert_eq!(a.queue.len(), 1);
+            assert_eq!(a.messages[0].status, "queued");
+            assert!(a.messages[0].status_detail.is_empty());
+            let (actor, next) = admit(&mut w).unwrap().pop().unwrap();
+            assert!(actor.permission == model::Permission::Ask);
+            assert_eq!(next.id, "m");
+            assert_eq!(next.text, "引用原文和消息");
+            assert_eq!(actor.messages[0].reply_to, "source");
+            assert!(admit(&mut w).unwrap().is_empty());
+            input = next;
+        }
+        w.finish(&aid, &input, "收到", "review", "");
+        let a = w.member_mut(&aid).unwrap();
+        assert_eq!(a.messages.len(), 2);
+        assert_eq!(a.messages[0].status, "sent");
+        a.resume_input("m").unwrap();
+        assert!(a.queue.is_empty());
+    }
 }

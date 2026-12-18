@@ -1,4 +1,4 @@
-"""Exercise Tidepool's workspace tools using the actual turn token and HTTP server."""
+"""Exercise Jelli's workspace tools using the actual turn token and HTTP server."""
 import json
 import os
 import subprocess

@@ -198,8 +198,11 @@ def test():
             def chat_wait(aid, text, tag):
                 before = len(records(tag))
                 rpc("chat", agentId=aid, id=str(uuid.uuid4()), text=text)
-                until(lambda: len(records(tag)) > before, f"reply {tag}", 20)
-                return records(tag)[before]
+                # A background task report may reach the same agent before this turn.
+                def matching_turn():
+                    return next((e for e in records(tag)[before:]
+                                 if text in e["text"].splitlines()), None)
+                return until(matching_turn, f"reply {tag}", 20)
 
             base = rpc("snapshot")["settings"]
             connect_assistant(rpc, acp_cfg(base, log, "小星", str(ws), "STAR"), "小星")

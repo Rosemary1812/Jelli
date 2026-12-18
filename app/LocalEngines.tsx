@@ -1,6 +1,6 @@
 import { computed, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { Personal } from "personal/native";
+import type { Personal } from "personal/native";
 import { c, row } from "./palette";
 import { Note, SettingButton, SettingField } from "./SettingsControls";
 
@@ -8,7 +8,7 @@ type LocalEngine = Awaited<ReturnType<typeof Personal.localEngines>>[number];
 type Diagnosis = { kind: "running" } | { kind: "success" } | { kind: "failed"; reason: string };
 type Page = { kind: "list" } | { kind: "detail"; id: string } | { kind: "edit"; engine?: LocalEngine };
 
-function EngineForm(p: { engine?: LocalEngine; cancel: () => void; saved: (id: string) => void }) {
+function EngineForm(p: { client: typeof Personal; engine?: LocalEngine; cancel: () => void; saved: (id: string) => void }) {
   const name = signal(p.engine?.name ?? ""), command = signal(p.engine?.command ?? "");
   const args = signal(JSON.stringify(p.engine?.args ?? [])), model = signal(p.engine?.model ?? "");
   const error = signal(""), saving = signal(false);
@@ -22,7 +22,7 @@ function EngineForm(p: { engine?: LocalEngine; cancel: () => void; saved: (id: s
       error.set("每个启动参数都须为字符串。"); return;
     }
     saving.set(true);
-    try { p.saved(await Personal.saveLocalEngine(p.engine?.id ?? "", name().trim(), command().trim(), parsed, model().trim())); }
+    try { p.saved(await p.client.saveLocalEngine(p.engine?.id ?? "", name().trim(), command().trim(), parsed, model().trim())); }
     catch (e) { error.set(String(e)); }
     finally { saving.set(false); }
   }
@@ -39,7 +39,7 @@ function EngineForm(p: { engine?: LocalEngine; cancel: () => void; saved: (id: s
   </Scroll>;
 }
 
-export function LocalEngines() {
+export function LocalEngines(p: { client: typeof Personal; }) {
   const engines = signal<LocalEngine[]>([]), page = signal<Page>({ kind: "list" });
   const scanning = signal(false), error = signal(""), showMissing = signal(false);
   let scanNumber = 0;
@@ -59,7 +59,7 @@ export function LocalEngines() {
     if (scanning()) return;
     scanNumber++; scanning.set(true); error.set(""); diagnoses.set({});
     try {
-      engines.set(await Personal.localEngines());
+      engines.set(await p.client.localEngines());
       if (focus) page.set({ kind: "detail", id: focus });
     } catch (e) { error.set(String(e)); }
     finally { scanning.set(false); }
@@ -73,7 +73,7 @@ export function LocalEngines() {
       if (scanAtStart === scanNumber) diagnoses.set({ ...diagnoses(), [engine.id]: result });
     };
     record({ kind: "running" });
-    try { await Personal.diagnoseLocalEngine(engine.id); record({ kind: "success" }); }
+    try { await p.client.diagnoseLocalEngine(engine.id); record({ kind: "success" }); }
     catch (e) { record({ kind: "failed", reason: String(e) }); }
   }
   function EngineRow(p: { item: LocalEngine }) {
@@ -112,7 +112,7 @@ export function LocalEngines() {
       <View style={{ ...row, flexWrap: "wrap" }}><SettingButton label="诊断连接" disabled={diagnoses()[engine().id]?.kind === "running"} selected onPress={() => { void diagnose(engine()); }} />
         <If when={engine().kernel === "custom"}><SettingButton label="编辑连接" onPress={() => page.set({ kind: "edit", engine: engine() })} /></If></View>
     </Scroll>}</If>
-    <If when={page().kind === "edit"}><EngineForm engine={edited()} cancel={() => { const current = edited(); if (current) inspect(current); else list(); }}
+    <If when={page().kind === "edit"}><EngineForm client={p.client} engine={edited()} cancel={() => { const current = edited(); if (current) inspect(current); else list(); }}
       saved={id => { list(); void scan(id); }} /></If>
   </View>;
 }

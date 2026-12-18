@@ -8,6 +8,9 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
     await app.type("id:composer", "保留搜索前的草稿");
     await app.press("收起侧栏");
     expect(app.shows("展开侧栏")).toBe(true);
+    await app.hover("id:agent-小满");
+    await app.wait(1200);
+    expect(app.texts().some(text => text.startsWith("小满 · "))).toBe(false);
     await app.press("搜索 Agent");
     await app.waitFor("id:agent-search-input");
     await app.type("id:agent-search-input", "阿青");

@@ -1,6 +1,6 @@
 import { expect, open, test } from "nsh/test";
 
-test("Activity keeps reminders, history and switches scoped to the open assistant", async () => {
+test("Profile keeps reminders, history and switches scoped to the open assistant", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
   await app.waitFor("id:avatar");
   await app.press("id:avatar");

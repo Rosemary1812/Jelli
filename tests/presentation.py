@@ -121,6 +121,12 @@ for line in sys.stdin:
    self.assertEqual([m['id'] for m in incoming], [shared])
    self.assertEqual(incoming[0]['related_task_id'], tid)
    self.assertEqual(incoming[0]['related_agent_id'], worker)
+   self.assertEqual(incoming[0]['content'][0]['agent_id'], worker)
+   indexed = self.rpc('attachment_list', {'task_id':tid})['attachments']
+   self.assertEqual([(f['message_id'], f['agent_id']) for f in indexed], [(shared, worker)])
+   main = self.rpc('snapshot', {'agentId':worker})['messages']
+   self.assertEqual([m['id'] for m in main if m['related_task_id']==tid], [shared])
+   self.assertNotIn('Show the file', json.dumps(main))
    self.assertEqual(self.rpc('snapshot', {'agentId':other})['received_files'], [])
    worker_files = [m['id'] for m in self.rpc('snapshot', {'agentId':worker})['messages'] if m['content']]
    self.assertEqual(worker_files, [private, shared])
@@ -139,6 +145,7 @@ for line in sys.stdin:
    ]
    # The old record's containing conversation supplies the missing owner.
    del next(m for m in data['members'][worker]['messages'] if m['id']==shared)['content'][0]['agent_id']
+   del next(m for m in data['members'][tid]['messages'] if m['id']==shared)['content'][0]['agent_id']
    db.execute('update agents_workspace set body=?', [json.dumps(data)])
   self.start()
   def restored():
