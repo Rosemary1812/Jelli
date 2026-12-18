@@ -1327,6 +1327,10 @@ impl Workspace {
         let parent_task = self.tasks.iter().find(|p| p.id == parent);
         let parent_assignment = parent_task.map(|p| p.id.clone());
         let revision = parent_task.map(|p| p.revision).unwrap_or(0);
+        let report_chain_depth = t
+            .event_chain_depth
+            .max(parent_task.map(|p| p.event_chain_depth).unwrap_or(0))
+            .min(u8::MAX as u32) as u8;
         let destination = parent_task.map(|p| self.executor(p).to_owned()).unwrap_or(requester);
         let recipient = self.members.get_mut(&destination).unwrap();
         if parent_task.is_some_and(|p| !matches!(p.status.as_str(), "queued" | "running" | "waiting")) {
@@ -1342,8 +1346,10 @@ impl Workspace {
             String::new(),
             parent_assignment,
         );
-        recipient.queue.last_mut().unwrap().revision = revision;
-        recipient.queue.last_mut().unwrap().permission_cap = Some(report_permission);
+        let last_q = recipient.queue.last_mut().unwrap();
+        last_q.revision = revision;
+        last_q.permission_cap = Some(report_permission);
+        last_q.event_chain_depth = report_chain_depth;
         let msg = recipient.messages.last_mut().unwrap();
         msg.related_agent_id = assignee;
         msg.related_task_id = tid.clone();
