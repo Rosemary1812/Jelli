@@ -75,6 +75,9 @@ pub struct Member {
     pub last_active_at: String,
     pub error: String,
     pub messages: Vec<Message>,
+    // Only inputs folded into another turn need an explicit association.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub agent_turns: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub usage: BTreeMap<String, crate::local_settings::TurnUsage>,
     pub memories: Vec<Memory>,
@@ -121,6 +124,7 @@ impl Member {
             last_active_at: String::new(),
             error: String::new(),
             messages: vec![],
+            agent_turns: BTreeMap::new(),
             usage: Default::default(),
             memories: vec![],
             memory_records: vec![],

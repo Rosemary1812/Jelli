@@ -48,6 +48,20 @@ impl Member {
             .iter_mut()
             .filter(|m| m.id == mid || q.joined.contains(&m.id))
         {
+            if m.role == "agent" {
+                let turn = match status {
+                    "guided" => Some(&q.parent),
+                    "sending" => Some(&q.id),
+                    _ => None,
+                };
+                if let Some(turn) = turn {
+                    if turn == &m.id {
+                        self.agent_turns.remove(&m.id);
+                    } else if !turn.is_empty() {
+                        self.agent_turns.insert(m.id.clone(), turn.clone());
+                    }
+                }
+            }
             m.status_detail.clear();
             m.status = if status == "queued" && !q.parent.is_empty() {
                 "guiding"
@@ -63,6 +77,11 @@ impl Member {
     pub fn finish_guidance(&mut self, turn: &Input, outcome: &str) {
         let mut pending = Vec::new();
         let mut uncertain = false;
+        let superseded_task = turn.assignment.as_ref().is_some_and(|tid| {
+            self.queue
+                .iter()
+                .any(|other| other.assignment.as_deref() == Some(tid.as_str()) && other.revision > turn.revision)
+        });
         self.queue.retain(|q| {
             if q.parent != turn.id {
                 return true;
@@ -76,7 +95,19 @@ impl Member {
                     }
                 }
                 "deferred" => {
-                    uncertain = true;
+                    let is_agent = self
+                        .messages
+                        .iter()
+                        .any(|m| m.id == q.id && m.role == "agent");
+                    if is_agent && superseded_task {
+                        if let Some(m) = self.messages.iter_mut().find(|m| m.id == q.id) {
+                            m.status = "outdated".into();
+                        }
+                        return false;
+                    }
+                    if !is_agent {
+                        uncertain = true;
+                    }
                     pending.push(q.clone());
                 }
                 "guiding" => pending.push(q.clone()),
@@ -88,6 +119,9 @@ impl Member {
             return;
         }
         let mut next = pending.remove(0);
+        if !uncertain && next.revision == 0 {
+            next.revision = turn.revision;
+        }
         let mut text = format!(
             "原任务：\n{}\n上一轮可能已部分执行，请先核对当前实际进度，避免重复已完成的操作，再按以下补充继续：\n{}",
             turn.text, next.text
