@@ -1,3 +1,4 @@
+import { DeveloperSettings, type createDeveloperTools } from "./DeveloperTools";
 import { Scroll, setColorScheme, signal, Storage, Text, View } from "nsh";
 import { Button, Dialog } from "nsh/base";
 import manifest from "./nsh.json";
@@ -8,7 +9,7 @@ import { LocalUsage } from "./LocalUsage";
 
 const sections = [
   { id: "general", label: "通用" }, { id: "engines", label: "本机引擎" },
-  { id: "usage", label: "用量" }, { id: "shortcuts", label: "快捷键" }, { id: "about", label: "关于" },
+  { id: "usage", label: "用量" }, { id: "shortcuts", label: "快捷键" }, { id: "about", label: "关于" }, { id: "developer", label: "开发者" },
 ] as const;
 type Section = typeof sections[number]["id"];
 type Appearance = "system" | "light" | "dark";
@@ -67,7 +68,7 @@ export function createGlobalSettings() {
   };
 }
 
-export function GlobalSettings(p: { settings: ReturnType<typeof createGlobalSettings>; viewport: { width: number; height: number } }) {
+export function GlobalSettings(p: { developer: ReturnType<typeof createDeveloperTools>; settings: ReturnType<typeof createGlobalSettings>; viewport: { width: number; height: number } }) {
   const s = p.settings;
   const width = () => Math.min(764, p.viewport.width - 24);
   const height = () => Math.min(480, p.viewport.height - 28);
@@ -109,6 +110,7 @@ export function GlobalSettings(p: { settings: ReturnType<typeof createGlobalSett
         { action: "搜索 Agent", keys: "⌘ K" }, { action: "打开首个搜索结果", keys: "Return" },
         { action: "发送消息", keys: "Return" }, { action: "关闭搜索、引用回复或事项面板", keys: "Esc" },
       ]}>{item => <View style={{ ...row, paddingVertical: 12, borderBottomWidth: 1, borderColor: c.line }}><Text style={{ flex: 1, color: c.text, fontSize: 14 }}>{item().action}</Text><Text style={{ color: c.muted, fontSize: 13 }}>{item().keys}</Text></View>}</Each></Scroll></If>
+      <If when={s.section() === "developer"}><DeveloperSettings tools={p.developer} close={s.close} /></If>
       <If when={s.section() === "about"}><View style={{ gap: 8 }}><Text style={{ fontSize: 20, fontWeight: "600", color: c.text }}>Tidepool · 水族馆</Text>
         <Note text={`版本 ${manifest.version}`} /><Note text="与本机 Agent 聊天，管理它们的任务和记忆。" /></View></If>
     </View>

@@ -1,3 +1,5 @@
+import { BubbleBody, bubbleStyle } from "./ChatBubble";
+import { createDeveloperTools } from "./DeveloperTools";
 import { Canvas, Path2D, mount, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
 import { Button, Dialog, Input, Popover, TextView, Tooltip } from "nsh/base";
 import { currentWindow, Tray } from "nsh/desktop";
@@ -14,6 +16,7 @@ import { AgentSetup } from "./AgentSetup";
 import { c, dark, row } from "./palette";
 import { Avatar } from "./Avatar";
 import { AgentEngineEditor, engineSummary } from "./AgentEngineEditor";
+import { TaskCard } from "./TaskCard";
 import { taskCards } from "./task-cards";
 import { AgentActivity } from "./AgentActivity";
 import { clockTime, dayLabel, timestamp } from "./sidebar-dates";
@@ -127,6 +130,7 @@ function App() {
   let arrivalTime = 0;
   const startupError = signal("");
   let mounted = true, started = false, starting = false;
+  const developer = createDeveloperTools(state);
   const window = currentWindow();
   window.set({ title: "Tidepool", titleBar: { style: "hidden", height: 42 } });
   window.on("closePress", () => window.hide());
@@ -507,12 +511,8 @@ function App() {
         started = true;
         if (reduceMotion()) lift.set(0);
         else lift.timing(0, { duration: 220, easing: Easing.out(Easing.cubic) });
-      }} style={{ transform: lift ? [{ translateY: lift }] : undefined, maxWidth: "88%", flexShrink: 1, paddingHorizontal: 16, paddingVertical: 9, borderRadius: 22, backgroundColor: user() ? c.accent : c.bubble }}>
-        <If when={p.message().text} else={<Text style={{ color: c.muted, fontSize: 15 }}>正在想…</Text>}>
-          <If when={user()} else={<TextView markdown={p.message().text} options={{ streaming: p.message().status === "streaming" }} selectable styles={{ root: { color: c.text, fontSize: appSettings.fontSize(), lineHeight: appSettings.fontSize() + 6 } }} />}>
-            <View selectable><Text style={{ fontSize: appSettings.fontSize(), lineHeight: appSettings.fontSize() + 6, color: "#ffffff" }}>{p.message().text}</Text></View>
-          </If>
-        </If>
+      }} style={{ transform: lift ? [{ translateY: lift }] : undefined, ...bubbleStyle(user()) }}>
+        <BubbleBody user={user()} text={p.message().text} streaming={p.message().status === "streaming"} size={appSettings.fontSize()} />
       </View>
       <If when={!user() && showStatus()}><MessageStatus message={p.message} /></If>
       <If when={!p.thread && !user()}><Button testID={`reply-${p.message().id}`} accessibilityLabel="引用回复" onPress={() => { void quote(p.message(), anchor); }}
@@ -526,20 +526,14 @@ function App() {
         <If when={p.message().relatedAgentId}><Action label={agentName(p.message().relatedAgentId) ?? "打开 Agent"} onPress={() => openAgent(p.message().relatedAgentId)} /></If>
         <If when={p.message().relatedTaskId && tasks().some(t => t.id === p.message().relatedTaskId)}><Action label="查看事项" onPress={() => openActivity(p.message().relatedTaskId)} /></If>
       </View>}>{current =>
-        <View testID={`task-card-${current().task.id}`} style={{ alignSelf: "flex-start", maxWidth: "92%", minWidth: 180, marginTop: 6, padding: 12, gap: 6, borderRadius: 12, borderWidth: 1, borderColor: c.line, backgroundColor: c.card }}>
-          <Button accessibilityLabel={`查看事项 · ${current().task.title}`} onPress={() => openActivity(current().task.id)}>
-            <Text style={{ fontSize: 14, fontWeight: "600", color: c.text }}>{current().task.title} ›</Text>
-          </Button>
-          <View style={row}>
-            <Button accessibilityLabel={`打开 ${agentName(current().task.assigneeId) ?? "执行者"}`} onPress={() => openAgent(current().task.assigneeId)}>
-              <Text style={{ fontSize: 12, color: c.muted }}>{agentName(current().task.assigneeId) ?? "执行者"}</Text>
-            </Button>
-            <Text style={{ fontSize: 12, color: c.muted }}>· {status(current().approvals.length ? "approval" : current().task.status)}</Text>
-          </View>
-          <Each of={current().approvals} key={a => a.id}>{a => <Action label={`查看审批 · ${a().title}`} onPress={() => { void locateAttention(a()); }} />}</Each>
-          <Each of={current().files} key={f => f.path}>{f => <Action label={`预览 ${f().name}`} disabled={previewingFile()} onPress={() => { void previewFile(f().path); }} />}</Each>
-          <If when={previewError()}><Text style={{ color: c.muted, fontSize: 12 }}>{previewError()}</Text></If>
-        </View>
+        <TaskCard id={current().task.id} title={current().task.title}
+          agent={agentName(current().task.assigneeId) ?? "执行者"}
+          status={status(current().approvals.length ? "approval" : current().task.status)}
+          openTask={() => openActivity(current().task.id)} openAgent={() => openAgent(current().task.assigneeId)}
+          error={previewError()} actions={[
+            ...current().approvals.map(a => ({ id: `approval-${a.id}`, label: `查看审批 · ${a.title}`, press: () => { void locateAttention(a); } })),
+            ...current().files.map(f => ({ id: `file-${f.path}`, label: `预览 ${f.name}`, disabled: previewingFile(), press: () => { void previewFile(f.path); } })),
+          ]} />
       }</If>
       <If when={(!p.thread && count() > 0) || p.message().status === "paused"}><View style={{ ...row, gap: 6, marginTop: 5, paddingHorizontal: 4 }}>
         <If when={!p.thread && count() > 0}><Button testID={`thread-${p.message().id}`} accessibilityLabel={`${count()} 条回复`} onPress={() => { void quote(p.message(), anchor); }}
@@ -792,7 +786,7 @@ function App() {
       </View>
     }</If>
     </View>
-    <If when={appSettings.section()}><GlobalSettings settings={appSettings} viewport={viewport()} /></If>
+    <If when={appSettings.section()}><GlobalSettings developer={developer} settings={appSettings} viewport={viewport()} /></If>
     <If when={reply()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="reply-panel" accessibilityLabel="引用回复" closeOnEscape={!searchOpen() && !composing()} onOpen={() => replyInput?.focus()} onClose={() => mainInput?.focus()} onOpenChange={e => { if (!e.open) closeReply(); }}
       backdropStyle={{ backgroundColor: "transparent" }} style={{ position: "absolute", top: transcriptTop(), bottom: 0, left: chatColumn().x, width: chatColumn().width, backgroundColor: "transparent" }}>
       <View style={{ flex: 1, justifyContent: "center" }}>

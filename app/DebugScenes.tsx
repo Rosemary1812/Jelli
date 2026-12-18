@@ -3,6 +3,7 @@ import { Button } from "nsh/base";
 import { Avatar } from "./Avatar";
 import { avatarLabels, type AvatarState } from "./avatar-state";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
+import { TaskCard } from "./TaskCard";
 import { Files } from "./Media";
 import { GenUI } from "./GenUI";
 import { c, dark, row } from "./palette";
@@ -19,17 +20,18 @@ const replies: Record<AvatarState, string> = {
 const labels = ["执行中", "需要确认", "已完成", "执行失败", "已停止"] as const;
 
 function Choice(p: { id: string; label: string; active?: boolean; press: () => void }) {
-  return <Button testID={`scene-${p.id}`} onPress={p.press} hoverStyle={{ backgroundColor: c.bubble }}
+  return <Button testID={`scene-${p.id}`} onPress={p.press} hoverStyle={{ backgroundColor: p.active ? c.accent : c.bubble }}
     style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 9, backgroundColor: p.active ? c.accent : c.card }}>
     <Text style={{ fontSize: 12, color: p.active ? "#ffffff" : c.text }}>{p.label}</Text>
   </Button>;
 }
 
 function Assignment() {
+  const detail = signal("");
   const status = signal<typeof labels[number]>("需要确认");
   return <View style={{ gap: 12 }}>
     <View style={{ ...row, flexWrap: "wrap" }}>
-      <Each of={[...labels]}>{label => <Choice id={label()} label={label()} active={status() === label()} press={() => status.set(label())} />}</Each>
+      <Each of={[...labels]}>{label => <Choice id={label()} label={label()} active={status() === label()} press={() => { detail.set(""); status.set(label()); }} />}</Each>
     </View>
     <View style={{ ...row }}>
       <Avatar size={36} state="idle" /><Text style={{ fontSize: 13, color: c.text }}>小满</Text>
@@ -37,19 +39,27 @@ function Assignment() {
       <Avatar size={36} mascot="ray" state={status() === "需要确认" ? "waiting" : status() === "执行中" ? "working" : status() === "执行失败" ? "failed" : status() === "已停止" ? "interrupted" : "idle"} />
       <Text style={{ fontSize: 13, color: c.text }}>阿青</Text>
     </View>
-    <View style={{ alignSelf: "flex-start", maxWidth: "92%", minWidth: 180, padding: 12, gap: 6, borderRadius: 12, borderWidth: 1, borderColor: c.line, backgroundColor: c.card }}>
-      <Text style={{ fontSize: 14, fontWeight: "600", color: c.text }}>汇总沿岸水温记录 ›</Text>
-      <Text style={{ fontSize: 12, color: c.muted }}>阿青 · {status()}</Text>
+    <TaskCard id="demo" title="汇总沿岸水温记录" agent="阿青"
+      status={status() === "需要确认" ? "需要你确认" : status() === "执行中" ? "正在处理" : status()}
+      openTask={() => detail.set("按站点计算平均水温，并返回汇总报告。")}
+      openAgent={() => detail.set("阿青 · 负责清洗与整理观测数据")}
+      actions={status() === "需要确认"
+        ? [{ id: "approval", label: "查看审批 · 读取观测记录", press: () => detail.set("请求读取观测记录.csv，仅本次有效。") }]
+        : status() === "已完成"
+          ? [{ id: "report", label: "预览 水温汇总.pdf", press: () => detail.set("三个站点的平均水温为 18.6 °C。") }]
+          : []} />
+    <If when={detail()}><Text style={{ color: c.muted, fontSize: 13 }}>{detail()}</Text></If>
+    <View style={{ gap: 6 }}>
       <If when={status() === "需要确认"}>
         <Text style={{ color: c.text, fontSize: 13 }}>允许读取观测记录.csv？</Text>
         <View style={row}>
-          <Choice id="allow" label="允许" active press={() => status.set("执行中")} />
-          <Choice id="deny" label="拒绝" press={() => status.set("已停止")} />
+          <Choice id="allow" label="允许" active press={() => { detail.set(""); status.set("执行中"); }} />
+          <Choice id="deny" label="拒绝" press={() => { detail.set(""); status.set("已停止"); }} />
         </View>
       </If>
       <If when={status() === "执行失败"}>
         <Text style={{ color: dark() ? "#e89c90" : "#a4463c", fontSize: 13 }}>文件不存在，无法读取。</Text>
-        <Choice id="retry" label="重试" press={() => status.set("执行中")} />
+        <Choice id="retry" label="重试" press={() => { detail.set(""); status.set("执行中"); }} />
       </If>
       <If when={status() === "已完成"}><Text style={{ color: c.text, fontSize: 13 }}>已返回水温汇总.pdf</Text></If>
     </View>
