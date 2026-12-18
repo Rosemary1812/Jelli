@@ -117,6 +117,80 @@
     }
   },
   {
+    "name": "agent_message",
+    "description": "直接向其他 Agent 的主会话或指定后台任务会话发送消息，无需新建任务。支持排队发送（queue）或工作中即时补充（steer），若对方未启动会自动唤醒。权限不超过双方下限。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target_id": {
+          "type": "string",
+          "description": "目标 Agent ID 或名称（默认发往其主会话）"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "目标会话 ID（可选，用于精确指定主会话或后台会话）"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "目标后台任务 ID（可选，用于向该任务会话直接补充或引导）"
+        },
+        "text": {
+          "type": "string",
+          "description": "要发送的消息内容"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "queue",
+            "steer"
+          ],
+          "description": "发送模式：queue 表示对方忙碌时排队不打断（默认）；steer 表示对方工作中即时补充指令（不支持实时引导的内核自动降级为下一轮执行）"
+        },
+        "reply_to": {
+          "type": "string",
+          "description": "可选：引用目标会话中的某条消息 ID"
+        },
+        "id": {
+          "type": "string",
+          "description": "可选：幂等消息编号，重复提交同一 id 不会重复发送"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "agent_message_status",
+    "description": "查询通过 agent_message 发送的消息当前投递状态（排队/即时引导/已送达/已降级/失败）以及对方后续回复。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target_id": {
+          "type": "string",
+          "description": "目标 Agent ID 或名称"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "目标会话 ID（可选）"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "目标后台任务 ID（可选）"
+        },
+        "message_id": {
+          "type": "string",
+          "description": "agent_message 返回的 message_id"
+        }
+      },
+      "required": [
+        "message_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "agent_create",
     "description": "创建命名 Agent，返回 id；如还要派发任务，随后调用 task_start",
     "inputSchema": {

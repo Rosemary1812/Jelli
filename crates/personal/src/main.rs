@@ -1,5 +1,6 @@
 mod awareness;
 mod cli;
+mod messaging;
 mod engine;
 mod login;
 mod notifications;
@@ -156,6 +157,8 @@ impl App {
                     | "agent_create"
                     | "session_list"
                     | "session_read"
+                    | "agent_message"
+                    | "agent_message_status"
                     | "task_start"
                     | "task_read"
                     | "task_continue"
@@ -361,6 +364,15 @@ impl App {
             "session_read" => {
                 let db = self.db.lock().unwrap();
                 db.state.session_read(args)
+            }
+            "agent_message" => {
+                let out = self.mutate(method, args, &aid, engine, |w| w.agent_message(&aid, args))?;
+                self.wake_pending();
+                Ok(out)
+            }
+            "agent_message_status" => {
+                let db = self.db.lock().unwrap();
+                db.state.agent_message_status(args)
             }
             "agent_create" => {
                 let created = self.mutate(method, args, &aid, engine, |w| w.create(&aid, args))?;

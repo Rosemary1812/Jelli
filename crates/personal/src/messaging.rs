@@ -1,0 +1,440 @@
+use super::*;
+
+const MAX_CONSECUTIVE_AGENT_EXCHANGES: usize = 6;
+
+fn resolve_target_member<'a>(
+    workspace: &'a Workspace,
+    args: &Value,
+) -> Result<(&'a Member, Option<&'a Task>), String> {
+    let task_id = text(args, "task_id");
+    let session_id = text(args, "session_id");
+    let target_id = text(args, "target_id");
+
+    if !task_id.is_empty() {
+        let task = workspace
+            .tasks
+            .iter()
+            .find(|t| t.id == task_id)
+            .ok_or_else(|| format!("未找到任务：{task_id}"))?;
+        let exec = workspace.member(workspace.executor(task))?;
+        return Ok((exec, Some(task)));
+    }
+    if !session_id.is_empty() {
+        if let Some(task) = workspace.tasks.iter().find(|t| t.id == session_id) {
+            return Ok((workspace.member(workspace.executor(task))?, Some(task)));
+        }
+        if let Some(member) = workspace.members.values().find(|m| m.session == session_id) {
+            let task = if !member.owner_id.is_empty() {
+                workspace.tasks.iter().find(|t| t.id == member.id)
+            } else {
+                None
+            };
+            return Ok((member, task));
+        }
+        if let Some(aid) = workspace.resolve_agent_filter(&session_id) {
+            return Ok((workspace.member(&aid)?, None));
+        }
+        return Err(format!("未找到会话：{session_id}"));
+    }
+    if !target_id.is_empty() {
+        let aid = workspace
+            .resolve_agent_filter(&target_id)
+            .ok_or_else(|| format!("未找到 Agent：{target_id}"))?;
+        return Ok((workspace.member(&aid)?, None));
+    }
+    Err("请提供 target_id、session_id 或 task_id".into())
+}
+
+fn count_recent_agent_messages_since_user(member: &Member, peer_agent_id: &str) -> usize {
+    let mut count = 0;
+    for msg in member.messages.iter().rev() {
+        if msg.role == "user" {
+            break;
+        }
+        if msg.role == "agent" && msg.related_agent_id == peer_agent_id {
+            count += 1;
+        }
+    }
+    count
+}
+
+fn delivery_stage(status: &str) -> &'static str {
+    match status {
+        "queued" => "queued",
+        "guiding" => "guiding",
+        "sending" | "dispatching" => "delivering",
+        "accepted" | "sent" => "delivered",
+        "deferred" => "deferred_to_next_turn",
+        "paused" | "saved" => "paused",
+        "failed" => "failed",
+        "interrupted" | "cancelled" | "skipped" | "outdated" | "superseded" => "interrupted",
+        "unconfirmed" => "unconfirmed",
+        _ => "unknown",
+    }
+}
+
+impl Workspace {
+    pub fn agent_message(&mut self, sender_aid: &str, args: &Value) -> Result<Value, String> {
+        let content = required(args, "text")?;
+        let mode = match args.get("mode").and_then(Value::as_str).unwrap_or("queue") {
+            "queue" => model::SendMode::Queue,
+            "steer" => model::SendMode::Steer,
+            other => return Err(format!("未知的发送模式：{other}（仅支持 queue 或 steer）")),
+        };
+        let reply_to = text(args, "reply_to");
+        let mid = {
+            let raw = text(args, "id");
+            if raw.is_empty() {
+                id()
+            } else if raw.starts_with("routine:") || raw.starts_with("reply:") {
+                return Err("保留的消息编号前缀".into());
+            } else {
+                raw
+            }
+        };
+
+        let sender = self.member(sender_aid)?;
+        let sender_identity = sender.identity().to_owned();
+        let sender_name = self
+            .members
+            .get(&sender_identity)
+            .map(|m| m.settings.name.clone())
+            .unwrap_or_else(|| sender.settings.name.clone());
+        let sender_cap = sender
+            .queue
+            .iter()
+            .find(|q| q.status == "sending")
+            .and_then(|q| q.permission_cap)
+            .map(|c| c.min(sender.permission))
+            .unwrap_or(sender.permission);
+
+        let (target_member_id, target_task_id, target_agent_id, target_agent_name, target_session) = {
+            let (target, task) = resolve_target_member(self, args)?;
+            if target.id == sender_aid || (task.is_none() && target.identity() == sender_identity) {
+                return Err("不能通过 agent_message 给自己发送消息".into());
+            }
+            target.require_connection()?;
+            let agent_id = target.identity().to_owned();
+            let agent_name = self
+                .members
+                .get(&agent_id)
+                .map(|m| m.settings.name.clone())
+                .unwrap_or_default();
+            (
+                target.id.clone(),
+                task.map(|t| t.id.clone()),
+                agent_id,
+                agent_name,
+                target.session.clone(),
+            )
+        };
+
+        // Idempotency: if message ID already exists on target, return its current status
+        if let Some(existing) = self
+            .member(&target_member_id)?
+            .messages
+            .iter()
+            .find(|m| m.id == mid)
+        {
+            let target_status = awareness::member_status(self.member(&target_member_id)?);
+            return Ok(json!({
+                "message_id": existing.id,
+                "target_agent_id": target_agent_id,
+                "target_agent_name": target_agent_name,
+                "session_id": target_session,
+                "task_id": target_task_id.unwrap_or_default(),
+                "mode": if mode == model::SendMode::Steer { "steer" } else { "queue" },
+                "delivery_status": existing.status,
+                "delivery_stage": delivery_stage(&existing.status),
+                "target_status": target_status,
+                "waking": false,
+                "deduplicated": true,
+                "note": "该消息已发送，返回当前投递状态",
+            }));
+        }
+
+        // Loop protection: cap consecutive back-and-forth agent messages without user intervention
+        let target_ref = self.member(&target_member_id)?;
+        let recent_from_sender = count_recent_agent_messages_since_user(target_ref, &sender_identity);
+        if recent_from_sender >= MAX_CONSECUTIVE_AGENT_EXCHANGES {
+            return Err(format!(
+                "已触发防循环保护：在没有用户介入的情况下，已连续向 {target_agent_name} 发送 {recent_from_sender} 条跨 Agent 消息，请先向用户汇报现状"
+            ));
+        }
+
+        let quoted = if reply_to.is_empty() {
+            None
+        } else {
+            let m = target_ref
+                .messages
+                .iter()
+                .find(|m| m.id == reply_to)
+                .ok_or("引用消息不存在")?;
+            Some((m.id.clone(), m.text.clone()))
+        };
+
+        let header = if mode == model::SendMode::Steer {
+            format!("[来自 Agent {sender_name}（{sender_identity}）的即时补充]")
+        } else {
+            format!("[来自 Agent {sender_name}（{sender_identity}）的直接消息]")
+        };
+        let body = if let Some((qid, qtext)) = quoted {
+            format!("{header}\n引用消息 [{qid}]：\n{qtext}\n\n{content}")
+        } else {
+            format!("{header}\n{content}")
+        };
+
+        let was_idle = awareness::member_status(target_ref) == "idle";
+        let target_permission = target_ref.permission;
+        let effective_cap = sender_cap.min(target_permission);
+
+        let a = self.member_mut(&target_member_id)?;
+        let active = a
+            .queue
+            .iter()
+            .find(|q| {
+                matches!(q.status.as_str(), "sending" | "queued")
+                    && !q.id.starts_with("routine:")
+                    && (target_task_id.is_some() || q.assignment.is_none())
+                    && a.engine_for(Some(q)).1 == a.session
+            })
+            .map(|q| q.id.clone());
+
+        a.enqueue(
+            mid.clone(),
+            body,
+            content,
+            "agent",
+            reply_to,
+            target_task_id.clone(),
+        );
+        if let Some(msg) = a.messages.last_mut() {
+            msg.related_agent_id = sender_identity;
+        }
+        if let Some(input) = a.queue.last_mut() {
+            input.permission_cap = Some(effective_cap);
+            if mode == model::SendMode::Steer
+                && let Some(parent) = active.clone()
+            {
+                input.parent = parent;
+                a.delivery(&mid, "guiding");
+            }
+        }
+
+        let current_status = a
+            .messages
+            .iter()
+            .find(|m| m.id == mid)
+            .map(|m| m.status.clone())
+            .unwrap_or_else(|| "queued".into());
+        let target_status = awareness::member_status(a);
+        let note = match (mode, active.is_some(), was_idle) {
+            (model::SendMode::Steer, true, _) => {
+                "目标会话正在运行，已作为即时补充注入当前回合（若内核不支持实时引导将自动转为下一轮执行）"
+            }
+            (model::SendMode::Steer, false, true) => {
+                "目标会话当前空闲，已自动唤醒并立即执行"
+            }
+            (model::SendMode::Queue, true, _) => {
+                "目标会话正在忙碌，消息已进入排队，将在当前工作完成后按序执行"
+            }
+            (_, false, true) => "目标会话当前空闲，已自动唤醒并开始处理消息",
+            _ => "消息已加入目标会话队列",
+        };
+
+        Ok(json!({
+            "message_id": mid,
+            "target_agent_id": target_agent_id,
+            "target_agent_name": target_agent_name,
+            "session_id": target_session,
+            "task_id": target_task_id.unwrap_or_default(),
+            "mode": if mode == model::SendMode::Steer { "steer" } else { "queue" },
+            "delivery_status": current_status,
+            "delivery_stage": delivery_stage(&current_status),
+            "target_status": target_status,
+            "waking": was_idle,
+            "deduplicated": false,
+            "note": note,
+        }))
+    }
+
+    pub fn agent_message_status(&self, args: &Value) -> Result<Value, String> {
+        let mid = required(args, "message_id")?;
+        let (target, task) = resolve_target_member(self, args)?;
+        let pos = target
+            .messages
+            .iter()
+            .position(|m| m.id == mid)
+            .ok_or_else(|| format!("未找到消息：{mid}"))?;
+        let msg = &target.messages[pos];
+
+        // Look for the first assistant reply following this message
+        let reply = target.messages[pos + 1..]
+            .iter()
+            .find(|m| m.role == "assistant")
+            .map(|m| {
+                json!({
+                    "id": m.id,
+                    "text": m.text,
+                    "at": m.at,
+                    "status": m.status,
+                    "status_detail": m.status_detail,
+                })
+            });
+
+        let target_agent_id = target.identity();
+        let target_agent_name = self
+            .members
+            .get(target_agent_id)
+            .map(|m| m.settings.name.as_str())
+            .unwrap_or_default();
+
+        Ok(json!({
+            "message_id": msg.id,
+            "target_agent_id": target_agent_id,
+            "target_agent_name": target_agent_name,
+            "session_id": target.session,
+            "task_id": task.map(|t| t.id.as_str()).unwrap_or(""),
+            "delivery_status": msg.status,
+            "delivery_stage": delivery_stage(&msg.status),
+            "status_detail": msg.status_detail,
+            "target_status": awareness::member_status(target),
+            "reply": reply,
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setup_pair() -> (tempfile::TempDir, Workspace, String, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut w = Workspace::new(dir.path());
+        let star = w.main.clone();
+        {
+            let m = w.member_mut(&star).unwrap();
+            m.settings.name = "小星".into();
+            m.settings.kernel = "pi".into();
+            m.permission = model::Permission::Ask;
+        }
+        let mush = text(
+            &w.create(&star, &json!({"name": "Mushroom", "kernel": "codex"}))
+                .unwrap(),
+            "id",
+        );
+        w.member_mut(&mush).unwrap().permission = model::Permission::Full;
+        (dir, w, star, mush)
+    }
+
+    #[test]
+    fn direct_message_wakes_idle_agent_sets_source_and_enforces_permission_ceiling() {
+        let (_dir, mut w, star, mush) = setup_pair();
+        let res = w
+            .agent_message(
+                &star,
+                &json!({"target_id": "Mushroom", "text": "问问你还差什么？"}),
+            )
+            .unwrap();
+        assert_eq!(res["target_agent_id"], mush);
+        assert_eq!(res["waking"], true);
+        assert_eq!(res["delivery_status"], "queued");
+
+        let target = w.member(&mush).unwrap();
+        assert_eq!(target.messages.len(), 1);
+        assert_eq!(target.messages[0].role, "agent");
+        assert_eq!(target.messages[0].related_agent_id, star);
+        assert_eq!(target.messages[0].text, "问问你还差什么？");
+        // Model-visible input carries explicit sender source
+        assert!(target.queue[0].text.contains("来自 Agent 小星"));
+        // Permission ceiling cannot exceed sender (Ask < Full)
+        assert!(target.queue[0].permission_cap == Some(model::Permission::Ask));
+    }
+
+    #[test]
+    fn steer_attaches_to_running_turn_while_queue_waits_in_line() {
+        let (_dir, mut w, star, mush) = setup_pair();
+        // Simulate Mushroom actively running a turn
+        {
+            let m = w.member_mut(&mush).unwrap();
+            m.enqueue("turn-1".into(), "开发登录".into(), "开发登录".into(), "user", String::new(), None);
+            m.delivery("turn-1", "sending");
+            m.in_flight = true;
+            m.status = "running".into();
+        }
+
+        // Queue mode does not interrupt
+        let q_res = w
+            .agent_message(
+                &star,
+                &json!({"target_id": mush, "text": "做完后发我总结", "mode": "queue"}),
+            )
+            .unwrap();
+        assert_eq!(q_res["delivery_status"], "queued");
+        assert_eq!(q_res["delivery_stage"], "queued");
+
+        // Steer mode attaches to active turn-1 with status "guiding"
+        let s_res = w
+            .agent_message(
+                &star,
+                &json!({"target_id": mush, "text": "先别改数据库，其他继续", "mode": "steer"}),
+            )
+            .unwrap();
+        assert_eq!(s_res["delivery_status"], "guiding");
+        assert_eq!(s_res["delivery_stage"], "guiding");
+
+        let target = w.member(&mush).unwrap();
+        let steer_input = target
+            .queue
+            .iter()
+            .find(|q| q.id == s_res["message_id"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(steer_input.parent, "turn-1");
+        assert!(steer_input.text.contains("即时补充"));
+    }
+
+    #[test]
+    fn loop_breaker_and_idempotency_protect_agent_messaging() {
+        let (_dir, mut w, star, mush) = setup_pair();
+        let first = w
+            .agent_message(
+                &star,
+                &json!({"target_id": mush, "id": "msg-fixed", "text": "第 1 条"}),
+            )
+            .unwrap();
+        let dup = w
+            .agent_message(
+                &star,
+                &json!({"target_id": mush, "id": "msg-fixed", "text": "第 1 条"}),
+            )
+            .unwrap();
+        assert_eq!(first["message_id"], dup["message_id"]);
+        assert_eq!(dup["deduplicated"], true);
+        assert_eq!(w.member(&mush).unwrap().messages.len(), 1);
+
+        // Send 5 more (reaching 6 total without user intervention)
+        for i in 2..=6 {
+            w.agent_message(&star, &json!({"target_id": mush, "text": format!("第 {i} 条")}))
+                .unwrap();
+        }
+        // 7th consecutive message triggers loop protection
+        let err = w
+            .agent_message(&star, &json!({"target_id": mush, "text": "第 7 条"}))
+            .unwrap_err();
+        assert!(err.contains("防循环保护"), "{err}");
+
+        // Status query returns delivery status & reply when present
+        w.member_mut(&mush).unwrap().messages.push(Message {
+            id: "rep-1".into(),
+            role: "assistant".into(),
+            text: "收到，还差单测".into(),
+            status: "sent".into(),
+            at: "1700000200".into(),
+            ..Default::default()
+        });
+        let st = w
+            .agent_message_status(&json!({"target_id": mush, "message_id": "msg-fixed"}))
+            .unwrap();
+        assert_eq!(st["reply"]["text"], "收到，还差单测");
+    }
+}
