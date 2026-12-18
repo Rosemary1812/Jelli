@@ -1,6 +1,7 @@
 mod acp;
 mod native;
 mod probe;
+pub mod prompt;
 pub mod tools;
 use crate::{id, required, text};
 use serde_json::{Value, json};
@@ -275,11 +276,11 @@ impl Turn {
         Ok(())
     }
     fn run(&mut self, message: &str) -> Result<()> {
-        let system = format!(
-            "{}{}",
-            include_str!("instructions.txt"),
-            tools::call("context", json!({}))?
-        );
+        let context = tools::call("context", json!({}))?;
+        let system = context["system_prompt"]
+            .as_str()
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| prompt::render(&context));
         let bridge = tools::bridge()?;
         let address = bridge.path().join("mcp");
         let mut argv = self.argv.clone();

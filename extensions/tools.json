@@ -50,7 +50,7 @@
   },
   {
     "name": "routine_create",
-    "description": "创建一次或周期自动化。由你在本回合直接写好独立可执行的指令，不另请模型改写。用已有记忆作背景，不虚构偏好或扩大授权。只追问执行必需的缺失信息，确认时说明重要选择。once 使用 in_seconds 或带时区偏移的 time，二选一。",
+    "description": "创建一次或周期自动化。由你在本回合直接写好独立可执行的指令，不另请模型改写；用已有记忆作背景，不虚构偏好或扩大授权，仅追问必需的缺失信息。once 传 in_seconds 或带时区偏移的 time（二选一），回复时按回执确认时间和重要选择。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -400,7 +400,7 @@
   },
   {
     "name": "present_ui",
-    "description": "展示自包含 HTML/CSS/JS 交互页面。必须将页面源码放在 html 中，不是固定组件协议。无网络、外部资源、文件、弹窗、表单导航或宿主权限；CSS/JS 内联，图片可用 data URI。页面按钮调用 window.tidepool.submit(action, data)，action 为字母开头的短标识，data 为最多 24 KB 的 JSON。用户在 Tidepool 确认后，操作和数据会回到你的原会话；本地调整不调用模型。window.tidepool.state 是初始/上次提交的 JSON 状态。ui_id 留空创建；使用返回的 ui_id 更新同一页面并开启下一次提交。每版仅能提交一次。标题必须提供可读摘要。",
+    "description": "展示自包含 HTML/CSS/JS 交互页面（源码放在 html 中）。无网络、外部资源、文件、弹窗或宿主权限；CSS/JS 内联，图片可用 data URI。页面通过 window.tidepool.submit(action, data) 提交（action 为字母开头的短标识，data 为最多 24 KB 的 JSON），用户确认后结果会回到原会话；window.tidepool.state 为初始或上次提交的状态。ui_id 留空创建，传入已有 ui_id 更新同一页面；每版仅提交一次，title 需提供可读摘要。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -436,7 +436,7 @@
   },
   {
     "name": "memory_update",
-    "description": "用当前 revision 更新自己的长期记忆 Markdown。遇到版本冲突先调用 memory_read，核对后再修改。只保留有依据的个人长期偏好或背景，不要记录秘密或项目规则。忘记会移除当前长期记忆条目，聊天记录、旧库和本机恢复副本可能仍保留原文。",
+    "description": "使用 memory_read 返回的 revision 更新长期记忆 Markdown。",
     "inputSchema": {
       "type": "object",
       "properties": {

@@ -330,7 +330,7 @@ impl Turn {
             if self.state.is_object() {
                 if !history.is_empty() {
                     if let Ok(clean) = tools::call("context", json!({"include_recent_messages": false})) {
-                        system = format!("{}{clean}", include_str!("instructions.txt"));
+                        system = prompt::render(&clean);
                     }
                 }
                 system.push_str(&format!(
