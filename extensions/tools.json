@@ -905,7 +905,6 @@
         "permission": {
           "type": "string",
           "enum": [
-            "readonly",
             "ask",
             "auto",
             "full"
