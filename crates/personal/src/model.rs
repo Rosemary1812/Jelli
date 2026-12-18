@@ -600,7 +600,10 @@ impl Workspace {
                 .map(|m| m.related_task_id.clone())
                 .filter(|id| !id.is_empty())
         };
-        let pending_question = {
+        let pending_question = if task_id_was_inferred && !reply.starts_with("question:") {
+            // Ordinary chat, including a quote of another message, is not a task answer.
+            None
+        } else {
             let quoted_qid = reply.strip_prefix("question:");
             let candidates: Vec<(String, String, bool)> = self
                 .members
@@ -647,8 +650,6 @@ impl Workspace {
                 } else {
                     None
                 }
-            } else if reply.is_empty() && candidates.len() == 1 && !candidates[0].2 {
-                candidates.into_iter().next().map(|(qid, qtid, _)| (qid, qtid))
             } else {
                 None
             }
@@ -1394,6 +1395,14 @@ impl Workspace {
     fn report(&mut self, idx: usize, report_permission: Permission) {
         let t = &self.tasks[idx];
         let tid = &t.id;
+        if t.handoff {
+            // A waiting task has no active turn, so cancellation bypasses finish().
+            if let Some(owner) = self.members.get_mut(&t.assignee_id) {
+                let summary = format!("独立移交任务「{}」结束（{}）：{}", t.title, t.status, t.error);
+                owner.link(summary, &t.assignee_id, tid);
+            }
+            return;
+        }
         let worker = &self.members[self.executor(t)];
         let assignee = t.assignee_id.clone();
         let requester = t.requester_id.clone();
@@ -1596,6 +1605,51 @@ mod tests {
         }
         q
     }
+    #[test]
+    fn ordinary_chat_does_not_answer_a_lone_background_question() {
+        for mode in [SendMode::Steer, SendMode::Queue] {
+            let mut w = configured_workspace();
+            let owner = w.main.clone();
+            let tid = assign(&mut w, &owner, &owner);
+            let question = w.task_ask(&tid, &json!({"question":"LRU or LFU?"})).unwrap();
+            let quote = format!("question:{}", text(&question, "approval_id"));
+            w.chat(&owner, id(), "翻译论文".into(), String::new(), String::new(), mode).unwrap();
+            assert_eq!(w.members[&owner].queue.last().unwrap().text, "翻译论文");
+            assert_eq!(w.members[&tid].approvals[0].status, "pending");
+            assert!(!w.members[&tid].queue.iter().any(|q| q.text.contains("翻译论文")));
+            w.chat(&owner, id(), "LRU".into(), quote, String::new(), mode).unwrap();
+            assert_eq!(w.members[&tid].approvals[0].answer, "LRU");
+        }
+    }
+
+    #[test]
+    fn stopping_waiting_handoff_reports_only_to_assignee() {
+        let mut w = configured_workspace();
+        let from = w.main.clone();
+        let to = create(&mut w, &from, "接手方", "pi");
+        let dir = tempfile::tempdir().unwrap();
+        let task = w.assign(
+            &from,
+            &json!({"title":"独立事项","goal":"检查","target_id":to,"handoff":true}),
+            false,
+            false,
+            dir.path(),
+        ).unwrap();
+        let tid = text(&task, "id");
+        let turn = begin(&mut w, &tid);
+        let child = assign(&mut w, &tid, &to);
+        w.finish(&tid, &turn, "等待子任务", "review", "");
+        assert_eq!(w.tasks.iter().find(|t| t.id == tid).unwrap().status, "waiting");
+        w.stop_task_tree(&to, &tid, true, true).unwrap();
+        for id in [&tid, &child] {
+            assert_eq!(w.tasks.iter().find(|t| &t.id == id).unwrap().status, "cancelled");
+        }
+        assert!(w.members[&from].queue.is_empty());
+        let notice = w.members[&to].messages.last().unwrap();
+        assert_eq!(notice.related_task_id, tid);
+        assert!(notice.text.contains("事项已取消"));
+    }
+
     #[test]
     fn failure_detail_stays_with_its_turn() {
         let mut w = configured_workspace();
