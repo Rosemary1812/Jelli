@@ -184,7 +184,7 @@ def test():
                                   for m in rpc('snapshot')['messages']), 'confirmed unsent', 10)
                 command.symlink_to(sys.executable)
                 cli = os.environ.get('NSH_BIN', '/Users/lulingxi/Coding/ContactSheet/toolchain/nsh/target/debug/nsh')
-                subprocess.run([cli, 'test', 'app/MessageRetry.test.tsx'], cwd=ROOT, env=env, check=True)
+                subprocess.run([cli, 'test', 'app/MessageRetry.test.tsx', *sys.argv[2:]], cwd=ROOT, env=env, check=True)
                 pending = until(lambda: next((a for a in rpc('snapshot')['approvals']
                                               if a['status'] == 'pending'), None), 'retried prompt', 10)
                 rpc('approval', id=pending['id'], decision='decline')

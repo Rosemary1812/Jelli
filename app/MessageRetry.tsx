@@ -36,7 +36,7 @@ export function MessageRetry(p: {
       <Text style={{ fontSize: 12, color: dark() ? "#bbb7c0" : "#706c74" }}>{p.pending ? "正在重新发送…" : failureLabel(p.reason)}</Text>
     </View>
     <Button testID={`retry-${p.id}`} accessibilityLabel="重新发送" onPress={p.retry} disabled={p.disabled || p.pending}
-      tooltip={<Tooltip placement="top" style={{ padding: 7, borderRadius: 7, backgroundColor: c.text }}>
+      tooltip={<Tooltip placement="bottom" style={{ padding: 7, borderRadius: 7, backgroundColor: c.text }}>
         <Text style={{ fontSize: 12, color: c.paper }}>{p.pending ? "正在重新发送…" : "重新发送"}</Text>
       </Tooltip>}
       style={{ width: 28, height: 28, borderRadius: 8, alignItems: "center", justifyContent: "center", opacity: p.disabled && !p.pending ? 0.45 : 1 }}
