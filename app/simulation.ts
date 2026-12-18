@@ -54,7 +54,7 @@ export function createSimulation(scene: string): PersonalModule {
   const status = taskStates[scene];
   let task: Task | undefined = status ? {
     id: "demo-task", requesterId: main, assigneeId: helper, parentId: "", revision: 1, permissionCeiling: "ask",
-    model: "", handoff: false, originalGoal: "",
+    model: "", handoff: false, originalGoal: "", eventChainDepth: 0,
     title: "汇总沿岸水温记录", goal: "按站点计算平均水温，并返回汇总报告。", status,
     cwd: "", session: "demo", turn: "", result: status === "completed" ? summary : "",
     trace: "", review: "", error: status === "failed" ? "文件不存在，无法读取。" : "",
@@ -64,7 +64,7 @@ export function createSimulation(scene: string): PersonalModule {
   const files = ["观测记录.csv", "站点目录.csv", "历史水温.csv"];
   let approvals = files.slice(0, count).map((file, index) => ({
     id: "approval-" + (index + 1), taskId: task?.id ?? "", status: "pending",
-    category: "", options: [], answer: "", answeredBy: "", taskRevision: task?.revision ?? 0,
+    category: "", options: [], answer: "", answeredBy: "", taskRevision: task?.revision ?? 0, eventChainDepth: 0,
     method: "item/commandExecution/requestApproval",
     detail: scene === "超长命令" ? "cat " + Array.from({ length: 48 }, (_, i) => "站点-" + (i + 1) + "/观测记录.csv").join(" ") : "cat " + file,
   }));

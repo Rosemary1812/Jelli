@@ -309,6 +309,13 @@ impl Workspace {
 
         let aid = id();
         let category = if sensitive { "sensitive" } else { "question" };
+        let task_depth = self
+            .tasks
+            .iter()
+            .find(|t| t.id == task_id)
+            .map(|t| t.event_chain_depth.min(u8::MAX as u32) as u8)
+            .unwrap_or(0);
+        let chain_depth = self.active_event_chain_depth(caller).max(task_depth);
         let approval = Approval {
             id: aid.clone(),
             task_id: task_id.clone(),
@@ -320,8 +327,10 @@ impl Workspace {
             answer: String::new(),
             answered_by: String::new(),
             task_revision,
+            event_chain_depth: chain_depth as u32,
         };
-        let identity_id = self.member(caller)?.identity().to_owned();
+        let source_identity = self.member(caller)?.identity().to_owned();
+        let identity_id = source_identity.clone();
         let task_title = if !task_id.is_empty() {
             self.tasks
                 .iter()
@@ -364,6 +373,16 @@ impl Workspace {
             ..Default::default()
         });
         owner.last_active_at = ts;
+
+        self.dispatch_event_internal(
+            None,
+            "approval_pending",
+            &source_identity,
+            &task_id,
+            json!({"approval_id": aid, "category": category}),
+            &format!("approval_pending:{aid}"),
+            chain_depth,
+        );
 
         Ok(json!({
             "approval_id": aid,
@@ -555,12 +574,25 @@ impl Workspace {
                 last.related_agent_id = answered_by.clone();
                 last.related_task_id = approval_snap.task_id.clone();
             }
+            let chain_depth = approval_snap.event_chain_depth.min(u8::MAX as u32) as u8;
             if let Some(last_q) = m.queue.last_mut() {
                 last_q.revision = enqueue_revision;
+                last_q.event_chain_depth = chain_depth;
             }
         } else {
             runtime_ctrl = Some((target_member_id.clone(), approval_id.clone(), accept));
         }
+
+        let ans_depth = approval_snap.event_chain_depth.min(u8::MAX as u32) as u8;
+        self.dispatch_event_internal(
+            None,
+            "approval_answered",
+            &answered_by,
+            &approval_snap.task_id,
+            json!({"approval_id": approval_id, "answered_by": answered_by}),
+            &format!("approval_answered:{approval_id}"),
+            ans_depth,
+        );
 
         Ok((
             runtime_ctrl,

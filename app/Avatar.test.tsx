@@ -41,8 +41,8 @@ test("avatar follows live work, not historical text or completed tasks", () => {
   expect(avatarState({ ...idle, mainStatus: "stopping" })).toBe("interrupted");
   expect(avatarState({ ...idle, messages: [message("interrupted")] })).toBe("interrupted");
   expect(avatarState({ ...idle, messages: [message("failed"), message("sent", "recovered")] })).toBe("idle");
-  expect(avatarState({ ...idle, mainStatus: "running", approvals: [{ id: "request", taskId: "task", method: "approval", detail: "", status: "pending", category: "", options: [], answer: "", answeredBy: "", taskRevision: 0 }] })).toBe("waiting");
-  const task = { permissionCeiling: "", model: "", handoff: false, originalGoal: "", requesterId: "", assigneeId: "", parentId: "", id: "task", title: "", goal: "", cwd: "", status: "running", session: "", turn: "", revision: 1, result: "", trace: "", review: "", error: "" };
+  expect(avatarState({ ...idle, mainStatus: "running", approvals: [{ id: "request", taskId: "task", method: "approval", detail: "", status: "pending", category: "", options: [], answer: "", answeredBy: "", taskRevision: 0, eventChainDepth: 0 }] })).toBe("waiting");
+  const task = { permissionCeiling: "", model: "", handoff: false, originalGoal: "", eventChainDepth: 0, requesterId: "", assigneeId: "", parentId: "", id: "task", title: "", goal: "", cwd: "", status: "running", session: "", turn: "", revision: 1, result: "", trace: "", review: "", error: "" };
   expect(avatarState({ ...idle, tasks: [task] })).toBe("working");
   expect(avatarState({ ...idle, tasks: [{ ...task, status: "completed" }] })).toBe("idle");
 });

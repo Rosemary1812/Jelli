@@ -59,6 +59,8 @@ pub struct Input {
     pub status: String,
     #[serde(default)]
     pub revision: u32,
+    #[serde(default)]
+    pub event_chain_depth: u8,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -177,6 +179,7 @@ impl Member {
                 permission_cap: None,
                 status: "handoff".into(),
                 revision: 0,
+                event_chain_depth: 0,
             };
             self.queue.retain(|q| q.status != "handoff");
             self.queue.insert(0, handoff);
@@ -310,6 +313,7 @@ impl Member {
             engine: None,
             permission_cap: None,
             revision: 0,
+            event_chain_depth: 0,
         });
     }
 }
@@ -326,6 +330,10 @@ pub struct Workspace {
     pub tasks: Vec<Task>,
     #[serde(default)]
     pub uncertain_dirs: BTreeMap<PathBuf, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub event_rules: Vec<crate::events::EventRule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub event_log: Vec<crate::events::EventRecord>,
 }
 impl Workspace {
     pub fn new(root: &std::path::Path) -> Self {
@@ -344,6 +352,8 @@ impl Workspace {
             members: BTreeMap::from([(main.id.clone(), main)]),
             tasks: vec![],
             uncertain_dirs: Default::default(),
+            event_rules: vec![],
+            event_log: vec![],
         }
     }
     pub fn writer_blocked(&self, aid: &str) -> Option<String> {
@@ -1156,12 +1166,25 @@ impl Workspace {
             if task.status != "waiting" { return Err("事项未在执行".into()); }
             // Waiting for a child owns no engine turn to interrupt.
             let cap = task_ceiling(task).min(worker.effective_permission.unwrap_or_default());
+            let ev_assignee = self.tasks[idx].assignee_id.clone();
+            let ev_title = self.tasks[idx].title.clone();
+            let ev_rev = self.tasks[idx].revision;
+            let ev_depth = self.tasks[idx].event_chain_depth.min(u8::MAX as u32) as u8;
             self.tasks[idx].status = "cancelled".into();
             self.tasks[idx].error = "事项已取消".into();
             if let Some(m) = self.members.get_mut(&target) {
                 m.expire_task_questions(&tid, None);
             }
             self.report(idx, cap);
+            self.dispatch_event_internal(
+                None,
+                "task_cancelled",
+                &ev_assignee,
+                &tid,
+                json!({"task_id": tid, "title": ev_title, "status": "cancelled"}),
+                &format!("task:{tid}:{ev_rev}:cancelled"),
+                ev_depth,
+            );
             return Ok(None);
         }
         let mut active = None;
@@ -1314,7 +1337,9 @@ impl Workspace {
             let assignee_id = t.assignee_id.clone();
             let title = t.title.clone();
             let tid_owned = t.id.clone();
+            let rev = t.revision;
             let final_status = t.status.clone();
+            let ev_depth = q.event_chain_depth.max(t.event_chain_depth.min(u8::MAX as u32) as u8);
             let summary = if reason.is_empty() {
                 format!("独立移交任务「{title}」已完成（{final_status}）：\n{reply}")
             } else {
@@ -1322,6 +1347,19 @@ impl Workspace {
             };
             if let Some(main_assignee) = self.members.get_mut(&assignee_id) {
                 main_assignee.link(summary, &assignee_id, &tid_owned);
+            }
+            if matches!(final_status.as_str(), "completed" | "failed" | "cancelled") {
+                let ev = format!("task_{final_status}");
+                let dk = format!("task:{tid_owned}:{rev}:{final_status}");
+                self.dispatch_event_internal(
+                    None,
+                    &ev,
+                    &assignee_id,
+                    &tid_owned,
+                    json!({"title": title, "status": final_status, "result": reply}),
+                    &dk,
+                    ev_depth,
+                );
             }
             return;
         }
@@ -1334,12 +1372,31 @@ impl Workspace {
         if matches!(status, "failed" | "cancelled") {
             a.expire_task_questions(tid, Some(t.revision));
         }
+        let ev_assignee = t.assignee_id.clone();
+        let ev_tid = t.id.clone();
+        let ev_title = t.title.clone();
+        let ev_rev = t.revision;
+        let ev_status = t.status.clone();
+        let ev_depth = q.event_chain_depth.max(t.event_chain_depth.min(u8::MAX as u32) as u8);
         // A user-authored revision may have no input cap. Carry the task ceiling
         // and the worker's confirmed mode onto the automatic report turn.
         let report_permission = q.permission_cap.unwrap_or(Permission::Full)
             .min(task_ceiling(t))
             .min(a.effective_permission.unwrap_or_default());
         self.report(idx, report_permission);
+        if matches!(ev_status.as_str(), "completed" | "review" | "failed" | "cancelled") {
+            let ev = format!("task_{ev_status}");
+            let dk = format!("task:{ev_tid}:{ev_rev}:{ev_status}");
+            self.dispatch_event_internal(
+                None,
+                &ev,
+                &ev_assignee,
+                &ev_tid,
+                json!({"title": ev_title, "status": ev_status, "result": reply}),
+                &dk,
+                ev_depth,
+            );
+        }
     }
     fn report(&mut self, idx: usize, report_permission: Permission) {
         let t = &self.tasks[idx];
@@ -1369,6 +1426,10 @@ impl Workspace {
         let parent_task = self.tasks.iter().find(|p| p.id == parent);
         let parent_assignment = parent_task.map(|p| p.id.clone());
         let revision = parent_task.map(|p| p.revision).unwrap_or(0);
+        let report_chain_depth = t
+            .event_chain_depth
+            .max(parent_task.map(|p| p.event_chain_depth).unwrap_or(0))
+            .min(u8::MAX as u32) as u8;
         let destination = parent_task.map(|p| self.executor(p).to_owned()).unwrap_or(requester);
         let recipient = self.members.get_mut(&destination).unwrap();
         if parent_task.is_some_and(|p| !matches!(p.status.as_str(), "queued" | "running" | "waiting")) {
@@ -1384,13 +1445,18 @@ impl Workspace {
             String::new(),
             parent_assignment,
         );
-        recipient.queue.last_mut().unwrap().revision = revision;
-        recipient.queue.last_mut().unwrap().permission_cap = Some(report_permission);
+        let last_q = recipient.queue.last_mut().unwrap();
+        last_q.revision = revision;
+        last_q.permission_cap = Some(report_permission);
+        last_q.event_chain_depth = report_chain_depth;
         let msg = recipient.messages.last_mut().unwrap();
         msg.related_agent_id = assignee;
         msg.related_task_id = tid.clone();
     }
     pub fn recover(&mut self) {
+        for event in &mut self.event_log {
+            crate::events::restrict_approval_payload(&event.event_type, &mut event.payload);
+        }
         for member in self.members.values_mut(){ member.migrate_routines(); }
         // Freeze every interrupted task before generating any child reports. Both
         // sides of a nested delegation may have been running when the daemon died.

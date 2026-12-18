@@ -1,6 +1,7 @@
 mod attachments;
 mod awareness;
 mod collaboration;
+mod events;
 mod cli;
 mod debug;
 mod messaging;
@@ -108,16 +109,39 @@ impl App {
         self.workspace_approvals.lock().unwrap().insert(key.clone(), tx);
         let result: Result<&str, String> = (|| {
             self.edit(|w| {
-                let a = w.member_mut(aid)?;
-                let turn = a.queue.iter().find(|q| q.status == "sending").ok_or("回合已结束")?;
-                a.approvals.push(Approval {
-                    id: key.clone(), task_id: turn.assignment.clone().unwrap_or_default(),
-                    method: format!("workspace/{method}"), detail: format!("{method}（4 分钟后过期）\n{args}"),
+                let source_identity = w.member(aid)?.identity().to_owned();
+                let (task_id, turn_depth) = {
+                    let a = w.member(aid)?;
+                    let turn = a.queue.iter().find(|q| q.status == "sending").ok_or("回合已结束")?;
+                    (turn.assignment.clone().unwrap_or_default(), turn.event_chain_depth)
+                };
+                let task_depth = w
+                    .tasks
+                    .iter()
+                    .find(|t| t.id == task_id)
+                    .map(|t| t.event_chain_depth.min(u8::MAX as u32) as u8)
+                    .unwrap_or(0);
+                let depth = turn_depth.max(task_depth);
+                let detail = format!("{method}（4 分钟后过期）\n{args}");
+                w.member_mut(aid)?.approvals.push(Approval {
+                    id: key.clone(), task_id: task_id.clone(),
+                    method: format!("workspace/{method}"), detail,
                     status: "pending".into(),
+                    event_chain_depth: depth as u32,
                     ..Default::default()
                 });
+                w.dispatch_event_internal(
+                    None,
+                    "approval_pending",
+                    &source_identity,
+                    &task_id,
+                    json!({"approval_id": key, "method": format!("workspace/{method}")}),
+                    &format!("approval_pending:{key}"),
+                    depth,
+                );
                 Ok(())
             })?;
+            self.wake_pending();
             let deadline = std::time::Instant::now() + Duration::from_secs(240);
             loop {
                 if std::time::Instant::now() >= deadline { break Ok("expired"); }
@@ -166,6 +190,10 @@ impl App {
                     | "message_edit"
                     | "task_ask"
                     | "approval_answer"
+                    | "event_rule_create"
+                    | "event_rule_list"
+                    | "event_rule_update"
+                    | "event_emit"
                     | "session_list"
                     | "session_read"
                     | "attachment_list"
@@ -674,33 +702,71 @@ impl App {
                     }
                 }
             }
-            "task_review" => self.mutate(method,args,&aid,engine,|w| {
-                let tid = required(args, "id")?;
+            "event_rule_create" => {
+                let is_user = engine.is_none();
+                self.edit(|w| w.create_event_rule(&aid, args, is_user))
+            }
+            "event_rule_list" => {
+                let db = self.db.lock().unwrap();
+                db.state.list_event_rules(args)
+            }
+            "event_rule_update" => {
+                let is_user = engine.is_none();
+                self.edit(|w| w.update_event_rule(&aid, args, is_user))
+            }
+            "event_emit" => {
+                let root = self.root.clone();
+                let is_user = engine.is_none();
+                let out = self.edit(|w| w.emit_event(&root, &aid, args, is_user))?;
+                self.wake_pending();
+                Ok(out)
+            }
+            "task_review" => {
+                let out = self.mutate(method,args,&aid,engine,|w| {
+                    let tid = required(args, "id")?;
 
-                let idx = w.tasks.iter()
-                    .position(|t| t.id == tid && w.can_direct(t, &aid, false))
-                    .ok_or("找不到自己派发的事项")?;
-                let t = &mut w.tasks[idx];
-                if t.status != "review" {
-                    return Err("事项尚不可审阅".into());
-                }
-                let decision = review(args, t)?;
-                t.review = format!(
-                    "{}\n{}",
-                    text(&decision, "summary"),
-                    decision["evidence"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                );
-                if args["accept"] == true {
-                    t.status = "completed".into()
-                }
-                Ok(json!(true))
-            }),
+                    let idx = w.tasks.iter()
+                        .position(|t| t.id == tid && w.can_direct(t, &aid, false))
+                        .ok_or("找不到自己派发的事项")?;
+                    let t = &mut w.tasks[idx];
+                    if t.status != "review" {
+                        return Err("事项尚不可审阅".into());
+                    }
+                    let decision = review(args, t)?;
+                    t.review = format!(
+                        "{}\n{}",
+                        text(&decision, "summary"),
+                        decision["evidence"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    );
+                    if args["accept"] == true {
+                        t.status = "completed".into();
+                        let ev_assignee = t.assignee_id.clone();
+                        let ev_tid = t.id.clone();
+                        let ev_title = t.title.clone();
+                        let ev_rev = t.revision;
+                        let ev_res = t.result.clone();
+                        let ev_depth = t.event_chain_depth.min(u8::MAX as u32) as u8;
+                        w.dispatch_event_internal(
+                            None,
+                            "task_completed",
+                            &ev_assignee,
+                            &ev_tid,
+                            json!({"title": ev_title, "status": "completed", "result": ev_res}),
+                            &format!("task:{ev_tid}:{ev_rev}:completed"),
+                            ev_depth,
+                        );
+                    }
+                    Ok(json!(true))
+                })?;
+                self.wake_pending();
+                Ok(out)
+            }
             "task_stop" => {
                 let tid = required(args, "id")?;
                 let cascade = args.get("cascade").and_then(Value::as_bool).unwrap_or(false);
@@ -835,8 +901,34 @@ impl App {
                 } else if approval.method.starts_with("workspace/") {
                     let sender = self.workspace_approvals.lock().unwrap().remove(&mid).ok_or("请求已过期")?;
                     sender.send(decision == "accept").map_err(|_| "请求已过期")?;
+                    let _ = self.edit(|w| {
+                        w.dispatch_event_internal(
+                            None,
+                            "approval_answered",
+                            "user",
+                            &approval.task_id,
+                            json!({"approval_id": mid, "method": approval.method, "decision": decision, "answered_by": "user"}),
+                            &format!("approval_answered:{mid}"),
+                            approval.event_chain_depth.min(u8::MAX as u32) as u8,
+                        );
+                        Ok(())
+                    });
+                    self.wake_pending();
                 } else {
-                    self.control(&target, runtime::Control::Approval(mid, decision))?;
+                    self.control(&target, runtime::Control::Approval(mid.clone(), decision.clone()))?;
+                    let _ = self.edit(|w| {
+                        w.dispatch_event_internal(
+                            None,
+                            "approval_answered",
+                            "user",
+                            &approval.task_id,
+                            json!({"approval_id": mid, "method": approval.method, "decision": decision, "answered_by": "user"}),
+                            &format!("approval_answered:{mid}"),
+                            approval.event_chain_depth.min(u8::MAX as u32) as u8,
+                        );
+                        Ok(())
+                    });
+                    self.wake_pending();
                 }
                 Ok(json!(true))
             }
@@ -1100,7 +1192,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         let method = text(&request, "method");
         if let Some(aid) = &engine
-            && matches!(method.as_str(), "agent_create" | "agent_update_profile" | "task_start" | "task_continue" | "task_stop" | "task_review" | "memory_update" | "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel")
+            && matches!(method.as_str(), "agent_create" | "agent_update_profile" | "event_rule_create" | "event_rule_update" | "event_emit" | "task_start" | "task_continue" | "task_stop" | "task_review" | "memory_update" | "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel")
             && app.db.lock().unwrap().state.member(aid).ok().and_then(|a| a.effective_permission) != Some(model::Permission::Full)
         {
             let token = auth;

@@ -863,5 +863,151 @@
       ],
       "additionalProperties": false
     }
+  },
+  {
+    "name": "event_rule_create",
+    "description": "创建跨 Agent 事件触发规则：当指定内置事件（task_completed / task_review / task_failed / task_cancelled / approval_pending / approval_answered）或自定义事件发生时，自动向目标 Agent 发送消息或创建后台任务。自动继承权限上限并受去重、冷却与循环熔断保护。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "可选，规则名称"
+        },
+        "event_type": {
+          "type": "string",
+          "description": "要订阅的事件类型（如 task_completed / task_failed / build.passed 或 *）"
+        },
+        "source_agent_id": {
+          "type": "string",
+          "description": "可选，仅匹配该来源 Agent（ID 或名称）发出的事件"
+        },
+        "target_id": {
+          "type": "string",
+          "description": "被触发的目标主 Agent ID 或名称"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "message",
+            "task"
+          ],
+          "description": "触发动作：message（直接发消息，默认）或 task（创建独立后台任务）"
+        },
+        "prompt_template": {
+          "type": "string",
+          "description": "发送给目标 Agent 的指令模板，支持 {{event_type}} / {{source_agent}} / {{task_id}} / {{payload}}"
+        },
+        "task_title": {
+          "type": "string",
+          "description": "action 为 task 时可选的任务标题"
+        },
+        "permission": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "auto",
+            "full"
+          ],
+          "description": "可选，事件触发时的权限上限（不得超过创建方与目标 Agent 权限）"
+        },
+        "cooldown_secs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "可选，规则冷却秒数，默认 0"
+        },
+        "max_chain_depth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8,
+          "description": "可选，最大级联触发深度（循环熔断阈值），默认 4"
+        }
+      },
+      "required": [
+        "event_type",
+        "target_id",
+        "prompt_template"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "event_rule_list",
+    "description": "查看已配置的事件触发规则及最近事件日志，可按事件类型、目标 Agent 或启用状态筛选。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "event_type": {
+          "type": "string"
+        },
+        "target_id": {
+          "type": "string"
+        },
+        "enabled_only": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "event_rule_update",
+    "description": "启用/停用、修改或删除已创建的事件触发规则。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "事件规则 ID"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "prompt_template": {
+          "type": "string"
+        },
+        "cooldown_secs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "delete": {
+          "type": "boolean",
+          "description": "为 true 时删除该规则"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "event_emit",
+    "description": "主动发出自定义协作事件以触发匹配的事件规则；传入 dedup_key 可防止重启或重试导致的重复触发。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "event_type": {
+          "type": "string",
+          "description": "自定义事件名称，如 build.passed / pr.ready"
+        },
+        "payload": {
+          "description": "事件附带的数据（字符串或 JSON 对象）"
+        },
+        "dedup_key": {
+          "type": "string",
+          "description": "可选，幂等去重键；相同键不会重复触发规则"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "可选，关联任务 ID"
+        }
+      },
+      "required": [
+        "event_type"
+      ],
+      "additionalProperties": false
+    }
   }
 ]

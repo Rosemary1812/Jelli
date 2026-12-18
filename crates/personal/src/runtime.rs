@@ -546,16 +546,37 @@ fn run_turn(
                         .unwrap_or("引擎请求确认")
                         .to_string();
                     app.edit(|w| {
+                        let source_identity = w.member(aid)?.identity().to_owned();
+                        let task_id = q.assignment.clone().unwrap_or_default();
+                        let method_name = text(&v, "method");
+                        let task_depth = w
+                            .tasks
+                            .iter()
+                            .find(|t| t.id == task_id)
+                            .map(|t| t.event_chain_depth.min(u8::MAX as u32) as u8)
+                            .unwrap_or(0);
+                        let depth = q.event_chain_depth.max(task_depth);
                         w.member_mut(aid)?.approvals.push(Approval {
-                            id: key,
-                            task_id: q.assignment.clone().unwrap_or_default(),
-                            method: text(&v, "method"),
+                            id: key.clone(),
+                            task_id: task_id.clone(),
+                            method: method_name.clone(),
                             detail,
                             status: "pending".into(),
+                            event_chain_depth: depth as u32,
                             ..Default::default()
                         });
+                        w.dispatch_event_internal(
+                            None,
+                            "approval_pending",
+                            &source_identity,
+                            &task_id,
+                            json!({"approval_id": key, "method": method_name}),
+                            &format!("approval_pending:{key}"),
+                            depth,
+                        );
                         Ok(())
                     })?;
+                    app.wake_pending();
                 }
                 "tool_execution_start" => {
                     let tool_name = text(&v, "toolName");
