@@ -34,7 +34,28 @@ fn invoke(params: &Value, report: bool) -> Result<String> {
 pub(super) fn dynamic(tx: mpsc::Sender<Event>, rid: Value, p: Value) {
     thread::spawn(move || {
         let result = invoke(&json!({"name":p["tool"],"arguments":p["arguments"]}), true);
-        let _=tx.send(Event::Tool(json!({"id":rid,"result":{"success":result.is_ok(),"contentItems":[{"type":"inputText","text":result.unwrap_or_else(|e|e.to_string())}]}})));
+        let (ok, items) = match result {
+            Ok(raw) => {
+                if let Ok(mut parsed) = serde_json::from_str::<Value>(&raw)
+                    && let Some(img) = parsed.as_object_mut().and_then(|o| o.remove("_mcp_image"))
+                    && let (Some(data), Some(mime)) = (img["data"].as_str(), img["mimeType"].as_str())
+                {
+                    (
+                        true,
+                        vec![
+                            json!({"type":"inputText","text":parsed.to_string()}),
+                            json!({"type":"inputImage","imageUrl":format!("data:{mime};base64,{data}")}),
+                        ],
+                    )
+                } else {
+                    (true, vec![json!({"type":"inputText","text":raw})])
+                }
+            }
+            Err(e) => (false, vec![json!({"type":"inputText","text":e.to_string()})]),
+        };
+        let _ = tx.send(Event::Tool(
+            json!({"id":rid,"result":{"success":ok,"contentItems":items}}),
+        ));
     });
 }
 pub fn server(address: &Path) -> Result<Value> {
