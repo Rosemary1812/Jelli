@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
 // Run via tests/onboarding_ui.py to use a fresh or pre-upgrade database and local ACP fixture.
-test("new assistant connects before naming and starts with an editable suggestion", async () => {
+test("new assistant connects before naming and starts with an empty composer", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 640, height: 780 });
   await app.waitFor("连接本地 Agent");
   expect(app.shows("id:composer")).toBe(false);
@@ -39,8 +39,8 @@ test("new assistant connects before naming and starts with an editable suggestio
   await app.type("助手名字", "潮声");
   await app.press("id:finish-setup");
   await app.waitFor("给潮声发消息");
-  await app.press("id:conversation-starter");
-  expect(app.value("id:composer")).toBe("你能帮我做什么？");
+  expect(app.value("id:composer")).toBe("");
+  expect(app.shows("id:conversation-starter")).toBe(false);
 }, 90000);
 
 test("migration keeps chat accessible and reconnects without renaming", async () => {

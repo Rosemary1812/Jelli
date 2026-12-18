@@ -60,7 +60,7 @@ impl App {
             if offset > a.messages.len() {
                 return Err("无效消息游标".into());
             }
-            result["messages"] = json!(a.chat_messages_from(offset).collect::<Vec<_>>());
+            result["messages"] = json!(a.chat_messages_from(offset).map(model::chat_record).collect::<Vec<_>>());
             result["cursor"] = json!(
                 a.messages
                     .iter()

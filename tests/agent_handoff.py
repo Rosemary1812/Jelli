@@ -44,7 +44,11 @@ def main():
         done = until(received, "new kernel reviews the existing worker's report")
         assert done["assignee_id"] == member["id"] and "薄荷" in done["result"]
         view = rpc("snapshot")
-        reports = [m for m in view["messages"] if m["role"] == "agent" and tid in m["text"] and "事项报告" in m["text"]]
+        links = [m for m in view["messages"] if m["role"] == "agent" and m["related_task_id"] == tid]
+        assert links and all(not m["text"] for m in links)
+        queued = {e["detail"]["id"] for e in rpc("events", task_id=tid)
+                  if e["kind"] == "message" and e["detail"]["status"] == "queued"}
+        reports = [m for m in links if m["id"] in queued]
         assert len(reports) == 1
         result = {"main_identity_preserved": main_id == view["main_agent_id"], "kernel": view["settings"]["kernel"],
                   "task": tid, "reports": len(reports), "reviewed": bool(done["review"])}

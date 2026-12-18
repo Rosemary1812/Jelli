@@ -28,7 +28,7 @@ class GenUI(Recovery):
   self.rpc('ui_submit',event)
   with self.assertRaises(RuntimeError): self.rpc('ui_submit',dict(event,event_id='event2'))
   after=self.snapshot()
-  self.assertEqual(len([m for m in after['messages'] if m['id']=='ui-event-event1']),1)
+  self.assertFalse(any(m['text'] and m['id']=='ui-event-event1' for m in after['messages']))
   page=json.loads(next(c for m in after['messages'] for c in m['content'] if c['id']==pid)['data'])
   self.assertEqual(page['state'],{'n':7})
   self.assertEqual(page['submitted_id'],'event1')
@@ -41,7 +41,7 @@ class GenUI(Recovery):
   with self.assertRaises(RuntimeError): self.rpc('ui_submit',dict(event,event_id='event2'))
   self.stop(); self.start()
   self.rpc('ui_submit',dict(event,event_id='event2',revision=2))
-  self.assertEqual(len([m for m in self.snapshot()['messages'] if m['id']=='ui-event-event2']),1)
+  self.assertFalse(any(m['text'] and m['id']=='ui-event-event2' for m in self.snapshot()['messages']))
 
  def test_genui_validation_and_expired_session(self):
   self.start_workspace()
