@@ -1,10 +1,10 @@
-# Agent activity and library
+# Agent profile and library
 
-Click the assistant avatar labelled `打开事项面板`. Confirm the assistant’s name, engine summary and both tabs remain visible while scrolling.
+Click the avatar labelled `打开事项面板`. Confirm the assistant’s name, engine summary and library are visible without an activity tab or task history. Scheduled tasks appear when configured.
 
-## Activity
+## Tasks
 
-Open `活动`. Check the date, time and status for a task with a dated conversation record. Older tasks without a linked date appear under `时间未知`. When a request needs confirmation, it appears above ordinary activity. Open a task, expand `查看执行记录 ›`, then use `‹ 最近活动` to return. A pending approval for the main conversation opens its approval card in chat. Leave it pending when checking a real user's workspace.
+Open a task from its chat message or workspace search, expand `查看执行记录 ›`, then close the panel. Leave any real pending approvals untouched.
 
 ## Library
 

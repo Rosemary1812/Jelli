@@ -7,7 +7,7 @@ fn helper() -> Option<PathBuf> {
     let bin = std::env::current_exe().ok()?.parent()?.to_owned();
     [bin.clone(), bin.parent()?.join("Helpers")]
         .into_iter()
-        .map(|p| p.join("Tidepool Reminders.app"))
+        .map(|p| p.join("Jelli Reminders.app"))
         .find(|p| p.is_dir())
 }
 

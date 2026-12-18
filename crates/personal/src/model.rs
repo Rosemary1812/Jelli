@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 // Old workspaces stored execution details as prose alongside card metadata.
 // Project them without mutating the persisted evidence or matching user prose.
 pub fn chat_text(m: &Message) -> &str {
-    if m.role == "agent" || (m.role == "user" && m.id.starts_with("ui-event-")) {
+    if (m.role == "agent" && !m.agent_prose) || (m.role == "user" && m.id.starts_with("ui-event-")) {
         return "";
     }
     if m.role == "user" && !m.content.is_empty() {
@@ -240,10 +240,12 @@ impl Member {
     pub fn task_session(&self, task_id: &str) -> &str {
         self.task_engines.get(task_id).map_or(&self.session, |b| &b.session)
     }
-    fn link(&mut self, agent: &str, task: &str) {
+    fn link(&mut self, text: String, agent: &str, task: &str) {
         self.messages.push(Message {
             id: id(),
             role: "agent".into(),
+            agent_prose: !text.is_empty(),
+            text,
             status: "sent".into(),
             at: now(),
             related_agent_id: agent.into(),
@@ -300,7 +302,8 @@ impl Member {
         self.messages.push(Message {
             id: mid.clone(),
             role: role.into(),
-            text: if role == "user" && !mid.starts_with("ui-event-") { visible } else { String::new() },
+            agent_prose: role == "agent" && !visible.is_empty(),
+            text: if role == "user" && mid.starts_with("ui-event-") { String::new() } else { visible },
             reply_to,
             status: "queued".into(),
             at: now(),
@@ -538,7 +541,7 @@ impl Workspace {
         let member = Member::new(settings);
         let summary = member.summary();
         self.insert_agent(member)?;
-        self.member_mut(caller)?.link(&summary.id, "");
+        self.member_mut(caller)?.link(String::new(), &summary.id, "");
         Ok(json!(summary))
     }
     pub fn insert_agent(&mut self, member: Member) -> Result<(), String> {
@@ -661,11 +664,12 @@ impl Workspace {
         for msg in &mut member.messages {
             if superseded.contains(&msg.id) { msg.status = "superseded".into() }
         }
-        member.enqueue(mid, instructions, text, role, reply, Some(tid.clone()));
+        let visible = if role == "user" { text } else { String::new() };
+        member.enqueue(mid, instructions, visible, role, reply, Some(tid.clone()));
         let q = member.queue.last_mut().unwrap();
         q.revision = revision;
         q.permission_cap = cap;
-        self.member_mut(&requester)?.link(&owner, &tid);
+        self.member_mut(&requester)?.link(String::new(), &owner, &tid);
         Ok(())
     }
     pub fn assign(
@@ -763,7 +767,7 @@ impl Workspace {
         a.queue.last_mut().unwrap().revision = task.revision;
         a.queue.last_mut().unwrap().permission_cap = cap;
         a.messages.last_mut().unwrap().related_agent_id = identity;
-        self.member_mut(from)?.link(&to, &task.id);
+        self.member_mut(from)?.link(String::new(), &to, &task.id);
         if let Some(t) = self.tasks.iter_mut().find(|t| t.id == task.id) {
             *t = task.clone()
         } else {
@@ -812,13 +816,15 @@ impl Workspace {
         if matches!(q.status.as_str(), "sending" | "queued") {
             a.finish_guidance(q, status);
         }
-        if status == "unsent" {
+        if status == "not_sent" {
+            a.delivery(&q.id, "not_sent");
+        } else if status == "unsent" {
             a.delivery(&q.id, "paused");
         } else {
             a.queue.retain(|i| i.id != q.id);
         }
         if !a.queue.iter().any(|q| q.status == "sending") {
-            a.status = if matches!(status, "failed" | "unknown" | "unsent") {
+            a.status = if matches!(status, "failed" | "unknown" | "unsent" | "not_sent") {
                 "error"
             } else {
                 "idle"
@@ -943,7 +949,7 @@ impl Workspace {
         let recipient = self.members.get_mut(&destination).unwrap();
         if parent_task.is_some_and(|p| !matches!(p.status.as_str(), "queued" | "running" | "waiting")) {
             // Preserve a late child's evidence without restarting a cancelled or uncertain parent.
-            recipient.link(&assignee, tid);
+            recipient.link(String::new(), &assignee, tid);
             return;
         }
         recipient.enqueue(
@@ -1063,6 +1069,24 @@ mod tests {
     }
 
     #[test]
+    fn authored_agent_messages_and_handoff_results_survive_reload() {
+        let mut w = configured_workspace();
+        let aid = w.main.clone();
+        let a = w.member_mut(&aid).unwrap();
+        a.enqueue("direct".into(), "内部路由信息".into(), "问问你还差什么？".into(),
+            "agent", String::new(), None);
+        a.link("移交结果：已完成核对".into(), &aid, "task");
+        a.link(String::new(), &aid, "task");
+        let restored: Workspace = serde_json::from_value(json!(w)).unwrap();
+        let view = restored.view(&aid).unwrap();
+        assert_eq!(view.messages[0].text, "问问你还差什么？");
+        assert_eq!(view.messages[1].text, "移交结果：已完成核对");
+        assert!(view.messages[2].text.is_empty());
+        assert_eq!(view.agents[0].last_message, "移交结果：已完成核对");
+        assert!(restored.search("内部路由信息").is_empty());
+    }
+
+    #[test]
     fn sidebar_preview_skips_empty_streams_and_bounds_unicode() {
         let mut member = Member::new(Settings::default());
         assert_eq!(member.summary().last_message, "");
@@ -1171,7 +1195,8 @@ mod tests {
         let goal = w.tasks[0].goal.clone();
         w.chat(&worker, "ui-event-2".into(), "内部数据".into(), String::new(), tid, SendMode::Steer).unwrap();
         assert_eq!(w.tasks[0].goal, goal);
-        assert!(w.members[&worker].queue[0].text.contains("内部数据"));
+        let executor = w.executor(&w.tasks[0]);
+        assert!(w.members[executor].queue.iter().any(|q| q.id == "ui-event-2" && q.text.contains("内部数据")));
         assert!(w.search("内部数据").is_empty());
     }
 

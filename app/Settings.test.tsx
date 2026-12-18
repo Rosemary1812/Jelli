@@ -17,7 +17,7 @@ for (const scheme of ["light", "dark"] satisfies ("light" | "dark")[]) {
     await app.press("快捷键");
     await app.waitFor("打开首个搜索结果");
     await app.press("关于");
-    await app.waitFor("Tidepool · 水族馆");
+    await app.waitFor("Jelli · 水母");
     await app.press("本机引擎");
     await app.waitFor("添加自定义 ACP 引擎");
     await app.press("用量");

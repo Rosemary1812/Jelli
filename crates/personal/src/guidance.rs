@@ -11,6 +11,7 @@ pub fn delivered(m: &Message) -> bool {
             | "accepted"
             | "unconfirmed"
             | "paused"
+            | "not_sent"
             | "saved"
             | "deferred"
             | "outdated"
@@ -23,6 +24,20 @@ pub fn delivered(m: &Message) -> bool {
 }
 
 impl Member {
+    pub fn resume_input(&mut self, mid: &str) -> Result<(), String> {
+        let Some(index) = self.queue.iter().position(|q| q.id == mid) else { return Ok(()) };
+        let q = &self.queue[index];
+        if !matches!(q.status.as_str(), "paused" | "not_sent") { return Ok(()); }
+        if self.sending() { return Err("请等待当前执行结束".into()); }
+        if q.status == "not_sent" {
+            self.require_connection()?;
+        } else {
+            self.queue[index].require_resume = false;
+        }
+        self.delivery(mid, "queued");
+        Ok(())
+    }
+
     pub fn delivery(&mut self, mid: &str, status: &str) {
         let Some(q) = self.queue.iter_mut().find(|q| q.id == mid) else {
             return;

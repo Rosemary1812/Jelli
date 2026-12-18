@@ -55,7 +55,7 @@ pub fn models(settings: &Settings) -> Result<Vec<personal::EngineModel>, String>
     if settings.kernel != "pi" || !personal::data_dir().join("pi-profile/models.json").is_file() {
         return profile_models(settings);
     }
-    // Runtime routes openai-codex through Tidepool's private Pi profile.
+    // Runtime routes openai-codex through Jelli's private Pi profile.
     let mut alternate = settings.clone();
     alternate.model.clear();
     let private = settings.provider == "openai-codex";

@@ -33,6 +33,9 @@ pub struct SearchHit {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Message {
+    // Legacy agent records were generated task notices.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent_prose: bool,
     #[serde(default)]
     pub status_detail: String,
     #[serde(default)]
