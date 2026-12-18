@@ -265,7 +265,7 @@ impl Personal {
                 .join("attachments")
                 .join(uuid::Uuid::new_v4().to_string());
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            let mut lines = vec!["请让执行助手读取这些附件：".to_string()];
+            let mut lines = Vec::with_capacity(paths.len());
             for (index, path) in paths.iter().enumerate() {
                 let name = path.file_name().ok_or("文件没有名称")?.to_string_lossy();
                 let dest = dir.join(format!("{index}-{name}"));

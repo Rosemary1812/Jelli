@@ -65,6 +65,7 @@ class Presentation(unittest.TestCase):
   self.rpc('chat',{'id':'attached','text':text})
   stored=next(m for m in self.rpc('snapshot')['messages'] if m['id']=='attached')
   self.assertEqual(json.loads(stored['content'][0]['data']),preview)
+  self.assertEqual(stored['text'],'read attachment')
   self.stop();self.start()
   self.assertEqual(self.rpc('attachment_preview',{'text':text}),preview)
 

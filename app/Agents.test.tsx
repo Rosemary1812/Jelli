@@ -21,10 +21,11 @@ test("agents keep their own composer and selected identity", async () => {
 
 test("open the delegated task from its conversation", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
-  await app.waitFor("label:查看事项 · 整理项目进展 7");
-  await app.press("label:查看事项 · 整理项目进展 7");
+  await app.waitFor("id:task-card-task-6");
+  expect(app.shows("id:task-card-task-6 >> 已完成")).toBe(true);
+  await app.press("id:task-card-task-6");
   await app.waitFor("id:task-panel");
-  expect(app.shows("整理项目进展 7")).toBe(true);
+  expect(app.shows("id:task-panel >> 整理项目进展 7")).toBe(true);
   await app.press("id:task-panel >> 阿青");
   await app.waitFor("给阿青发消息");
   expect(app.shows("id:task-panel")).toBe(false);

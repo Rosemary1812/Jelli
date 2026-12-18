@@ -1,6 +1,49 @@
 use super::*;
 use std::collections::BTreeMap;
 
+// Old workspaces stored execution details as prose alongside card metadata.
+// Project them without mutating the persisted evidence or matching user prose.
+pub fn chat_text(m: &Message) -> &str {
+    if (m.role == "agent" && !m.agent_prose) || (m.role == "user" && m.id.starts_with("ui-event-")) {
+        return "";
+    }
+    if m.role == "user" && !m.content.is_empty() {
+        // Strip only picker lists backed by the stored attachments, never ordinary prose.
+        let mut text = m.text.as_str();
+        for group in m.content.iter().filter(|g| g.kind == "files" && g.version == 1) {
+            let Ok(data) = serde_json::from_str::<Value>(&group.data) else { continue };
+            let Some(files) = data["files"].as_array() else { continue };
+            for file in files.iter().rev() {
+                let Some(path) = file["path"].as_str() else { continue };
+                if let Some(prefix) = text.strip_suffix(&format!("- `{path}`"))
+                    && (prefix.is_empty() || prefix.ends_with('\n'))
+                {
+                    text = prefix.trim_end();
+                    text = text.strip_suffix("请让执行助手读取这些附件：").unwrap_or(text).trim_end();
+                }
+            }
+        }
+        return text;
+    }
+    if m.role == "assistant" && !m.text.is_empty() {
+        for group in m.content.iter().filter(|g| g.kind == "files" && g.version == 1) {
+            if let Ok(data) = serde_json::from_str::<Value>(&group.data)
+                && data["caption"] == ""
+                && data["files"].is_array()
+            {
+                return "";
+            }
+        }
+    }
+    &m.text
+}
+
+pub fn chat_record(m: &Message) -> Message {
+    let mut record = m.clone();
+    record.text.truncate(chat_text(m).len());
+    record
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SendMode {
     Steer,
@@ -157,7 +200,7 @@ impl Member {
                 routine.plan.target_id.clone_from(&self.session);
             }
         }
-        let context = self.messages.iter().rev().filter(|m| guidance::delivered(m)).take(24).collect::<Vec<_>>();
+        let context = self.chat_messages().rev().filter(|m| !chat_text(m).is_empty() && guidance::delivered(m)).take(24).collect::<Vec<_>>();
         let context = context
             .into_iter()
             .rev()
@@ -236,6 +279,7 @@ impl Member {
         self.messages.push(Message {
             id: id(),
             role: "agent".into(),
+            agent_prose: !text.is_empty(),
             text,
             status: "sent".into(),
             at: now(),
@@ -244,13 +288,23 @@ impl Member {
             ..Default::default()
         });
     }
+    // Routine inputs track execution history. Only their replies belong in chat.
+    pub fn chat_messages(&self) -> impl DoubleEndedIterator<Item = &Message> {
+        self.chat_messages_from(0)
+    }
+    pub fn chat_messages_from(&self, offset: usize) -> impl DoubleEndedIterator<Item = &Message> {
+        self.messages.iter().skip(offset).filter(|m| {
+            !m.id.starts_with("routine:") && (m.role != "user" || !m.id.starts_with("ui-event-")
+                || matches!(m.status.as_str(), "paused" | "unconfirmed" | "failed" | "interrupted"))
+        })
+    }
     pub fn summary(&self) -> Agent {
         Agent {
             mascot: self.mascot.clone(),
             tint: self.tint.clone(),
-            last_message: self.messages.iter().rev()
-                .find(|m| !m.text.trim().is_empty())
-                .map(|m| m.text.split_whitespace().collect::<Vec<_>>().join(" ")
+            last_message: self.chat_messages().rev()
+                .map(chat_text).find(|text| !text.trim().is_empty())
+                .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" ")
                     .chars().take(180).collect())
                 .unwrap_or_default(),
             id: self.id.clone(),
@@ -294,7 +348,8 @@ impl Member {
         self.messages.push(Message {
             id: mid.clone(),
             role: role.into(),
-            text: visible,
+            agent_prose: role == "agent" && !visible.is_empty(),
+            text: if role == "user" && mid.starts_with("ui-event-") { String::new() } else { visible },
             reply_to,
             status: "queued".into(),
             at: now(),
@@ -526,7 +581,7 @@ impl Workspace {
             activity: a.activity.clone(),
             error: a.error.clone(),
             pi_session: a.session.clone(),
-            messages: a.messages.clone(),
+            messages: a.chat_messages().map(chat_record).collect(),
             received_files: self.delegated_files(aid),
             routines: self.identity_member(aid)?.routines.iter().map(|r| r.view(self.identity_member(aid).unwrap())).collect(),
             tasks,
@@ -551,11 +606,7 @@ impl Workspace {
         let member = Member::new(settings);
         let summary = member.summary();
         self.insert_agent(member)?;
-        self.member_mut(caller)?.link(
-            format!("已创建 {}", summary.name),
-            &summary.id,
-            "",
-        );
+        self.member_mut(caller)?.link(String::new(), &summary.id, "");
         Ok(json!(summary))
     }
     pub fn insert_agent(&mut self, member: Member) -> Result<(), String> {
@@ -727,7 +778,9 @@ impl Workspace {
         reply: String, role: &str, cap: Option<Permission>) -> Result<(), String> {
         let target = self.executor(&self.tasks[idx]).to_owned();
         let task = &mut self.tasks[idx];
-        task.goal.push_str(&format!("\n补充要求：{text}"));
+        if !mid.starts_with("ui-event-") {
+            task.goal.push_str(&format!("\n补充要求：{text}"));
+        }
         task.revision += 1;
         task.status = "queued".into();
         task.review.clear();
@@ -762,12 +815,12 @@ impl Workspace {
         for msg in &mut member.messages {
             if superseded.contains(&msg.id) { msg.status = "superseded".into() }
         }
-        member.enqueue(mid, instructions, text.clone(), role, reply, Some(tid.clone()));
+        let visible = if role == "user" { text } else { String::new() };
+        member.enqueue(mid, instructions, visible, role, reply, Some(tid.clone()));
         let q = member.queue.last_mut().unwrap();
         q.revision = revision;
         q.permission_cap = cap;
-        let name = member.settings.name.clone();
-        self.member_mut(&requester)?.link(format!("向 {name} 补充要求：{text}"), &owner, &tid);
+        self.member_mut(&requester)?.link(String::new(), &owner, &tid);
         Ok(())
     }
     pub fn assign(
@@ -1004,7 +1057,7 @@ impl Workspace {
         a.enqueue(
             mid,
             body,
-            visible,
+            String::new(),
             "agent",
             String::new(),
             Some(task.id.clone()),
@@ -1012,13 +1065,7 @@ impl Workspace {
         a.queue.last_mut().unwrap().revision = task.revision;
         a.queue.last_mut().unwrap().permission_cap = effective_cap;
         a.messages.last_mut().unwrap().related_agent_id = identity;
-        let to_name = a.settings.name.clone();
-        let link_text = if task.handoff {
-            format!("已独立移交给 {to_name}：{}", task.title)
-        } else {
-            format!("已交给 {to_name}：{}", task.title)
-        };
-        self.member_mut(from)?.link(link_text, &to, &task.id);
+        self.member_mut(from)?.link(String::new(), &to, &task.id);
         let handoff_flag = task.handoff;
         let cwd_out = task.cwd.clone();
         let perm_out = task.permission_ceiling.clone();
@@ -1434,13 +1481,13 @@ impl Workspace {
         let recipient = self.members.get_mut(&destination).unwrap();
         if parent_task.is_some_and(|p| !matches!(p.status.as_str(), "queued" | "running" | "waiting")) {
             // Preserve a late child's evidence without restarting a cancelled or uncertain parent.
-            recipient.link(report, &assignee, tid);
+            recipient.link(String::new(), &assignee, tid);
             return;
         }
         recipient.enqueue(
             id(),
             read,
-            report,
+            String::new(),
             "agent",
             String::new(),
             parent_assignment,
@@ -1529,6 +1576,55 @@ pub fn kernel(value: &str) -> Result<&str, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_chat_keeps_cards_and_authored_text_without_internal_prose() {
+        let mut w = configured_workspace();
+        let aid = w.main.clone();
+        let a = w.member_mut(&aid).unwrap();
+        for (id, role, text) in [
+            ("user", "user", "已创建 阿青"),
+            ("reply:user", "assistant", "展示了 1 个文件"),
+            ("link", "agent", "阿青 的事项报告：内部编号"),
+            ("ui-event-submit", "user", "内部提交数据"),
+            ("files", "assistant", "展示了 1 个文件"),
+        ] {
+            a.messages.push(Message {
+                id: id.into(), role: role.into(), text: text.into(), status: "sent".into(),
+                ..Default::default()
+            });
+        }
+        a.messages[2].related_task_id = "task".into();
+        a.messages[4].content.push(Presentation {
+            kind: "files".into(), version: 1, data: json!({"caption":"","files":[{}]}).to_string(),
+            ..Default::default()
+        });
+        let view = w.view(&aid).unwrap();
+        let texts = view.messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>();
+        assert_eq!(texts, ["已创建 阿青", "展示了 1 个文件", "", ""]);
+        assert_eq!(view.messages[2].related_task_id, "task");
+        assert_eq!(view.messages[3].content.len(), 1);
+        assert!(w.search("内部").is_empty());
+        assert_eq!(view.agents[0].last_message, "展示了 1 个文件");
+    }
+
+    #[test]
+    fn authored_agent_messages_and_handoff_results_survive_reload() {
+        let mut w = configured_workspace();
+        let aid = w.main.clone();
+        let a = w.member_mut(&aid).unwrap();
+        a.enqueue("direct".into(), "内部路由信息".into(), "问问你还差什么？".into(),
+            "agent", String::new(), None);
+        a.link("移交结果：已完成核对".into(), &aid, "task");
+        a.link(String::new(), &aid, "task");
+        let restored: Workspace = serde_json::from_value(json!(w)).unwrap();
+        let view = restored.view(&aid).unwrap();
+        assert_eq!(view.messages[0].text, "问问你还差什么？");
+        assert_eq!(view.messages[1].text, "移交结果：已完成核对");
+        assert!(view.messages[2].text.is_empty());
+        assert_eq!(view.agents[0].last_message, "移交结果：已完成核对");
+        assert!(restored.search("内部路由信息").is_empty());
+    }
+
     #[test]
     fn sidebar_preview_skips_empty_streams_and_bounds_unicode() {
         let mut member = Member::new(Settings::default());
@@ -1657,6 +1753,35 @@ mod tests {
         let notice = w.members[&to].messages.last().unwrap();
         assert_eq!(notice.related_task_id, tid);
         assert!(notice.text.contains("事项已取消"));
+    }
+
+    #[test]
+    fn paused_ui_submission_keeps_its_control_but_not_its_payload() {
+        let mut w = configured_workspace();
+        let aid = w.main.clone();
+        w.chat(&aid, id(), "继续".into(), String::new(), String::new(), SendMode::Steer).unwrap();
+        let turn = begin(&mut w, &aid);
+        w.chat(&aid, "ui-event-1".into(), "内部数据".into(), String::new(), String::new(), SendMode::Steer).unwrap();
+        w.finish(&aid, &turn, "", "cancelled", "");
+        let snapshot = w.view(&aid).unwrap();
+        let control = snapshot.messages.iter().find(|m| m.id == "ui-event-1").unwrap();
+        assert_eq!(control.status, "paused");
+        assert!(control.text.is_empty());
+        assert!(w.members[&aid].queue[0].text.contains("内部数据"));
+    }
+
+    #[test]
+    fn task_submission_reaches_engine_without_changing_public_goal() {
+        let mut w = configured_workspace();
+        let owner = w.main.clone();
+        let worker = create(&mut w, &owner, "阿青", "pi");
+        let tid = assign(&mut w, &owner, &worker);
+        let goal = w.tasks[0].goal.clone();
+        w.chat(&worker, "ui-event-2".into(), "内部数据".into(), String::new(), tid, SendMode::Steer).unwrap();
+        assert_eq!(w.tasks[0].goal, goal);
+        let executor = w.executor(&w.tasks[0]);
+        assert!(w.members[executor].queue.iter().any(|q| q.id == "ui-event-2" && q.text.contains("内部数据")));
+        assert!(w.search("内部数据").is_empty());
     }
 
     #[test]
@@ -1807,6 +1932,8 @@ mod tests {
         w.finish(&parent, &check, "已核对结果", "review", "");
         assert_eq!(w.members[&main].queue.len(), 1);
         let report = w.members[&main].messages.last().unwrap();
+        assert!(report.text.is_empty());
+        assert!(w.members[&main].queue[0].text.contains("已核对结果"));
         assert_eq!(report.related_agent_id, design);
         assert_eq!(report.related_task_id, parent);
     }
@@ -1838,7 +1965,7 @@ mod tests {
         assert!(w.members[&parent].queue.is_empty());
         let receipt = w.members[&parent].messages.last().unwrap();
         assert_eq!(receipt.related_task_id, child);
-        assert!(receipt.text.contains("完整结果"));
+        assert!(receipt.text.is_empty());
     }
 
     #[test]

@@ -92,6 +92,7 @@ def test_setup():
             # A previous release left one message queued when it exited.
             message = {'id': 'queued-old', 'role': 'user', 'text': '核对旧事项',
                        'status': 'queued', 'at': '1780000000', 'reply_to': ''}
+            old['messages'].append(dict(message, id='prior', text='旧对话内容', status='sent'))
             old['messages'].append(message)
             old['queue'].append({'id': 'queued-old', 'assignment': None, 'status': 'queued',
                                  'text': message['text'], 'revision': 0})
@@ -129,7 +130,8 @@ def test_setup():
                 member = json.loads(db.execute('SELECT body FROM agents_workspace').fetchone()[0])['members'][aid]
                 turn, = member['queue']
                 assert turn['id'] == 'queued-old' and turn['status'] == 'sending'
-                assert '内核交接历史' in turn['text'] and '核对旧事项' in turn['text']
+                assert '旧对话内容' in turn['text'] and '核对旧事项' in turn['text']
+                assert '已创建 阿青' not in turn['text']
             rpc('approval', id=approval['id'], decision='decline')
             until(lambda: rpc('snapshot')['main_status'] == 'idle', 'queued turn completed', 10)
 
@@ -191,8 +193,9 @@ def test_manual_creation():
             assert not view['messages'] and view['pi_session'] != before['pi_session']
             agent = next(a for a in view['agents'] if a['id'] == aid)
             assert all(agent[k] == v for k, v in look.items())
-            rpc('agent_create', name='聊天创建')
-            assert rpc('snapshot')['messages'][-1]['text'] == '已创建 聊天创建'
+            created = rpc('agent_create', name='聊天创建')
+            link = rpc('snapshot')['messages'][-1]
+            assert link['related_agent_id'] == created['id'] and not link['text']
 
 
 def install_model_fixtures(home):

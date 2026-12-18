@@ -32,7 +32,7 @@ def check(run):
     tid = run.task("delivery", target_id=target)
     run.wait(lambda s: run.marks("delivery"), "worker started")
     run.release("delivery")
-    run.wait(lambda s: any("事项报告" in m["text"] for m in s["messages"]), "report")
+    run.wait(lambda s: any(t["id"] == tid and "DONE_delivery" in t["result"] for t in s["tasks"]), "report")
     events = trace()["events"]
     assert "JOB-delivery" not in json.dumps(events)
     assert "交付说明" not in json.dumps(events, ensure_ascii=False)

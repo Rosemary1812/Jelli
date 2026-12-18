@@ -28,9 +28,9 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
     await app.waitFor("id:agent-library");
     expect(app.shows("id:routines-section")).toBe(false);
     expect(app.shows("活动")).toBe(false);
-    expect(app.shows("整理项目进展 7")).toBe(false);
+    expect(app.shows("id:task-panel >> 整理项目进展 7")).toBe(false);
     await app.press("关闭事项面板");
-    await app.press("label:查看事项 · 整理项目进展 7");
+    await app.press("id:task-card-task-6");
     expect(app.shows("UI_FIXTURE_TRACE: this is fixture output, not an engine execution.")).toBe(false);
     await app.press("查看执行记录 ›");
     expect(app.shows("UI_FIXTURE_TRACE: this is fixture output, not an engine execution.")).toBe(true);

@@ -39,26 +39,11 @@ fn run(root: &std::path::Path, batch: Value) -> Option<Value> {
 }
 
 impl App {
-    pub fn notify_result(&self, aid: &str, mid: &str) {
+    pub fn notify_result(&self, aid: &str, mid: &str, reply: &str) {
         let Some((rid, due)) = mid.strip_prefix("routine:").and_then(|s| s.split_once(':')) else {
             return;
         };
-        let body = {
-            let db = self.db.lock().unwrap();
-            let Some(r) = db
-                .state
-                .members
-                .get(aid)
-                .and_then(|a| a.routines.iter().find(|r| r.plan.id == rid))
-            else {
-                return;
-            };
-            format!(
-                "{} · {}",
-                r.plan.title,
-                r.plan.last_result.chars().take(160).collect::<String>()
-            )
-        };
+        let body = reply.chars().take(160).collect::<String>();
         run(
             &self.root,
             json!({"home":self.root,"plans":[{"agent":aid,"id":rid,"due":due.parse::<i64>().unwrap_or_default(),"active":true,"body":body}]}),

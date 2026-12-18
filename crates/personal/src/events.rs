@@ -628,7 +628,7 @@ impl Workspace {
             return false;
         };
         let mid = id();
-        m.enqueue(mid, body.clone(), body, "agent", String::new(), None);
+        m.enqueue(mid, body, String::new(), "agent", String::new(), None);
         if let Some(last_msg) = m.messages.last_mut() {
             last_msg.related_agent_id = source_agent_id.to_owned();
             last_msg.related_task_id = task_id.to_owned();

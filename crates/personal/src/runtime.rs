@@ -282,7 +282,9 @@ pub fn schedule(app: App, jobs: mpsc::Receiver<()>) {
                     std::thread::sleep(Duration::from_secs(2));
                 }
                 app.wake_pending();
-                app.notify_result(&member.id, &input.id);
+                if outcome.status == "review" && outcome.reason.is_empty() {
+                    app.notify_result(&member.id, &input.id, &outcome.body);
+                }
             });
         }
     }

@@ -7,7 +7,7 @@ test("legacy, mixed and delegated file groups retain only the selected agent's f
   const file = { name: "0-简报.md", path: "/attachments/group/0-简报.md", kind: "file", id: "1", size: 5 };
   const report = { ...file, name: "report.pdf", path: "/presentations/1-report.pdf" };
   const message: LibraryState["messages"][number] = {
-    id: "1", role: "user", at: earlier.toISOString(), status: "sent", relatedAgentId: "", relatedTaskId: "", statusDetail: "", replyTo: "", text: "", editedAt: "", editHistory: [],
+    id: "1", role: "user", at: earlier.toISOString(), status: "sent", relatedAgentId: "", relatedTaskId: "", statusDetail: "", replyTo: "", text: "", editedAt: "", editHistory: [], agentProse: false,
     content: [{ id: "p", agentId: "", session: "", kind: "files", version: 1, data: JSON.stringify({ files: [file, { name: "bad" }] }) }],
   };
   const worker = { ...message.content[0], agentId: "worker", data: JSON.stringify({ files: [report] }) };

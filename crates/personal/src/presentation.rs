@@ -145,7 +145,7 @@ impl App {
         &self,
         aid: &str,
         mut content: Presentation,
-        fallback_text: String,
+        caption: String,
     ) -> Result<Value, String> {
         self.edit(|w| {
             let member = w.member_mut(aid)?;
@@ -164,7 +164,7 @@ impl App {
             let message = Message {
                 id: message_id.clone(),
                 role: "assistant".into(),
-                text: fallback_text,
+                text: caption,
                 content: vec![content.clone()],
                 status: "sent".into(),
                 at: now(),
@@ -251,11 +251,6 @@ impl App {
                 let kind = file_kind(&source);
                 files.push(json!({"id":fid,"name":name,"path":path,"kind":kind,"size":size}));
             }
-            let fallback = if input.caption.is_empty() {
-                format!("展示了 {} 个文件", files.len())
-            } else {
-                input.caption.clone()
-            };
             let content = Presentation {
                 id: pid,
                 kind: "files".into(),
@@ -266,7 +261,7 @@ impl App {
             File::open(&dir)
                 .and_then(|f| f.sync_all())
                 .map_err(|e| e.to_string())?;
-            self.append_presentation(aid, content, fallback)
+            self.append_presentation(aid, content, input.caption)
         })();
         if result.is_err() {
             let _ = fs::remove_dir_all(dir);

@@ -315,7 +315,7 @@ impl App {
                     s.messages
                         .iter()
                         .rev()
-                        .filter(|m| engine.is_none() || guidance::delivered(m))
+                        .filter(|m| !m.text.is_empty() && (engine.is_none() || guidance::delivered(m)))
                         .take(24)
                         .collect::<Vec<_>>()
                         .into_iter()
@@ -496,7 +496,7 @@ impl App {
             "chat" => {
                 let message = required(args, "text")?;
                 let mid = required(args, "id")?;
-                if mid.starts_with("routine:") || mid.starts_with("reply:"){return Err("保留的消息编号".into());}
+                if mid.starts_with("routine:") || mid.starts_with("reply:") || mid.starts_with("ui-event-"){return Err("保留的消息编号".into());}
                 let mode = match args.get("sendMode").map(Value::as_str) {
                     None | Some(Some("steer")) => model::SendMode::Steer,
                     Some(Some("queue")) => model::SendMode::Queue,

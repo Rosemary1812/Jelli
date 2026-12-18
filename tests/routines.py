@@ -14,7 +14,7 @@ for line in sys.stdin:
     if msg['type'] == 'get_state':
         print(json.dumps({'type':'response','id':'state','success':True}), flush=True)
     elif msg['type'] == 'prompt':
-        text = os.environ['PERSONAL_PERMISSION_MODE'] + '/' + msg['message']
+        text = os.environ['PERSONAL_PERMISSION_MODE'] + '/' + msg['message'].splitlines()[-1]
         print(json.dumps({'type':'message_end','message':{'role':'assistant','content':text}}), flush=True)
         print(json.dumps({'type':'agent_settled'}), flush=True)
 """
@@ -57,16 +57,18 @@ def run():
                   'missing engine failure', 8)
             view = rpc('snapshot', agentId=broken)
             assert '启动 pi 内核失败' in view['error']
-            assert [(m['status'], m['id'].split(':')[1]) for m in view['messages']] == [('failed', failed)]
+            assert not view['messages']
+            assert view['routines'][0]['id'] == failed
+            assert 'failed' in view['routines'][0]['history'][0]
             before = rpc('snapshot')['messages']
-            assert len([m for m in before if rid in m['id']]) == 2
+            assert len([m for m in before if rid in m['id']]) == 1
             assert all(paused not in m['id'] for m in before)
         with running(home) as rpc:
             time.sleep(6)  # Allow a complete scheduler poll after recovery.
             assert rpc('snapshot')['messages'] == before
             plans = rpc('routine_list')
             assert [(r['id'], r['enabled']) for r in plans] == [(rid, True), (paused, False)]
-            assert len(rpc('snapshot', agentId=broken)['messages']) == 1
+            assert not rpc('snapshot', agentId=broken)['messages']
     print('PASS real minute, creation permission ceiling, paused weekly, kernel failure, restart without replay')
 
 
