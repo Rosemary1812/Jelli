@@ -1,18 +1,14 @@
 import { AssistantPicker, type AssistantChoice } from "./AssistantPicker";
-import { marinePaint } from "./marine-paint";
+import { marineColors, marinePaint } from "./marine-paint";
 import { cleanup, keymap, Canvas, signal, Text, View } from "nsh";
 import { Button, Dialog, Input } from "nsh/base";
 import { Avatar } from "./Avatar";
-import { mascots, type Mascot } from "./sea-mascots";
+import type { Mascot } from "./sea-mascots";
 import { c, row } from "./palette";
 
 const animals = [
   ["octopus", "章鱼"], ["ray", "鳐鱼"], ["star", "海星"],
   ["moon", "海月水母"], ["bell", "钟形水母"], ["ribbon", "丝带水母"],
-] as const;
-const colors = [
-  ["珊瑚", mascots.octopus.fill], ["蜜糖", mascots.star.fill], ["薄荷", mascots.bell.fill],
-  ["海蓝", mascots.ray.fill], ["香芋", mascots.moon.fill], ["樱粉", mascots.ribbon.fill],
 ] as const;
 
 export function IdentityEditor(p: {
@@ -57,13 +53,13 @@ export function IdentityEditor(p: {
       <View style={{ gap: 10 }}>
         <Text style={{ fontSize: 13, color: c.muted }}>颜色</Text>
         <View style={{ ...row, justifyContent: "space-between", gap: 2 }}>
-          <Each of={colors}>{color =>
-            <Button testID={tint() === color()[1] ? "selected-" + color()[0] : undefined} selected={tint() === color()[1]}
-              accessibilityLabel={color()[0]} disabled={saving()} onPress={() => tint.set(color()[1])}
-              style={{ padding: 3, borderWidth: 2, borderRadius: 24, borderColor: tint() === color()[1] ? c.text : "transparent" }}>
+          <Each of={marineColors}>{color =>
+            <Button testID={tint() === color().tint ? "selected-" + color().label : undefined} selected={tint() === color().tint}
+              accessibilityLabel={color().label} disabled={saving()} onPress={() => tint.set(color().tint)}
+              style={{ padding: 3, borderWidth: 2, borderRadius: 24, borderColor: tint() === color().tint ? c.text : "transparent" }}>
               <Canvas style={{ width: compact() ? 28 : 36, height: compact() ? 28 : 36 }} draw={(cx, size) => {
                 const radius = size.width / 2;
-                cx.fillStyle = marinePaint(cx, color()[1], size.width);
+                cx.fillStyle = marinePaint(cx, color().tint, size.width);
                 cx.beginPath();
                 cx.arc(radius, radius, radius, 0, Math.PI * 2);
                 cx.fill();

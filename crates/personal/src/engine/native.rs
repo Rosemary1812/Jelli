@@ -126,7 +126,7 @@ impl Turn {
                     let answer = |permissions: Value| json!({"id":rid,"result":{"permissions":permissions,"scope":"turn"}});
                     peer.approve("Codex 请求本轮权限", p, answer(permissions), answer(json!({})));
                 }
-                _ if !rid.is_null() => peer.send(json!({"id":rid,"error":{"code":-32601,"message":"Unsupported Tidepool request"}}))?,
+                _ if !rid.is_null() => peer.send(json!({"id":rid,"error":{"code":-32601,"message":"Unsupported Jelli request"}}))?,
                 "item/agentMessage/delta" => {
                     let key = text(p, "itemId");
                     if !peer.completed.contains(&key) {
