@@ -105,16 +105,31 @@ impl App {
         self.workspace_approvals.lock().unwrap().insert(key.clone(), tx);
         let result: Result<&str, String> = (|| {
             self.edit(|w| {
+                let source_identity = w.member(aid)?.identity().to_owned();
                 let a = w.member_mut(aid)?;
                 let turn = a.queue.iter().find(|q| q.status == "sending").ok_or("回合已结束")?;
+                let task_id = turn.assignment.clone().unwrap_or_default();
+                let depth = turn.event_chain_depth;
+                let detail = format!("{method}（4 分钟后过期）\n{args}");
                 a.approvals.push(Approval {
-                    id: key.clone(), task_id: turn.assignment.clone().unwrap_or_default(),
-                    method: format!("workspace/{method}"), detail: format!("{method}（4 分钟后过期）\n{args}"),
+                    id: key.clone(), task_id: task_id.clone(),
+                    method: format!("workspace/{method}"), detail: detail.clone(),
                     status: "pending".into(),
+                    event_chain_depth: depth as u32,
                     ..Default::default()
                 });
+                w.dispatch_event_internal(
+                    None,
+                    "approval_pending",
+                    &source_identity,
+                    &task_id,
+                    json!({"approval_id": key, "method": format!("workspace/{method}"), "detail": detail}),
+                    &format!("approval_pending:{key}"),
+                    depth,
+                );
                 Ok(())
             })?;
+            self.wake_pending();
             let deadline = std::time::Instant::now() + Duration::from_secs(240);
             loop {
                 if std::time::Instant::now() >= deadline { break Ok("expired"); }
@@ -681,6 +696,7 @@ impl App {
                         let ev_title = t.title.clone();
                         let ev_rev = t.revision;
                         let ev_res = t.result.clone();
+                        let ev_depth = t.event_chain_depth.min(u8::MAX as u32) as u8;
                         w.dispatch_event_internal(
                             None,
                             "task_completed",
@@ -688,7 +704,7 @@ impl App {
                             &ev_tid,
                             json!({"title": ev_title, "status": "completed", "result": ev_res}),
                             &format!("task:{ev_tid}:{ev_rev}:completed"),
-                            0,
+                            ev_depth,
                         );
                     }
                     Ok(json!(true))
@@ -836,8 +852,34 @@ impl App {
                 } else if approval.method.starts_with("workspace/") {
                     let sender = self.workspace_approvals.lock().unwrap().remove(&mid).ok_or("请求已过期")?;
                     sender.send(decision == "accept").map_err(|_| "请求已过期")?;
+                    let _ = self.edit(|w| {
+                        w.dispatch_event_internal(
+                            None,
+                            "approval_answered",
+                            "user",
+                            &approval.task_id,
+                            json!({"approval_id": mid, "method": approval.method, "decision": decision, "answered_by": "user"}),
+                            &format!("approval_answered:{mid}"),
+                            approval.event_chain_depth.min(u8::MAX as u32) as u8,
+                        );
+                        Ok(())
+                    });
+                    self.wake_pending();
                 } else {
-                    self.control(&target, runtime::Control::Approval(mid, decision))?;
+                    self.control(&target, runtime::Control::Approval(mid.clone(), decision.clone()))?;
+                    let _ = self.edit(|w| {
+                        w.dispatch_event_internal(
+                            None,
+                            "approval_answered",
+                            "user",
+                            &approval.task_id,
+                            json!({"approval_id": mid, "method": approval.method, "decision": decision, "answered_by": "user"}),
+                            &format!("approval_answered:{mid}"),
+                            approval.event_chain_depth.min(u8::MAX as u32) as u8,
+                        );
+                        Ok(())
+                    });
+                    self.wake_pending();
                 }
                 Ok(json!(true))
             }

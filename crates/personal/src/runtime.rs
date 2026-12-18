@@ -529,16 +529,30 @@ fn run_turn(
                         .unwrap_or("引擎请求确认")
                         .to_string();
                     app.edit(|w| {
+                        let source_identity = w.member(aid)?.identity().to_owned();
+                        let task_id = q.assignment.clone().unwrap_or_default();
+                        let method_name = text(&v, "method");
                         w.member_mut(aid)?.approvals.push(Approval {
-                            id: key,
-                            task_id: q.assignment.clone().unwrap_or_default(),
-                            method: text(&v, "method"),
-                            detail,
+                            id: key.clone(),
+                            task_id: task_id.clone(),
+                            method: method_name.clone(),
+                            detail: detail.clone(),
                             status: "pending".into(),
+                            event_chain_depth: q.event_chain_depth as u32,
                             ..Default::default()
                         });
+                        w.dispatch_event_internal(
+                            None,
+                            "approval_pending",
+                            &source_identity,
+                            &task_id,
+                            json!({"approval_id": key, "method": method_name, "detail": detail}),
+                            &format!("approval_pending:{key}"),
+                            q.event_chain_depth,
+                        );
                         Ok(())
                     })?;
+                    app.wake_pending();
                 }
                 "tool_execution_start" => {
                     let tool_name = text(&v, "toolName");

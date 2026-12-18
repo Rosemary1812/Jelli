@@ -1077,12 +1077,25 @@ impl Workspace {
             if task.status != "waiting" { return Err("事项未在执行".into()); }
             // Waiting for a child owns no engine turn to interrupt.
             let cap = task_ceiling(task).min(worker.effective_permission.unwrap_or_default());
+            let ev_assignee = self.tasks[idx].assignee_id.clone();
+            let ev_title = self.tasks[idx].title.clone();
+            let ev_rev = self.tasks[idx].revision;
+            let ev_depth = self.tasks[idx].event_chain_depth.min(u8::MAX as u32) as u8;
             self.tasks[idx].status = "cancelled".into();
             self.tasks[idx].error = "事项已取消".into();
             if let Some(m) = self.members.get_mut(&target) {
                 m.expire_task_questions(&tid, None);
             }
             self.report(idx, cap);
+            self.dispatch_event_internal(
+                None,
+                "task_cancelled",
+                &ev_assignee,
+                &tid,
+                json!({"task_id": tid, "title": ev_title, "status": "cancelled"}),
+                &format!("task:{tid}:{ev_rev}:cancelled"),
+                ev_depth,
+            );
             return Ok(None);
         }
         let mut active = None;
@@ -1235,6 +1248,7 @@ impl Workspace {
             let tid_owned = t.id.clone();
             let rev = t.revision;
             let final_status = t.status.clone();
+            let ev_depth = q.event_chain_depth.max(t.event_chain_depth.min(u8::MAX as u32) as u8);
             let summary = if reason.is_empty() {
                 format!("独立移交任务「{title}」已完成（{final_status}）：\n{reply}")
             } else {
@@ -1253,7 +1267,7 @@ impl Workspace {
                     &tid_owned,
                     json!({"title": title, "status": final_status, "result": reply}),
                     &dk,
-                    q.event_chain_depth,
+                    ev_depth,
                 );
             }
             return;
@@ -1264,18 +1278,15 @@ impl Workspace {
         if matches!(status, "failed" | "cancelled" | "unknown") {
             a.retire_task_inputs(tid, t.revision);
         }
-<<<<<<< HEAD
         if matches!(status, "failed" | "cancelled") {
             a.expire_task_questions(tid, Some(t.revision));
         }
-||||||| parent of 3e0306b (wip: PR 6 event-driven collaboration engine)
-=======
         let ev_assignee = t.assignee_id.clone();
         let ev_tid = t.id.clone();
         let ev_title = t.title.clone();
         let ev_rev = t.revision;
         let ev_status = t.status.clone();
->>>>>>> 3e0306b (wip: PR 6 event-driven collaboration engine)
+        let ev_depth = q.event_chain_depth.max(t.event_chain_depth.min(u8::MAX as u32) as u8);
         // A user-authored revision may have no input cap. Carry the task ceiling
         // and the worker's confirmed mode onto the automatic report turn.
         let report_permission = q.permission_cap.unwrap_or(Permission::Full)
@@ -1292,7 +1303,7 @@ impl Workspace {
                 &ev_tid,
                 json!({"title": ev_title, "status": ev_status, "result": reply}),
                 &dk,
-                q.event_chain_depth,
+                ev_depth,
             );
         }
     }
