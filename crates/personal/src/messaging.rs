@@ -544,7 +544,7 @@ mod tests {
             )
             .unwrap();
         let q_item = w
-            .member(&mush)
+            .member(&tid)
             .unwrap()
             .queue
             .iter()

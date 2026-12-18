@@ -197,7 +197,8 @@ impl App {
             "events" => self.events(args),
             "status" => Ok(json!({"version":env!("CARGO_PKG_VERSION"),"protocol":DAEMON_PROTOCOL,"workspace":self.root,"notification":self.notification_status()})),
             "set_permission" => self.mutate(method,args,&aid,engine,|w| {
-                let mode = serde_json::from_value(args["mode"].clone()).map_err(|_| "无效权限模式")?;
+                let raw = args["mode"].as_str().ok_or("无效权限模式")?;
+                let mode = model::Permission::parse(raw)?;
                 let member = w.member_mut(&aid)?;
                 member.permission = mode;
                 if !member.queue.iter().any(|q| q.status == "sending") {
@@ -632,12 +633,19 @@ impl App {
             }),
             "task_stop" => {
                 let tid = required(args, "id")?;
-                let target = self.mutate(method,args,&aid,engine,|w| w.stop_task(&aid, &tid, engine.is_none()))?;
-                if let Some((target, mid)) = target {
-                    self.control(&target, runtime::Control::Stop(mid))?
+                let cascade = args.get("cascade").and_then(Value::as_bool).unwrap_or(false);
+                let (targets, report) = self.mutate(method, args, &aid, engine, |w| {
+                    w.stop_task_tree(&aid, &tid, engine.is_none(), cascade)
+                })?;
+                for (target, mid) in targets {
+                    let _ = self.control(&target, runtime::Control::Stop(mid));
                 }
                 self.wake_pending();
-                Ok(json!(true))
+                if cascade {
+                    Ok(report)
+                } else {
+                    Ok(json!(true))
+                }
             }
             "resume_guidance" => {
                 let mid = required(args, "id")?;

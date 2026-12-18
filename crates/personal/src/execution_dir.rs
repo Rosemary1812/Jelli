@@ -54,8 +54,8 @@ fn verify(source: &Path, target: &Path) -> Result<(), String> {
 }
 
 pub fn configure(context: &mut Member, requested: &Value, home: &Path) -> Result<(), String> {
-    let source = fs::canonicalize(&context.settings.workspace).map_err(|e| e.to_string())?;
     if !requested.is_null() {
+        let source = fs::canonicalize(&context.settings.workspace).map_err(|e| e.to_string())?;
         let raw = requested
             .as_str()
             .filter(|s| Path::new(s).is_absolute())
@@ -74,6 +74,7 @@ pub fn configure(context: &mut Member, requested: &Value, home: &Path) -> Result
         }
         context.settings.workspace = target.to_string_lossy().into();
     } else if context.writes_project()
+        && let Ok(source) = fs::canonicalize(&context.settings.workspace)
         && repository_root(&source).as_deref() == Some(&source)
         && let Ok(commit) = git(&source, &["rev-parse", "--verify", "HEAD^{commit}"])
     {

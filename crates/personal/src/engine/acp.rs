@@ -50,6 +50,7 @@ pub(super) struct Acp<'a> {
     auth: Value,
     session: String,
     full: bool,
+    readonly: bool,
     kernel: String,
     tools: HashMap<String, Value>,
 }
@@ -105,7 +106,9 @@ fn select(info: &Value, k: &str, wanted: &str) -> Option<(String, String, String
             .collect(),
     ));
     for (mode, targets) in [("auto", modes[1]), ("ask", modes[0]), ("full", modes[2])] {
-        if mode != wanted && !(mode == "ask" && wanted == "auto") {
+        if mode != wanted
+            && !(mode == "ask" && matches!(wanted, "auto" | "readonly"))
+        {
             continue;
         }
         for (key, values) in &selectors {
@@ -128,6 +131,7 @@ impl<'a> Acp<'a> {
             auth: Value::Null,
             session: String::new(),
             full: false,
+            readonly: false,
             kernel: k.into(),
             tools: HashMap::new(),
         }
@@ -151,7 +155,7 @@ impl<'a> Acp<'a> {
             json!({"jsonrpc":"2.0","id":id,"result":{"outcome":outcome}})
         };
         let no = reply(items(&p["options"]).find(|o| o["kind"] == "reject_once"));
-        if self.peer.cancelled || once.len() != 1 {
+        if self.peer.cancelled || self.readonly || once.len() != 1 {
             return self.peer.send(no);
         }
         let yes = reply(Some(once[0]));
@@ -273,6 +277,7 @@ impl<'a> Acp<'a> {
             return Err("Amp Orb 在远端项目控制权限，水族馆无法确认本轮权限".into());
         }
         self.full = wanted == "full";
+        self.readonly = wanted == "readonly";
         if k == "dsh" {
             if self.full {
                 permission("full", "DSH 完全访问")
@@ -296,7 +301,9 @@ impl<'a> Acp<'a> {
                     return Err("内核未确认所选权限，本轮未发送".into());
                 }
             }
-            let detail = if k == "antigravity" && self.full {
+            let detail = if wanted == "readonly" {
+                "只读模式（禁止写入与越权工具授权）"
+            } else if k == "antigravity" && self.full {
                 if native_acp {
                     "已请求 Antigravity 完全访问，组织策略仍有效"
                 } else {
@@ -309,7 +316,7 @@ impl<'a> Acp<'a> {
             } else {
                 ""
             };
-            permission(&effective, detail)
+            permission(if wanted == "readonly" { "readonly" } else { &effective }, detail)
         } else if self.full {
             permission("full", fallback)
         } else if matches!(k.as_str(), "kiro" | "cursor") {

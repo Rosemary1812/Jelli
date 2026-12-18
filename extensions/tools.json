@@ -500,12 +500,13 @@
   },
   {
     "name": "task_start",
-    "description": "并行派发独立后台任务。省略 target_id 或指定自己即可在同一 Agent 的新会话执行；指定其他 Agent 则交给该身份。结果自动交回，不等待或轮询。",
+    "description": "并行派发独立后台任务（无论是给自己还是给其他 Agent 均建立独立后台会话，不干扰对方主会话）。可指定模型、权限模式（含 readonly 只读）、工作目录/工作树以及是否独立移交（handoff: true 时由对方独立执行并直接向用户汇报）。",
     "inputSchema": {
       "type": "object",
       "properties": {
         "target_id": {
-          "type": "string"
+          "type": "string",
+          "description": "目标 Agent ID 或名称（省略则交给自己新建独立后台会话）"
         },
         "title": {
           "type": "string"
@@ -513,9 +514,31 @@
         "goal": {
           "type": "string"
         },
+        "model": {
+          "type": "string",
+          "description": "可选：本次任务使用的模型名称（默认继承目标 Agent 当前模型）"
+        },
+        "permission": {
+          "type": "string",
+          "enum": [
+            "readonly",
+            "ask",
+            "auto",
+            "full"
+          ],
+          "description": "可选：本次任务的权限模式（不能超过发起方与目标 Agent 的权限上限；readonly 为严格只读模式）"
+        },
+        "cwd": {
+          "type": "string",
+          "description": "可选：本次任务的工作目录绝对路径（可指定其他项目目录）"
+        },
         "worktree": {
           "type": "string",
-          "description": "同一 Agent 的后台任务可指定当前项目目录或同一个 Git 仓库的已有 worktree 绝对路径；默认由后台选择。"
+          "description": "可选：指定当前项目目录或同一个 Git 仓库的已有 worktree 绝对路径；默认由后台按需创建独立 worktree。"
+        },
+        "handoff": {
+          "type": "boolean",
+          "description": "可选：true 表示独立移交，任务脱离当前委托链独立运行，完成后由接手 Agent 直接向用户汇报，不回传原委托方审阅。"
         }
       },
       "required": [
@@ -561,12 +584,16 @@
   },
   {
     "name": "task_stop",
-    "description": "中断指定事项",
+    "description": "中断指定事项；传入 cascade: true 时会递归停止该任务及其所有多层子任务，并返回停止结果清单。",
     "inputSchema": {
       "type": "object",
       "properties": {
         "id": {
           "type": "string"
+        },
+        "cascade": {
+          "type": "boolean",
+          "description": "可选：true 表示级联停止整个子任务树（默认 false，仅停止当前任务）"
         }
       },
       "required": [
