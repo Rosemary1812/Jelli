@@ -14,14 +14,15 @@ pub struct Documents {
 
 /// Pure read-only extraction of (duty, bio) from PROFILE.md and settings without touching disk state.
 pub fn profile_summary(root: &Path, member: &Member) -> (String, String) {
-    let mut duty = member.settings.duty.trim().to_owned();
+    let fallback_duty = member.settings.duty.trim().to_owned();
+    let mut duty = String::new();
     let mut bio = String::new();
     let profile_path = root.join("agents").join(&member.id).join("PROFILE.md");
     let Ok(raw) = file::read(&profile_path) else {
-        return (duty, bio);
+        return (fallback_duty, bio);
     };
     let Some(content) = raw.content else {
-        return (duty, bio);
+        return (fallback_duty, bio);
     };
     let mut in_name_block = false;
     let mut section = "";
@@ -78,6 +79,9 @@ pub fn profile_summary(root: &Path, member: &Member) -> (String, String) {
     }
     if duty.is_empty() && !fallback_lines.is_empty() {
         duty = fallback_lines[0].chars().take(160).collect();
+    }
+    if duty.is_empty() {
+        duty = fallback_duty;
     }
     (duty, bio)
 }
