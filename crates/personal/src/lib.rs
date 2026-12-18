@@ -130,6 +130,8 @@ pub struct Approval {
     pub answer: String,
     #[serde(default)]
     pub answered_by: String,
+    #[serde(default)]
+    pub task_revision: u32,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]

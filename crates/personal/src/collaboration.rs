@@ -277,24 +277,44 @@ impl Workspace {
             .and_then(Value::as_bool)
             .unwrap_or(false);
 
-        let task_id = args
+        let requested_task = args
             .get("task_id")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .or_else(|| {
-                let m = self.members.get(caller)?;
-                if !m.owner_id.is_empty() {
-                    Some(m.id.clone())
-                } else {
-                    m.queue
-                        .iter()
-                        .find(|q| q.status == "sending")
-                        .and_then(|q| q.assignment.clone())
+            .map(str::to_owned);
+        let inferred_task = {
+            let m = self.member(caller)?;
+            if !m.owner_id.is_empty() {
+                Some(m.id.clone())
+            } else {
+                m.queue
+                    .iter()
+                    .find(|q| q.status == "sending")
+                    .and_then(|q| q.assignment.clone())
+            }
+        };
+        let task_id = match requested_task {
+            Some(ref tid) => {
+                let Some(t) = self.tasks.iter().find(|t| t.id == *tid) else {
+                    return Err(format!("找不到指定的任务 {tid}"));
+                };
+                if self.executor(t) != caller {
+                    return Err("只能为当前会话正在执行的任务发起提问，不能关联其他会话的任务".into());
                 }
-            })
-            .unwrap_or_default();
+                tid.clone()
+            }
+            None => inferred_task.unwrap_or_default(),
+        };
+        let task_revision = if !task_id.is_empty() {
+            self.tasks
+                .iter()
+                .find(|t| t.id == task_id)
+                .map(|t| t.revision)
+                .unwrap_or(0)
+        } else {
+            0
+        };
 
         let aid = id();
         let category = if sensitive { "sensitive" } else { "question" };
@@ -308,6 +328,7 @@ impl Workspace {
             options: options.clone(),
             answer: String::new(),
             answered_by: String::new(),
+            task_revision,
         };
         let member = self.member_mut(caller)?;
         member.approvals.push(approval);
@@ -448,6 +469,20 @@ impl Workspace {
         let is_question = approval_snap.method == "task_question"
             || approval_snap.category.eq_ignore_ascii_case("question");
 
+        let mut enqueue_revision = 0u32;
+        if is_question && !approval_snap.task_id.is_empty() {
+            let Some(t) = self.tasks.iter().find(|t| t.id == approval_snap.task_id) else {
+                return Err("提问关联的任务已不存在".into());
+            };
+            if matches!(t.status.as_str(), "completed" | "cancelled" | "failed") {
+                return Err(format!("关联任务已结束（{}），旧提问不能再重新打开任务", t.status));
+            }
+            if approval_snap.task_revision != 0 && t.revision != approval_snap.task_revision {
+                return Err("关联任务已进入新版本要求，旧版本提问已失效".into());
+            }
+            enqueue_revision = t.revision;
+        }
+
         {
             let m = self.member_mut(&target_member_id)?;
             let a = &mut m.approvals[approval_idx];
@@ -487,6 +522,9 @@ impl Workspace {
             if let Some(last) = m.messages.last_mut() {
                 last.related_agent_id = answered_by.clone();
                 last.related_task_id = approval_snap.task_id.clone();
+            }
+            if let Some(last_q) = m.queue.last_mut() {
+                last_q.revision = enqueue_revision;
             }
         } else {
             runtime_ctrl = Some((target_member_id.clone(), approval_id.clone(), accept));
