@@ -38,10 +38,10 @@ def fixture():
                                'supportedReasoningEfforts': [{'reasoningEffort': 'high'}]}]}
         elif method == 'get_state':
             assert '--no-session' in sys.argv
-            print(json.dumps({'id':msg['id'], 'type':'response', 'success':True, 'data':{'model':{'id':'local'}}}), flush=True)
+            print(json.dumps({'id':msg['id'], 'type':'response', 'success':True, 'data':{'model':{'id':'local','provider':'openai'}}}), flush=True)
             continue
         elif method == 'get_available_models':
-            print(json.dumps({'id':msg['id'], 'type':'response', 'success':True, 'data':{'models':[{'id':'local'}]}}), flush=True)
+            print(json.dumps({'id':msg['id'], 'type':'response', 'success':True, 'data':{'models':[{'id':'local','provider':'openai'}]}}), flush=True)
             continue
         elif method == 'session/new':
             assert msg['params'] == {'cwd': os.getcwd(), 'mcpServers': []}

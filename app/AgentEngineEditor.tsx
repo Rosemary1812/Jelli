@@ -14,7 +14,7 @@ type LocalEngine = Awaited<ReturnType<typeof Personal.localEngines>>[number];
 function engineName(kernel: string, custom: string) {
   return kernel === "custom" && custom.trim() ? custom.trim() : kernelLabels[kernel] ?? kernel;
 }
-function modelId(s: Settings) {
+export function modelId(s: Settings) {
   if (s.kernel === "pi") return s.model;
   if (s.kernel === "codex") return s.codexModel;
   return s.kernel === "claude" ? "" : s.acpModel;

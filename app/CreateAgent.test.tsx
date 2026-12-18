@@ -42,3 +42,27 @@ test("create with Return on a narrow dark window", async () => {
   await app.keyboard.press("enter");
   await app.waitFor("给小蓝发消息");
 });
+
+// Run against the isolated Codex and Pi CLIs in tests/creation_ui.py.
+test("select a model after switching kernels and preserve the main assistant", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, colorScheme: "light", reducedMotion: true });
+  await app.waitFor("新建 Agent");
+  await app.press("新建 Agent");
+  await app.waitFor("id:identity-name");
+  await app.type("id:identity-name", "小岛");
+  await app.press("id:create-engine");
+  await app.waitFor("id:create-model--fixture-reasoner");
+  await app.waitFor("id:create-kernel-pi");
+  await app.press("id:create-kernel-pi");
+  await app.waitFor("id:create-model-openai-local");
+  expect(app.shows("id:create-model--fixture-reasoner")).toBe(false);
+  await app.press("id:create-model-openai-local");
+  await app.waitFor("id:identity-preview");
+  await app.press("id:create-engine");
+  await app.waitFor("id:create-model-openai-local");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:create-engine");
+  expect(app.value("id:identity-name")).toBe("小岛");
+  await app.press("创建 Agent");
+  await app.waitFor("给小岛发消息");
+}, 30000);
