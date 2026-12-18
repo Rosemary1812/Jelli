@@ -11,6 +11,7 @@ pub enum SendMode {
 #[serde(rename_all = "lowercase")]
 pub enum Permission {
     #[default]
+    #[serde(alias = "readonly")]
     Ask,
     Auto,
     Full,
