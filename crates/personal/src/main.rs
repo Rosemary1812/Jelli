@@ -366,7 +366,7 @@ impl App {
                 db.state.session_read(args)
             }
             "agent_message" => {
-                let out = self.mutate(method, args, &aid, engine, |w| w.agent_message(&aid, args))?;
+                let out = self.edit(|w| w.agent_message(&aid, args))?;
                 self.wake_pending();
                 Ok(out)
             }
