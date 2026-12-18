@@ -1,3 +1,4 @@
+mod awareness;
 mod cli;
 mod engine;
 mod login;
@@ -153,6 +154,8 @@ impl App {
                     | "routine_set_enabled" | "routine_edit" | "routine_cancel"
                     | "agent_list"
                     | "agent_create"
+                    | "session_list"
+                    | "session_read"
                     | "task_start"
                     | "task_read"
                     | "task_continue"
@@ -254,6 +257,21 @@ impl App {
                         })
                         .collect()
                 };
+                let agents_for_model: Vec<ModelAgent> = {
+                    let db = self.db.lock().unwrap();
+                    s.agents
+                        .iter()
+                        .map(|a| {
+                            let mut m = ModelAgent::from(a);
+                            if m.duty.is_empty()
+                                && let Ok(member) = db.state.member(&a.id)
+                            {
+                                m.duty = documents::profile_summary(&self.root, member).0;
+                            }
+                            m
+                        })
+                        .collect()
+                };
                 let ctx = ModelContext {
                     agent_documents: ModelDocuments {
                         profile: documents.profile,
@@ -265,7 +283,7 @@ impl App {
                     kernel: s.settings.kernel,
                     workspace: s.settings.workspace,
                     recent_messages,
-                    agents: s.agents.iter().map(ModelAgent::from).collect(),
+                    agents: agents_for_model,
                 };
                 let mut context = json!(ctx);
                 context["system_prompt"] = json!(engine::prompt::render(&context));
@@ -329,12 +347,20 @@ impl App {
                 })
             }
             "agent_list" => {
-                let agents = snapshot()?.agents;
                 if engine.is_some() {
-                    Ok(json!(agents.iter().map(ModelAgent::from).collect::<Vec<_>>()))
+                    let db = self.db.lock().unwrap();
+                    Ok(json!(db.state.agent_list_awareness(&self.root)))
                 } else {
-                    Ok(json!(agents))
+                    Ok(json!(snapshot()?.agents))
                 }
+            }
+            "session_list" => {
+                let db = self.db.lock().unwrap();
+                db.state.session_list(args)
+            }
+            "session_read" => {
+                let db = self.db.lock().unwrap();
+                db.state.session_read(args)
             }
             "agent_create" => {
                 let created = self.mutate(method, args, &aid, engine, |w| w.create(&aid, args))?;

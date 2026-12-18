@@ -71,6 +71,8 @@ pub struct Member {
     pub session: String,
     pub status: String,
     pub activity: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub last_active_at: String,
     pub error: String,
     pub messages: Vec<Message>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -116,6 +118,7 @@ impl Member {
             session: id(),
             status: "idle".into(),
             activity: String::new(),
+            last_active_at: String::new(),
             error: String::new(),
             messages: vec![],
             usage: Default::default(),
@@ -164,6 +167,18 @@ impl Member {
     }
     pub fn identity(&self) -> &str {
         if self.owner_id.is_empty() { &self.id } else { &self.owner_id }
+    }
+    pub fn effective_last_active_at(&self) -> String {
+        if !self.last_active_at.is_empty() {
+            return self.last_active_at.clone();
+        }
+        self.messages
+            .iter()
+            .rev()
+            .find(|m| !m.at.is_empty() && matches!(m.role.as_str(), "assistant" | "agent"))
+            .or_else(|| self.messages.iter().rev().find(|m| !m.at.is_empty()))
+            .map(|m| m.at.clone())
+            .unwrap_or_default()
     }
     pub fn sending(&self) -> bool {
         self.queue.iter().any(|q| q.status == "sending")
@@ -757,6 +772,7 @@ impl Workspace {
     }
     pub fn finish(&mut self, aid: &str, q: &Input, reply: &str, status: &str, reason: &str) {
         let a = self.members.get_mut(aid).unwrap();
+        a.last_active_at = now();
         let (executed, _) = a.running_engine();
         if status == "unknown" && !matches!(executed.kernel.as_str(), "" | "pi") {
             if let Ok(dir) = fs::canonicalize(&executed.workspace) {

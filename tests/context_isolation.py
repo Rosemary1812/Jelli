@@ -264,8 +264,13 @@ def test():
             for item in ctx_a1["agents"]:
                 assert sorted(item.keys()) == ["duty", "id", "kernel", "name"], item
             agent_list = json.loads(p_a1["tools"]["agent_list"]["content"][0]["text"])
+            agent_list_text = json.dumps(agent_list, ensure_ascii=False)
+            for forbidden in ("CANARY_B_USER", "CANARY_B_REPLY", "CANARY_B_MEM", "CANARY_C_USER", "CANARY_C_REPLY", "CANARY_C_MEM"):
+                assert forbidden not in agent_list_text, f"leaked {forbidden} in agent_list"
             for item in agent_list:
-                assert sorted(item.keys()) == ["duty", "id", "kernel", "name"], item
+                assert "last_message" not in item, item
+                for required_key in ("id", "name", "duty", "bio", "kernel", "setup", "status", "activity", "activity_visibility", "last_active_at", "sessions"):
+                    assert required_key in item, f"missing {required_key} in {item}"
             # Current user message appears exactly once across system + user prompt
             total_occ = p_a1["system_text"].count("CANARY_A_USER") + p_a1["user_text"].count("CANARY_A_USER")
             assert total_occ == 1, f"expected 1 occurrence, got {total_occ}"

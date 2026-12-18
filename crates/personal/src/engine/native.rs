@@ -127,6 +127,26 @@ impl Turn {
                     peer.approve("Codex 请求本轮权限", p, answer(permissions), answer(json!({})));
                 }
                 _ if !rid.is_null() => peer.send(json!({"id":rid,"error":{"code":-32601,"message":"Unsupported Tidepool request"}}))?,
+                "item/started" => {
+                    let item = &p["item"];
+                    let kind = field(item, "type");
+                    match kind {
+                        "commandExecution" | "fileChange" | "mcpToolCall" | "webSearch" => {
+                            let name = match kind {
+                                "mcpToolCall" => {
+                                    let t = field(item, "tool");
+                                    if t.is_empty() { kind } else { t }
+                                }
+                                _ => kind,
+                            };
+                            let detail = field(item, "command")
+                                .trim();
+                            let detail = if detail.is_empty() { field(item, "query") } else { detail };
+                            emit(json!({"type":"tool_execution_start","toolName":name,"detail":detail}));
+                        }
+                        _ => {}
+                    }
+                }
                 "item/agentMessage/delta" => {
                     let key = text(p, "itemId");
                     if !peer.completed.contains(&key) {
@@ -242,6 +262,14 @@ impl Turn {
         emit(json!({"type":"turn_started"}));
         while let Some(v) = peer.receive()? {
             match field(&v, "type") {
+                "stream_event" if v["event"]["type"] == "content_block_start"
+                    && v["event"]["content_block"]["type"] == "tool_use" =>
+                {
+                    let name = field(&v["event"]["content_block"], "name");
+                    if !name.is_empty() {
+                        emit(json!({"type":"tool_execution_start","toolName":name}));
+                    }
+                }
                 "stream_event" if v["event"]["delta"]["type"] == "text_delta" => {
                     peer.delta(field(&v["event"]["delta"], "text"))
                 }
