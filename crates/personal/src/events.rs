@@ -67,6 +67,21 @@ pub struct EventRecord {
     pub skipped_rules: Vec<String>,
 }
 
+// Approval events can reach unrelated agents via templates or the shared event log.
+// Keep routing metadata only, including when loading records from earlier versions.
+pub(crate) fn restrict_approval_payload(event_type: &str, payload: &mut Value) {
+    if !matches!(event_type, "approval_pending" | "approval_answered") {
+        return;
+    }
+    if let Some(fields) = payload.as_object_mut() {
+        fields.retain(|key, _| {
+            matches!(key.as_str(), "approval_id" | "method" | "category" | "answered_by")
+        });
+    } else {
+        *payload = Value::Null;
+    }
+}
+
 fn parse_ts(s: &str) -> Option<u64> {
     s.trim().parse::<u64>().ok()
 }
@@ -424,7 +439,7 @@ impl Workspace {
         event_type: &str,
         source_agent_id: &str,
         task_id: &str,
-        payload: Value,
+        mut payload: Value,
         dedup_key: &str,
         caller_chain_depth: u8,
     ) -> Value {
@@ -440,6 +455,7 @@ impl Workspace {
             });
         }
 
+        restrict_approval_payload(event_type, &mut payload);
         let now_str = now();
         let now_num = parse_ts(&now_str).unwrap_or(0);
         let source_name = self
@@ -630,6 +646,36 @@ mod tests {
     use super::*;
     use crate::model::Workspace;
     use serde_json::json;
+
+    #[test]
+    fn approval_events_keep_private_content_out_of_templates_and_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut w = Workspace::new(dir.path());
+        let owner = w.main.clone();
+        w.member_mut(&owner).unwrap().settings.kernel = "pi".into();
+        let target = w.create(&owner, &json!({"name":"监听方"})).unwrap()["id"]
+            .as_str().unwrap().to_owned();
+        w.create_event_rule(&owner, &json!({
+            "event_type":"*", "target_id":target, "prompt_template":"{{payload}}"
+        }), true).unwrap();
+        let question = w.task_ask(&owner, &json!({
+            "sensitive":true, "question":"private-question", "options":["private-option"]
+        })).unwrap();
+        let id = &question["approval_id"];
+        w.answer_approval(&owner, &json!({"id":id,"answer":"private-answer"}), true).unwrap();
+        let queue = &w.members[&target].queue;
+        assert_eq!(queue.len(), 2);
+        for input in queue {
+            assert!(input.text.contains(id.as_str().unwrap()));
+            assert!(!input.text.contains("private-"));
+        }
+        assert!(!w.list_event_rules(&json!({})).unwrap().to_string().contains("private-"));
+        w.event_log[0].payload["question"] = json!("private-legacy");
+        w.event_log[1].payload["answer"] = json!("private-legacy");
+        w.recover();
+        assert_eq!(w.event_log[0].payload["approval_id"], *id);
+        assert!(!serde_json::to_string(&w.event_log).unwrap().contains("private-"));
+    }
 
     #[test]
     fn event_rule_triggers_target_deduplicates_and_breaks_cycles() {

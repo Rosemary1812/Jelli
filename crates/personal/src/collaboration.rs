@@ -379,7 +379,7 @@ impl Workspace {
             "approval_pending",
             &source_identity,
             &task_id,
-            json!({"approval_id": aid, "category": category, "question": question, "options": options}),
+            json!({"approval_id": aid, "category": category}),
             &format!("approval_pending:{aid}"),
             chain_depth,
         );
@@ -589,7 +589,7 @@ impl Workspace {
             "approval_answered",
             &answered_by,
             &approval_snap.task_id,
-            json!({"approval_id": approval_id, "answer": effective_answer, "answered_by": answered_by}),
+            json!({"approval_id": approval_id, "answered_by": answered_by}),
             &format!("approval_answered:{approval_id}"),
             ans_depth,
         );

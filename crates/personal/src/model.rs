@@ -1448,6 +1448,9 @@ impl Workspace {
         msg.related_task_id = tid.clone();
     }
     pub fn recover(&mut self) {
+        for event in &mut self.event_log {
+            crate::events::restrict_approval_payload(&event.event_type, &mut event.payload);
+        }
         for member in self.members.values_mut(){ member.migrate_routines(); }
         // Freeze every interrupted task before generating any child reports. Both
         // sides of a nested delegation may have been running when the daemon died.
