@@ -127,6 +127,23 @@ impl Turn {
                     peer.approve("Codex 请求本轮权限", p, answer(permissions), answer(json!({})));
                 }
                 _ if !rid.is_null() => peer.send(json!({"id":rid,"error":{"code":-32601,"message":"Unsupported Jelli request"}}))?,
+                "item/started" => {
+                    let item = &p["item"];
+                    let kind = field(item, "type");
+                    match kind {
+                        "commandExecution" | "fileChange" | "mcpToolCall" | "webSearch" => {
+                            let name = match kind {
+                                "mcpToolCall" => {
+                                    let t = field(item, "tool");
+                                    if t.is_empty() { kind } else { t }
+                                }
+                                _ => kind,
+                            };
+                            emit(json!({"type":"tool_execution_start","toolName":name}));
+                        }
+                        _ => {}
+                    }
+                }
                 "item/agentMessage/delta" => {
                     let key = text(p, "itemId");
                     if !peer.completed.contains(&key) {
@@ -178,7 +195,7 @@ impl Turn {
             .map(|t| format!("mcp__personal__{}", field(t, "name")))
             .collect::<Vec<_>>()
             .join(",");
-        Ok([
+        let mut args = [
             "-p",
             "--verbose",
             "--input-format",
@@ -207,7 +224,14 @@ impl Turn {
             &self.binding,
         ]
         .map(String::from)
-        .to_vec())
+        .to_vec();
+        if let Ok(model) = env::var("PERSONAL_CLAUDE_MODEL")
+            && !model.is_empty()
+        {
+            args.push("--model".into());
+            args.push(model);
+        }
+        Ok(args)
     }
     fn claude_mode(&self) -> &str {
         self.native_mode(["manual", "auto", "bypassPermissions"])
@@ -242,6 +266,14 @@ impl Turn {
         emit(json!({"type":"turn_started"}));
         while let Some(v) = peer.receive()? {
             match field(&v, "type") {
+                "stream_event" if v["event"]["type"] == "content_block_start"
+                    && v["event"]["content_block"]["type"] == "tool_use" =>
+                {
+                    let name = field(&v["event"]["content_block"], "name");
+                    if !name.is_empty() {
+                        emit(json!({"type":"tool_execution_start","toolName":name}));
+                    }
+                }
                 "stream_event" if v["event"]["delta"]["type"] == "text_delta" => {
                     peer.delta(field(&v["event"]["delta"], "text"))
                 }

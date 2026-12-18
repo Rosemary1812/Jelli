@@ -1,7 +1,9 @@
+import { BubbleBody, bubbleStyle } from "./ChatBubble";
+import { createDeveloperTools } from "./DeveloperTools";
 import { Canvas, Path2D, mount, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
 import { Button, Dialog, Input, Popover, TextView, Tooltip } from "nsh/base";
 import { currentWindow, Tray } from "nsh/desktop";
-import { Personal } from "personal/native";
+import { Personal as native } from "personal/native";
 import { MessageRetry } from "./MessageRetry";
 import { AttachmentPreview, Media } from "./Media";
 import { gear16, markGithub16 } from "./vendor/octicons/paths";
@@ -20,7 +22,7 @@ import { clockTime, dayLabel, timestamp } from "./sidebar-dates";
 import { AgentLibrary } from "./AgentLibrary";
 import { avatarState, type AvatarState } from "./avatar-state";
 
-type State = Awaited<ReturnType<typeof Personal.snapshot>>;
+type State = Awaited<ReturnType<typeof native.snapshot>>;
 type Agent = State["agents"][number];
 type Message = State["messages"][number];
 type Task = State["tasks"][number];
@@ -109,9 +111,10 @@ function EngineSummary(p: { value: Settings; open: () => void }) {
     </Button>
   </View>;
 }
-function App() {
+function App(Personal: typeof native = native) {
+  const simulated = Personal !== native;
   const mainAgentId = signal("");
-  const appSettings = createGlobalSettings();
+  const appSettings = createGlobalSettings(simulated);
   const engineOpen = signal(false);
   const compact = signal(false), searchOpen = signal(false), searchQuery = signal("");
   const migrating = signal(false);
@@ -126,12 +129,13 @@ function App() {
   let arrivalTime = 0;
   const startupError = signal("");
   let mounted = true, started = false, starting = false;
+  const developer = createDeveloperTools(state, simulated ? undefined : App);
   const window = currentWindow();
-  window.set({ title: "Jelli", titleBar: { style: "hidden", height: 42 } });
-  window.on("closePress", () => window.hide());
+  window.set({ title: simulated ? "水族馆 · 模拟数据" : "Jelli", titleBar: { style: "hidden", height: 42 } });
+  if (!simulated) window.on("closePress", () => window.hide());
   window.focus();
-  Tray.set({ icon: avatar, tooltip: "Jelli", onClick: () => window.focus(), menu: [{ label: "打开 Jelli", onSelect: () => window.focus() }, { label: "停止当前 Agent", onSelect: () => { void act(() => Personal.stop(agentId())); } }, { label: "退出客户端（后台继续）", role: "quit" }] });
-  cleanup(() => { mounted = false; Tray.set(null); });
+  if (!simulated) Tray.set({ icon: avatar, tooltip: "Jelli", onClick: () => window.focus(), menu: [{ label: "打开 Jelli", onSelect: () => window.focus() }, { label: "停止当前 Agent", onSelect: () => { void act(() => Personal.stop(agentId())); } }, { label: "退出客户端（后台继续）", role: "quit" }] });
+  cleanup(() => { mounted = false; if (!simulated) Tray.set(null); });
   let polling: Promise<void> | undefined;
   async function refresh() {
     if (!started) return;
@@ -533,10 +537,8 @@ function App() {
         started = true;
         if (reduceMotion()) lift.set(0);
         else lift.timing(0, { duration: 220, easing: Easing.out(Easing.cubic) });
-      }} style={{ transform: lift ? [{ translateY: lift }] : undefined, maxWidth: "88%", flexShrink: 1, paddingHorizontal: 16, paddingVertical: 9, borderRadius: 22, backgroundColor: user() ? c.accent : c.bubble }}>
-          <If when={user()} else={<TextView markdown={p.message().text} options={{ streaming: p.message().status === "streaming" }} selectable styles={{ root: { color: c.text, fontSize: appSettings.fontSize(), lineHeight: appSettings.fontSize() + 6 } }} />}>
-            <View selectable><Text style={{ fontSize: appSettings.fontSize(), lineHeight: appSettings.fontSize() + 6, color: "#ffffff" }}>{p.message().text}</Text></View>
-          </If>
+      }} style={{ transform: lift ? [{ translateY: lift }] : undefined, ...bubbleStyle(user()) }}>
+        <BubbleBody user={user()} text={p.message().text} streaming={p.message().status === "streaming"} size={appSettings.fontSize()} />
       </View>
       <If when={!user() && showStatus()}><MessageStatus message={p.message} /></If>
       <If when={!p.thread && !user()}><Button testID={`reply-${p.message().id}`} accessibilityLabel="引用回复" onPress={() => { void quote(p.message(), anchor); }}
@@ -549,7 +551,7 @@ function App() {
         <MessageRetry id={p.message().id} reason={p.message().statusDetail ?? ""} pending={retryPending()}
           disabled={Boolean(retrying() || connectionError()) || busy() || sending()} retry={() => { void retryMessage(p.message()); }} />
       </If>
-      <Each of={p.message().content ?? []}>{content => <If when={content().kind === "ui"} else={<Media content={content()} />}><GenUI content={content} /></If>}</Each>
+      <Each of={p.message().content ?? []}>{content => <If when={content().kind === "ui"} else={<Media client={Personal} content={content()} />}><GenUI client={Personal} content={content} /></If>}</Each>
       <If when={!p.message().text && !user() && !p.thread && p.message().content?.length}>
         <Action id={`reply-${p.message().id}`} label="引用回复" icon="↩" onPress={() => { void quote(p.message(), anchor); }} />
       </If>
@@ -613,7 +615,7 @@ function App() {
     const hasDraft = () => Boolean((p.inReply ? replyDraft() : draft()).trim());
     const stopping = () => state()?.mainStatus === "stopping";
     return <View style={{ width: "100%", maxWidth: width(), alignSelf: "center", paddingHorizontal: 20, paddingBottom: 18, paddingTop: 8 }}>
-      <Scroll style={{ maxHeight: 180 }}><AttachmentPreview text={p.inReply ? replyDraft() : draft()} /></Scroll>
+      <Scroll style={{ maxHeight: 180 }}><AttachmentPreview client={Personal} text={p.inReply ? replyDraft() : draft()} /></Scroll>
       <If when={state()?.setup === "ready" && panel() !== "profile" && Boolean(p.inReply) === Boolean(reply()) && runningTasks().length > 0}>
         <View testID="running-tasks" style={{ paddingHorizontal: 8, paddingBottom: 4 }}>
           <Scroll style={{ maxHeight: 140 }}>
@@ -814,11 +816,11 @@ function App() {
           <View style={{ flex: 1, paddingHorizontal: 24, paddingVertical: 18, gap: 12 }}>
             <If when={current().routines.length}>
               <Scroll style={{ maxHeight: viewport().height * 0.3 }}>
-                <RoutinesSection viewport={viewport()} snapshot={state} refresh={refresh} />
+                <RoutinesSection client={Personal} viewport={viewport()} snapshot={state} refresh={refresh} />
               </Scroll>
             </If>
             <Text style={{ fontSize: 14, fontWeight: "600", color: c.text }}>资料库</Text>
-            <AgentLibrary state={current()} />
+            <AgentLibrary client={Personal} state={current()} />
           </View>
         }>
           <Scroll style={{ flex: 1 }} contentStyle={{ padding: 22 }}><TaskDetail task={task} /></Scroll>
@@ -826,7 +828,7 @@ function App() {
       </View>
     }</If>
     </View>
-    <If when={appSettings.section()}><GlobalSettings settings={appSettings} viewport={viewport()} /></If>
+    <If when={appSettings.section()}><GlobalSettings client={Personal} developer={developer} settings={appSettings} viewport={viewport()} /></If>
     <If when={reply()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="reply-panel" accessibilityLabel="引用回复" closeOnEscape={!searchOpen() && !composing()} onOpen={() => replyInput?.focus()} onClose={() => mainInput?.focus()} onOpenChange={e => { if (!e.open) closeReply(); }}
       backdropStyle={{ backgroundColor: "transparent" }} style={{ position: "absolute", top: transcriptTop(), bottom: 0, left: chatColumn().x, width: chatColumn().width, backgroundColor: "transparent" }}>
       <View style={{ flex: 1, justifyContent: "center" }}>
@@ -851,15 +853,15 @@ function App() {
       </View>
       <If when={state()?.setup === "ready"}><Composer inReply /></If>
     </Dialog></If>
-    <If when={engineOpen() && state()}><AgentEngineEditor manage={resume => appSettings.open("engines", resume)} agentId={agentId()} viewport={viewport()} mascot={agentMascot(agentId())} tint={agentTint(agentId())} value={state()?.settings ?? defaultSettings} close={() => engineOpen.set(false)} /></If>
-    <If when={creating()}>{animal => <IdentityEditor viewport={viewport()} mascot={animal()} tint={mascots[animal()].fill} name=""
-      mainKernel={appearance(mainAgentId())?.kernel}
+    <If when={engineOpen() && state()}><AgentEngineEditor client={Personal} manage={resume => appSettings.open("engines", resume)} agentId={agentId()} viewport={viewport()} mascot={agentMascot(agentId())} tint={agentTint(agentId())} value={state()?.settings ?? defaultSettings} close={() => engineOpen.set(false)} /></If>
+    <If when={creating()}>{animal => <IdentityEditor client={Personal} viewport={viewport()} mascot={animal()} tint={mascots[animal()].fill} name=""
+      mainKernel={appearance(mainAgentId())?.kernel ?? ""}
       save={async (name, mascot, tint, engine) => {
         const id = await Personal.createAssistant(name, mascot, tint, engine);
         await polling;
         openAgent(id);
       }} close={() => creating.set(null)} />}</If>
-    <If when={panel() === "identity" && state()}><IdentityEditor viewport={viewport()} mascot={agentMascot(agentId())} tint={agentTint(agentId())} name={state()?.settings.name ?? ""}
+    <If when={panel() === "identity" && state()}><IdentityEditor client={Personal} viewport={viewport()} mascot={agentMascot(agentId())} tint={agentTint(agentId())} name={state()?.settings.name ?? ""}
       save={async (name, mascot, tint) => {
         await Personal.renameAgent(agentId(), name, mascot, tint);
         await polling;
@@ -883,8 +885,8 @@ function App() {
       <Text style={{ fontSize: 11, color: c.muted }}>↑ ↓ 选择 · Enter 打开 · Esc 关闭</Text>
     </Dialog></If>
     </>}>
-      <AgentSetup width={viewport().width} height={viewport().height} agentId={agentId()} initial={state()?.settings ?? defaultSettings} migration={state()?.setup === "migration"} mascot={agentMascot(agentId())} tint={agentTint(agentId())} refresh={refresh} history={() => migrating.set(false)} />
+      <AgentSetup client={Personal} width={viewport().width} height={viewport().height} agentId={agentId()} initial={state()?.settings ?? defaultSettings} migration={state()?.setup === "migration"} mascot={agentMascot(agentId())} tint={agentTint(agentId())} refresh={refresh} history={() => migrating.set(false)} />
     </If></If>
   </View>;
 }
-mount(App);
+mount(() => App());

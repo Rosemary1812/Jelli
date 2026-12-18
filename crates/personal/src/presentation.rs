@@ -37,7 +37,8 @@ impl Workspace {
         for task in self
             .tasks
             .iter()
-            .filter(|t| t.requester_id == requester && self.executor(t) != requester)
+            .filter(|t| t.requester_id == requester && self.executor(t) != requester
+                && (!t.handoff || t.assignee_id == requester))
         {
             tasks_by_worker
                 .entry(self.executor(task))
@@ -58,16 +59,21 @@ impl Workspace {
                     .content
                     .iter()
                     .filter(|p| {
-                        p.kind == "files" && (p.agent_id.is_empty() || p.agent_id == worker)
+                        p.kind == "files" && (p.agent_id.is_empty()
+                            || p.agent_id == worker || p.agent_id == member.identity())
                     })
                     .cloned()
+                    .map(|mut group| {
+                        group.agent_id = member.identity().to_owned();
+                        group
+                    })
                     .collect();
                 if !content.is_empty() {
                     deliveries.push(Message {
                         id: message.id.clone(),
                         at: message.at.clone(),
                         content,
-                        related_agent_id: worker.to_owned(),
+                        related_agent_id: member.identity().to_owned(),
                         related_task_id: message.related_task_id.clone(),
                         role: if member.identity() == requester { "assistant" } else { "agent" }.into(),
                         ..Default::default()
@@ -143,7 +149,8 @@ impl App {
     ) -> Result<Value, String> {
         self.edit(|w| {
             let member = w.member_mut(aid)?;
-            content.agent_id = aid.into();
+            let owner = member.identity().to_owned();
+            content.agent_id = owner.clone();
             content.session = member.running_engine().1.to_owned();
             let active = member.queue.iter().find(|q| q.status == "sending");
             let reply_to = active
@@ -154,7 +161,7 @@ impl App {
                 .and_then(|q| q.assignment.clone())
                 .unwrap_or_default();
             let message_id = id();
-            member.messages.push(Message {
+            let message = Message {
                 id: message_id.clone(),
                 role: "assistant".into(),
                 text: caption,
@@ -164,7 +171,17 @@ impl App {
                 reply_to,
                 related_task_id: task,
                 ..Default::default()
-            });
+            };
+            // Publish only the explicit file delivery, never the task prompt or transcript.
+            // Self-delegations already reach the owner's library via delegated_files.
+            if owner != aid && w.tasks.iter().any(|t| {
+                t.id == aid && t.id == message.related_task_id && t.requester_id != owner
+            }) {
+                let mut delivery = message.clone();
+                delivery.reply_to.clear();
+                w.member_mut(&owner)?.messages.push(delivery);
+            }
+            w.member_mut(aid)?.messages.push(message);
             Ok(json!({"messageId":message_id,"presentationId":content.id}))
         })
     }

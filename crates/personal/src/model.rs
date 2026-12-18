@@ -50,17 +50,30 @@ pub enum SendMode {
     Queue,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Permission {
     #[default]
+    #[serde(alias = "readonly")]
     Ask,
     Auto,
     Full,
 }
 impl Permission {
     pub fn label(self) -> &'static str {
-        match self { Self::Ask => "ask", Self::Auto => "auto", Self::Full => "full" }
+        match self {
+            Self::Ask => "ask",
+            Self::Auto => "auto",
+            Self::Full => "full",
+        }
+    }
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "ask" => Ok(Self::Ask),
+            "auto" => Ok(Self::Auto),
+            "full" => Ok(Self::Full),
+            other => Err(format!("未知的权限模式：{other}（仅支持 ask / auto / full）")),
+        }
     }
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -89,6 +102,8 @@ pub struct Input {
     pub status: String,
     #[serde(default)]
     pub revision: u32,
+    #[serde(default)]
+    pub event_chain_depth: u8,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -114,8 +129,13 @@ pub struct Member {
     pub session: String,
     pub status: String,
     pub activity: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub last_active_at: String,
     pub error: String,
     pub messages: Vec<Message>,
+    // Only inputs folded into another turn need an explicit association.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub agent_turns: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub usage: BTreeMap<String, crate::local_settings::TurnUsage>,
     pub memories: Vec<Memory>,
@@ -159,8 +179,10 @@ impl Member {
             session: id(),
             status: "idle".into(),
             activity: String::new(),
+            last_active_at: String::new(),
             error: String::new(),
             messages: vec![],
+            agent_turns: BTreeMap::new(),
             usage: Default::default(),
             memories: vec![],
             memory_records: vec![],
@@ -200,6 +222,7 @@ impl Member {
                 permission_cap: None,
                 status: "handoff".into(),
                 revision: 0,
+                event_chain_depth: 0,
             };
             self.queue.retain(|q| q.status != "handoff");
             self.queue.insert(0, handoff);
@@ -207,6 +230,18 @@ impl Member {
     }
     pub fn identity(&self) -> &str {
         if self.owner_id.is_empty() { &self.id } else { &self.owner_id }
+    }
+    pub fn effective_last_active_at(&self) -> String {
+        if !self.last_active_at.is_empty() {
+            return self.last_active_at.clone();
+        }
+        self.messages
+            .iter()
+            .rev()
+            .find(|m| !m.at.is_empty() && matches!(m.role.as_str(), "assistant" | "agent"))
+            .or_else(|| self.messages.iter().rev().find(|m| !m.at.is_empty()))
+            .map(|m| m.at.clone())
+            .unwrap_or_default()
     }
     pub fn sending(&self) -> bool {
         self.queue.iter().any(|q| q.status == "sending")
@@ -290,6 +325,17 @@ impl Member {
             !retire
         });
     }
+    pub fn expire_task_questions(&mut self, tid: &str, max_revision: Option<u32>) {
+        for p in &mut self.approvals {
+            if p.status == "pending"
+                && p.method == "task_question"
+                && p.task_id == tid
+                && max_revision.is_none_or(|rev| p.task_revision == 0 || p.task_revision <= rev)
+            {
+                p.status = "expired".into();
+            }
+        }
+    }
     pub fn enqueue(
         &mut self,
         mid: String,
@@ -322,6 +368,7 @@ impl Member {
             engine: None,
             permission_cap: None,
             revision: 0,
+            event_chain_depth: 0,
         });
     }
 }
@@ -338,6 +385,10 @@ pub struct Workspace {
     pub tasks: Vec<Task>,
     #[serde(default)]
     pub uncertain_dirs: BTreeMap<PathBuf, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub event_rules: Vec<crate::events::EventRule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub event_log: Vec<crate::events::EventRecord>,
 }
 impl Workspace {
     pub fn new(root: &std::path::Path) -> Self {
@@ -356,6 +407,8 @@ impl Workspace {
             members: BTreeMap::from([(main.id.clone(), main)]),
             tasks: vec![],
             uncertain_dirs: Default::default(),
+            event_rules: vec![],
+            event_log: vec![],
         }
     }
     pub fn writer_blocked(&self, aid: &str) -> Option<String> {
@@ -448,7 +501,11 @@ impl Workspace {
         let titles: HashMap<_, _> = self.tasks.iter().map(|t| (&t.id, &t.title)).collect();
         let mut items = Vec::new();
         for member in self.members.values() {
-            for request in member.approvals.iter().filter(|a| a.status == "pending") {
+            for request in member
+                .approvals
+                .iter()
+                .filter(|a| a.status == "pending" && a.method != "task_question")
+            {
                 items.push(AttentionItem {
                     kind: "approval".into(),
                     agent_id: member.identity().into(),
@@ -476,18 +533,26 @@ impl Workspace {
         let mut approvals = Vec::new();
         let (mut running, mut approving, mut queued) = (0, 0, 0);
         for context in contexts {
-            if context.approvals.iter().any(|p| p.status == "pending") {
+            let ui_approvals = context
+                .approvals
+                .iter()
+                .filter(|p| p.method != "task_question");
+            if ui_approvals.clone().any(|p| p.status == "pending") {
                 approving += 1;
             } else if context.in_flight {
                 running += 1;
             } else if !context.sending() && context.queue.iter().any(|q| q.status == "queued") {
                 queued += 1;
             }
-            approvals.extend(context.approvals.iter().cloned());
+            approvals.extend(ui_approvals.cloned());
         }
         let tasks = self.tasks.iter().filter(|t| self.visible_task(t, aid)).cloned().map(|mut t| {
             let executor = &self.members[self.executor(&t)];
-            if executor.approvals.iter().any(|p| p.task_id == t.id && p.status == "pending") {
+            if executor
+                .approvals
+                .iter()
+                .any(|p| p.task_id == t.id && p.status == "pending" && p.method != "task_question")
+            {
                 t.status = "approval".into();
             } else if executor.sending() && executor.queue.iter().any(|q| q.id == t.turn) {
                 if executor.status == "stopping" {
@@ -590,6 +655,83 @@ impl Workspace {
                 .map(|m| m.related_task_id.clone())
                 .filter(|id| !id.is_empty())
         };
+        let pending_question = if task_id_was_inferred && !reply.starts_with("question:") {
+            // Ordinary chat, including a quote of another message, is not a task answer.
+            None
+        } else {
+            let quoted_qid = reply.strip_prefix("question:");
+            let candidates: Vec<(String, String, bool)> = self
+                .members
+                .values()
+                .filter(|m| m.id == aid || m.owner_id == aid)
+                .flat_map(|m| {
+                    m.approvals
+                        .iter()
+                        .filter(|p| {
+                            if p.status != "pending" || p.method != "task_question" {
+                                return false;
+                            }
+                            if !p.task_id.is_empty() {
+                                let Some(t) = self.tasks.iter().find(|t| t.id == p.task_id) else {
+                                    return false;
+                                };
+                                if matches!(t.status.as_str(), "completed" | "cancelled" | "failed") {
+                                    return false;
+                                }
+                                if p.task_revision != 0 && t.revision != p.task_revision {
+                                    return false;
+                                }
+                            }
+                            true
+                        })
+                        .map(|p| {
+                            let is_sensitive = p.category.eq_ignore_ascii_case("sensitive");
+                            (p.id.clone(), p.task_id.clone(), is_sensitive)
+                        })
+                })
+                .collect();
+            if let Some(exact_qid) = quoted_qid {
+                candidates
+                    .into_iter()
+                    .find(|(qid, _, _)| qid == exact_qid)
+                    .map(|(qid, qtid, _)| (qid, qtid))
+            } else if let Some(ref tid) = explicit {
+                let matching: Vec<_> = candidates
+                    .into_iter()
+                    .filter(|(_, qtid, is_sens)| qtid == tid && !*is_sens)
+                    .collect();
+                if matching.len() == 1 {
+                    matching.into_iter().next().map(|(qid, qtid, _)| (qid, qtid))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        if let Some((qid, qtid)) = pending_question {
+            let ts = now();
+            {
+                let a = self.member_mut(aid)?;
+                a.messages.push(Message {
+                    id: mid,
+                    role: "user".into(),
+                    text: text.clone(),
+                    status: "sent".into(),
+                    at: ts.clone(),
+                    reply_to: reply,
+                    related_task_id: qtid,
+                    ..Default::default()
+                });
+                a.last_active_at = ts;
+            }
+            self.answer_approval(
+                aid,
+                &json!({"id": qid, "decision": "accept", "answer": text}),
+                true,
+            )?;
+            return Ok(());
+        }
         let target = if let Some(tid) = explicit {
             let target = self.tasks.iter().position(|t| {
                 t.id == tid && self.visible_task(t, aid)
@@ -653,6 +795,15 @@ impl Workspace {
         let requester = task.requester_id.clone();
         let instructions = format!("事项 {tid} 第 {revision} 版：\n{}\n当前输入：{body}", task.goal);
         let member = self.member_mut(&target)?;
+        for p in &mut member.approvals {
+            if p.status == "pending"
+                && p.method == "task_question"
+                && p.task_id == tid
+                && p.task_revision < revision
+            {
+                p.status = "expired".into();
+            }
+        }
         let mut superseded = Vec::new();
         member.queue.retain(|q| {
             if q.assignment.as_ref() == Some(&tid) && q.status == "queued" {
@@ -683,58 +834,174 @@ impl Workspace {
         self.member(from)?.require_connection()?;
         let goal = required(args, "goal")?;
         let identity = self.member(from)?.identity().to_owned();
-        let cap = (!user).then(|| self.members[from].effective_permission.unwrap_or_default());
+        let caller_cap = if user {
+            None
+        } else {
+            let m = &self.members[from];
+            let base = m
+                .effective_permission
+                .map(|p| p.min(m.permission))
+                .unwrap_or(m.permission);
+            let turn_cap = m
+                .queue
+                .iter()
+                .find(|q| q.status == "sending")
+                .and_then(|q| q.permission_cap)
+                .map(|c| c.min(base))
+                .unwrap_or(base);
+            Some(turn_cap)
+        };
+        let requested_perm = match args.get("permission").and_then(Value::as_str) {
+            Some(s) if !s.trim().is_empty() => Some(Permission::parse(s)?),
+            _ => None,
+        };
+        let mut warnings: Vec<String> = Vec::new();
+        let mut effective_cap = caller_cap;
         let mut task = if resume {
-            let idx = self.tasks.iter().position(|t| t.id == text(args, "id") && self.can_direct(t, from, user))
+            let idx = self
+                .tasks
+                .iter()
+                .position(|t| t.id == text(args, "id") && self.can_direct(t, from, user))
                 .ok_or("找不到可继续的事项")?;
             let t = &self.tasks[idx];
             match t.status.as_str() {
                 "queued" | "running" | "waiting" => {
                     let tid = t.id.clone();
                     let assignee = t.assignee_id.clone();
-                    self.supplement(idx, id(), goal.clone(), goal, String::new(), if user { "user" } else { "agent" }, cap)?;
+                    self.supplement(
+                        idx,
+                        id(),
+                        goal.clone(),
+                        goal,
+                        String::new(),
+                        if user { "user" } else { "agent" },
+                        caller_cap,
+                    )?;
                     return Ok(json!({"id":tid,"agent_id":assignee,"status":"queued"}));
                 }
-                "completed" | "review" | "failed" | "cancelled" => t.clone(),
+                "completed" | "review" | "failed" | "cancelled" => {
+                    let mut cloned = t.clone();
+                    if cloned.original_goal.is_empty() {
+                        cloned.original_goal = cloned.goal.clone();
+                    }
+                    if !cloned.goal.is_empty() {
+                        cloned.trace.push_str(&format!(
+                            "\n第 {} 版要求（{}）：{}\n",
+                            cloned.revision, cloned.status, cloned.goal
+                        ));
+                    }
+                    if !cloned.cwd.is_empty() && !std::path::Path::new(&cloned.cwd).is_dir() {
+                        warnings.push(format!(
+                            "原工作目录已不存在：{}，后续执行可能需要先确认目录",
+                            cloned.cwd
+                        ));
+                    }
+                    let exec_id = self.executor(&cloned).to_owned();
+                    if self.members.get(&exec_id).is_some_and(|m| m.session.is_empty()) {
+                        warnings.push("原会话上下文不可恢复，已开启新会话延续".into());
+                    }
+                    cloned
+                }
                 _ => return Err("请先核查该事项的执行结果".into()),
             }
         } else {
             let to = match args.get("target_id") {
-                Some(value) => value.as_str().ok_or("target_id 必须是 Agent ID")?,
-                None => &identity,
+                Some(value) => {
+                    let raw = value.as_str().ok_or("target_id 必须是 Agent ID")?;
+                    self.resolve_agent_filter(raw).unwrap_or_else(|| raw.to_owned())
+                }
+                None => identity.clone(),
             };
+            let to = to.as_str();
             self.member(to)?.require_connection()?;
-            if !self.members[to].owner_id.is_empty() { return Err("目标必须是 Agent 身份".into()); }
-            let parent = if user { None } else {
-                self.members[from].queue.iter().find(|q| q.status == "sending")
+            if !self.members[to].owner_id.is_empty() {
+                return Err("目标必须是 Agent 身份".into());
+            }
+            let handoff = args.get("handoff").and_then(Value::as_bool).unwrap_or(false);
+            let target_perm = self.members[to].permission;
+            let max_allowed = caller_cap.unwrap_or(Permission::Full).min(target_perm);
+            if let Some(req) = requested_perm {
+                if req > max_allowed {
+                    return Err(format!(
+                        "无权为任务授予 {} 权限（当前可用上限为 {}）",
+                        req.label(),
+                        max_allowed.label()
+                    ));
+                }
+                effective_cap = Some(req);
+            } else if let Some(c) = caller_cap {
+                effective_cap = Some(c.min(target_perm));
+            }
+            let parent = if user || handoff {
+                None
+            } else {
+                self.members[from]
+                    .queue
+                    .iter()
+                    .find(|q| q.status == "sending")
                     .and_then(|q| q.assignment.clone())
             };
             let mut task = Task {
                 id: id(),
                 title: required(args, "title")?,
+                original_goal: goal.clone(),
+                handoff,
                 requester_id: identity.clone(),
                 assignee_id: to.to_owned(),
                 parent_id: parent.unwrap_or_default(),
                 cwd: self.member(to)?.settings.workspace.clone(),
                 ..Default::default()
             };
-            if to == identity {
-                let mut context = Member::new(self.members[&identity].settings.clone());
-                context.settings.workspace.clone_from(&self.members[from].running_engine().0.workspace);
-                context.id = task.id.clone();
-                context.owner_id = identity.clone();
-                context.permission = self.members[&identity].permission;
-                crate::execution_dir::configure(&mut context, &args["worktree"], root)?;
-                task.cwd = context.settings.workspace.clone();
-                self.members.insert(context.id.clone(), context);
-            } else {
+            if to != identity && !handoff {
                 let mut ancestor = self.tasks.iter().find(|t| t.id == task.parent_id);
                 while let Some(p) = ancestor {
-                    if p.requester_id == to { return Err("不能向当前事项链上的 Agent 循环派发".into()); }
+                    if p.requester_id == to {
+                        return Err("不能向当前事项链上的 Agent 循环派发".into());
+                    }
                     ancestor = self.tasks.iter().find(|t| t.id == p.parent_id);
                 }
-                if !args["worktree"].is_null() { return Err("只有独立后台任务可以指定工作树".into()); }
             }
+            // Always create an isolated background Member for delegated tasks (both self and cross-Agent)
+            let mut context = Member::new(self.members[to].settings.clone());
+            if to == identity {
+                context
+                    .settings
+                    .workspace
+                    .clone_from(&self.members[from].running_engine().0.workspace);
+            }
+            context.id = task.id.clone();
+            context.owner_id = to.to_owned();
+            context.permission = effective_cap.unwrap_or(target_perm).min(target_perm);
+            let requested_model = text(args, "model").trim().to_owned();
+            if !requested_model.is_empty() {
+                match context.settings.kernel.as_str() {
+                    "codex" => context.settings.codex_model = requested_model.clone(),
+                    "pi" | "claude" => context.settings.model = requested_model.clone(),
+                    _ => context.settings.acp_model = requested_model.clone(),
+                }
+                task.model = requested_model;
+            }
+            let requested_cwd = text(args, "cwd").trim().to_owned();
+            if !requested_cwd.is_empty() {
+                let path = std::path::Path::new(&requested_cwd);
+                if !path.is_absolute() || !path.is_dir() {
+                    return Err(format!("cwd 必须是已存在的绝对目录路径：{requested_cwd}"));
+                }
+                let canon = fs::canonicalize(path).map_err(|e| format!("无法访问目录：{e}"))?;
+                if let Ok(root_canon) = fs::canonicalize(root)
+                    && (canon == root_canon || canon.starts_with(root_canon.join("agents")))
+                {
+                    return Err("不能将工作空间内部状态目录指定为任务工作目录".into());
+                }
+                context.settings.workspace = canon.to_string_lossy().into_owned();
+                if !args["worktree"].is_null() {
+                    crate::execution_dir::configure(&mut context, &args["worktree"], root)?;
+                }
+            } else {
+                crate::execution_dir::configure(&mut context, &args["worktree"], root)?;
+            }
+            task.cwd = context.settings.workspace.clone();
+            self.members.insert(context.id.clone(), context);
             task
         };
         let to = task.assignee_id.clone();
@@ -742,17 +1009,48 @@ impl Workspace {
         task.goal = goal.clone();
         task.status = "queued".into();
         task.revision += 1;
+        let new_rev = task.revision;
+        let task_id_for_expire = task.id.clone();
+        if let Some(exec_member) = self.members.get_mut(&target) {
+            for p in &mut exec_member.approvals {
+                if p.status == "pending"
+                    && p.method == "task_question"
+                    && p.task_id == task_id_for_expire
+                    && p.task_revision < new_rev
+                {
+                    p.status = "expired".into();
+                }
+            }
+        }
         task.result.clear();
         task.review.clear();
         task.error.clear();
         task.turn.clear();
         let mid = id();
         let source = self.member(from)?.settings.name.clone();
-        let body = format!(
-            "{source} 委派：{}\n{goal}\n事项编号 {}，要求版本 {}。请处理或委派后续工作，将本回合的结果交回委托方。",
-            task.title, task.id, task.revision
-        );
-        if let Some(mode) = cap {
+        let visible = if task.handoff {
+            format!("{} 独立移交：{}\n{}", source, task.title, goal)
+        } else {
+            format!("{} 委派：{}\n{}", source, task.title, goal)
+        };
+        let mut body = if task.handoff {
+            format!(
+                "{}\n事项编号 {}，要求版本 {}（独立移交模式）。请独立完成并直接向用户汇报结果，无需向原委托方回传审阅。",
+                visible, task.id, task.revision
+            )
+        } else {
+            format!(
+                "{}\n事项编号 {}，要求版本 {}。请处理或委派后续工作，将本回合的结果交回委托方。",
+                visible, task.id, task.revision
+            )
+        };
+        if !warnings.is_empty() {
+            body.push_str("\n\n环境提醒：\n");
+            for w in &warnings {
+                body.push_str(&format!("- {w}\n"));
+            }
+        }
+        if let Some(mode) = effective_cap {
             task.permission_ceiling = mode.min(task_ceiling(&task)).label().into();
         }
         let a = self.member_mut(&target)?;
@@ -765,34 +1063,175 @@ impl Workspace {
             Some(task.id.clone()),
         );
         a.queue.last_mut().unwrap().revision = task.revision;
-        a.queue.last_mut().unwrap().permission_cap = cap;
+        a.queue.last_mut().unwrap().permission_cap = effective_cap;
         a.messages.last_mut().unwrap().related_agent_id = identity;
         self.member_mut(from)?.link(String::new(), &to, &task.id);
+        let handoff_flag = task.handoff;
+        let cwd_out = task.cwd.clone();
+        let perm_out = task.permission_ceiling.clone();
+        let model_out = task.model.clone();
         if let Some(t) = self.tasks.iter_mut().find(|t| t.id == task.id) {
             *t = task.clone()
         } else {
             self.tasks.push(task.clone())
         }
-        Ok(json!({"id":task.id,"agent_id":to,"status":"queued"}))
+        Ok(json!({
+            "id": task.id,
+            "agent_id": to,
+            "session_id": self.member(&target).map(|m| m.session.clone()).unwrap_or_default(),
+            "status": "queued",
+            "handoff": handoff_flag,
+            "cwd": cwd_out,
+            "permission": perm_out,
+            "model": model_out,
+            "warnings": warnings,
+        }))
+    }
+    pub fn stop_task_tree(
+        &mut self,
+        caller: &str,
+        tid: &str,
+        user: bool,
+        cascade: bool,
+    ) -> Result<(Vec<(String, String)>, Value), String> {
+        if !cascade {
+            let active = self.stop_task(caller, tid, user)?;
+            let mut actives = Vec::new();
+            if let Some(pair) = active {
+                actives.push(pair);
+            }
+            return Ok((actives, json!({"id": tid, "cascade": false, "stopped": [tid]})));
+        }
+        // Verify caller can direct the root task
+        let _root_idx = self
+            .tasks
+            .iter()
+            .position(|t| t.id == tid && self.can_direct(t, caller, user))
+            .ok_or("找不到相关事项")?;
+        // Collect subtree in pre-order (root first, then descendants) so cancelled children
+        // do not enqueue spurious cancellation reports into parents that are also being stopped.
+        fn collect_preorder(tasks: &[Task], parent: &str, out: &mut Vec<String>) {
+            out.push(parent.to_owned());
+            let children: Vec<String> = tasks
+                .iter()
+                .filter(|t| t.parent_id == parent)
+                .map(|t| t.id.clone())
+                .collect();
+            for c in children {
+                collect_preorder(tasks, &c, out);
+            }
+        }
+        let mut order = Vec::new();
+        collect_preorder(&self.tasks, tid, &mut order);
+        let mut actives = Vec::new();
+        let mut items = Vec::new();
+        for task_id in &order {
+            let Some(idx) = self.tasks.iter().position(|t| t.id == *task_id) else {
+                continue;
+            };
+            let prev = self.tasks[idx].status.clone();
+            let title = self.tasks[idx].title.clone();
+            let agent_id = self.tasks[idx].assignee_id.clone();
+            if matches!(prev.as_str(), "completed" | "failed" | "cancelled") {
+                items.push(json!({
+                    "id": task_id,
+                    "title": title,
+                    "agent_id": agent_id,
+                    "previous_status": prev,
+                    "status": prev,
+                    "action": "already_finished",
+                }));
+                continue;
+            }
+            // Stop already-authorized task in subtree directly
+            match self.stop_task_by_idx(idx) {
+                Ok(Some(pair)) => {
+                    actives.push(pair);
+                    items.push(json!({
+                        "id": task_id,
+                        "title": title,
+                        "agent_id": agent_id,
+                        "previous_status": prev,
+                        "status": "stopping",
+                        "action": "cancelling_active_turn",
+                    }));
+                }
+                Ok(None) => {
+                    let cur = self
+                        .tasks
+                        .iter()
+                        .find(|t| t.id == *task_id)
+                        .map(|t| t.status.clone())
+                        .unwrap_or_else(|| "cancelled".into());
+                    items.push(json!({
+                        "id": task_id,
+                        "title": title,
+                        "agent_id": agent_id,
+                        "previous_status": prev,
+                        "status": cur,
+                        "action": "cancelled",
+                    }));
+                }
+                Err(e) => {
+                    items.push(json!({
+                        "id": task_id,
+                        "title": title,
+                        "agent_id": agent_id,
+                        "previous_status": prev,
+                        "status": prev,
+                        "action": format!("skipped: {e}"),
+                    }));
+                }
+            }
+        }
+        Ok((
+            actives,
+            json!({
+                "id": tid,
+                "cascade": true,
+                "total": items.len(),
+                "items": items,
+            }),
+        ))
     }
     pub fn stop_task(
         &mut self, caller: &str, tid: &str, user: bool,
     ) -> Result<Option<(String, String)>, String> {
         let idx = self.tasks.iter().position(|t| t.id == tid && self.can_direct(t, caller, user))
             .ok_or("找不到相关事项")?;
+        self.stop_task_by_idx(idx)
+    }
+    fn stop_task_by_idx(&mut self, idx: usize) -> Result<Option<(String, String)>, String> {
         let task = &self.tasks[idx];
+        let tid = task.id.clone();
         let target = self.executor(task).to_owned();
         let worker = self.member(&target)?;
         let inputs: Vec<_> = worker.queue.iter()
-            .filter(|q| q.assignment.as_deref() == Some(tid)).cloned().collect();
+            .filter(|q| q.assignment.as_deref() == Some(tid.as_str())).cloned().collect();
         if inputs.is_empty() {
             if task.status == "cancelled" { return Ok(None); }
             if task.status != "waiting" { return Err("事项未在执行".into()); }
             // Waiting for a child owns no engine turn to interrupt.
             let cap = task_ceiling(task).min(worker.effective_permission.unwrap_or_default());
+            let ev_assignee = self.tasks[idx].assignee_id.clone();
+            let ev_title = self.tasks[idx].title.clone();
+            let ev_rev = self.tasks[idx].revision;
+            let ev_depth = self.tasks[idx].event_chain_depth.min(u8::MAX as u32) as u8;
             self.tasks[idx].status = "cancelled".into();
             self.tasks[idx].error = "事项已取消".into();
+            if let Some(m) = self.members.get_mut(&target) {
+                m.expire_task_questions(&tid, None);
+            }
             self.report(idx, cap);
+            self.dispatch_event_internal(
+                None,
+                "task_cancelled",
+                &ev_assignee,
+                &tid,
+                json!({"task_id": tid, "title": ev_title, "status": "cancelled"}),
+                &format!("task:{tid}:{ev_rev}:cancelled"),
+                ev_depth,
+            );
             return Ok(None);
         }
         let mut active = None;
@@ -807,6 +1246,7 @@ impl Workspace {
     }
     pub fn finish(&mut self, aid: &str, q: &Input, reply: &str, status: &str, reason: &str) {
         let a = self.members.get_mut(aid).unwrap();
+        a.last_active_at = now();
         let (executed, _) = a.running_engine();
         if status == "unknown" && !matches!(executed.kernel.as_str(), "" | "pi") {
             if let Ok(dir) = fs::canonicalize(&executed.workspace) {
@@ -886,7 +1326,10 @@ impl Workspace {
             });
         }
         for p in &mut a.approvals {
-            if p.status == "pending" && !a.queue.iter().any(|q| q.status == "sending") {
+            if p.status == "pending"
+                && p.method != "task_question"
+                && !a.queue.iter().any(|q| q.status == "sending")
+            {
                 p.status = "expired".into()
             }
         }
@@ -912,22 +1355,107 @@ impl Workspace {
             t.status = "waiting".into();
             return;
         }
+        let has_pending_question = a.approvals.iter().any(|p| {
+            p.status == "pending"
+                && p.method == "task_question"
+                && p.task_id == *tid
+                && (p.task_revision == 0 || p.task_revision == t.revision)
+        });
+        if t.handoff && status == "review" && has_pending_question {
+            t.status = "waiting".into();
+            t.result = reply.into();
+            t.error = reason.into();
+            return;
+        }
+        if t.handoff {
+            t.status = if status == "review" {
+                "completed".into()
+            } else {
+                status.into()
+            };
+            t.result = reply.into();
+            t.error = reason.into();
+            if matches!(status, "failed" | "cancelled" | "unknown") {
+                a.retire_task_inputs(tid, t.revision);
+            }
+            if matches!(status, "failed" | "cancelled") {
+                a.expire_task_questions(tid, Some(t.revision));
+            }
+            let assignee_id = t.assignee_id.clone();
+            let title = t.title.clone();
+            let tid_owned = t.id.clone();
+            let rev = t.revision;
+            let final_status = t.status.clone();
+            let ev_depth = q.event_chain_depth.max(t.event_chain_depth.min(u8::MAX as u32) as u8);
+            let summary = if reason.is_empty() {
+                format!("独立移交任务「{title}」已完成（{final_status}）：\n{reply}")
+            } else {
+                format!("独立移交任务「{title}」结束（{final_status} · {reason}）：\n{reply}")
+            };
+            if let Some(main_assignee) = self.members.get_mut(&assignee_id) {
+                main_assignee.link(summary, &assignee_id, &tid_owned);
+            }
+            if matches!(final_status.as_str(), "completed" | "failed" | "cancelled") {
+                let ev = format!("task_{final_status}");
+                let dk = format!("task:{tid_owned}:{rev}:{final_status}");
+                self.dispatch_event_internal(
+                    None,
+                    &ev,
+                    &assignee_id,
+                    &tid_owned,
+                    json!({"title": title, "status": final_status, "result": reply}),
+                    &dk,
+                    ev_depth,
+                );
+            }
+            return;
+        }
         t.status = status.into();
         t.result = reply.into();
         t.error = reason.into();
         if matches!(status, "failed" | "cancelled" | "unknown") {
             a.retire_task_inputs(tid, t.revision);
         }
+        if matches!(status, "failed" | "cancelled") {
+            a.expire_task_questions(tid, Some(t.revision));
+        }
+        let ev_assignee = t.assignee_id.clone();
+        let ev_tid = t.id.clone();
+        let ev_title = t.title.clone();
+        let ev_rev = t.revision;
+        let ev_status = t.status.clone();
+        let ev_depth = q.event_chain_depth.max(t.event_chain_depth.min(u8::MAX as u32) as u8);
         // A user-authored revision may have no input cap. Carry the task ceiling
         // and the worker's confirmed mode onto the automatic report turn.
         let report_permission = q.permission_cap.unwrap_or(Permission::Full)
             .min(task_ceiling(t))
             .min(a.effective_permission.unwrap_or_default());
         self.report(idx, report_permission);
+        if matches!(ev_status.as_str(), "completed" | "review" | "failed" | "cancelled") {
+            let ev = format!("task_{ev_status}");
+            let dk = format!("task:{ev_tid}:{ev_rev}:{ev_status}");
+            self.dispatch_event_internal(
+                None,
+                &ev,
+                &ev_assignee,
+                &ev_tid,
+                json!({"title": ev_title, "status": ev_status, "result": reply}),
+                &dk,
+                ev_depth,
+            );
+        }
     }
     fn report(&mut self, idx: usize, report_permission: Permission) {
         let t = &self.tasks[idx];
         let tid = &t.id;
+        if t.handoff {
+            // A waiting task has no active turn, so cancellation bypasses finish().
+            if let Some(owner) = self.members.get_mut(&t.assignee_id) {
+                let summary = format!("独立移交任务「{}」结束（{}）：{}", t.title, t.status, t.error);
+                owner.link(summary, &t.assignee_id, tid);
+            }
+            return;
+        }
         let worker = &self.members[self.executor(t)];
         let assignee = t.assignee_id.clone();
         let requester = t.requester_id.clone();
@@ -945,6 +1473,10 @@ impl Workspace {
         let parent_task = self.tasks.iter().find(|p| p.id == parent);
         let parent_assignment = parent_task.map(|p| p.id.clone());
         let revision = parent_task.map(|p| p.revision).unwrap_or(0);
+        let report_chain_depth = t
+            .event_chain_depth
+            .max(parent_task.map(|p| p.event_chain_depth).unwrap_or(0))
+            .min(u8::MAX as u32) as u8;
         let destination = parent_task.map(|p| self.executor(p).to_owned()).unwrap_or(requester);
         let recipient = self.members.get_mut(&destination).unwrap();
         if parent_task.is_some_and(|p| !matches!(p.status.as_str(), "queued" | "running" | "waiting")) {
@@ -960,13 +1492,18 @@ impl Workspace {
             String::new(),
             parent_assignment,
         );
-        recipient.queue.last_mut().unwrap().revision = revision;
-        recipient.queue.last_mut().unwrap().permission_cap = Some(report_permission);
+        let last_q = recipient.queue.last_mut().unwrap();
+        last_q.revision = revision;
+        last_q.permission_cap = Some(report_permission);
+        last_q.event_chain_depth = report_chain_depth;
         let msg = recipient.messages.last_mut().unwrap();
         msg.related_agent_id = assignee;
         msg.related_task_id = tid.clone();
     }
     pub fn recover(&mut self) {
+        for event in &mut self.event_log {
+            crate::events::restrict_approval_payload(&event.event_type, &mut event.payload);
+        }
         for member in self.members.values_mut(){ member.migrate_routines(); }
         // Freeze every interrupted task before generating any child reports. Both
         // sides of a nested delegation may have been running when the daemon died.
@@ -1002,7 +1539,9 @@ impl Workspace {
             let a = self.members.get_mut(&aid).unwrap();
             a.in_flight = false;
             for approval in &mut a.approvals {
-                if approval.status == "pending" { approval.status = "expired".into(); }
+                if approval.status == "pending" && approval.method != "task_question" {
+                    approval.status = "expired".into();
+                }
             }
             if a.status != "error" {
                 a.status = "idle".into();
@@ -1134,7 +1673,7 @@ mod tests {
         let worker = create(&mut w, &owner, "阿青", "codex");
         let task = assign(&mut w, &owner, &worker);
         let before = serde_json::to_value(&w.tasks).unwrap();
-        let a = &w.members[&worker];
+        let a = &w.members[&task];
         let old = a.settings.clone();
         let session = a.session.clone();
         let next = Settings { kernel: "pi".into(), ..old.clone() };
@@ -1142,7 +1681,7 @@ mod tests {
         assert_eq!(serde_json::to_value(&w.tasks).unwrap(), before);
         let mut w: Workspace = serde_json::from_slice(&serde_json::to_vec(&w).unwrap()).unwrap();
         let binding = |w: &Workspace| {
-            let a = &w.members[&worker];
+            let a = &w.members[&task];
             let q = a.queue.iter().find(|q| q.assignment.as_deref() == Some(&task)).unwrap();
             let (settings, bound) = a.engine_for(Some(q));
             (settings.kernel.clone(), bound.to_owned())
@@ -1171,6 +1710,51 @@ mod tests {
         }
         q
     }
+    #[test]
+    fn ordinary_chat_does_not_answer_a_lone_background_question() {
+        for mode in [SendMode::Steer, SendMode::Queue] {
+            let mut w = configured_workspace();
+            let owner = w.main.clone();
+            let tid = assign(&mut w, &owner, &owner);
+            let question = w.task_ask(&tid, &json!({"question":"LRU or LFU?"})).unwrap();
+            let quote = format!("question:{}", text(&question, "approval_id"));
+            w.chat(&owner, id(), "翻译论文".into(), String::new(), String::new(), mode).unwrap();
+            assert_eq!(w.members[&owner].queue.last().unwrap().text, "翻译论文");
+            assert_eq!(w.members[&tid].approvals[0].status, "pending");
+            assert!(!w.members[&tid].queue.iter().any(|q| q.text.contains("翻译论文")));
+            w.chat(&owner, id(), "LRU".into(), quote, String::new(), mode).unwrap();
+            assert_eq!(w.members[&tid].approvals[0].answer, "LRU");
+        }
+    }
+
+    #[test]
+    fn stopping_waiting_handoff_reports_only_to_assignee() {
+        let mut w = configured_workspace();
+        let from = w.main.clone();
+        let to = create(&mut w, &from, "接手方", "pi");
+        let dir = tempfile::tempdir().unwrap();
+        let task = w.assign(
+            &from,
+            &json!({"title":"独立事项","goal":"检查","target_id":to,"handoff":true}),
+            false,
+            false,
+            dir.path(),
+        ).unwrap();
+        let tid = text(&task, "id");
+        let turn = begin(&mut w, &tid);
+        let child = assign(&mut w, &tid, &to);
+        w.finish(&tid, &turn, "等待子任务", "review", "");
+        assert_eq!(w.tasks.iter().find(|t| t.id == tid).unwrap().status, "waiting");
+        w.stop_task_tree(&to, &tid, true, true).unwrap();
+        for id in [&tid, &child] {
+            assert_eq!(w.tasks.iter().find(|t| &t.id == id).unwrap().status, "cancelled");
+        }
+        assert!(w.members[&from].queue.is_empty());
+        let notice = w.members[&to].messages.last().unwrap();
+        assert_eq!(notice.related_task_id, tid);
+        assert!(notice.text.contains("事项已取消"));
+    }
+
     #[test]
     fn paused_ui_submission_keeps_its_control_but_not_its_payload() {
         let mut w = configured_workspace();
@@ -1289,7 +1873,7 @@ mod tests {
         let worker = create(&mut w, &owner, "执行", "codex");
         let other = create(&mut w, &owner, "审阅", "claude");
         let task = assign(&mut w, &owner, &worker);
-        let queued_id = w.members[&worker].queue[0].id.clone();
+        let queued_id = w.members[&task].queue[0].id.clone();
         let m = w.members.get_mut(&worker).unwrap();
         m.settings.kernel = "wuu".into();
         m.memories.push(Memory {
@@ -1309,8 +1893,8 @@ mod tests {
             assert_eq!(s.pi_session, session);
             assert_eq!(s.memories[0].id, "pref");
             assert_eq!(s.tasks[0].id, task);
-            assert_eq!(s.messages[0].id, queued_id);
-            assert_eq!(w.members[&worker].queue[0].status, "queued");
+            assert_eq!(w.members[&task].messages[0].id, queued_id);
+            assert_eq!(w.members[&task].queue[0].status, "queued");
         }
     }
 
@@ -1321,11 +1905,11 @@ mod tests {
         let design = create(&mut w, &main, "设计", "pi");
         let dev = create(&mut w, &design, "开发", "codex");
         let parent = assign(&mut w, &main, &design);
-        let first = begin(&mut w, &design);
-        let child = assign(&mut w, &design, &dev);
+        let first = begin(&mut w, &parent);
+        let child = assign(&mut w, &parent, &dev);
         assert!(
             w.assign(
-                &design,
+                &parent,
                 &json!({"title":"循环","goal":"返回","target_id":main}),
                 false,
                 false,
@@ -1333,19 +1917,19 @@ mod tests {
             )
             .is_err()
         );
-        w.finish(&design, &first, "已交给开发", "review", "");
+        w.finish(&parent, &first, "已交给开发", "review", "");
         assert_eq!(
             w.tasks.iter().find(|t| t.id == parent).unwrap().status,
             "waiting"
         );
         assert!(w.members[&main].queue.is_empty());
-        let work = begin(&mut w, &dev);
-        w.finish(&dev, &work, "测试通过", "review", "");
-        let check = begin(&mut w, &design);
+        let work = begin(&mut w, &child);
+        w.finish(&child, &work, "测试通过", "review", "");
+        let check = begin(&mut w, &parent);
         assert_eq!(check.assignment.as_deref(), Some(parent.as_str()));
         assert!(check.text.contains(&work.id));
         w.tasks.iter_mut().find(|t| t.id == child).unwrap().status = "completed".into();
-        w.finish(&design, &check, "已核对结果", "review", "");
+        w.finish(&parent, &check, "已核对结果", "review", "");
         assert_eq!(w.members[&main].queue.len(), 1);
         let report = w.members[&main].messages.last().unwrap();
         assert!(report.text.is_empty());
@@ -1360,26 +1944,26 @@ mod tests {
         let parent_worker = create(&mut w, &owner, "协调", "pi");
         let child_worker = create(&mut w, &owner, "执行", "pi");
         let parent = assign(&mut w, &owner, &parent_worker);
-        let first = begin(&mut w, &parent_worker);
-        let child = assign(&mut w, &parent_worker, &child_worker);
-        let child_input = begin(&mut w, &child_worker);
-        w.finish(&parent_worker, &first, "已委派", "review", "");
+        let first = begin(&mut w, &parent);
+        let child = assign(&mut w, &parent, &child_worker);
+        let child_input = begin(&mut w, &child);
+        w.finish(&parent, &first, "已委派", "review", "");
         assert_eq!(w.tasks[0].status, "waiting");
-        assert!(w.members[&parent_worker].queue.is_empty());
+        assert!(w.members[&parent].queue.is_empty());
 
         assert!(w.stop_task(&owner, &parent, true).unwrap().is_none());
         assert!(w.stop_task(&owner, &parent, true).unwrap().is_none());
         assert_eq!(w.tasks[0].status, "cancelled");
         assert_eq!(w.tasks[1].status, "running");
-        assert!(w.members[&child_worker].sending());
+        assert!(w.members[&child].sending());
         assert_eq!(w.members[&owner].queue.len(), 1);
         assert!(w.members[&owner].queue[0].text.contains("事项已取消"));
 
-        w.finish(&child_worker, &child_input, "完整结果", "review", "");
+        w.finish(&child, &child_input, "完整结果", "review", "");
         assert_eq!(w.tasks[0].status, "cancelled");
         assert_eq!(w.tasks[1].result, "完整结果");
-        assert!(w.members[&parent_worker].queue.is_empty());
-        let receipt = w.members[&parent_worker].messages.last().unwrap();
+        assert!(w.members[&parent].queue.is_empty());
+        let receipt = w.members[&parent].messages.last().unwrap();
         assert_eq!(receipt.related_task_id, child);
         assert!(receipt.text.is_empty());
     }
@@ -1424,21 +2008,21 @@ mod tests {
         let main = w.main.clone();
         let dev = create(&mut w, &main, "执行", "pi");
         let task = assign(&mut w, &main, &dev);
-        let first = begin(&mut w, &dev);
+        let first = begin(&mut w, &task);
         w.chat(
             &dev,
             "new".into(),
             "加上一项校验".into(),
             String::new(),
-            String::new(),
+            task.clone(),
             SendMode::Steer,
         )
         .unwrap();
-        w.finish(&dev, &first, "第一版", "review", "");
+        w.finish(&task, &first, "第一版", "review", "");
         assert!(w.members[&main].queue.is_empty());
-        let second = begin(&mut w, &dev);
+        let second = begin(&mut w, &task);
         assert_eq!(second.revision, 2);
-        w.finish(&dev, &second, "第二版", "review", "");
+        w.finish(&task, &second, "第二版", "review", "");
         let t = w.tasks.iter().find(|t| t.id == task).unwrap();
         assert_eq!(t.result, "第二版");
         assert!(t.trace.contains("第一版"));
@@ -1456,20 +2040,20 @@ mod tests {
         let parent_agent = create(&mut w, &owner, "父", "pi");
         let child_agent = create(&mut w, &owner, "子", "pi");
         let parent = assign(&mut w, &owner, &parent_agent);
-        let original = begin(&mut w, &parent_agent);
-        let child = assign(&mut w, &parent_agent, &child_agent);
-        begin(&mut w, &child_agent);
-        w.member_mut(&parent_agent).unwrap().enqueue(
+        let original = begin(&mut w, &parent);
+        let child = assign(&mut w, &parent, &child_agent);
+        begin(&mut w, &child);
+        w.member_mut(&parent).unwrap().enqueue(
             "older-report".into(), "审阅".into(), "子报告".into(), "agent", String::new(), Some(parent.clone()));
-        w.member_mut(&parent_agent).unwrap().queue.last_mut().unwrap().revision = original.revision;
+        w.member_mut(&parent).unwrap().queue.last_mut().unwrap().revision = original.revision;
         w.recover();
         w.recover();
         for tid in [&parent, &child] {
             assert_eq!(w.tasks.iter().find(|t| &t.id == tid).unwrap().status, "unknown");
         }
-        assert!(w.members[&parent_agent].queue.is_empty());
-        assert!(w.members[&child_agent].queue.is_empty());
-        assert_eq!(w.members[&parent_agent].messages.iter().find(|m| m.id == "older-report").unwrap().status, "interrupted");
+        assert!(w.members[&parent].queue.is_empty());
+        assert!(w.members[&child].queue.is_empty());
+        assert_eq!(w.members[&parent].messages.iter().find(|m| m.id == "older-report").unwrap().status, "interrupted");
     }
     #[test]
     fn crash_reserves_project_until_review_and_does_not_requeue_input() {
@@ -1544,8 +2128,8 @@ mod tests {
         let main = w.main.clone();
         let dev = create(&mut w, &main, "执行", "pi");
         let task = assign(&mut w, &main, &dev);
-        let run = begin(&mut w, &dev);
-        w.finish(&dev, &run, "已完成", "review", "");
+        let run = begin(&mut w, &task);
+        w.finish(&task, &run, "已完成", "review", "");
         let main_len_before = w.members[&main].messages.len();
         w.chat(
             &dev,
@@ -1572,5 +2156,128 @@ mod tests {
         let created = w.create(&bg_id, &json!({"name":"新助手"})).unwrap();
         let new_id = text(&created, "id");
         assert_eq!(w.members[&new_id].settings.workspace, owner_ws);
+    }
+
+    #[test]
+    fn pr4_covers_parallel_cross_agent_tasks_config_handoff_cascade_stop_and_continue_warnings() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj_a = dir.path().join("proj-a");
+        let proj_b = dir.path().join("proj-b");
+        fs::create_dir_all(&proj_a).unwrap();
+        fs::create_dir_all(&proj_b).unwrap();
+
+        let mut w = Workspace::new(dir.path());
+        let star = w.main.clone();
+        w.member_mut(&star).unwrap().settings.name = "小星".into();
+        w.member_mut(&star).unwrap().settings.kernel = "pi".into();
+        w.member_mut(&star).unwrap().permission = Permission::Full;
+        w.member_mut(&star).unwrap().effective_permission = Some(Permission::Full);
+
+        let mush = create(&mut w, &star, "Mushroom", "codex");
+        w.member_mut(&mush).unwrap().permission = Permission::Full;
+
+        // 1. Two parallel cross-Agent tasks to Mushroom run in independent sessions without touching Mushroom's main chat
+        let t1 = w
+            .assign(
+                &star,
+                &json!({
+                    "target_id": "Mushroom",
+                    "title": "受限排查",
+                    "goal": "排查性能问题",
+                    "model": "o3-mini",
+                    "permission": "ask",
+                    "cwd": proj_a.to_string_lossy(),
+                }),
+                false,
+                false,
+                dir.path(),
+            )
+            .unwrap();
+        let t2 = w
+            .assign(
+                &star,
+                &json!({
+                    "target_id": "Mushroom",
+                    "title": "前端改版",
+                    "goal": "优化样式",
+                    "cwd": proj_b.to_string_lossy(),
+                }),
+                false,
+                false,
+                dir.path(),
+            )
+            .unwrap();
+        let tid1 = text(&t1, "id");
+        let tid2 = text(&t2, "id");
+        assert_ne!(t1["session_id"], t2["session_id"]);
+        assert!(w.members[&mush].queue.is_empty());
+        assert_eq!(w.members[&tid1].settings.codex_model, "o3-mini");
+        assert_eq!(w.members[&tid1].permission, Permission::Ask);
+        assert_eq!(t1["permission"], "ask");
+
+        // 2. Ask-capped caller cannot escalate a child task to full permission
+        let err = w
+            .assign(
+                &tid1,
+                &json!({"title": "越权写入", "goal": "修改配置", "permission": "full"}),
+                false,
+                false,
+                dir.path(),
+            )
+            .unwrap_err();
+        assert!(err.contains("无权"), "{err}");
+
+        // 3. Handoff task completes independently without reporting back to requester's queue
+        let ho = w
+            .assign(
+                &star,
+                &json!({
+                    "target_id": mush,
+                    "title": "独立优化",
+                    "goal": "完成后直接汇报给用户",
+                    "handoff": true,
+                }),
+                false,
+                false,
+                dir.path(),
+            )
+            .unwrap();
+        let ho_id = text(&ho, "id");
+        assert_eq!(ho["handoff"], true);
+        let ho_turn = begin(&mut w, &ho_id);
+        let star_q_before = w.members[&star].queue.len();
+        w.finish(&ho_id, &ho_turn, "已独立完成优化", "review", "");
+        assert_eq!(w.tasks.iter().find(|t| t.id == ho_id).unwrap().status, "completed");
+        assert_eq!(w.members[&star].queue.len(), star_q_before);
+        assert!(w.members[&mush].messages.last().unwrap().text.contains("独立移交任务"));
+
+        // 4. Cascade stop recursively cancels parent + child + grandchild
+        let p_turn = begin(&mut w, &tid2);
+        let c1 = assign(&mut w, &tid2, &mush);
+        let c1_turn = begin(&mut w, &c1);
+        let gc1 = assign(&mut w, &c1, &mush);
+        let _ = (p_turn, c1_turn);
+        let (actives, report) = w.stop_task_tree(&star, &tid2, false, true).unwrap();
+        assert_eq!(report["cascade"], true);
+        assert_eq!(report["total"], 3);
+        assert_eq!(actives.len(), 2); // tid2 + c1 were active
+        assert_eq!(w.tasks.iter().find(|t| t.id == gc1).unwrap().status, "cancelled");
+
+        // 5. Continue finished task preserves original_goal & warns if cwd was removed
+        fs::remove_dir_all(&proj_a).unwrap();
+        w.tasks.iter_mut().find(|t| t.id == tid1).unwrap().status = "completed".into();
+        let cont = w
+            .assign(
+                &star,
+                &json!({"id": tid1, "goal": "补充第二轮排查"}),
+                true,
+                false,
+                dir.path(),
+            )
+            .unwrap();
+        let t1_after = w.tasks.iter().find(|t| t.id == tid1).unwrap();
+        assert_eq!(t1_after.original_goal, "排查性能问题");
+        assert!(t1_after.trace.contains("排查性能问题"));
+        assert!(cont["warnings"].as_array().unwrap().iter().any(|v| v.as_str().unwrap_or("").contains("原工作目录已不存在")));
     }
 }

@@ -204,7 +204,17 @@ impl<'a> Acp<'a> {
                 "session/update" if active => {
                     let u = &p["update"];
                     match field(u, "sessionUpdate") {
-                        "tool_call" | "tool_call_update" => merge(self.tools.entry(text(u, "toolCallId")).or_insert(json!({})), u),
+                        "tool_call" | "tool_call_update" => {
+                            let entry = self.tools.entry(text(u, "toolCallId")).or_insert(json!({}));
+                            merge(entry, u);
+                            let kind = field(entry, "kind");
+                            let title = field(entry, "title");
+                            let tool_name = if !kind.is_empty() { kind } else { title };
+                            let detail = if !kind.is_empty() && title != kind { title } else { "" };
+                            if !tool_name.is_empty() {
+                                emit(json!({"type":"tool_execution_start","toolName":tool_name,"detail":detail}));
+                            }
+                        }
                         "agent_message_chunk" if u["content"]["type"] == "text" => self.peer.delta(field(&u["content"], "text")),
                         _ => {}
                     }

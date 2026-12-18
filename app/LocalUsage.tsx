@@ -1,5 +1,5 @@
 import { computed, Scroll, signal, Text, View } from "nsh";
-import { Personal } from "personal/native";
+import type { Personal } from "personal/native";
 import { c, row } from "./palette";
 import { kernelLabels } from "./engine-labels";
 import { Note, SettingButton } from "./SettingsControls";
@@ -28,7 +28,7 @@ function summary(records: Entry[], key: "input" | "output" | "total") {
   return reported.length < records.length ? `${value}（部分）` : value;
 }
 
-export function LocalUsage() {
+export function LocalUsage(p: { client: typeof Personal; }) {
   const entries = signal<Entry[]>([]), loading = signal(false), error = signal("");
   const days = signal(7), selected = signal<string | null>(null), limit = signal(20);
   const engines = computed(() => [...new Set(entries().map(entry => entry.engine))].sort());
@@ -40,7 +40,7 @@ export function LocalUsage() {
   async function read() {
     if (loading()) return;
     loading.set(true); error.set("");
-    try { entries.set((await Personal.localUsage()).sort((a, b) => (timeOf(b.at) || 0) - (timeOf(a.at) || 0))); }
+    try { entries.set((await p.client.localUsage()).sort((a, b) => (timeOf(b.at) || 0) - (timeOf(a.at) || 0))); }
     catch (e) { error.set(String(e)); }
     finally { loading.set(false); }
   }

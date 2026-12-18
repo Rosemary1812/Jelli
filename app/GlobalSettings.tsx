@@ -1,3 +1,5 @@
+import type { Personal } from "personal/native";
+import { DeveloperSettings, type createDeveloperTools } from "./DeveloperTools";
 import { Scroll, setColorScheme, signal, Storage, Text, View } from "nsh";
 import { Button, Dialog } from "nsh/base";
 import manifest from "./nsh.json";
@@ -8,7 +10,7 @@ import { LocalUsage } from "./LocalUsage";
 
 const sections = [
   { id: "general", label: "通用" }, { id: "engines", label: "本机引擎" },
-  { id: "usage", label: "用量" }, { id: "shortcuts", label: "快捷键" }, { id: "about", label: "关于" },
+  { id: "usage", label: "用量" }, { id: "shortcuts", label: "快捷键" }, { id: "about", label: "关于" }, { id: "developer", label: "开发者" },
 ] as const;
 type Section = typeof sections[number]["id"];
 type Appearance = "system" | "light" | "dark";
@@ -17,7 +19,7 @@ const sendModes = [{ value: "steer", label: "立即引导" }, { value: "queue", 
 type SendMode = typeof sendModes[number]["value"];
 const sizes = [{ value: 14, label: "小" }, { value: 16, label: "标准" }, { value: 19, label: "大" }] as const;
 
-export function createGlobalSettings() {
+export function createGlobalSettings(simulated = false) {
   const section = signal<Section | null>(null), error = signal("");
   const appearance = signal<Appearance>("system"), fontSize = signal<number>(16);
   const changingAppearance = signal(false), changingSize = signal(false);
@@ -29,7 +31,7 @@ export function createGlobalSettings() {
   let appearanceTouched = false, sizeTouched = false;
   void Storage.getItem("appearance").then(value => {
     if (!appearanceTouched && (value === "system" || value === "light" || value === "dark")) {
-      appearance.set(value); setColorScheme(value);
+      appearance.set(value); if (!simulated) setColorScheme(value);
     }
   }).catch(() => error.set("无法读取外观设置"));
   void Storage.getItem("chatFontSize").then(value => {
@@ -44,7 +46,7 @@ export function createGlobalSettings() {
       changingMode.set(true);
       await modeReady;
       error.set("");
-      try { await Storage.setItem("chatSendMode", value); sendMode.set(value); }
+      try { if (!simulated) await Storage.setItem("chatSendMode", value); sendMode.set(value); }
       catch { error.set("无法保存发送方式，请重试"); }
       finally { changingMode.set(false); }
     },
@@ -52,6 +54,7 @@ export function createGlobalSettings() {
     close() { if (!section()) return; section.set(null); const back = returnTo; returnTo = undefined; back?.(); },
     async chooseAppearance(value: Appearance) {
       if (changingAppearance()) return;
+      if (simulated) { error.set("外观由主窗口控制，请在主窗口切换。"); return; }
       appearanceTouched = true; changingAppearance.set(true); error.set("");
       try { await Storage.setItem("appearance", value); appearance.set(value); setColorScheme(value); }
       catch { error.set("无法保存外观设置，请重试"); }
@@ -60,14 +63,14 @@ export function createGlobalSettings() {
     async chooseSize(value: number) {
       if (changingSize()) return;
       sizeTouched = true; changingSize.set(true); error.set("");
-      try { await Storage.setItem("chatFontSize", String(value)); fontSize.set(value); }
+      try { if (!simulated) await Storage.setItem("chatFontSize", String(value)); fontSize.set(value); }
       catch { error.set("无法保存聊天字号，请重试"); }
       finally { changingSize.set(false); }
     },
   };
 }
 
-export function GlobalSettings(p: { settings: ReturnType<typeof createGlobalSettings>; viewport: { width: number; height: number } }) {
+export function GlobalSettings(p: { client: typeof Personal; developer: ReturnType<typeof createDeveloperTools>; settings: ReturnType<typeof createGlobalSettings>; viewport: { width: number; height: number } }) {
   const s = p.settings;
   const width = () => Math.min(764, p.viewport.width - 24);
   const height = () => Math.min(480, p.viewport.height - 28);
@@ -90,8 +93,8 @@ export function GlobalSettings(p: { settings: ReturnType<typeof createGlobalSett
       <View style={row}><Text style={{ flex: 1, fontSize: 22, fontWeight: "600", color: c.text }}>{sections.find(item => item.id === s.section())?.label}</Text>
         <SettingButton label="关闭应用设置" text="×" onPress={s.close} /></View>
       <If when={s.error()}><Note error text={s.error()} /></If>
-      <If when={s.section() === "engines"}><LocalEngines /></If>
-      <If when={s.section() === "usage"}><LocalUsage /></If>
+      <If when={s.section() === "engines"}><LocalEngines client={p.client} /></If>
+      <If when={s.section() === "usage"}><LocalUsage client={p.client} /></If>
       <If when={s.section() === "general"}><Scroll style={{ flex: 1 }} contentStyle={{ gap: 20 }}>
         <View style={{ gap: 8 }}><Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>外观</Text>
           <View style={row}><Each of={[...appearances]}>{item => <SettingButton label={item().label} selected={s.appearance() === item().value} disabled={s.changingAppearance()} onPress={() => { void s.chooseAppearance(item().value); }} />}</Each></View></View>
@@ -109,6 +112,7 @@ export function GlobalSettings(p: { settings: ReturnType<typeof createGlobalSett
         { action: "搜索 Agent", keys: "⌘ K" }, { action: "打开首个搜索结果", keys: "Return" },
         { action: "发送消息", keys: "Return" }, { action: "关闭搜索、引用回复或事项面板", keys: "Esc" },
       ]}>{item => <View style={{ ...row, paddingVertical: 12, borderBottomWidth: 1, borderColor: c.line }}><Text style={{ flex: 1, color: c.text, fontSize: 14 }}>{item().action}</Text><Text style={{ color: c.muted, fontSize: 13 }}>{item().keys}</Text></View>}</Each></Scroll></If>
+      <If when={s.section() === "developer"}><DeveloperSettings tools={p.developer} close={s.close} /></If>
       <If when={s.section() === "about"}><View style={{ gap: 8 }}><Text style={{ fontSize: 20, fontWeight: "600", color: c.text }}>Jelli · 水母</Text>
         <Note text={`版本 ${manifest.version}`} /><Note text="与本机 Agent 聊天，管理它们的任务和记忆。" /></View></If>
     </View>

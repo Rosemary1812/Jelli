@@ -1,11 +1,263 @@
 [
   {
     "name": "agent_list",
-    "description": "列出已有 Agent 的稳定 ID、名字及内核",
+    "description": "列出当前工作区所有 Agent（含未启动）的 ID、名称、职责、简介、内核、运行状态、当前活动、最近工作时间及会话统计。",
     "inputSchema": {
       "type": "object",
       "properties": {},
       "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "session_list",
+    "description": "列出并筛选工作区内的主会话与独立后台任务会话，包含状态、当前操作、最近工作时间、父子任务树和待确认事项汇总。只读，不打断目标工作。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "description": "按 Agent ID 或名称筛选"
+        },
+        "workspace": {
+          "type": "string",
+          "description": "按工作目录或项目路径关键字筛选"
+        },
+        "project": {
+          "type": "string",
+          "description": "按项目路径关键字筛选（与 workspace 等效）"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "all",
+            "active",
+            "idle",
+            "queued",
+            "starting",
+            "running",
+            "waiting_input",
+            "waiting_approval",
+            "stopping",
+            "interrupted",
+            "completed",
+            "failed"
+          ],
+          "description": "按会话状态筛选；active 表示所有进行中/等待中状态"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "all",
+            "main",
+            "background"
+          ],
+          "description": "筛选主会话、后台任务会话或全部"
+        },
+        "root_task_id": {
+          "type": "string",
+          "description": "按根任务 ID 返回该任务及其所有下级子任务"
+        },
+        "include_approvals": {
+          "type": "boolean",
+          "description": "是否汇总待确认事项（默认 true）"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "session_read",
+    "description": "只读查阅任意可见会话（主会话或后台任务）的聊天原文、最后一条有效回复、附件摘要与历史分页。不修改对方状态或最后工作时间。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "description": "目标会话 ID（也可传 task_id 或 agent_id）"
+        },
+        "agent_id": {
+          "type": "string",
+          "description": "按 Agent ID 或名称读取其主会话"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "读取指定后台任务会话"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "单页最多返回消息条数（默认 20，最大 100）"
+        },
+        "before": {
+          "type": "string",
+          "description": "稳定消息 ID 游标：向前翻阅早于该消息的记录"
+        },
+        "after": {
+          "type": "string",
+          "description": "稳定消息 ID 游标：向后翻阅晚于该消息的记录"
+        },
+        "around": {
+          "type": "string",
+          "description": "消息 ID：读取该消息的前后文"
+        },
+        "query": {
+          "type": "string",
+          "description": "按关键字在该会话历史消息中定位相关记录"
+        },
+        "only_last_reply": {
+          "type": "boolean",
+          "description": "为 true 时仅快速返回最近一条已完成回复及最新回复状态"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "attachment_list",
+    "description": "按会话、Agent、任务、类型或关键字检索工作区历史聊天中的图片和文件附件，返回附件 ID、名称、类型、大小、原文件是否存在及所属消息摘要。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "description": "可选：按 Agent ID 或名称筛选"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "可选：按会话 ID 筛选"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "可选：按后台任务 ID 筛选"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "all",
+            "image",
+            "file",
+            "video",
+            "audio"
+          ],
+          "description": "可选：按附件类型筛选"
+        },
+        "query": {
+          "type": "string",
+          "description": "可选：按文件名或所属消息内容关键字筛选"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "最多返回条数（默认 20）"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "attachment_read",
+    "description": "读取指定历史附件的原始信息与内容；若为图片会自动附带视觉输入（MCP image content）供直接查看，原文件缺失时如实返回 exists: false。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "attachment_id": {
+          "type": "string",
+          "description": "由 session_read 或 attachment_list 返回的附件 ID"
+        },
+        "include_image_data": {
+          "type": "boolean",
+          "description": "图片附件是否附带视觉图像数据（默认 true）"
+        }
+      },
+      "required": [
+        "attachment_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "agent_message",
+    "description": "直接向其他 Agent 的主会话或指定后台任务会话发送消息，无需新建任务。支持排队发送（queue）或工作中即时补充（steer），若对方未启动会自动唤醒。权限不超过双方下限。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target_id": {
+          "type": "string",
+          "description": "目标 Agent ID 或名称（默认发往其主会话）"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "目标会话 ID（可选，用于精确指定主会话或后台会话）"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "目标后台任务 ID（可选，用于向该任务会话直接补充或引导）"
+        },
+        "text": {
+          "type": "string",
+          "description": "要发送的消息内容（若提供了 attachments 可省略，支持纯附件转发）"
+        },
+        "attachments": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "string"
+          },
+          "description": "可选：要转发的原始附件 ID（来自 attachment_list / session_read）或当前工作区目录内的文件路径列表（单次最多 10 个）"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "queue",
+            "steer"
+          ],
+          "description": "发送模式：queue 表示对方忙碌时排队不打断（默认）；steer 表示对方工作中即时补充指令（不支持实时引导的内核自动降级为下一轮执行）"
+        },
+        "reply_to": {
+          "type": "string",
+          "description": "可选：引用目标会话中的某条消息 ID"
+        },
+        "id": {
+          "type": "string",
+          "description": "可选：幂等消息编号，重复提交同一 id 不会重复发送"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "agent_message_status",
+    "description": "查询通过 agent_message 发送的消息当前投递状态（排队/即时引导/已送达/已降级/失败）以及对方后续回复。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target_id": {
+          "type": "string",
+          "description": "目标 Agent ID 或名称"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "目标会话 ID（可选）"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "目标后台任务 ID（可选）"
+        },
+        "message_id": {
+          "type": "string",
+          "description": "agent_message 返回的 message_id"
+        }
+      },
+      "required": [
+        "message_id"
+      ],
       "additionalProperties": false
     }
   },
@@ -248,12 +500,13 @@
   },
   {
     "name": "task_start",
-    "description": "并行派发独立后台任务。省略 target_id 或指定自己即可在同一 Agent 的新会话执行；指定其他 Agent 则交给该身份。结果自动交回，不等待或轮询。",
+    "description": "并行派发独立后台任务（无论是给自己还是给其他 Agent 均建立独立后台会话，不干扰对方主会话）。可指定模型、权限模式、工作目录/工作树以及是否独立移交（handoff: true 时由对方独立执行并直接向用户汇报）。",
     "inputSchema": {
       "type": "object",
       "properties": {
         "target_id": {
-          "type": "string"
+          "type": "string",
+          "description": "目标 Agent ID 或名称（省略则交给自己新建独立后台会话）"
         },
         "title": {
           "type": "string"
@@ -261,9 +514,30 @@
         "goal": {
           "type": "string"
         },
+        "model": {
+          "type": "string",
+          "description": "可选：本次任务使用的模型名称（默认继承目标 Agent 当前模型）"
+        },
+        "permission": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "auto",
+            "full"
+          ],
+          "description": "可选：本次任务的权限模式（不能超过发起方与目标 Agent 的权限上限）"
+        },
+        "cwd": {
+          "type": "string",
+          "description": "可选：本次任务的工作目录绝对路径（可指定其他项目目录）"
+        },
         "worktree": {
           "type": "string",
-          "description": "同一 Agent 的后台任务可指定当前项目目录或同一个 Git 仓库的已有 worktree 绝对路径；默认由后台选择。"
+          "description": "可选：指定当前项目目录或同一个 Git 仓库的已有 worktree 绝对路径；默认由后台按需创建独立 worktree。"
+        },
+        "handoff": {
+          "type": "boolean",
+          "description": "可选：true 表示独立移交，任务脱离当前委托链独立运行，完成后由接手 Agent 直接向用户汇报，不回传原委托方审阅。"
         }
       },
       "required": [
@@ -309,12 +583,16 @@
   },
   {
     "name": "task_stop",
-    "description": "中断指定事项",
+    "description": "中断指定事项；传入 cascade: true 时会递归停止该任务及其所有多层子任务，并返回停止结果清单。",
     "inputSchema": {
       "type": "object",
       "properties": {
         "id": {
           "type": "string"
+        },
+        "cascade": {
+          "type": "boolean",
+          "description": "可选：true 表示级联停止整个子任务树（默认 false，仅停止当前任务）"
         }
       },
       "required": [
@@ -450,6 +728,284 @@
       "required": [
         "revision",
         "content"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "message_edit",
+    "description": "主动修改自己在当前会话中已发出的上一条（或指定 message_id 的）助手回复，自动保留编辑前版本历史并标记已编辑；不可修改用户或其他 Agent 的消息。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "message_id": {
+          "type": "string",
+          "description": "可选，要修改的本人回复 ID；省略时默认修改当前会话中最近一条已完成的本人回复"
+        },
+        "text": {
+          "type": "string",
+          "description": "修改后的完整回复正文"
+        },
+        "reason": {
+          "type": "string",
+          "description": "可选，修改原因说明（记入版本历史）"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "agent_update_profile",
+    "description": "修改指定主 Agent（或自己）的名称、头像/形象、颜色、职责、简介与偏好，同步更新 PROFILE.md 并完整保留其历史记忆与聊天记录；只读权限下不可使用。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "description": "目标主 Agent 的 ID 或名称；省略时修改当前主 Agent"
+        },
+        "name": {
+          "type": "string",
+          "description": "新的显示名称（不可与其他主 Agent 重名）"
+        },
+        "mascot": {
+          "type": "string",
+          "description": "新的头像形象标识"
+        },
+        "avatar": {
+          "type": "string",
+          "description": "mascot 的别名"
+        },
+        "tint": {
+          "type": "string",
+          "description": "新的主题色"
+        },
+        "color": {
+          "type": "string",
+          "description": "tint 的别名"
+        },
+        "duty": {
+          "type": "string",
+          "description": "新的职责描述"
+        },
+        "bio": {
+          "type": "string",
+          "description": "新的简介"
+        },
+        "preferences": {
+          "type": "string",
+          "description": "新的协作/回复偏好"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "task_ask",
+    "description": "子任务执行中需要上级 Agent 或用户做选择/澄清时发起结构化提问（可附可选项列表）；涉及高危或敏感决策时设 sensitive=true 强制由用户本人确认。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "question": {
+          "type": "string",
+          "description": "需要确认或澄清的问题"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "可选，推荐候选项列表"
+        },
+        "sensitive": {
+          "type": "boolean",
+          "description": "是否涉及敏感操作（为 true 时禁止上级 Agent 代答，必须由用户确认）"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "可选，关联任务 ID（默认当前后台任务）"
+        }
+      },
+      "required": [
+        "question"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "approval_answer",
+    "description": "作为有权限的上级 Agent 代答子会话发起的提问或非敏感待确认事项；涉及敏感操作时系统会拒绝并要求用户本人确认。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "待确认或提问的 approval_id（可从 session_list.pending_approvals 获取）"
+        },
+        "answer": {
+          "type": "string",
+          "description": "答复内容或选中的候选项"
+        },
+        "decision": {
+          "type": "string",
+          "enum": [
+            "accept",
+            "decline"
+          ],
+          "description": "针对工具确认时的批准/拒绝决定，默认 accept"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "event_rule_create",
+    "description": "创建跨 Agent 事件触发规则：当指定内置事件（task_completed / task_review / task_failed / task_cancelled / approval_pending / approval_answered）或自定义事件发生时，自动向目标 Agent 发送消息或创建后台任务。自动继承权限上限并受去重、冷却与循环熔断保护。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "可选，规则名称"
+        },
+        "event_type": {
+          "type": "string",
+          "description": "要订阅的事件类型（如 task_completed / task_failed / build.passed 或 *）"
+        },
+        "source_agent_id": {
+          "type": "string",
+          "description": "可选，仅匹配该来源 Agent（ID 或名称）发出的事件"
+        },
+        "target_id": {
+          "type": "string",
+          "description": "被触发的目标主 Agent ID 或名称"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "message",
+            "task"
+          ],
+          "description": "触发动作：message（直接发消息，默认）或 task（创建独立后台任务）"
+        },
+        "prompt_template": {
+          "type": "string",
+          "description": "发送给目标 Agent 的指令模板，支持 {{event_type}} / {{source_agent}} / {{task_id}} / {{payload}}"
+        },
+        "task_title": {
+          "type": "string",
+          "description": "action 为 task 时可选的任务标题"
+        },
+        "permission": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "auto",
+            "full"
+          ],
+          "description": "可选，事件触发时的权限上限（不得超过创建方与目标 Agent 权限）"
+        },
+        "cooldown_secs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "可选，规则冷却秒数，默认 0"
+        },
+        "max_chain_depth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8,
+          "description": "可选，最大级联触发深度（循环熔断阈值），默认 4"
+        }
+      },
+      "required": [
+        "event_type",
+        "target_id",
+        "prompt_template"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "event_rule_list",
+    "description": "查看已配置的事件触发规则及最近事件日志，可按事件类型、目标 Agent 或启用状态筛选。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "event_type": {
+          "type": "string"
+        },
+        "target_id": {
+          "type": "string"
+        },
+        "enabled_only": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "event_rule_update",
+    "description": "启用/停用、修改或删除已创建的事件触发规则。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "事件规则 ID"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "prompt_template": {
+          "type": "string"
+        },
+        "cooldown_secs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "delete": {
+          "type": "boolean",
+          "description": "为 true 时删除该规则"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "event_emit",
+    "description": "主动发出自定义协作事件以触发匹配的事件规则；传入 dedup_key 可防止重启或重试导致的重复触发。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "event_type": {
+          "type": "string",
+          "description": "自定义事件名称，如 build.passed / pr.ready"
+        },
+        "payload": {
+          "description": "事件附带的数据（字符串或 JSON 对象）"
+        },
+        "dedup_key": {
+          "type": "string",
+          "description": "可选，幂等去重键；相同键不会重复触发规则"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "可选，关联任务 ID"
+        }
+      },
+      "required": [
+        "event_type"
       ],
       "additionalProperties": false
     }

@@ -27,7 +27,7 @@ def running(home, binary=DAEMON, extra_path=None):
 
         def rpc(method, **args):
             result = subprocess.run([DAEMON, 'rpc', method, json.dumps(args)],
-                                    env=env, capture_output=True, text=True, timeout=12)
+                                    env=env, capture_output=True, text=True, timeout=35 if method == 'create_assistant' else 12)
             if result.returncode:
                 raise ValueError(result.stderr)
             return json.loads(result.stdout)
@@ -180,10 +180,14 @@ def test_manual_creation():
             aid = rpc('create_assistant', name=' 小星 ', **look)
             key = rpc('save_local_engine', id='', name='第二内核', command=cfg['acp_command'],
                       args=cfg['acp_args'], model='')
-            other = rpc('create_assistant', name='阿青', engine=key, **look)
+            rejected(rpc, 'create_assistant', name='不可用', model='missing', **look)
+            rejected(rpc, 'create_assistant', name='内核变化', kernel='pi', **look)
+            other = rpc('create_assistant', name='阿青', engine=key, model='test', **look)
+            assert rpc('snapshot')['settings'] == before['settings']
             assert rpc('snapshot', agentId=other)['settings']['acp_name'] == '第二内核'
             assert rpc('snapshot')['messages'] == before['messages']
         with running(home) as rpc:
+            assert rpc('snapshot', agentId=other)['settings']['acp_model'] == 'test'
             view = rpc('snapshot', agentId=aid)
             assert view['settings'] == dict(before['settings'], name='小星', duty='')
             assert not view['messages'] and view['pi_session'] != before['pi_session']
@@ -192,6 +196,40 @@ def test_manual_creation():
             created = rpc('agent_create', name='聊天创建')
             link = rpc('snapshot')['messages'][-1]
             assert link['related_agent_id'] == created['id'] and not link['text']
+
+
+def install_model_fixtures(home):
+    for kernel in ('codex', 'pi'):
+        cli = home / kernel
+        cli.write_text('#!/bin/sh\nFIXTURE_MODE=' + kernel + ' FIXTURE_PID=' + shlex.quote(str(home / 'pid'))
+                       + ' exec ' + shlex.join([sys.executable, str(ROOT / 'tests/connection.py')]) + ' "$@"\n')
+        cli.chmod(0o700)
+
+
+def test_creation_models():
+    with tempfile.TemporaryDirectory() as directory:
+        home = Path(directory)
+        install_model_fixtures(home)
+        look = dict(mascot='star', tint='#20d6a5ff')
+        with running(home, extra_path=directory) as rpc:
+            cfg = dict(rpc('snapshot')['settings'], kernel='codex', codex_path=str(home / 'codex'),
+                       pi_path=str(home / 'pi'), codex_model='fixture-reasoner', thinking_effort='high')
+            proof = rpc('connect_agent', **cfg)
+            rpc('complete_setup', **dict(cfg, name='小满', connection=proof))
+            rejected(rpc, 'create_assistant', name='无效', model='missing', **look)
+            default = rpc('create_assistant', name='默认', model='', **look)
+            # A valid Codex handshake can outlast the ordinary ten-second RPC deadline.
+            codex = home / 'codex'
+            codex.write_text(codex.read_text().replace('#!/bin/sh\n', '#!/bin/sh\nsleep 11\n'))
+            explicit = rpc('create_assistant', name='指定', model='fixture-reasoner', **look)
+            pi = rpc('create_assistant', name='多厂商', engine='pi', model='local', provider='openai', **look)
+        with running(home) as rpc:
+            assert rpc('snapshot')['settings']['thinking_effort'] == 'high'
+            settings = rpc('snapshot', agentId=default)['settings']
+            assert not settings['codex_model'] and not settings['thinking_effort']
+            assert rpc('snapshot', agentId=explicit)['settings']['codex_model'] == 'fixture-reasoner'
+            settings = rpc('snapshot', agentId=pi)['settings']
+            assert (settings['kernel'], settings['provider'], settings['model']) == ('pi', 'openai', 'local')
 
 
 def test_engine_switch():
@@ -303,6 +341,7 @@ if __name__ == '__main__':
     parser.add_argument('--previous-daemon', type=Path, help='also exercise hot upgrade from the previous release')
     options = parser.parse_args()
     test_manual_creation()
+    test_creation_models()
     test_multiple_connections()
     test_setup()
     test_engine_switch()

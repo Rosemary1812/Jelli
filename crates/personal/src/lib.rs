@@ -32,6 +32,14 @@ pub struct SearchHit {
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
+pub struct MessageRevision {
+    pub text: String,
+    pub edited_at: String,
+    #[serde(default)]
+    pub reason: String,
+}
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Message {
     // Legacy agent records were generated task notices.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -44,6 +52,10 @@ pub struct Message {
     pub related_agent_id: String,
     #[serde(default)]
     pub related_task_id: String,
+    #[serde(default)]
+    pub edited_at: String,
+    #[serde(default)]
+    pub edit_history: Vec<MessageRevision>,
     pub id: String,
     pub role: String,
     pub text: String,
@@ -83,6 +95,14 @@ pub struct Routine {
 pub struct Task {
     #[serde(default)]
     pub permission_ceiling: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub handoff: bool,
+    #[serde(default)]
+    pub original_goal: String,
+    #[serde(default)]
+    pub event_chain_depth: u32,
     pub requester_id: String,
     pub assignee_id: String,
     pub parent_id: String,
@@ -107,6 +127,18 @@ pub struct Approval {
     pub method: String,
     pub detail: String,
     pub status: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub answer: String,
+    #[serde(default)]
+    pub answered_by: String,
+    #[serde(default)]
+    pub task_revision: u32,
+    #[serde(default)]
+    pub event_chain_depth: u32,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
@@ -316,7 +348,7 @@ pub struct Endpoint {
     pub address: String,
     pub token: String,
 }
-pub const DAEMON_PROTOCOL: u64 = 9;
+pub const DAEMON_PROTOCOL: u64 = 12;
 
 pub fn compatible_daemon(snapshot: &serde_json::Value) -> bool {
     snapshot["daemon_protocol"].as_u64().is_some_and(|version| version >= DAEMON_PROTOCOL)
@@ -361,7 +393,12 @@ pub fn call(
     method: &str,
     args: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    call_with_timeout(endpoint, method, args, Duration::from_secs(if matches!(method, "diagnose_local_engine" | "connect_agent" | "engine_models" | "switch_engine") { 30 } else { 10 }))
+    // Codex probes can take 25 seconds, including while validating a new assistant.
+    let seconds = match method {
+        "create_assistant" | "diagnose_local_engine" | "connect_agent" | "engine_models" | "switch_engine" => 30,
+        _ => 10,
+    };
+    call_with_timeout(endpoint, method, args, Duration::from_secs(seconds))
 }
 pub fn call_with_timeout(endpoint: &Endpoint, method: &str, args: serde_json::Value, timeout: Duration) -> Result<serde_json::Value,String> {
     let mut socket = TcpStream::connect_timeout(

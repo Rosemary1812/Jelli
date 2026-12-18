@@ -1,4 +1,10 @@
+mod attachments;
+mod awareness;
+mod collaboration;
+mod events;
 mod cli;
+mod debug;
+mod messaging;
 mod engine;
 mod login;
 mod notifications;
@@ -53,6 +59,7 @@ fn required(v: &Value, k: &str) -> Result<String, String> {
     }
 }
 struct Database {
+    trace: debug::Trace,
     conn: Connection,
     state: Workspace,
 }
@@ -79,14 +86,16 @@ impl App {
         let result = f(&mut next)?;
         next.sequence = next.sequence.wrapping_add(1);
         let bytes = serde_json::to_string(&next).map_err(|e| e.to_string())?;
+        let mut pending = db.trace.pending();
         let tx=db.conn.unchecked_transaction().map_err(|e|e.to_string())?;
-        operations::record(&tx,&db.state,&next).map_err(|e|e.to_string())?;
+        operations::record(&tx,&db.state,&next,&mut pending).map_err(|e|e.to_string())?;
         tx.execute(
                 "INSERT OR REPLACE INTO agents_workspace VALUES(1,?1)",
                 [bytes],
             )
             .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e|e.to_string())?;
+        db.trace.commit(pending);
         db.state = next;
         Ok(result)
     }
@@ -100,15 +109,39 @@ impl App {
         self.workspace_approvals.lock().unwrap().insert(key.clone(), tx);
         let result: Result<&str, String> = (|| {
             self.edit(|w| {
-                let a = w.member_mut(aid)?;
-                let turn = a.queue.iter().find(|q| q.status == "sending").ok_or("回合已结束")?;
-                a.approvals.push(Approval {
-                    id: key.clone(), task_id: turn.assignment.clone().unwrap_or_default(),
-                    method: format!("workspace/{method}"), detail: format!("{method}（4 分钟后过期）\n{args}"),
+                let source_identity = w.member(aid)?.identity().to_owned();
+                let (task_id, turn_depth) = {
+                    let a = w.member(aid)?;
+                    let turn = a.queue.iter().find(|q| q.status == "sending").ok_or("回合已结束")?;
+                    (turn.assignment.clone().unwrap_or_default(), turn.event_chain_depth)
+                };
+                let task_depth = w
+                    .tasks
+                    .iter()
+                    .find(|t| t.id == task_id)
+                    .map(|t| t.event_chain_depth.min(u8::MAX as u32) as u8)
+                    .unwrap_or(0);
+                let depth = turn_depth.max(task_depth);
+                let detail = format!("{method}（4 分钟后过期）\n{args}");
+                w.member_mut(aid)?.approvals.push(Approval {
+                    id: key.clone(), task_id: task_id.clone(),
+                    method: format!("workspace/{method}"), detail,
                     status: "pending".into(),
+                    event_chain_depth: depth as u32,
+                    ..Default::default()
                 });
+                w.dispatch_event_internal(
+                    None,
+                    "approval_pending",
+                    &source_identity,
+                    &task_id,
+                    json!({"approval_id": key, "method": format!("workspace/{method}")}),
+                    &format!("approval_pending:{key}"),
+                    depth,
+                );
                 Ok(())
             })?;
+            self.wake_pending();
             let deadline = std::time::Instant::now() + Duration::from_secs(240);
             loop {
                 if std::time::Instant::now() >= deadline { break Ok("expired"); }
@@ -153,6 +186,20 @@ impl App {
                     | "routine_set_enabled" | "routine_edit" | "routine_cancel"
                     | "agent_list"
                     | "agent_create"
+                    | "agent_update_profile"
+                    | "message_edit"
+                    | "task_ask"
+                    | "approval_answer"
+                    | "event_rule_create"
+                    | "event_rule_list"
+                    | "event_rule_update"
+                    | "event_emit"
+                    | "session_list"
+                    | "session_read"
+                    | "attachment_list"
+                    | "attachment_read"
+                    | "agent_message"
+                    | "agent_message_status"
                     | "task_start"
                     | "task_read"
                     | "task_continue"
@@ -169,8 +216,32 @@ impl App {
         {
             return Err("此操作只允许用户使用".into());
         }
+        let tool = if engine.is_some() && method != "context" {
+            let mut db = self.db.lock().unwrap();
+            let Database { state, trace, .. } = &mut *db;
+            if trace.enabled() && let Ok(member) = state.member(&aid) {
+                let task = member.queue.iter().find(|q| q.status == "sending")
+                    .and_then(|q| q.assignment.as_deref()).unwrap_or_default();
+                trace.push("tool", member.identity(), "", task, "started", method);
+                Some((member.identity().to_owned(), task.to_owned()))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let result = self.dispatch(method, args, engine, aid);
+        if let Some((agent, task)) = tool {
+            let status = if result.is_ok() { "completed" } else { "failed" };
+            self.db.lock().unwrap().trace.push("tool", &agent, "", &task, status, method);
+        }
+        result
+    }
+
+    fn dispatch(&self, method: &str, args: &Value, engine: Option<&str>, aid: String) -> Result<Value, String> {
         let snapshot = || self.db.lock().unwrap().state.view(&aid);
         match method {
+            "debug_events" => self.db.lock().unwrap().trace.command(&required(args,"action")?),
             "workspace_search" => Ok(json!(self.db.lock().unwrap().state.search(&text(args, "query")))),
             "setup_receipt" => {
                 let key = format!("false:{aid}:{}", required(args, "request_id")?);
@@ -188,7 +259,8 @@ impl App {
             "events" => self.events(args),
             "status" => Ok(json!({"version":env!("CARGO_PKG_VERSION"),"protocol":DAEMON_PROTOCOL,"workspace":self.root,"notification":self.notification_status()})),
             "set_permission" => self.mutate(method,args,&aid,engine,|w| {
-                let mode = serde_json::from_value(args["mode"].clone()).map_err(|_| "无效权限模式")?;
+                let raw = args["mode"].as_str().ok_or("无效权限模式")?;
+                let mode = model::Permission::parse(raw)?;
                 let member = w.member_mut(&aid)?;
                 member.permission = mode;
                 if !member.queue.iter().any(|q| q.status == "sending") {
@@ -254,6 +326,21 @@ impl App {
                         })
                         .collect()
                 };
+                let agents_for_model: Vec<ModelAgent> = {
+                    let db = self.db.lock().unwrap();
+                    s.agents
+                        .iter()
+                        .map(|a| {
+                            let mut m = ModelAgent::from(a);
+                            if m.duty.is_empty()
+                                && let Ok(member) = db.state.member(&a.id)
+                            {
+                                m.duty = documents::profile_summary(&self.root, member).0;
+                            }
+                            m
+                        })
+                        .collect()
+                };
                 let ctx = ModelContext {
                     agent_documents: ModelDocuments {
                         profile: documents.profile,
@@ -265,7 +352,7 @@ impl App {
                     kernel: s.settings.kernel,
                     workspace: s.settings.workspace,
                     recent_messages,
-                    agents: s.agents.iter().map(ModelAgent::from).collect(),
+                    agents: agents_for_model,
                 };
                 let mut context = json!(ctx);
                 context["system_prompt"] = json!(engine::prompt::render(&context));
@@ -312,6 +399,25 @@ impl App {
                 let key = text(args, "engine");
                 if !key.is_empty() {
                     self.select_local_engine(&mut settings, &key)?;
+                }
+                if args["kernel"].as_str().is_some_and(|k| k != settings.kernel) {
+                    return Err("内核已变化，请重新打开创建窗口".into());
+                }
+                // A missing model inherits the profile. An explicit empty value requests CLI defaults.
+                let selected = args["model"].as_str();
+                if let Some(id) = selected {
+                    settings.thinking_effort.clear();
+                    match settings.kernel.as_str() {
+                        "codex" => id.clone_into(&mut settings.codex_model),
+                        "pi" => {
+                            id.clone_into(&mut settings.model);
+                            settings.provider = if id.is_empty() { String::new() } else { text(args, "provider") };
+                        }
+                        "claude" if !id.is_empty() => return Err("Claude Code 仅支持默认模型".into()),
+                        _ => id.clone_into(&mut settings.acp_model),
+                    }
+                }
+                if !key.is_empty() || selected.is_some() {
                     connection::probe(&settings)?;
                 }
                 self.mutate(method,args,&aid,engine,|w| {
@@ -329,12 +435,54 @@ impl App {
                 })
             }
             "agent_list" => {
-                let agents = snapshot()?.agents;
                 if engine.is_some() {
-                    Ok(json!(agents.iter().map(ModelAgent::from).collect::<Vec<_>>()))
+                    let db = self.db.lock().unwrap();
+                    Ok(json!(db.state.agent_list_awareness(&self.root)))
                 } else {
-                    Ok(json!(agents))
+                    Ok(json!(snapshot()?.agents))
                 }
+            }
+            "session_list" => {
+                let db = self.db.lock().unwrap();
+                db.state.session_list(args)
+            }
+            "session_read" => {
+                let db = self.db.lock().unwrap();
+                db.state.session_read(args)
+            }
+            "attachment_list" => {
+                let db = self.db.lock().unwrap();
+                db.state.attachment_list(args)
+            }
+            "attachment_read" => {
+                let db = self.db.lock().unwrap();
+                db.state.attachment_read(&self.root, args)
+            }
+            "agent_message" => {
+                let out = self.edit(|w| w.agent_message(&self.root, &aid, args))?;
+                self.wake_pending();
+                Ok(out)
+            }
+            "agent_message_status" => {
+                let db = self.db.lock().unwrap();
+                db.state.agent_message_status(args)
+            }
+            "message_edit" => self.edit(|w| w.edit_message(&aid, args)),
+            "agent_update_profile" => {
+                let root = self.root.clone();
+                let is_user = engine.is_none();
+                self.edit(|w| w.update_agent_profile(&root, &aid, args, is_user))
+            }
+            "task_ask" => self.edit(|w| w.task_ask(&aid, args)),
+            "approval_answer" => {
+                let is_user = engine.is_none();
+                let (ctrl, out) = self.edit(|w| w.answer_approval(&aid, args, is_user))?;
+                if let Some((target, approval_id, accept)) = ctrl {
+                    let decision = if accept { "accept" } else { "decline" }.to_owned();
+                    let _ = self.control(&target, runtime::Control::Approval(approval_id, decision));
+                }
+                self.wake_pending();
+                Ok(out)
             }
             "agent_create" => {
                 let created = self.mutate(method, args, &aid, engine, |w| w.create(&aid, args))?;
@@ -554,41 +702,86 @@ impl App {
                     }
                 }
             }
-            "task_review" => self.mutate(method,args,&aid,engine,|w| {
-                let tid = required(args, "id")?;
+            "event_rule_create" => {
+                let is_user = engine.is_none();
+                self.edit(|w| w.create_event_rule(&aid, args, is_user))
+            }
+            "event_rule_list" => {
+                let db = self.db.lock().unwrap();
+                db.state.list_event_rules(args)
+            }
+            "event_rule_update" => {
+                let is_user = engine.is_none();
+                self.edit(|w| w.update_event_rule(&aid, args, is_user))
+            }
+            "event_emit" => {
+                let root = self.root.clone();
+                let is_user = engine.is_none();
+                let out = self.edit(|w| w.emit_event(&root, &aid, args, is_user))?;
+                self.wake_pending();
+                Ok(out)
+            }
+            "task_review" => {
+                let out = self.mutate(method,args,&aid,engine,|w| {
+                    let tid = required(args, "id")?;
 
-                let idx = w.tasks.iter()
-                    .position(|t| t.id == tid && w.can_direct(t, &aid, false))
-                    .ok_or("找不到自己派发的事项")?;
-                let t = &mut w.tasks[idx];
-                if t.status != "review" {
-                    return Err("事项尚不可审阅".into());
-                }
-                let decision = review(args, t)?;
-                t.review = format!(
-                    "{}\n{}",
-                    text(&decision, "summary"),
-                    decision["evidence"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                );
-                if args["accept"] == true {
-                    t.status = "completed".into()
-                }
-                Ok(json!(true))
-            }),
+                    let idx = w.tasks.iter()
+                        .position(|t| t.id == tid && w.can_direct(t, &aid, false))
+                        .ok_or("找不到自己派发的事项")?;
+                    let t = &mut w.tasks[idx];
+                    if t.status != "review" {
+                        return Err("事项尚不可审阅".into());
+                    }
+                    let decision = review(args, t)?;
+                    t.review = format!(
+                        "{}\n{}",
+                        text(&decision, "summary"),
+                        decision["evidence"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    );
+                    if args["accept"] == true {
+                        t.status = "completed".into();
+                        let ev_assignee = t.assignee_id.clone();
+                        let ev_tid = t.id.clone();
+                        let ev_title = t.title.clone();
+                        let ev_rev = t.revision;
+                        let ev_res = t.result.clone();
+                        let ev_depth = t.event_chain_depth.min(u8::MAX as u32) as u8;
+                        w.dispatch_event_internal(
+                            None,
+                            "task_completed",
+                            &ev_assignee,
+                            &ev_tid,
+                            json!({"title": ev_title, "status": "completed", "result": ev_res}),
+                            &format!("task:{ev_tid}:{ev_rev}:completed"),
+                            ev_depth,
+                        );
+                    }
+                    Ok(json!(true))
+                })?;
+                self.wake_pending();
+                Ok(out)
+            }
             "task_stop" => {
                 let tid = required(args, "id")?;
-                let target = self.mutate(method,args,&aid,engine,|w| w.stop_task(&aid, &tid, engine.is_none()))?;
-                if let Some((target, mid)) = target {
-                    self.control(&target, runtime::Control::Stop(mid))?
+                let cascade = args.get("cascade").and_then(Value::as_bool).unwrap_or(false);
+                let (targets, report) = self.mutate(method, args, &aid, engine, |w| {
+                    w.stop_task_tree(&aid, &tid, engine.is_none(), cascade)
+                })?;
+                for (target, mid) in targets {
+                    let _ = self.control(&target, runtime::Control::Stop(mid));
                 }
                 self.wake_pending();
-                Ok(json!(true))
+                if cascade {
+                    Ok(report)
+                } else {
+                    Ok(json!(true))
+                }
             }
             "resume_guidance" => {
                 let mid = required(args, "id")?;
@@ -690,11 +883,52 @@ impl App {
                             .map(|p| (m.id.clone(), p.clone())))
                         .ok_or("请求已过期")?
                 };
-                if approval.method.starts_with("workspace/") {
+                if approval.method == "task_question" {
+                    let answer_text = args
+                        .get("answer")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(decision.as_str());
+                    self.edit(|w| {
+                        w.answer_approval(
+                            &aid,
+                            &json!({"id": mid, "decision": decision, "answer": answer_text}),
+                            true,
+                        )
+                    })?;
+                    self.wake_pending();
+                } else if approval.method.starts_with("workspace/") {
                     let sender = self.workspace_approvals.lock().unwrap().remove(&mid).ok_or("请求已过期")?;
                     sender.send(decision == "accept").map_err(|_| "请求已过期")?;
+                    let _ = self.edit(|w| {
+                        w.dispatch_event_internal(
+                            None,
+                            "approval_answered",
+                            "user",
+                            &approval.task_id,
+                            json!({"approval_id": mid, "method": approval.method, "decision": decision, "answered_by": "user"}),
+                            &format!("approval_answered:{mid}"),
+                            approval.event_chain_depth.min(u8::MAX as u32) as u8,
+                        );
+                        Ok(())
+                    });
+                    self.wake_pending();
                 } else {
-                    self.control(&target, runtime::Control::Approval(mid, decision))?;
+                    self.control(&target, runtime::Control::Approval(mid.clone(), decision.clone()))?;
+                    let _ = self.edit(|w| {
+                        w.dispatch_event_internal(
+                            None,
+                            "approval_answered",
+                            "user",
+                            &approval.task_id,
+                            json!({"approval_id": mid, "method": approval.method, "decision": decision, "answered_by": "user"}),
+                            &format!("approval_answered:{mid}"),
+                            approval.event_chain_depth.min(u8::MAX as u32) as u8,
+                        );
+                        Ok(())
+                    });
+                    self.wake_pending();
                 }
                 Ok(json!(true))
             }
@@ -918,7 +1152,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (scheduler, jobs) = mpsc::sync_channel(1);
     let app = App {
         scheduler,
-        db: Arc::new(Mutex::new(Database { conn, state })),
+        db: Arc::new(Mutex::new(Database { conn, state, trace: debug::Trace::default() })),
         root: root.clone(),
         address: endpoint.address.clone(),
         tokens: Default::default(),
@@ -958,7 +1192,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         let method = text(&request, "method");
         if let Some(aid) = &engine
-            && matches!(method.as_str(), "agent_create" | "task_start" | "task_continue" | "task_stop" | "task_review" | "memory_update" | "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel")
+            && matches!(method.as_str(), "agent_create" | "agent_update_profile" | "event_rule_create" | "event_rule_update" | "event_emit" | "task_start" | "task_continue" | "task_stop" | "task_review" | "memory_update" | "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel")
             && app.db.lock().unwrap().state.member(aid).ok().and_then(|a| a.effective_permission) != Some(model::Permission::Full)
         {
             let token = auth;

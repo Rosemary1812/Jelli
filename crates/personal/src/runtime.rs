@@ -79,6 +79,8 @@ fn start(app: &App, member: &Member, token: &str) -> Result<Process, String> {
         }
         if !settings.provider.is_empty() && !settings.model.is_empty() {
             cmd.args(["--provider", &settings.provider, "--model", &settings.model]);
+        } else if !settings.model.is_empty() {
+            cmd.args(["--model", &settings.model]);
         }
         if settings.provider == "openai-codex" && app.root.join("pi-profile/models.json").is_file()
         {
@@ -98,6 +100,7 @@ fn start(app: &App, member: &Member, token: &str) -> Result<Process, String> {
         .env("PERSONAL_ACP_MODEL", &settings.acp_model)
         .env("PERSONAL_CODEX", &settings.codex_path)
         .env("PERSONAL_CODEX_MODEL", &settings.codex_model)
+        .env("PERSONAL_CLAUDE_MODEL", &settings.model)
         .env("PERSONAL_THINKING_EFFORT", &settings.thinking_effort)
         .current_dir(&settings.workspace)
         .stdin(Stdio::piped())
@@ -196,6 +199,7 @@ fn admit(w: &mut Workspace) -> Result<Vec<(Member, Input)>, String> {
         member.status = "running".into();
         member.error.clear();
         member.activity = "正在连接内核".into();
+        member.last_active_at = now();
         member.delivery(&q.id, "sending");
         member.effective_permission = None;
         member.permission_detail.clear();
@@ -205,7 +209,9 @@ fn admit(w: &mut Workspace) -> Result<Vec<(Member, Input)>, String> {
             member.effective_permission = Some(if mode == model::Permission::Auto {
                 member.permission_detail = "Pi 不提供自动审批，涉及更改的工具会询问你".into();
                 model::Permission::Ask
-            } else { mode });
+            } else {
+                mode
+            });
         }
         member.usage.insert(q.id.clone(), local_settings::TurnUsage::start(&engine));
         let mut member = member.clone();
@@ -434,6 +440,7 @@ fn run_turn(
                         let a = w.member_mut(aid)?;
                         a.in_flight = true;
                         a.activity = "正在回复".into();
+                        a.last_active_at = now();
                         Ok(())
                     })?;
                 }
@@ -541,19 +548,46 @@ fn run_turn(
                         .unwrap_or("引擎请求确认")
                         .to_string();
                     app.edit(|w| {
+                        let source_identity = w.member(aid)?.identity().to_owned();
+                        let task_id = q.assignment.clone().unwrap_or_default();
+                        let method_name = text(&v, "method");
+                        let task_depth = w
+                            .tasks
+                            .iter()
+                            .find(|t| t.id == task_id)
+                            .map(|t| t.event_chain_depth.min(u8::MAX as u32) as u8)
+                            .unwrap_or(0);
+                        let depth = q.event_chain_depth.max(task_depth);
                         w.member_mut(aid)?.approvals.push(Approval {
-                            id: key,
-                            task_id: q.assignment.clone().unwrap_or_default(),
-                            method: text(&v, "method"),
+                            id: key.clone(),
+                            task_id: task_id.clone(),
+                            method: method_name.clone(),
                             detail,
                             status: "pending".into(),
+                            event_chain_depth: depth as u32,
+                            ..Default::default()
                         });
+                        w.dispatch_event_internal(
+                            None,
+                            "approval_pending",
+                            &source_identity,
+                            &task_id,
+                            json!({"approval_id": key, "method": method_name}),
+                            &format!("approval_pending:{key}"),
+                            depth,
+                        );
                         Ok(())
                     })?;
+                    app.wake_pending();
                 }
                 "tool_execution_start" => {
+                    let tool_name = text(&v, "toolName");
+                    let detail = text(&v, "detail");
+                    let label = format_activity(&tool_name, &detail);
                     app.edit(|w| {
-                        w.member_mut(aid)?.activity = format!("正在调用 {}", text(&v, "toolName"));
+                        let a = w.member_mut(aid)?;
+                        a.activity = label;
+                        a.last_active_at = now();
                         Ok(())
                     })?;
                 }
@@ -614,6 +648,46 @@ fn message_text(message: &Value) -> String {
             .filter(|x| x["type"] == "text")
             .filter_map(|x| x["text"].as_str()).collect()
     })
+}
+
+fn format_activity(tool_name: &str, detail: &str) -> String {
+    let lower = tool_name.to_ascii_lowercase();
+    let detail_lower = detail.to_ascii_lowercase();
+    let base = if lower.contains("test") || detail_lower.contains("cargo test") || detail_lower.contains("pytest") {
+        "正在运行测试"
+    } else if matches!(lower.as_str(), "read" | "read_file" | "view" | "cat" | "open")
+        || lower.contains("read_file")
+    {
+        "正在阅读文件"
+    } else if matches!(lower.as_str(), "edit" | "write" | "patch" | "multiedit" | "filechange")
+        || lower.contains("edit")
+        || lower.contains("write")
+        || lower.contains("file_change")
+    {
+        "正在修改代码"
+    } else if matches!(lower.as_str(), "bash" | "exec" | "shell" | "terminal" | "commandexecution")
+        || lower.contains("command")
+    {
+        "正在执行命令"
+    } else if lower.contains("search") || lower.contains("grep") || lower.contains("find") || lower.contains("glob") {
+        "正在搜索资料"
+    } else if lower.starts_with("task_") {
+        "正在协作处理任务"
+    } else if !tool_name.is_empty() {
+        return if detail.is_empty() {
+            format!("正在调用 {tool_name}")
+        } else {
+            format!("正在调用 {tool_name}：{detail}")
+        };
+    } else {
+        "正在执行操作"
+    };
+    if detail.is_empty() {
+        base.into()
+    } else {
+        let short: String = detail.chars().take(80).collect();
+        format!("{base}（{short}）")
+    }
 }
 
 fn record_usage(app: &App, aid: &str, turn: &str, raw: &Value) -> Result<(), String> {
