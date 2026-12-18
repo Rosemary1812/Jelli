@@ -131,19 +131,22 @@ pub fn update_profile(
             let rest = &doc[body_start..];
             let mut offset = 0usize;
             let mut body_end = doc.len();
-            let mut in_fence: Option<char> = None;
+            let mut in_fence: Option<(char, usize)> = None;
             for line in rest.split_inclusive('\n') {
                 let trimmed = line.trim_start();
-                if let Some(ch) = in_fence {
-                    if (ch == '`' && trimmed.starts_with("```"))
-                        || (ch == '~' && trimmed.starts_with("~~~"))
-                    {
+                if let Some((ch, min_len)) = in_fence {
+                    let count = trimmed.chars().take_while(|&c| c == ch).count();
+                    if count >= min_len && trimmed[count..].trim().is_empty() {
                         in_fence = None;
                     }
                 } else if trimmed.starts_with("```") {
-                    in_fence = Some('`');
+                    let count = trimmed.chars().take_while(|&c| c == '`').count();
+                    if !trimmed[count..].contains('`') {
+                        in_fence = Some(('`', count));
+                    }
                 } else if trimmed.starts_with("~~~") {
-                    in_fence = Some('~');
+                    let count = trimmed.chars().take_while(|&c| c == '~').count();
+                    in_fence = Some(('~', count));
                 } else if line.starts_with("# ") || line.starts_with("## ") {
                     body_end = body_start + offset;
                     break;
