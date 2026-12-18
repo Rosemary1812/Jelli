@@ -455,7 +455,9 @@ impl Workspace {
                         }
                     })
                     .unwrap_or_default();
-                let session_id = if !task.session.is_empty() {
+                let session_id = if !isolated {
+                    task.id.as_str()
+                } else if !task.session.is_empty() {
                     task.session.as_str()
                 } else {
                     exec_member.map(|m| m.session.as_str()).unwrap_or(task.id.as_str())
@@ -543,15 +545,32 @@ impl Workspace {
             .unwrap_or_default();
 
         // Collect visible messages for this session (never mutates target_member or last_active_at)
+        let direct_children: HashSet<&str> = target_task
+            .map(|t| {
+                self.tasks
+                    .iter()
+                    .filter(|c| c.parent_id == t.id)
+                    .map(|c| c.id.as_str())
+                    .collect()
+            })
+            .unwrap_or_default();
         let all_msgs: Vec<(usize, &Message)> = target_member
             .messages
             .iter()
             .enumerate()
             .filter(|(_, m)| match target_task {
-                Some(t) if !isolated_task => m.related_task_id == t.id,
+                Some(t) if !isolated_task => {
+                    m.related_task_id == t.id
+                        || (m.role == "agent" && direct_children.contains(m.related_task_id.as_str()))
+                }
                 _ => true,
             })
             .collect();
+
+        let st = match target_task {
+            Some(t) => task_status(self, t),
+            None => member_status(target_member),
+        };
 
         // Last completed valid assistant reply & latest reply state (Req 05)
         let last_completed = all_msgs
@@ -567,9 +586,14 @@ impl Workspace {
                 })
             });
         let latest_assistant = all_msgs.iter().rev().find(|(_, m)| m.role == "assistant");
-        let latest_reply_state = latest_assistant
-            .map(|(_, m)| reply_state(m))
-            .unwrap_or("none");
+        let latest_reply_state = match st {
+            "running" | "starting" | "stopping" => "streaming",
+            "failed" => "failed",
+            "interrupted" => "interrupted",
+            _ => latest_assistant
+                .map(|(_, m)| reply_state(m))
+                .unwrap_or("none"),
+        };
         let latest_reply = latest_assistant.map(|(_, m)| {
             json!({
                 "id": m.id,
@@ -586,10 +610,6 @@ impl Workspace {
             .and_then(Value::as_bool)
             .unwrap_or(false);
 
-        let st = match target_task {
-            Some(t) => task_status(self, t),
-            None => member_status(target_member),
-        };
         let raw_activity = target_member.activity.as_str();
         let activity = if target_task.is_some_and(|t| t.status == "waiting") && raw_activity.is_empty() {
             "正在等待其他 Agent 的结果"
@@ -647,44 +667,45 @@ impl Workspace {
         let around = text(args, "around");
         let query = text(args, "query").trim().to_lowercase();
 
+        let pool: Vec<(usize, &Message)> = if !query.is_empty() {
+            all_msgs
+                .iter()
+                .copied()
+                .filter(|(_, m)| m.text.to_lowercase().contains(&query))
+                .collect()
+        } else {
+            all_msgs.clone()
+        };
+
         let (slice, has_more_before, has_more_after): (Vec<(usize, &Message)>, bool, bool) =
-            if !query.is_empty() {
-                let matched: Vec<_> = all_msgs
-                    .iter()
-                    .copied()
-                    .filter(|(_, m)| m.text.to_lowercase().contains(&query))
-                    .collect();
-                let total_matched = matched.len();
-                let start = total_matched.saturating_sub(limit);
-                (matched[start..].to_vec(), start > 0, false)
-            } else if !around.is_empty() {
-                let pos = all_msgs
+            if !around.is_empty() {
+                let pos = pool
                     .iter()
                     .position(|(_, m)| m.id == around)
                     .ok_or_else(|| format!("未找到消息：{around}"))?;
                 let half = limit / 2;
                 let start = pos.saturating_sub(half);
-                let end = (start + limit).min(all_msgs.len());
+                let end = (start + limit).min(pool.len());
                 let start = end.saturating_sub(limit);
-                (all_msgs[start..end].to_vec(), start > 0, end < all_msgs.len())
+                (pool[start..end].to_vec(), start > 0, end < pool.len())
             } else if !before.is_empty() {
-                let pos = all_msgs
+                let pos = pool
                     .iter()
                     .position(|(_, m)| m.id == before)
                     .ok_or_else(|| format!("未找到游标消息：{before}"))?;
                 let start = pos.saturating_sub(limit);
-                (all_msgs[start..pos].to_vec(), start > 0, pos < all_msgs.len())
+                (pool[start..pos].to_vec(), start > 0, pos < pool.len())
             } else if !after.is_empty() {
-                let pos = all_msgs
+                let pos = pool
                     .iter()
                     .position(|(_, m)| m.id == after)
                     .ok_or_else(|| format!("未找到游标消息：{after}"))?;
-                let start = (pos + 1).min(all_msgs.len());
-                let end = (start + limit).min(all_msgs.len());
-                (all_msgs[start..end].to_vec(), start > 0, end < all_msgs.len())
+                let start = (pos + 1).min(pool.len());
+                let end = (start + limit).min(pool.len());
+                (pool[start..end].to_vec(), start > 0, end < pool.len())
             } else {
-                let start = all_msgs.len().saturating_sub(limit);
-                (all_msgs[start..].to_vec(), start > 0, false)
+                let start = pool.len().saturating_sub(limit);
+                (pool[start..].to_vec(), start > 0, false)
             };
 
         let oldest_id = slice.first().map(|(_, m)| m.id.clone()).unwrap_or_default();
@@ -949,5 +970,149 @@ mod tests {
 
         // Reading never mutates last_active_at
         assert_eq!(w.member(&mushroom).unwrap().last_active_at, "1700000050");
+    }
+
+    #[test]
+    fn review_fixes_cover_delegated_sessions_child_reports_live_reply_state_search_pagination_and_profile_precedence() {
+        let (dir, mut w, main, mushroom) = setup_workspace();
+        let backend_dir = dir.path().join("backend");
+        fs::create_dir_all(&backend_dir).unwrap();
+        w.member_mut(&mushroom).unwrap().settings.workspace =
+            backend_dir.to_string_lossy().into_owned();
+        // BUG_0005: archived settings.duty should be overridden by PROFILE.md
+        w.member_mut(&mushroom).unwrap().settings.duty = "旧的已退休职责".into();
+        let profile_dir = dir.path().join("agents").join(&mushroom);
+        fs::create_dir_all(&profile_dir).unwrap();
+        fs::write(profile_dir.join("PROFILE.md"), "## 职责\n新的认证开发职责\n").unwrap();
+        let list = w.agent_list_awareness(dir.path());
+        let mush_item = list.iter().find(|a| a["id"] == mushroom).unwrap();
+        assert_eq!(mush_item["duty"], "新的认证开发职责");
+
+        // Seed unrelated main chat on Mushroom
+        w.member_mut(&mushroom).unwrap().messages.push(Message {
+            id: "main-only".into(),
+            role: "user".into(),
+            text: "MAIN_CHAT_UNRELATED".into(),
+            status: "sent".into(),
+            at: "1700000001".into(),
+            ..Default::default()
+        });
+
+        // Create cross-Agent delegated parent task (non-isolated) + child task
+        let parent = text(
+            &w.assign(
+                &main,
+                &json!({"title": "父任务", "goal": "执行父任务", "target_id": mushroom}),
+                false,
+                false,
+                dir.path(),
+            )
+            .unwrap(),
+            "id",
+        );
+        w.member_mut(&mushroom).unwrap().queue[0].status = "sending".into();
+        let turn_id = w.member(&mushroom).unwrap().queue[0].id.clone();
+        w.tasks[0].turn = turn_id;
+        w.tasks[0].status = "running".into();
+        let child = text(
+            &w.assign(
+                &mushroom,
+                &json!({"title": "子任务", "goal": "跑单测"}),
+                false,
+                false,
+                dir.path(),
+            )
+            .unwrap(),
+            "id",
+        );
+        // Simulate child report tagged with child.id on Mushroom's member (how Workspace::report tags it)
+        w.member_mut(&mushroom).unwrap().messages.push(Message {
+            id: "child-rep".into(),
+            role: "agent".into(),
+            text: "CHILD_REPORT_OK".into(),
+            related_task_id: child.clone(),
+            status: "sent".into(),
+            at: "1700000010".into(),
+            ..Default::default()
+        });
+
+        // BUG_0001: session_list returns task.id (not main session) for non-isolated delegated task
+        let listed = w.session_list(&json!({"kind": "background"})).unwrap();
+        let parent_entry = listed["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["task_id"] == parent)
+            .unwrap();
+        assert_eq!(parent_entry["session_id"], parent);
+
+        // Passing that session_id to session_read opens the parent task (excluding main-only) AND includes child report (BUG_0003)
+        let read_parent = w
+            .session_read(&json!({"session_id": parent_entry["session_id"]}))
+            .unwrap();
+        let texts: Vec<_> = read_parent["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["text"].as_str().unwrap())
+            .collect();
+        assert!(!texts.contains(&"MAIN_CHAT_UNRELATED"), "{texts:?}");
+        assert!(texts.contains(&"CHILD_REPORT_OK"), "{texts:?}");
+
+        // BUG_0002: live streaming / failed turn updates latest_reply_state even without saved assistant text
+        w.member_mut(&mushroom).unwrap().in_flight = true;
+        let streaming = w
+            .session_read(&json!({"agent_id": mushroom, "only_last_reply": true}))
+            .unwrap();
+        assert_eq!(streaming["latest_reply_state"], "streaming");
+
+        w.member_mut(&mushroom).unwrap().in_flight = false;
+        w.member_mut(&mushroom).unwrap().queue.clear();
+        w.member_mut(&mushroom).unwrap().status = "error".into();
+        w.member_mut(&mushroom).unwrap().error = "kernel crashed".into();
+        let failed = w
+            .session_read(&json!({"agent_id": mushroom, "only_last_reply": true}))
+            .unwrap();
+        assert_eq!(failed["latest_reply_state"], "failed");
+
+        // BUG_0004: query + before cursor paginates matched messages without repeating
+        for i in 1..=4 {
+            w.member_mut(&mushroom).unwrap().messages.push(Message {
+                id: format!("q{i}"),
+                role: "user".into(),
+                text: format!("MATCH_KEY #{i}"),
+                status: "sent".into(),
+                at: format!("{}", 1700000100 + i),
+                ..Default::default()
+            });
+        }
+        let qp1 = w
+            .session_read(&json!({"agent_id": mushroom, "query": "MATCH_KEY", "limit": 2}))
+            .unwrap();
+        let qids1: Vec<_> = qp1["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(qids1, vec!["q3", "q4"]);
+        assert_eq!(qp1["pagination"]["has_more_before"], true);
+
+        let qp2 = w
+            .session_read(&json!({
+                "agent_id": mushroom,
+                "query": "MATCH_KEY",
+                "before": qp1["pagination"]["oldest_id"],
+                "limit": 2
+            }))
+            .unwrap();
+        let qids2: Vec<_> = qp2["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(qids2, vec!["q1", "q2"]);
+        assert_eq!(qp2["pagination"]["has_more_before"], false);
     }
 }
