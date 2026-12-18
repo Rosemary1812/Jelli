@@ -844,7 +844,7 @@ function App() {
     </Dialog></If>
     <If when={engineOpen() && state()}><AgentEngineEditor manage={resume => appSettings.open("engines", resume)} agentId={agentId()} viewport={viewport()} mascot={agentMascot(agentId())} tint={agentTint(agentId())} value={state()?.settings ?? defaultSettings} close={() => engineOpen.set(false)} /></If>
     <If when={creating()}>{animal => <IdentityEditor viewport={viewport()} mascot={animal()} tint={mascots[animal()].fill} name=""
-      mainKernel={appearance(mainAgentId())?.kernel}
+      mainKernel={appearance(mainAgentId())?.kernel ?? ""}
       save={async (name, mascot, tint, engine) => {
         const id = await Personal.createAssistant(name, mascot, tint, engine);
         await polling;

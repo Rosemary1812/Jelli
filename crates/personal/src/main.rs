@@ -312,6 +312,25 @@ impl App {
                 let key = text(args, "engine");
                 if !key.is_empty() {
                     self.select_local_engine(&mut settings, &key)?;
+                }
+                if args["kernel"].as_str().is_some_and(|k| k != settings.kernel) {
+                    return Err("内核已变化，请重新打开创建窗口".into());
+                }
+                // A missing model inherits the profile. An explicit empty value requests CLI defaults.
+                let selected = args["model"].as_str();
+                if let Some(id) = selected {
+                    settings.thinking_effort.clear();
+                    match settings.kernel.as_str() {
+                        "codex" => id.clone_into(&mut settings.codex_model),
+                        "pi" => {
+                            id.clone_into(&mut settings.model);
+                            settings.provider = if id.is_empty() { String::new() } else { text(args, "provider") };
+                        }
+                        "claude" if !id.is_empty() => return Err("Claude Code 仅支持默认模型".into()),
+                        _ => id.clone_into(&mut settings.acp_model),
+                    }
+                }
+                if !key.is_empty() || selected.is_some() {
                     connection::probe(&settings)?;
                 }
                 self.mutate(method,args,&aid,engine,|w| {

@@ -1,6 +1,4 @@
-import { Personal } from "personal/native";
-import { Choice } from "./AgentEngineEditor";
-import { kernelLabels } from "./engine-labels";
+import { AssistantPicker, type AssistantChoice } from "./AssistantPicker";
 import { marineColors, marinePaint } from "./marine-paint";
 import { cleanup, keymap, Canvas, signal, Text, View } from "nsh";
 import { Button, Dialog, Input } from "nsh/base";
@@ -17,7 +15,7 @@ export function IdentityEditor(p: {
   viewport: { width: number; height: number };
   name: string; mascot: Mascot; tint: string;
   mainKernel?: string;
-  save: (name: string, mascot: Mascot, tint: string, engine: string) => Promise<void>;
+  save: (name: string, mascot: Mascot, tint: string, engine: AssistantChoice) => Promise<void>;
   close: () => void;
 }) {
   const name = signal(p.name), animal = signal<Mascot>(p.mascot), tint = signal(p.tint);
@@ -25,15 +23,11 @@ export function IdentityEditor(p: {
   const creating = p.mainKernel !== undefined;
   const title = creating ? "新建 Agent" : "自定义助手";
   const action = creating ? "创建 Agent" : "保存";
-  const engine = signal("main");
-  const choices = signal([{ value: "main", title: (kernelLabels[p.mainKernel ?? ""] ?? p.mainKernel ?? "") + "（默认）" }]);
-  if (creating) {
-    void Personal.localEngines().then(list => {
-      choices.set([...choices(), ...list.filter(e => e.kernel === "custom" || (e.detected && e.kernel !== p.mainKernel))
-        .map(e => ({ value: e.id, title: e.name }))]);
-    }).catch(() => error.set("未能读取其他内核，仍可使用主 Agent 的内核"));
-  }
-  if (creating) cleanup(keymap.bind("escape", () => { if (!saving()) p.close(); }, { when: "always" }));
+  const expanded = signal(false);
+  const engine = signal<AssistantChoice>({ engine: "", kernel: p.mainKernel ?? "", model: "", provider: "", overrideModel: false });
+  if (creating) cleanup(keymap.bind("escape", () => {
+    if (!saving()) expanded() ? expanded.set(false) : p.close();
+  }, { when: "always" }));
   const disabled = () => saving() || (creating && !name().trim());
   const compact = () => p.viewport.width < 660;
   const width = () => Math.min(compact() ? 380 : 708, p.viewport.width - 24);
@@ -45,12 +39,12 @@ export function IdentityEditor(p: {
     saving.set(true);
     error.set("");
     try {
-      await p.save(name().trim() || p.name, animal(), tint(), engine() === "main" ? "" : engine());
+      await p.save(name().trim() || p.name, animal(), tint(), engine());
       p.close();
     } catch (e) { error.set(e instanceof Error ? e.message : String(e)); }
     finally { saving.set(false); }
   }
-  return <Dialog testID="settings-panel" accessibilityLabel={title} onOpenChange={e => { if (!e.open && !saving()) p.close(); }}
+  return <Dialog closeOnEscape={!creating} testID="settings-panel" accessibilityLabel={title} onOpenChange={e => { if (!e.open && !saving()) p.close(); }}
     backdropStyle={{ backgroundColor: "#00000028" }}
     style={{ position: "absolute", left: (p.viewport.width - width()) / 2, top: (p.viewport.height - height()) / 2,
       width: width(), height: height(), flexDirection: compact() ? "column" : "row", borderRadius: 20, overflow: "hidden", backgroundColor: c.card }}>
@@ -96,16 +90,15 @@ export function IdentityEditor(p: {
         onSubmit={() => { if (creating) void save(); }}
         style={{ height: compact() ? 44 : 62, paddingHorizontal: 10, textAlign: "center", fontSize: compact() ? 24 : 32,
           fontWeight: "600", color: c.text, backgroundColor: c.bubble, borderRadius: 10 }} />
-      <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+      <If when={!expanded()}><View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
         <Avatar id="identity-preview" name={name()} mascot={animal()} tint={tint()} size={Math.min(compact() ? 122 : creating ? 126 : 160, tile() * 2)} state="idle" />
-      </View>
-      <If when={creating}><View style={{ marginBottom: 14 }}>
-        <Choice id="create-engine" label="内核" items={choices()} value={engine()} change={v => { engine.set(v); error.set(""); }} disabled={saving()} />
       </View></If>
+      <If when={creating}><AssistantPicker kernel={p.mainKernel ?? ""} expanded={expanded()} saving={saving()}
+        expand={expanded.set} change={choice => { engine.set(choice); error.set(""); }} /></If>
       <If when={error()}><Text style={{ fontSize: 13, color: "#d45c54", marginBottom: 8 }}>{error()}</Text></If>
       <Button accessibilityLabel={action} disabled={disabled()} onPress={() => { void save(); }}
-        style={{ alignItems: "center", justifyContent: "center", opacity: disabled() ? 0.4 : 1, backgroundColor: c.text, borderRadius: 22, height: 40 }}>
-        <Text style={{ color: c.card, fontSize: 15, fontWeight: "500" }}>{saving() ? "正在保存…" : action}</Text>
+        style={{ alignItems: "center", justifyContent: "center", opacity: disabled() ? 0.4 : 1, backgroundColor: creating ? "#3257cf" : c.text, borderRadius: 22, height: 40 }}>
+        <Text style={{ color: creating ? "#ffffff" : c.card, fontSize: 15, fontWeight: "500" }}>{saving() ? "正在保存…" : action}</Text>
       </Button>
     </View>
     <Button accessibilityLabel="关闭设置" disabled={saving()} onPress={p.close} hoverStyle={{ backgroundColor: c.bubble }}
