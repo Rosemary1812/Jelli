@@ -1,5 +1,6 @@
 import { cleanup, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
+import icon from "./assets/icon.png";
 import { Avatar } from "./Avatar";
 import { avatarLabels, type AvatarState } from "./avatar-state";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
@@ -141,6 +142,7 @@ export function DebugScenes() {
         <Files readOnly files={[
           { id: "demo-pdf", name: "水温汇总.pdf", size: 1860000, kind: "file", path: "/nonexistent/summary.pdf" },
           { id: "demo-csv", name: "沿岸观测记录—三站点历史数据对照与异常备注（最终修订版）.csv", size: 38042, kind: "file", path: "/nonexistent/table.csv" },
+          { id: "demo-image", name: "水族馆.png", size: 126007, kind: "image", path: icon.url },
           { id: "demo-missing", name: "已移除的站点图.png", size: 880400, kind: "image", path: "/nonexistent/station.png" },
         ]} />
       </If>

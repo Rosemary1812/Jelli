@@ -173,15 +173,29 @@ impl App {
         {
             return Err("此操作只允许用户使用".into());
         }
-        if engine.is_some() && method != "context" {
+        let tool = if engine.is_some() && method != "context" {
             let mut db = self.db.lock().unwrap();
             let Database { state, trace, .. } = &mut *db;
             if trace.enabled() && let Ok(member) = state.member(&aid) {
                 let task = member.queue.iter().find(|q| q.status == "sending")
                     .and_then(|q| q.assignment.as_deref()).unwrap_or_default();
-                trace.push("tool",member.identity(),"",task,"started",method);
+                trace.push("tool", member.identity(), "", task, "started", method);
+                Some((member.identity().to_owned(), task.to_owned()))
+            } else {
+                None
             }
+        } else {
+            None
+        };
+        let result = self.dispatch(method, args, engine, aid);
+        if let Some((agent, task)) = tool {
+            let status = if result.is_ok() { "completed" } else { "failed" };
+            self.db.lock().unwrap().trace.push("tool", &agent, "", &task, status, method);
         }
+        result
+    }
+
+    fn dispatch(&self, method: &str, args: &Value, engine: Option<&str>, aid: String) -> Result<Value, String> {
         let snapshot = || self.db.lock().unwrap().state.view(&aid);
         match method {
             "debug_events" => self.db.lock().unwrap().trace.command(&required(args,"action")?),

@@ -32,7 +32,7 @@ export function taskTree<T extends { id: string; parentId: string }>(tasks: T[])
 }
 
 export const isError = (event: DebugEvent) =>
-  /error|failed|denied|rejected|timeout|interrupted/.test(event.status) || event.kind === "error";
+  /error|failed|denied|rejected|decline|expired|timeout|interrupted/.test(event.status) || event.kind === "error" || event.detail === "运行异常";
 
 export function filterEvents(events: DebugEvent[], tab: string, query: string, name: (id: string) => string) {
   const term = query.trim().toLowerCase();

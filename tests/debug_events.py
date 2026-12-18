@@ -22,7 +22,8 @@ def check(run):
     events = trace()["events"]
     assert "JOB-delivery" not in json.dumps(events)
     assert "交付说明" not in json.dumps(events, ensure_ascii=False)
-    assert any(e["kind"] == "tool" and e["detail"] == "present_files" for e in events)
+    calls = [e["status"] for e in events if e["kind"] == "tool" and e["detail"] == "present_files"]
+    assert calls == ["started", "completed"], calls
     routes = {(e["from"], e["to"]) for e in events if e["kind"] == "message" and e["taskId"] == tid}
     assert (source, target) in routes and (target, source) in routes, routes
     assert trace("clear") == {"enabled": True, "events": []}
