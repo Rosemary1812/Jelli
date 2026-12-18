@@ -48,6 +48,11 @@ impl Member {
     pub fn finish_guidance(&mut self, turn: &Input, outcome: &str) {
         let mut pending = Vec::new();
         let mut uncertain = false;
+        let superseded_task = turn.assignment.as_ref().is_some_and(|tid| {
+            self.queue
+                .iter()
+                .any(|other| other.assignment.as_deref() == Some(tid.as_str()) && other.revision > turn.revision)
+        });
         self.queue.retain(|q| {
             if q.parent != turn.id {
                 return true;
@@ -65,6 +70,12 @@ impl Member {
                         .messages
                         .iter()
                         .any(|m| m.id == q.id && m.role == "agent");
+                    if is_agent && superseded_task {
+                        if let Some(m) = self.messages.iter_mut().find(|m| m.id == q.id) {
+                            m.status = "outdated".into();
+                        }
+                        return false;
+                    }
                     if !is_agent {
                         uncertain = true;
                     }
@@ -79,6 +90,9 @@ impl Member {
             return;
         }
         let mut next = pending.remove(0);
+        if next.revision == 0 {
+            next.revision = turn.revision;
+        }
         let mut text = format!(
             "原任务：\n{}\n上一轮可能已部分执行，请先核对当前实际进度，避免重复已完成的操作，再按以下补充继续：\n{}",
             turn.text, next.text
