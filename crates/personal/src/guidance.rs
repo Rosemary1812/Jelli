@@ -90,7 +90,7 @@ impl Member {
             return;
         }
         let mut next = pending.remove(0);
-        if next.revision == 0 {
+        if !uncertain && next.revision == 0 {
             next.revision = turn.revision;
         }
         let mut text = format!(
