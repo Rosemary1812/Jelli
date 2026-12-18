@@ -5,6 +5,14 @@ const openChat = () => open("./App.tsx", { platform: "macos", width: 1000, heigh
 const composer = "id:running-tasks";
 const running = (title: string) => "label:查看进行中的事项 · " + title;
 
+async function findTask(app: Awaited<ReturnType<typeof openChat>>, title: string) {
+  await app.keyboard.press("mod+k");
+  await app.waitFor("id:agent-search-input");
+  await app.type("id:agent-search-input", title);
+  await app.waitFor("label:小满 · " + title);
+  await app.press("label:小满 · " + title);
+}
+
 test("parallel tasks: direct a running task and stop its sibling", async () => {
   const app = await openChat();
   await app.waitFor(running("first"));
@@ -22,7 +30,7 @@ test("parallel tasks: direct a running task and stop its sibling", async () => {
   await app.waitFor(running("first"));
   await app.waitFor(running("second"));
   await app.press("id:avatar");
-  await app.waitFor("id:agent-activity");
+  await app.waitFor("id:agent-library");
   expect(app.shows(composer)).toBe(false);
   await app.press("关闭事项面板");
   await app.press(running("first"));
@@ -30,17 +38,14 @@ test("parallel tasks: direct a running task and stop its sibling", async () => {
   await app.type("id:task-followup-input", "JOB-amended");
   await app.press("发送补充");
   await app.waitFor("text:/第 2 轮/");
-  await app.press("‹ 最近活动");
-  await app.waitFor("id:task-panel >> label:second");
-  await app.press("id:task-panel >> label:second");
+  await app.press("关闭事项面板");
+  await app.press(running("second"));
   await app.press("停止这个事项");
   await app.waitFor("已停止 · 第 1 轮");
   await app.press("关闭事项面板");
   await app.waitFor(running("first"));
   expect(app.shows(running("second"))).toBe(false);
-  await app.press("id:avatar");
-  await app.waitFor("id:task-panel >> label:first");
-  await app.press("id:task-panel >> label:first");
+  await app.press(running("first"));
   await app.waitFor("正在处理 · 第 2 轮");
   await app.press("停止这个事项");
   await app.waitFor("已停止 · 第 2 轮");
@@ -52,15 +57,12 @@ test("parallel tasks: approve while a sibling waits for the directory", async ()
   const app = await openChat();
   await app.waitFor("仅批准本次");
   expect(app.shows(composer)).toBe(false);
-  await app.press("id:avatar");
-  await app.waitFor("blocked");
-  expect(app.shows("等待发送")).toBe(true);
+  await findTask(app, "blocked");
+  await app.waitFor("等待发送 · 第 1 轮");
   await app.press("关闭事项面板");
   await app.press("仅批准本次");
   await app.waitFor(running("blocked"));
-  await app.press("id:avatar");
-  await app.waitFor("id:task-panel >> label:blocked");
-  await app.press("id:task-panel >> label:blocked");
+  await app.press(running("blocked"));
   await app.waitFor("正在处理 · 第 1 轮");
 });
 
@@ -68,9 +70,7 @@ test("parallel tasks: inspect the interrupted task after restarting", async () =
   const app = await openChat();
   await app.waitFor("id:avatar");
   expect(app.shows(composer)).toBe(false);
-  await app.press("id:avatar");
-  await app.waitFor("id:task-panel >> label:blocked");
-  await app.press("id:task-panel >> label:blocked");
+  await findTask(app, "blocked");
   await app.waitFor("需要核查 · 第 1 轮");
   expect(app.shows("发送补充")).toBe(false);
   expect(app.shows("停止这个事项")).toBe(false);
@@ -83,14 +83,12 @@ test("parallel tasks: stop a parent while its child keeps running", async () => 
   await app.waitFor("仅批准本次");
   await app.press("仅批准本次");
   await app.waitFor(running("child"));
-  await app.press("id:avatar");
-  await app.waitFor("等待协作结果");
-  await app.press("id:task-panel >> label:parent");
+  await findTask(app, "parent");
   await app.waitFor("等待协作结果 · 第 1 轮");
   await app.press("停止这个事项");
   await app.waitFor("已停止 · 第 1 轮");
-  await app.press("‹ 最近活动");
-  await app.press("id:task-panel >> label:child");
+  await app.press("关闭事项面板");
+  await app.press(running("child"));
   await app.waitFor("正在处理 · 第 1 轮");
   await app.press("关闭事项面板");
   await app.waitFor(running("child"));
@@ -103,5 +101,7 @@ test("parallel tasks: show two titles and open the full list", async () => {
   expect(app.shows(running("second"))).toBe(true);
   expect(app.shows(running("first"))).toBe(false);
   await app.press("查看全部事项");
-  await app.waitFor("id:task-panel >> label:first");
+  await app.waitFor(running("first"));
+  await app.press("收起事项");
+  expect(app.shows(running("first"))).toBe(false);
 });
