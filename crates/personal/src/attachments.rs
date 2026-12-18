@@ -96,6 +96,9 @@ impl Workspace {
         session_filter: Option<&str>,
         task_filter: Option<&str>,
     ) -> Vec<StoredAttachment> {
+        let session_task = session_filter
+            .and_then(|sf| self.tasks.iter().find(|t| t.id == sf));
+        let session_task_exec = session_task.map(|t| self.executor(t).to_owned());
         let mut out = Vec::new();
         for member in self.members.values() {
             let owner_id = member.identity();
@@ -107,16 +110,22 @@ impl Workspace {
             if let Some(sf) = session_filter
                 && member.session != sf
                 && member.id != sf
+                && session_task_exec.as_deref() != Some(member.id.as_str())
             {
                 continue;
             }
+            let effective_task_filter = task_filter.or_else(|| {
+                session_task
+                    .filter(|t| member.id != t.id)
+                    .map(|t| t.id.as_str())
+            });
             let owner_name = self
                 .members
                 .get(owner_id)
                 .map(|m| m.settings.name.clone())
                 .unwrap_or_default();
             for msg in &member.messages {
-                if let Some(tf) = task_filter
+                if let Some(tf) = effective_task_filter
                     && member.id != tf
                     && msg.related_task_id != tf
                 {
@@ -341,19 +350,33 @@ impl Workspace {
         if raw_ids.is_empty() {
             return Ok(Vec::new());
         }
+        const MAX_FORWARD_ATTACHMENTS: usize = 10;
+        let non_empty: Vec<&str> = raw_ids
+            .iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if non_empty.len() > MAX_FORWARD_ATTACHMENTS {
+            return Err(format!(
+                "单次最多转发 {MAX_FORWARD_ATTACHMENTS} 个附件，当前传入 {} 个，请分批发送",
+                non_empty.len()
+            ));
+        }
+
         let sender_ws = self
             .members
             .get(sender_aid)
-            .map(|m| PathBuf::from(&m.settings.workspace))
+            .map(|m| PathBuf::from(&m.running_engine().0.workspace))
             .filter(|p| !p.as_os_str().is_empty());
+        let sender_ws_canon = sender_ws
+            .as_deref()
+            .and_then(|p| fs::canonicalize(p).ok());
+        let managed_dir = root.join("attachments");
+        let managed_canon = fs::canonicalize(&managed_dir).ok();
         let known = self.collect_attachments(None, None, None);
         let mut resolved = Vec::new();
 
-        for item in raw_ids.iter().take(10) {
-            let trimmed = item.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
+        for trimmed in non_empty {
             let (fid, name, kind, path) = if let Some(found) = known
                 .iter()
                 .rev()
@@ -380,6 +403,17 @@ impl Workspace {
                 if !candidate.is_file() {
                     return Err(format!("附件文件不存在：{trimmed}"));
                 }
+                let canon = fs::canonicalize(&candidate)
+                    .map_err(|_| format!("无法访问附件文件：{trimmed}"))?;
+                let in_sender_ws = sender_ws_canon
+                    .as_deref()
+                    .is_some_and(|ws| canon.starts_with(ws));
+                let in_managed = managed_canon
+                    .as_deref()
+                    .is_some_and(|dir| canon.starts_with(dir));
+                if !in_sender_ws && !in_managed {
+                    return Err("只能转发已有聊天附件或当前工作区目录内的文件".into());
+                }
                 let fname = candidate
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
@@ -388,7 +422,7 @@ impl Workspace {
                     id(),
                     fname,
                     kind_for(&candidate).to_owned(),
-                    candidate,
+                    canon,
                 )
             };
 
@@ -400,12 +434,33 @@ impl Workspace {
             if !meta.is_file() || meta.len() > MAX_FORWARD_FILE_BYTES {
                 return Err(format!("仅支持转发不超过 100 MB 的普通文件：{name}"));
             }
+            // Stage non-managed workspace files into root/attachments so desktop stored_media can open/reveal them
+            let staged_path = {
+                let path_canon = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+                let already_managed = managed_canon
+                    .as_deref()
+                    .is_some_and(|dir| path_canon.starts_with(dir));
+                if already_managed {
+                    path
+                } else {
+                    fs::create_dir_all(&managed_dir)
+                        .map_err(|e| format!("无法创建附件目录：{e}"))?;
+                    let safe_name: String = name
+                        .chars()
+                        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' })
+                        .collect();
+                    let dest = managed_dir.join(format!("{fid}-{safe_name}"));
+                    fs::copy(&path, &dest)
+                        .map_err(|e| format!("无法归档转发附件 {name}：{e}"))?;
+                    dest
+                }
+            };
             resolved.push(json!({
                 "id": fid,
                 "name": name,
                 "kind": kind,
                 "size": meta.len(),
-                "path": path,
+                "path": staged_path,
             }));
         }
         Ok(resolved)
@@ -501,5 +556,43 @@ mod tests {
             )
             .unwrap_err();
         assert!(err.contains("内部状态文件"), "{err}");
+
+        // Outside-workspace path is rejected
+        let outside = tempfile::tempdir().unwrap();
+        let secret_file = outside.path().join("secret.txt");
+        fs::write(&secret_file, "top-secret").unwrap();
+        let err_out = w
+            .resolve_forwarded_attachments(
+                dir.path(),
+                &star,
+                &[secret_file.to_string_lossy().into_owned()],
+            )
+            .unwrap_err();
+        assert!(err_out.contains("工作区"), "{err_out}");
+
+        // More than 10 attachments returns explicit error instead of silent truncation
+        let eleven: Vec<String> = (0..11).map(|_| "att-bug-png".to_string()).collect();
+        let err_limit = w
+            .resolve_forwarded_attachments(dir.path(), &star, &eleven)
+            .unwrap_err();
+        assert!(err_limit.contains("10"), "{err_limit}");
+
+        // Workspace file forwarded by path is staged into root/attachments for desktop access
+        let ws_dir = dir.path().join("star-ws");
+        fs::create_dir_all(&ws_dir).unwrap();
+        w.member_mut(&star).unwrap().settings.workspace = ws_dir.to_string_lossy().into_owned();
+        let ws_file = ws_dir.join("notes.txt");
+        fs::write(&ws_file, "hello").unwrap();
+        let staged = w
+            .resolve_forwarded_attachments(
+                dir.path(),
+                &star,
+                &[ws_file.to_string_lossy().into_owned()],
+            )
+            .unwrap();
+        assert_eq!(staged.len(), 1);
+        let staged_path = PathBuf::from(staged[0]["path"].as_str().unwrap());
+        assert!(staged_path.starts_with(dir.path().join("attachments")));
+        assert!(staged_path.is_file());
     }
 }
