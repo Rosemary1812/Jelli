@@ -546,8 +546,8 @@ impl Workspace {
                         "goal": body,
                         "permission": effective_cap.label(),
                     }),
-                    true,
                     false,
+                    true,
                     root_path,
                 ) {
                     Ok(created) => {
