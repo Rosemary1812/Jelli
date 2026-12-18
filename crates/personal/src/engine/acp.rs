@@ -155,10 +155,17 @@ impl<'a> Acp<'a> {
             json!({"jsonrpc":"2.0","id":id,"result":{"outcome":outcome}})
         };
         let no = reply(items(&p["options"]).find(|o| o["kind"] == "reject_once"));
-        if self.peer.cancelled || self.readonly || once.len() != 1 {
+        if self.peer.cancelled || once.len() != 1 {
             return self.peer.send(no);
         }
         let yes = reply(Some(once[0]));
+        if self.readonly {
+            let kind = field(&detail, "kind");
+            if matches!(kind, "read" | "search") {
+                return self.peer.send(yes);
+            }
+            return self.peer.send(no);
+        }
         if self.full && !(self.kernel == "antigravity" && key.starts_with("interaction_")) {
             return self.peer.send(yes);
         }
@@ -341,7 +348,12 @@ impl Turn {
                 let mut cfg: Value = serde_json::from_str(
                     &env::var("OPENCODE_CONFIG_CONTENT").unwrap_or("{}".into()),
                 )?;
-                cfg["agent"]["tidepool-supervised"] = json!({"mode":"primary","description":"Tidepool supervised conversation","permission":"ask"});
+                let perm = if self.mode == "readonly" {
+                    json!({"*": "deny", "read": "allow", "glob": "allow", "grep": "allow", "list": "allow"})
+                } else {
+                    json!("ask")
+                };
+                cfg["agent"]["tidepool-supervised"] = json!({"mode":"primary","description":"Tidepool supervised conversation","permission":perm});
                 cmd.env("OPENCODE_CONFIG_CONTENT", cfg.to_string());
             }
             "goose" => {
