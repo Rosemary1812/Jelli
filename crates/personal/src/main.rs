@@ -776,7 +776,22 @@ impl App {
                             .map(|p| (m.id.clone(), p.clone())))
                         .ok_or("请求已过期")?
                 };
-                if approval.method.starts_with("workspace/") {
+                if approval.method == "task_question" {
+                    let answer_text = args
+                        .get("answer")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(decision.as_str());
+                    self.edit(|w| {
+                        w.answer_approval(
+                            &aid,
+                            &json!({"id": mid, "decision": decision, "answer": answer_text}),
+                            true,
+                        )
+                    })?;
+                    self.wake_pending();
+                } else if approval.method.starts_with("workspace/") {
                     let sender = self.workspace_approvals.lock().unwrap().remove(&mid).ok_or("请求已过期")?;
                     sender.send(decision == "accept").map_err(|_| "请求已过期")?;
                 } else {
