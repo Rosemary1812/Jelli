@@ -121,7 +121,7 @@ impl Workspace {
         }
     }
 
-    fn active_event_chain_depth(&self, caller: &str) -> u8 {
+    pub(crate) fn active_event_chain_depth(&self, caller: &str) -> u8 {
         self.members
             .get(caller)
             .and_then(|m| m.queue.iter().find(|q| q.status == "sending"))
@@ -383,6 +383,19 @@ impl Workspace {
             .filter(|s| !s.is_empty())
             .ok_or("请提供事件类型 event_type")?
             .to_owned();
+        if !user
+            && matches!(
+                event_type.as_str(),
+                "task_completed"
+                    | "task_review"
+                    | "task_failed"
+                    | "task_cancelled"
+                    | "approval_pending"
+                    | "approval_answered"
+            )
+        {
+            return Err("不能通过自定义事件伪造内置生命周期事件".into());
+        }
         let payload = args.get("payload").cloned().unwrap_or(Value::Null);
         let dedup_key = args
             .get("dedup_key")
@@ -488,7 +501,18 @@ impl Workspace {
                 skipped_rules.push(format!("{}:target_missing", rule.id));
                 continue;
             };
-            let effective_cap = rule.permission_cap.min(target_perm);
+            let creator_perm = if rule.creator_id == "user" {
+                Permission::Full
+            } else {
+                match self.members.get(&rule.creator_id).map(|m| m.permission) {
+                    Some(p) if p > Permission::ReadOnly => p,
+                    _ => {
+                        skipped_rules.push(format!("{}:creator_revoked", rule.id));
+                        continue;
+                    }
+                }
+            };
+            let effective_cap = rule.permission_cap.min(creator_perm).min(target_perm);
             let rendered = render_template(
                 &rule.prompt_template,
                 event_type,
@@ -503,48 +527,46 @@ impl Workspace {
             let body = format!("{header}\n{rendered}");
 
             let dispatched = if rule.action == "task" {
-                if let Some(root_path) = root {
-                    let title = if rule.task_title.is_empty() {
-                        format!("事件处理：{event_type}")
-                    } else {
-                        rule.task_title.clone()
-                    };
-                    match self.assign(
-                        &rule.creator_id,
-                        &json!({
-                            "target_id": rule.target_agent_id,
-                            "title": title,
-                            "goal": body,
-                            "permission": effective_cap.label(),
-                        }),
-                        false,
-                        false,
-                        root_path,
-                    ) {
-                        Ok(created) => {
-                            if let Some(tid) = created.get("id").and_then(Value::as_str)
-                                && let Some(tm) = self.members.get_mut(tid)
+                let fallback_root = self
+                    .members
+                    .get(&self.main)
+                    .and_then(|m| Path::new(&m.settings.workspace).parent().map(std::path::PathBuf::from))
+                    .unwrap_or_else(|| std::path::PathBuf::from("."));
+                let root_path = root.unwrap_or(fallback_root.as_path());
+                let title = if rule.task_title.is_empty() {
+                    format!("事件处理：{event_type}")
+                } else {
+                    rule.task_title.clone()
+                };
+                match self.assign(
+                    &rule.creator_id,
+                    &json!({
+                        "target_id": rule.target_agent_id,
+                        "title": title,
+                        "goal": body,
+                        "permission": effective_cap.label(),
+                    }),
+                    false,
+                    false,
+                    root_path,
+                ) {
+                    Ok(created) => {
+                        if let Some(tid) = created.get("id").and_then(Value::as_str) {
+                            if let Some(t) = self.tasks.iter_mut().find(|t| t.id == tid) {
+                                t.event_chain_depth = next_depth as u32;
+                            }
+                            if let Some(tm) = self.members.get_mut(tid)
                                 && let Some(q) = tm.queue.last_mut()
                             {
                                 q.event_chain_depth = next_depth;
                             }
-                            true
                         }
-                        Err(e) => {
-                            skipped_rules.push(format!("{}:task_error:{e}", rule.id));
-                            false
-                        }
+                        true
                     }
-                } else {
-                    // Fallback to direct message if called from a path without workspace root
-                    self.enqueue_event_message(
-                        &rule.target_agent_id,
-                        source_agent_id,
-                        task_id,
-                        body,
-                        effective_cap,
-                        next_depth,
-                    )
+                    Err(e) => {
+                        skipped_rules.push(format!("{}:task_error:{e}", rule.id));
+                        false
+                    }
                 }
             } else {
                 self.enqueue_event_message(
@@ -729,12 +751,22 @@ mod tests {
             .to_owned();
         w.member_mut(&mush).unwrap().settings.kernel = "pi".into();
 
+        // Agent callers cannot spoof reserved built-in lifecycle events via event_emit.
+        assert!(w
+            .emit_event(
+                dir.path(),
+                &star,
+                &json!({"event_type": "task_completed", "dedup_key": "spoof", "task_id": "t-1"}),
+                false,
+            )
+            .is_err());
+
         w.create_event_rule(
             &star,
             &json!({
-                "event_type": "task_completed",
+                "event_type": "release.published",
                 "target_id": "墨鱼",
-                "prompt_template": "任务 {{task_id}} 已完成，请复核",
+                "prompt_template": "发布 {{task_id}} 已完成，请复核",
             }),
             false,
         )
@@ -742,7 +774,7 @@ mod tests {
         w.emit_event(
             dir.path(),
             &star,
-            &json!({"event_type": "task_completed", "dedup_key": "t-1-done", "task_id": "t-1"}),
+            &json!({"event_type": "release.published", "dedup_key": "t-1-done", "task_id": "t-1"}),
             false,
         )
         .unwrap();
@@ -758,7 +790,7 @@ mod tests {
             .emit_event(
                 dir.path(),
                 &star,
-                &json!({"event_type": "task_completed", "dedup_key": "t-1-done", "task_id": "t-1"}),
+                &json!({"event_type": "release.published", "dedup_key": "t-1-done", "task_id": "t-1"}),
                 false,
             )
             .unwrap();

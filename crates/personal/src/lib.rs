@@ -98,6 +98,8 @@ pub struct Task {
     pub handoff: bool,
     #[serde(default)]
     pub original_goal: String,
+    #[serde(default)]
+    pub event_chain_depth: u32,
     pub requester_id: String,
     pub assignee_id: String,
     pub parent_id: String,
@@ -132,6 +134,8 @@ pub struct Approval {
     pub answered_by: String,
     #[serde(default)]
     pub task_revision: u32,
+    #[serde(default)]
+    pub event_chain_depth: u32,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
