@@ -37,6 +37,10 @@ impl Personal {
             ensure(command)
         }).await.map_err(|e| e.to_string())?
     }
+    pub async fn debug_events(action: String) -> Result<String, String> {
+        blocking(move || request("debug_events", json!({"action":action})).map(|v| v.to_string()))
+            .await.map_err(|e| e.to_string())?
+    }
     /// Read the persisted state through the local daemon.
     pub async fn snapshot(agent_id: String) -> Result<Snapshot, String> {
         blocking(move || {

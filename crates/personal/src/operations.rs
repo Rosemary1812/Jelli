@@ -99,7 +99,7 @@ impl App {
     }
 }
 
-pub fn record(conn: &Connection, before: &Workspace, after: &Workspace) -> rusqlite::Result<()> {
+pub fn record(conn: &Connection, before: &Workspace, after: &Workspace, trace: &mut debug::Trace) -> rusqlite::Result<()> {
     let mut stmt =
         conn.prepare_cached("INSERT INTO events(session,task,schedule,body) VALUES (?,?,?,?)")?;
     let mut log = |kind: &str, session: &str, task: &str, schedule: &str, detail: Value| {
@@ -109,12 +109,27 @@ pub fn record(conn: &Connection, before: &Workspace, after: &Workspace) -> rusql
     };
     for a in after.members.values() {
         let old = before.members.get(&a.id);
+        if trace.enabled {
+            if old.is_none_or(|p| p.status != a.status || p.error != a.error) {
+                trace.push("agent", a.identity(), "", "", &a.status,
+                    if a.error.is_empty() { "运行状态" } else { "运行异常" });
+            }
+            for (i, approval) in a.approvals.iter().enumerate() {
+                if old.and_then(|o| o.approvals.get(i)).is_none_or(|p| p.id != approval.id || p.status != approval.status) {
+                    trace.push("approval", a.identity(), "", &approval.task_id, &approval.status, "权限确认");
+                }
+            }
+        }
         for (i, m) in a.messages.iter().enumerate() {
             if old
                 .and_then(|a| a.messages.get(i))
                 .is_some_and(|p| p.id == m.id && p.status == m.status)
             {
                 continue;
+            }
+            if trace.enabled {
+                let new = old.and_then(|o| o.messages.get(i)).is_none_or(|p| p.id != m.id);
+                trace.message(a.identity(), m, new);
             }
             let schedule =
                 m.id.trim_start_matches("reply:")
@@ -150,6 +165,10 @@ pub fn record(conn: &Connection, before: &Workspace, after: &Workspace) -> rusql
             p.id == t.id && p.status == t.status && p.revision == t.revision && p.review == t.review
         }) {
             continue;
+        }
+        if trace.enabled {
+            trace.push("task", &t.requester_id, &t.assignee_id, &t.id, &t.status,
+                &format!("委派事项 · 第 {} 轮", t.revision));
         }
         log(
             "task",
