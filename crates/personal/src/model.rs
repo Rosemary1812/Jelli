@@ -28,6 +28,8 @@ pub struct EngineBinding {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Input {
+    #[serde(default)]
+    pub standalone: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub parent: String,
     #[serde(default)]
@@ -126,7 +128,13 @@ impl Member {
         }
     }
     pub fn start_session(&mut self, outstanding: Vec<Value>) {
-        self.session = id();
+        // Engine switches continue the same conversation under a new session.
+        let previous = std::mem::replace(&mut self.session, id());
+        for routine in &mut self.routines {
+            if routine.plan.target_id == previous {
+                routine.plan.target_id.clone_from(&self.session);
+            }
+        }
         let context = self.messages.iter().rev().filter(|m| guidance::delivered(m)).take(24).collect::<Vec<_>>();
         let context = context
             .into_iter()
@@ -136,6 +144,7 @@ impl Member {
             .join("\n");
         if !context.is_empty() || !outstanding.is_empty() {
             let handoff = Input {
+                standalone: false,
                 require_resume: false,
                 parent: String::new(),
                 joined: vec![],
@@ -247,6 +256,7 @@ impl Member {
             ..Default::default()
         });
         self.queue.push(Input {
+            standalone: false,
             require_resume: false,
             parent: String::new(),
             joined: vec![],
@@ -781,9 +791,15 @@ impl Workspace {
             }
             .into();
         }
-        if !reason.is_empty() && let Some(rid)=q.id.strip_prefix("routine:").and_then(|v|v.split(':').next())
-            && let Some(r)=a.routines.iter_mut().find(|r|r.plan.id==rid) {
-            r.errors.insert(q.id.clone(),reason.into());
+        if let Some(rid) = q.id.strip_prefix("routine:").and_then(|v| v.split(':').next())
+            && let Some(r) = a.routines.iter_mut().find(|r| r.plan.id == rid)
+        {
+            r.plan.last_result = if reason.is_empty() {
+                reply.into()
+            } else {
+                r.errors.insert(q.id.clone(), reason.into());
+                format!("执行未完成 · {reason}")
+            };
         }
         let output_id = format!("reply:{}", q.id);
         let streamed = a.messages.iter_mut().find(|m| m.id == output_id);
@@ -899,6 +915,7 @@ impl Workspace {
         msg.related_task_id = tid.clone();
     }
     pub fn recover(&mut self) {
+        for member in self.members.values_mut(){ member.migrate_routines(); }
         // Freeze every interrupted task before generating any child reports. Both
         // sides of a nested delegation may have been running when the daemon died.
         for member in self.members.values() {

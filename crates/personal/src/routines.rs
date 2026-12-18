@@ -17,9 +17,6 @@ impl ScheduledRoutine {
         plan.agent_id = owner.id.clone();
         plan.agent_name = owner.settings.name.clone();
         plan.version = plan.version.max(1);
-        if plan.action.is_empty() {
-            plan.action = "work".into();
-        }
         if plan.state.is_empty() {
             plan.state = if plan.enabled { "active" } else { "paused" }.into();
         }
@@ -40,6 +37,14 @@ impl ScheduledRoutine {
             plan.next_at.clear();
         }
         let prefix = format!("routine:{}:", plan.id);
+        if plan.state == "completed"
+            && owner
+                .queue
+                .iter()
+                .any(|q| q.id.starts_with(&prefix) && q.status == "queued")
+        {
+            plan.state = "queued".into();
+        }
         plan.history = owner
             .messages
             .iter()
@@ -76,7 +81,7 @@ fn clock_time(time: &str) -> Result<Time, String> {
     .map_err(|_| error.into())
 }
 
-fn next_due(plan: &Routine, now: Timestamp) -> Result<i64, String> {
+pub(super) fn next_due(plan: &Routine, now: Timestamp) -> Result<i64, String> {
     let zone = TimeZone::get(&plan.timezone).map_err(|_| "无法读取计划的时区")?;
     if plan.frequency == "once" {
         let at = plan
@@ -108,19 +113,40 @@ fn next_due(plan: &Routine, now: Timestamp) -> Result<i64, String> {
 }
 
 impl Member {
+    pub fn migrate_routines(&mut self) {
+        for r in &mut self.routines {
+            let p = &mut r.plan;
+            if !p.mode.is_empty() {
+                continue;
+            }
+            p.mode = "heartbeat".into();
+            p.target_id = self.session.clone();
+            p.original_request = p.prompt.clone();
+            if p.legacy_action == "remind" {
+                p.prompt = format!("请现在简短提醒用户：{}", p.original_request);
+                p.notification = "removing".into();
+            }
+            p.legacy_action.clear();
+        }
+    }
+
     fn parse_schedule(
         args: &Value,
         ceiling: Permission,
         now: Timestamp,
     ) -> Result<ScheduledRoutine, String> {
         let title = required(args, "title")?;
-        let prompt = required(args, "prompt")?;
+        required(args, "prompt")?;
+        let prompt = text(args, "prompt");
         let frequency = required(args, "frequency")?;
-        let action = args
-            .get("action")
-            .map_or(Some("work"), Value::as_str)
-            .filter(|v| matches!(*v, "remind" | "work"))
-            .ok_or("无效动作")?
+        if args.get("action").is_some() {
+            return Err("请使用 prompt 和 mode".into());
+        }
+        let mode = args
+            .get("mode")
+            .map_or(Some("heartbeat"), Value::as_str)
+            .filter(|v| matches!(*v, "heartbeat" | "standalone"))
+            .ok_or("无效执行方式")?
             .to_owned();
         let time = if let Some(delay) = args.get("in_seconds") {
             if frequency != "once" || args.get("time").is_some() {
@@ -170,13 +196,8 @@ impl Member {
             timezone,
             enabled: true,
             version: 1,
-            notification: if action == "remind" {
-                "in_app_only"
-            } else {
-                "none"
-            }
-            .into(),
-            action,
+            notification: "none".into(),
+            mode,
             ..Default::default()
         };
         let due = next_due(&plan, now)?;
@@ -189,22 +210,48 @@ impl Member {
         })
     }
 
+    #[cfg(test)]
     pub fn create_routine(
         &mut self,
         args: &Value,
         ceiling: Permission,
         now: Timestamp,
     ) -> Result<Value, String> {
-        let new = Self::parse_schedule(args, ceiling, now)?;
+        self.create_from_message(args, ceiling, now, None)
+    }
+
+    pub fn create_from_message(
+        &mut self,
+        args: &Value,
+        ceiling: Permission,
+        now: Timestamp,
+        source: Option<&Message>,
+    ) -> Result<Value, String> {
+        let mut new = Self::parse_schedule(args, ceiling, now)?;
+        new.plan.target_id = self.session.clone();
+        if let Some(m) = source {
+            new.plan.source_id = m.id.clone();
+            new.plan.original_request = m.text.clone();
+        } else {
+            new.plan.original_request = args["original_request"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(&new.plan.prompt)
+                .to_owned();
+        }
         let plan = &new.plan;
         if let Some(existing) = self.routines.iter().find(|r| {
             let old = &r.plan;
-            (old.action == plan.action || old.action.is_empty() && plan.action == "work")
+            old.target_id == plan.target_id
+                && old.mode == plan.mode
                 && !matches!(old.state.as_str(), "completed" | "cancelled")
                 && old.title == plan.title
                 && old.prompt == plan.prompt
                 && old.frequency == plan.frequency
-                && old.time == plan.time
+                && (old.time == plan.time
+                    || (args.get("in_seconds").is_some()
+                        && !plan.source_id.is_empty()
+                        && old.source_id == plan.source_id))
                 && old.timezone == plan.timezone
                 && old.weekdays == plan.weekdays
         }) {
@@ -234,7 +281,7 @@ impl Member {
         if args["version"] != old.version {
             return Err("版本冲突，请刷新计划".into());
         }
-        if !matches!(old.state.as_str(), "active" | "paused") {
+        if !(matches!(old.state.as_str(), "active" | "paused") || cancel && old.state == "queued") {
             return Err("计划已结束".into());
         }
         if cancel {
@@ -271,17 +318,33 @@ impl Member {
             if !old.enabled && updated.plan.frequency == "once" {
                 return Err("请先恢复已暂停的计划".into());
             }
-            if old.action == "remind" && updated.plan.action != "remind" {
-                updated.plan.notification = "removing".into();
-            }
-            updated.plan.id = rid;
+            updated.plan.original_request = old.original_request;
+            updated.plan.target_id = old.target_id;
+            updated.plan.source_id = old.source_id;
+            updated.plan.last_result = old.last_result;
+            updated.plan.notification = old.notification;
+            updated.plan.id = rid.clone();
             updated.plan.version = old.version + 1;
             updated.plan.enabled = old.enabled;
             updated.ceiling = updated.ceiling.min(self.routines[idx].ceiling);
             updated.errors = std::mem::take(&mut self.routines[idx].errors);
             self.routines[idx] = updated;
         }
+        self.withdraw_queued(&rid);
         Ok(json!(self.routines[idx].view(self)))
+    }
+
+    fn withdraw_queued(&mut self, rid: &str) {
+        let prefix = format!("routine:{rid}:");
+        self.queue.retain(|q| {
+            if q.status != "queued" || !q.id.starts_with(&prefix) {
+                return true;
+            }
+            if let Some(m) = self.messages.iter_mut().find(|m| m.id == q.id) {
+                m.status = "cancelled".into()
+            }
+            false
+        });
     }
 
     pub fn set_routine_enabled(
@@ -310,8 +373,14 @@ impl Member {
             routine.next_due = routine.next_due.max(next_due(&routine.plan, now)?);
             routine.ceiling = routine.ceiling.min(ceiling);
         }
+        if enabled && routine.plan.target_id != self.session {
+            return Err("原对话不存在".into());
+        }
         routine.plan.enabled = enabled;
         routine.plan.version = routine.plan.version.max(1) + 1;
+        if !enabled {
+            self.withdraw_queued(&rid);
+        }
         Ok(json!(
             self.routines
                 .iter()
@@ -333,11 +402,23 @@ impl Member {
             return Ok(false);
         };
         let mid = format!("routine:{}:{}", r.plan.id, r.next_due);
-        let prompt = r.plan.prompt.clone();
-        let visible = format!("例行任务 · {}\n{}", r.plan.title, prompt);
+        let late = now.as_second() - r.next_due;
+        if r.plan.target_id != self.session {
+            r.plan.enabled = false;
+            r.plan.state = "paused".into();
+            r.plan.last_result = "原对话不存在，已暂停".into();
+            r.plan.version += 1;
+            return Ok(false);
+        }
+        let standalone = r.plan.mode == "standalone";
+        let local = now.to_zoned(TimeZone::get(&r.plan.timezone).map_err(|_| "未知计划时区")?);
+        let prompt = format!(
+            "【自动化到点事件 · {} · {}】直接执行下列已登记指令，不要再次安排、复述内部指令或扩大授权。只汇报结果或具体障碍。\n{}",
+            r.plan.timezone, local, r.plan.prompt
+        );
+        let visible = format!("自动化 · {}", r.plan.title);
         let cap = r.ceiling.min(self.permission);
         // The cursor and input are committed in the same workspace transaction.
-        // Coalesce missed occurrences into one run after a sleep or restart.
         if r.plan.frequency == "once" {
             r.plan.enabled = false;
             r.plan.state = "completed".into();
@@ -348,26 +429,45 @@ impl Member {
         if self.messages.iter().any(|m| m.id == mid) {
             return Ok(false);
         }
-        if r.plan.action == "remind" {
+        if late
+            > if r.plan.frequency == "once" {
+                86400
+            } else {
+                60
+            }
+        {
+            r.plan.last_result = "已错过有效时间，跳过本次执行".into();
             self.messages.push(Message {
                 id: mid,
-                role: "assistant".into(),
-                text: format!("提醒你：{prompt}"),
+                role: "agent".into(),
+                text: format!("{visible} · {}", r.plan.last_result),
                 at: now.as_second().to_string(),
-                status: "sent".into(),
+                status: "skipped".into(),
                 ..Default::default()
             });
             return Ok(false);
         }
         self.enqueue(mid, prompt, visible, "agent", String::new(), None);
-        self.queue.last_mut().unwrap().permission_cap = Some(cap);
+        let q = self.queue.last_mut().unwrap();
+        q.permission_cap = Some(cap);
+        if standalone {
+            q.standalone = true;
+            q.engine = Some(model::EngineBinding {
+                settings: self.settings.clone(),
+                session: id(),
+            });
+        }
         Ok(true)
     }
 }
 
 pub fn start(app: App) {
     std::thread::spawn(move || {
-        let mut poll = 0;
+        // Retire legacy timers before admitting overdue occurrences.
+        if let Err(error) = app.reconcile() {
+            eprintln!("清理旧通知失败：{error}");
+        }
+        let mut poll = 1;
         loop {
             let now = Timestamp::now();
             let due = {
@@ -417,10 +517,10 @@ mod tests {
     }
 
     #[test]
-    fn one_shot_survives_recovery_and_never_queues_a_model() {
+    fn one_shot_survives_recovery_and_queues_exactly_once() {
         let now = instant("2026-12-15T15:43:00+08:00");
         let mut a = member();
-        let plan=a.create_routine(&json!({"title":"晒衣服","prompt":"晒衣服","action":"remind","frequency":"once","in_seconds":1800,"timezone":"Asia/Shanghai"}),Permission::Ask,now).unwrap();
+        let plan=a.create_routine(&json!({"title":"晒衣服","prompt":"晒衣服","frequency":"once","in_seconds":1800,"timezone":"Asia/Shanghai"}),Permission::Ask,now).unwrap();
         assert_eq!(plan["next_at"], "2026-12-15T16:13:00+08:00");
         let change = json!({"id":plan["id"],"time":"2026-12-15T16:30:00+08:00","version":1});
         a.change_routine(&change, Permission::Ask, now, false)
@@ -438,9 +538,120 @@ mod tests {
             a = serde_json::from_value(json!(a)).unwrap();
             a.enqueue_routine(&rid, instant(at)).unwrap();
             assert_eq!(a.messages.len(), usize::from(!at.contains("16:13")));
-            assert!(a.queue.is_empty());
+            assert_eq!(a.queue.len(), a.messages.len());
         }
         assert_eq!(a.routines[0].view(&a).history.len(), 1);
+    }
+
+    #[test]
+    fn old_plans_migrate_once_without_changing_the_cursor_or_history() {
+        let now = instant("2025-04-05T01:09:00Z");
+        for action in ["remind", "work", ""] {
+            let mut a = member();
+            let plan = a.create_routine(&daily(), Permission::Ask, now).unwrap();
+            let rid = text(&plan, "id");
+            a.enqueue_routine(&rid, instant("2025-04-05T01:10:00Z"))
+                .unwrap();
+            a.routines[0].plan.enabled = false;
+            let due = a.routines[0].next_due;
+            let mut data = json!(a);
+            let old = &mut data["routines"][0]["plan"];
+            old["action"] = json!(action);
+            old.as_object_mut().unwrap().remove("mode");
+            let mut b: Member = serde_json::from_value(data).unwrap();
+            b.migrate_routines();
+            b.migrate_routines();
+            let p = b.routines[0].view(&b);
+            assert_eq!(p.history.len(), 1);
+            assert!(!p.enabled);
+            assert_eq!(b.routines[0].next_due, due);
+            assert_eq!(p.mode, "heartbeat");
+            assert_eq!(
+                p.prompt,
+                if action == "remind" {
+                    "请现在简短提醒用户：查看我的事项"
+                } else {
+                    "查看我的事项"
+                }
+            );
+            assert!(json!(p).get("action").is_none());
+        }
+    }
+
+    #[test]
+    fn standalone_uses_fresh_context_and_withdraws_stale_queue() {
+        let now = instant("2025-04-05T01:09:00Z");
+        let mut a = member();
+        let mut data = daily();
+        data["mode"] = json!("standalone");
+        let row = a.create_routine(&data, Permission::Ask, now).unwrap();
+        let rid = text(&row, "id");
+        let session = a.session.clone();
+        assert!(
+            !a.enqueue_routine(&rid, instant("2025-04-06T02:10:00Z"))
+                .unwrap()
+        );
+        for day in [7, 8] {
+            assert!(
+                a.enqueue_routine(&rid, instant(&format!("2025-04-0{day}T01:10:00Z")))
+                    .unwrap()
+            );
+            assert!(!a.messages.last().unwrap().text.contains("查看我的事项"));
+        }
+        let ids = a
+            .queue
+            .iter()
+            .map(|q| a.engine_for(Some(q)).1)
+            .collect::<Vec<_>>();
+        assert_ne!(ids[0], ids[1]);
+        assert!(!ids.contains(&session.as_str()));
+        assert_eq!(session, a.session);
+        a.change_routine(
+            &json!({"id":rid,"version":4,"prompt":"新指令"}),
+            Permission::Full,
+            now,
+            false,
+        )
+        .unwrap();
+        assert!(a.queue.is_empty());
+        assert_eq!(a.routines[0].plan.original_request, "查看我的事项");
+    }
+
+    #[test]
+    fn a_one_shot_waiting_for_the_agent_can_be_cancelled() {
+        let now = instant("2025-04-05T01:09:00Z");
+        let mut a = member();
+        let row = a
+            .create_routine(
+                &json!({"title":"一次","frequency":"once","in_seconds":2,"prompt":"提醒我"}),
+                Permission::Ask,
+                now,
+            )
+            .unwrap();
+        let rid = text(&row, "id");
+        assert!(
+            a.enqueue_routine(&rid, instant("2025-04-05T01:09:03Z"))
+                .unwrap()
+        );
+        assert_eq!(a.routines[0].view(&a).state, "queued");
+        a.change_routine(&json!({"id":rid,"version":2}), Permission::Ask, now, true)
+            .unwrap();
+        assert!(a.queue.is_empty());
+        assert_eq!(a.routines[0].view(&a).state, "cancelled");
+    }
+
+    #[test]
+    fn missing_session_pauses_instead_of_rerouting() {
+        let now = instant("2025-04-05T01:09:00Z");
+        let mut a = member();
+        let row = a.create_routine(&daily(), Permission::Ask, now).unwrap();
+        a.session = id();
+        assert!(
+            !a.enqueue_routine(&text(&row, "id"), instant("2025-04-05T01:10:00Z"))
+                .unwrap()
+        );
+        assert_eq!(a.routines[0].view(&a).state, "paused");
+        assert!(a.routines[0].plan.last_result.contains("原对话"));
     }
 
     fn daily() -> Value {
@@ -495,7 +706,7 @@ mod tests {
             "id",
         );
         assert!(!agent.enqueue_routine(&rid, created).unwrap());
-        let due = instant("2025-04-08T12:00:00Z");
+        let due = instant("2025-04-05T01:10:01Z");
         assert!(agent.enqueue_routine(&rid, due).unwrap());
         let mid = agent.queue[0].id.clone();
         assert!(agent.queue[0].permission_cap == Some(Permission::Ask));
@@ -508,7 +719,7 @@ mod tests {
             assert_eq!(agent.queue[0].id, mid);
             assert_eq!(
                 agent.routines[0].next_due,
-                instant("2025-04-09T01:10:00Z").as_second()
+                instant("2025-04-06T01:10:00Z").as_second()
             );
         }
         let agent = w.member_mut(&aid).unwrap();

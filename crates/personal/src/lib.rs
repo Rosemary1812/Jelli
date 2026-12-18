@@ -53,7 +53,13 @@ pub struct Message {
 #[serde(default)]
 pub struct Routine {
     pub version: u32,
-    pub action: String,
+    #[serde(rename="action", skip_serializing)]
+    pub legacy_action: String,
+    pub mode: String,
+    pub original_request: String,
+    pub source_id: String,
+    pub target_id: String,
+    pub last_result: String,
     pub state: String,
     pub next_at: String,
     pub notification: String,

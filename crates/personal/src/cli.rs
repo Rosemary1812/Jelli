@@ -75,20 +75,17 @@ fn parser() -> Command {
                     if op == "edit" {
                         p = p.arg(option("version"))
                     }
-                    options(
-                        p,
-                        "title timezone in at daily weekly weekdays remind prompt",
-                    )
-                    .group(
-                        ArgGroup::new("when")
-                            .args(["in", "at", "daily", "weekly"])
-                            .required(op == "create"),
-                    )
-                    .group(
-                        ArgGroup::new("action")
-                            .args(["remind", "prompt"])
-                            .required(op == "create"),
-                    )
+                    options(p, "title timezone in at daily weekly weekdays mode prompt")
+                        .group(
+                            ArgGroup::new("when")
+                                .args(["in", "at", "daily", "weekly"])
+                                .required(op == "create"),
+                        )
+                        .group(
+                            ArgGroup::new("instruction")
+                                .args(["prompt"])
+                                .required(op == "create"),
+                        )
                 }
                 ("schedules", "list") => p,
                 ("schedules", _) => p.arg(option("version")),
@@ -266,18 +263,13 @@ fn schedules(op: &str, m: &ArgMatches) -> Result<Value> {
                 .collect::<std::result::Result<Vec<_>, _>>()?
         )
     }
-    if let Some(prompt) = arg("prompt").or(arg("remind")) {
-        data["action"] = json!(if arg("prompt").is_some() {
-            "work"
-        } else {
-            "remind"
-        });
+    if let Some(prompt) = arg("prompt") {
         data["prompt"] = json!(prompt);
         if op == "create" {
             data["title"] = json!(prompt.chars().take(60).collect::<String>())
         }
     }
-    for key in ["title", "timezone"] {
+    for key in ["title", "timezone", "mode"] {
         if let Some(v) = arg(key) {
             data[key] = json!(v)
         }

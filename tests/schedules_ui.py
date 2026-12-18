@@ -17,7 +17,6 @@ with tempfile.TemporaryDirectory() as tmp:
             "routine_create",
             frequency="once",
             in_seconds=600,
-            action="remind",
             title="晒衣服",
             prompt="晒衣服",
         )
@@ -27,7 +26,8 @@ with tempfile.TemporaryDirectory() as tmp:
             weekdays=[1, 2, 3, 4, 5],
             time="09:00",
             title="每日新闻",
-            action="work",
+            mode="standalone",
+            original_request="工作日早上九点，独立整理 AI 新闻给我。",
             prompt="查阅官方公告，整理过去 24 小时的 AI 新闻。每条附来源链接和发布时间，合并重复报道。\n没有更新时请说明。",
             agentId=other,
         )
@@ -45,4 +45,7 @@ with tempfile.TemporaryDirectory() as tmp:
         )
         plans = {p["id"]: p for p in rpc("routine_list", all=True)}
         assert plans[reminder["id"]]["state"] == "cancelled"
-        assert plans[task["id"]]["enabled"] and plans[task["id"]]["version"] == 3
+        updated = plans[task["id"]]
+        assert updated["enabled"] and updated["version"] == 4
+        assert updated["prompt"] == "仅列三条新闻并附来源"
+        assert updated["original_request"] == task["original_request"]

@@ -35,20 +35,15 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
             let allowed = status == .authorized || status == .provisional
             let permission = allowed ? "authorized" : status == .denied ? "denied" : "not_determined"
             results["permission"] = permission
-            let pending = await center.pendingNotificationRequests()
             let delivered = await center.deliveredNotifications()
             for plan in batch.plans {
-                let old = pending.first { $0.identifier == plan.id }
-                let fired = delivered.contains { $0.request.identifier == plan.id }
-                let target = Date(timeIntervalSince1970: Double(plan.due))
-                if !plan.active || !allowed || target <= Date() {
-                    if old != nil { center.removePendingNotificationRequests(withIdentifiers: [plan.id]) }
-                    results[plan.id] = fired ? "already_delivered" : plan.active ? "in_app_only" : "removed"
-                    continue
-                }
                 let message = "routine:\(plan.id):\(plan.due)"
-                if let old, old.content.userInfo["message"] as? String == message, old.content.body == plan.body {
-                    results[plan.id] = "accepted"
+                center.removePendingNotificationRequests(withIdentifiers: [plan.id])
+                guard plan.active, allowed else {
+                    let fired = delivered.contains {
+                        $0.request.identifier == plan.id && $0.request.content.userInfo["message"] as? String == message
+                    }
+                    results[plan.id] = plan.active ? "in_app_only" : fired ? "already_delivered" : "removed"
                     continue
                 }
                 let content = UNMutableNotificationContent()
@@ -56,12 +51,8 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
                 content.body = plan.body
                 content.sound = .default
                 content.userInfo = ["agent":plan.agent, "message":message, "home":batch.home]
-                var calendar = Calendar(identifier: .gregorian)
-                calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-                let date = calendar.dateComponents([.timeZone,.year,.month,.day,.hour,.minute,.second], from: target)
-                let trigger = UNCalendarNotificationTrigger(dateMatching: date, repeats: false)
                 do {
-                    try await center.add(UNNotificationRequest(identifier: plan.id, content: content, trigger: trigger))
+                    try await center.add(UNNotificationRequest(identifier: message, content: content, trigger: nil))
                     results[plan.id] = "accepted"
                 } catch {
                     center.removePendingNotificationRequests(withIdentifiers: [plan.id])

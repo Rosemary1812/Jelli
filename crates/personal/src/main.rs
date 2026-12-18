@@ -1,7 +1,6 @@
 mod cli;
 mod engine;
 mod login;
-mod confirmation;
 mod notifications;
 mod operations;
 mod connection;
@@ -69,7 +68,6 @@ struct App {
     address: String,
     tokens: Arc<Mutex<HashMap<String, String>>>,
     workspace_approvals: Arc<Mutex<HashMap<String, mpsc::Sender<bool>>>>,
-    confirmations: Arc<Mutex<HashMap<String,HashMap<String,String>>>>,
     controls: Arc<Mutex<HashMap<String, mpsc::Sender<runtime::Control>>>>,
     connections: Arc<Mutex<HashMap<String, HashMap<String, ConnectionCheck>>>>,
     scheduler: mpsc::SyncSender<()>,
@@ -224,7 +222,11 @@ impl App {
                     let db = self.db.lock().unwrap();
                     let owner = db.state.identity_member(&aid)?;
                     if engine.is_some() {
-                        let (running, _) = db.state.member(&aid)?.running_engine();
+                        let actor = db.state.member(&aid)?;
+                        if actor.queue.iter().any(|q| q.status == "sending" && q.standalone) {
+                            s.messages.clear();
+                        }
+                        let (running, _) = actor.running_engine();
                         s.settings.kernel.clone_from(&running.kernel);
                         s.settings.workspace.clone_from(&running.workspace);
                     }
@@ -242,6 +244,15 @@ impl App {
             "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel" => self.mutate(method,args,&aid,engine,|w| {
                 let caller = w.member(&aid)?;
                 let owner = caller.identity().to_owned();
+                let source = if engine.is_some() {
+                    let active = caller.queue.iter().find(|q| q.status == "sending").ok_or("回合已结束")?;
+                    if active.id.starts_with("routine:") {
+                        return Err("自动化执行期间不能再安排计划".into());
+                    }
+                    caller.messages.iter().find(|m| m.id == active.id && m.role == "user").cloned()
+                } else {
+                    None
+                };
                 let ceiling = if engine.is_some() {
                     caller.effective_permission.unwrap_or_default().min(caller.permission)
                 } else { caller.permission };
@@ -250,7 +261,7 @@ impl App {
                 let ceiling = ceiling.min(member.permission);
                 let now = jiff::Timestamp::now();
                 if method == "routine_create" {
-                    member.create_routine(args, ceiling, now)
+                    member.create_from_message(args, ceiling, now, source.as_ref())
                 } else if matches!(method,"routine_cancel"|"routine_edit") {
                     member.change_routine(args,ceiling,now,method=="routine_cancel")
                 } else {
@@ -855,7 +866,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         address: endpoint.address.clone(),
         tokens: Default::default(),
         workspace_approvals: Default::default(),
-        confirmations: Default::default(),
         controls: Default::default(),
         connections: Default::default(),
     };
@@ -901,14 +911,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let args = &request["args"];
                 let result = app.approve_workspace(&aid, &token, &method, args)
                     .and_then(|_| app.api(&method, args, Some(&aid)));
-                app.record_schedule(&token,&method,args,&result);
                 respond(req, result);
             });
         } else if matches!(method.as_str(),"routine_create"|"routine_set_enabled"|"routine_edit"|"routine_cancel"|"status") {
             let app=app.clone();
             std::thread::spawn(move || {
                 let result=app.api(&method,&request["args"],engine.as_deref());
-                if engine.is_some(){app.record_schedule(&auth,&method,&request["args"],&result);}
                 respond(req,result);
             });
         } else if matches!(method.as_str(), "create_assistant" | "diagnose_local_engine" | "local_engines" | "connect_agent" | "engine_models" | "switch_engine") && engine.is_none() {

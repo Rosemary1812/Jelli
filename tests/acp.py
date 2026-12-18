@@ -105,6 +105,11 @@ def fixture():
                 assert not memory_tool('memory_update',revision=current['revision'],content=changed+'\n- merged')['isError']
             prompt_id = rpc['id']
             prompt = params['prompt'][-1]['text']
+            if prompt.startswith('【自动化到点事件'):
+                send(method='session/update', params={'sessionId':'fixture-session','update':{
+                    'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'执行成功'}}})
+                send(id=prompt_id, result={'stopReason':'end_turn'})
+                continue
             if kernel != 'custom' and 'preset check ' in prompt:
                 wanted = prompt.rsplit('preset check ', 1)[1]
                 assert selected == targets[('ask','auto','full').index(wanted)], (kernel, wanted, selected)

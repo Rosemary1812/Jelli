@@ -66,7 +66,7 @@ def run():
         "create",
         "--in",
         "3s",
-        "--remind",
+        "--prompt",
         "晒衣服",
         "--request-id",
         "once",
@@ -74,11 +74,13 @@ def run():
     once = call(*args)
     assert call(*args)["id"] == once["id"]
     rid = once["id"]
-    assert call("schedules", "test", rid)["notification"] != "none"
+    assert call("schedules", "test", rid)["mode"] == "heartbeat"
     call("schedules", "pause", rid, code=1)
     until(lambda: call("schedules", "history", rid), "delivery", 10)
-    missed = call("schedules", "create", "--in", "5s", "--remind", "重新连接")
-    revoked = call("schedules", "create", "--in", "6s", "--remind", "取消验证")
+    until(lambda: call("schedules", "show", rid)["last_result"] == "执行成功", "agent reply", 15)
+    missed = call("schedules", "create", "--in", "5s", "--mode", "standalone", "--prompt", "  重新连接  ")
+    assert missed["mode"] == "standalone" and missed["prompt"] == "  重新连接  "
+    revoked = call("schedules", "create", "--in", "6s", "--prompt", "取消验证")
     call("schedules", "cancel", revoked["id"])
     rpc("daemon_exit")
     time.sleep(7)

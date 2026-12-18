@@ -37,6 +37,15 @@ test("Activity keeps reminders, history and switches scoped to the open assistan
   await app.waitFor("id:routine-full-prompt", { state: "gone" });
   await app.press("查看任务指令");
   await app.waitFor("id:routine-full-prompt");
+  await app.waitFor("独立执行，结果发回本对话");
+  await app.press("编辑指令");
+  await app.waitFor("id:schedule-prompt");
+  await app.type("id:schedule-prompt", " ");
+  await app.keyboard.press("mod+a");
+  await app.keyboard.press("backspace");
+  await app.type("id:schedule-prompt", "仅列三条新闻并附来源");
+  await app.press("保存指令");
+  await app.waitFor("仅列三条新闻并附来源");
   await app.press("关闭详情");
   await app.waitFor("id:routine-detail", { state: "gone" });
   await app.press("暂停 每日新闻");

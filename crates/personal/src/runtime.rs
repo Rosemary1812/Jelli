@@ -240,15 +240,26 @@ pub fn schedule(app: App, jobs: mpsc::Receiver<()>) {
                 let token = id();
                 app.tokens.lock().unwrap().insert(token.clone(), member.id.clone());
                 let mut outcome = run_turn(&app, &member, &input, &token, &rx);
-                app.tokens.lock().unwrap().remove(&token);
-                let receipts=app.confirmations.lock().unwrap().remove(&token).unwrap_or_default();
-                if outcome.status=="review" && confirmation::direct(&input) {
-                    if receipts.len()==1 {
-                        outcome.body=receipts.into_values().next().unwrap();
-                    } else if receipts.is_empty() && input.text.contains("后提醒我") && !input.text.contains(['，',',']) {
-                        outcome.body="没有收到后台登记回执，暂时无法确认提醒。请在活动页核对。".into();
+                // Only retry when the engine never received the prompt.
+                for delay in [2, 5] {
+                    if outcome.status != "unstarted" { break; }
+                    if rx.recv_timeout(Duration::from_secs(delay)).is_ok() {
+                        outcome.status = "cancelled";
+                        outcome.reason = "等待重试时已停止".into();
+                        break;
                     }
+                    outcome = run_turn(&app, &member, &input, &token, &rx);
                 }
+                if outcome.status == "unstarted" {
+                    outcome.status = "failed";
+                }
+                if input.id.starts_with("routine:") && outcome.status == "review"
+                    && outcome.body.trim().is_empty()
+                {
+                    outcome.status = "failed";
+                    outcome.reason = "内核未返回结果".into();
+                }
+                app.tokens.lock().unwrap().remove(&token);
                 app.controls.lock().unwrap().remove(&member.id);
                 // Keep the durable sending reservation until the outcome and its report
                 // commit together. Retrying this write never reruns the engine.
@@ -261,6 +272,7 @@ pub fn schedule(app: App, jobs: mpsc::Receiver<()>) {
                     std::thread::sleep(Duration::from_secs(2));
                 }
                 app.wake_pending();
+                app.notify_result(&member.id, &input.id);
             });
         }
     }
@@ -278,6 +290,7 @@ fn run_turn(
     rx: &mpsc::Receiver<Control>,
 ) -> Outcome {
     let mut sent = false;
+    let mut submitted = false;
     let mut body = String::new();
     let mut failure = String::new();
     let mut aborted = false;
@@ -362,6 +375,7 @@ fn run_turn(
                     }
                     deadline = None;
                     sent = true;
+                    submitted = true;
                     let mut prompt = json!({"type":"prompt","id":q.id,"message":q.text});
                     if q.require_resume { prompt["requireResume"] = json!(true); }
                     p.send(prompt)?;
@@ -445,7 +459,7 @@ fn run_turn(
                     }
                     stream.clear();
                     let previous = std::mem::take(&mut stale);
-                    if !txt.is_empty() && !confirmation::direct(q) {
+                    if !txt.is_empty() && !q.standalone {
                         app.edit(|w| {
                             let a = w.member_mut(aid)?;
                             let first = format!("reply:{}", q.id);
@@ -472,6 +486,7 @@ fn run_turn(
                         })?;
                     }
                     if !txt.is_empty() {
+                        if q.standalone { body.clear(); }
                         if !body.is_empty() {
                             body.push('\n')
                         }
@@ -518,6 +533,10 @@ fn run_turn(
                     })?;
                 }
                 "agent_settled" => {
+                    if v["unsent"] == true && q.id.starts_with("routine:") && v["aborted"] != true {
+                        submitted = false;
+                        return Err(failure.clone());
+                    }
                     if v["unsent"] == true && !q.parent.is_empty() {
                         sent = false;
                         return Err(failure.clone());
@@ -531,7 +550,15 @@ fn run_turn(
     })();
     match result {
         Err(reason) => Outcome {
-            status: if sent { "unknown" } else if !q.parent.is_empty() { "unsent" } else { "failed" },
+            status: if !submitted && q.id.starts_with("routine:") {
+                "unstarted"
+            } else if sent {
+                "unknown"
+            } else if !q.parent.is_empty() {
+                "unsent"
+            } else {
+                "failed"
+            },
             reason,
             body,
         },
