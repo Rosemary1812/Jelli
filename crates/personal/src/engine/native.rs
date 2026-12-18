@@ -195,7 +195,7 @@ impl Turn {
             .map(|t| format!("mcp__personal__{}", field(t, "name")))
             .collect::<Vec<_>>()
             .join(",");
-        Ok([
+        let mut args = [
             "-p",
             "--verbose",
             "--input-format",
@@ -224,7 +224,14 @@ impl Turn {
             &self.binding,
         ]
         .map(String::from)
-        .to_vec())
+        .to_vec();
+        if let Ok(model) = env::var("PERSONAL_CLAUDE_MODEL")
+            && !model.is_empty()
+        {
+            args.push("--model".into());
+            args.push(model);
+        }
+        Ok(args)
     }
     fn claude_mode(&self) -> &str {
         self.native_mode(["manual", "auto", "bypassPermissions"])

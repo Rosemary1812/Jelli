@@ -864,14 +864,14 @@ mod tests {
             .unwrap(),
             "id",
         );
-        // Simulate running parent & spawning a child task
-        w.member_mut(&mushroom).unwrap().queue[0].status = "sending".into();
-        let turn_id = w.member(&mushroom).unwrap().queue[0].id.clone();
+        // Simulate running parent & spawning a child task (parent runs in its own isolated session)
+        w.member_mut(&parent).unwrap().queue[0].status = "sending".into();
+        let turn_id = w.member(&parent).unwrap().queue[0].id.clone();
         w.tasks[0].turn = turn_id;
         w.tasks[0].status = "running".into();
         let child = text(
             &w.assign(
-                &mushroom,
+                &parent,
                 &json!({"title": "接口测试", "goal": "测试认证"}),
                 false,
                 false,
@@ -1039,13 +1039,13 @@ mod tests {
             .unwrap(),
             "id",
         );
-        w.member_mut(&mushroom).unwrap().queue[0].status = "sending".into();
-        let turn_id = w.member(&mushroom).unwrap().queue[0].id.clone();
+        w.member_mut(&parent).unwrap().queue[0].status = "sending".into();
+        let turn_id = w.member(&parent).unwrap().queue[0].id.clone();
         w.tasks[0].turn = turn_id;
         w.tasks[0].status = "running".into();
         let child = text(
             &w.assign(
-                &mushroom,
+                &parent,
                 &json!({"title": "子任务", "goal": "跑单测"}),
                 false,
                 false,
@@ -1054,8 +1054,8 @@ mod tests {
             .unwrap(),
             "id",
         );
-        // Simulate child report tagged with child.id on Mushroom's member (how Workspace::report tags it)
-        w.member_mut(&mushroom).unwrap().messages.push(Message {
+        // Simulate child report tagged with child.id on parent's isolated member
+        w.member_mut(&parent).unwrap().messages.push(Message {
             id: "child-rep".into(),
             role: "agent".into(),
             text: "CHILD_REPORT_OK".into(),
@@ -1065,7 +1065,7 @@ mod tests {
             ..Default::default()
         });
 
-        // BUG_0001: session_list returns task.id (not main session) for non-isolated delegated task
+        // Cross-Agent delegated tasks now run in their own isolated background session
         let listed = w.session_list(&json!({"kind": "background"})).unwrap();
         let parent_entry = listed["sessions"]
             .as_array()
@@ -1073,7 +1073,7 @@ mod tests {
             .iter()
             .find(|s| s["task_id"] == parent)
             .unwrap();
-        assert_eq!(parent_entry["session_id"], parent);
+        assert_eq!(parent_entry["session_id"], w.member(&parent).unwrap().session);
 
         // Passing that session_id to session_read opens the parent task (excluding main-only) AND includes child report (BUG_0003)
         let read_parent = w
@@ -1081,7 +1081,7 @@ mod tests {
             .unwrap();
         for compact in [false, true] {
             let page = w.session_read(&json!({"task_id": parent, "only_last_reply": compact})).unwrap();
-            assert_eq!(page["session_id"], parent);
+            assert_eq!(page["session_id"], parent_entry["session_id"]);
             let next = w.session_read(&json!({"session_id": page["session_id"]})).unwrap();
             assert_eq!(next["kind"], "background");
             assert_eq!(next["messages"], read_parent["messages"]);
@@ -1094,6 +1094,19 @@ mod tests {
             .collect();
         assert!(!texts.contains(&"MAIN_CHAT_UNRELATED"), "{texts:?}");
         assert!(texts.contains(&"CHILD_REPORT_OK"), "{texts:?}");
+
+        // Workspaces saved before isolated execution still use a shared worker.
+        let mut legacy = w.clone();
+        let old = legacy.members.remove(&parent).unwrap();
+        legacy.member_mut(&mushroom).unwrap().messages.extend(old.messages);
+        for compact in [false, true] {
+            let page = legacy.session_read(&json!({"task_id": parent, "only_last_reply": compact})).unwrap();
+            assert_eq!(page["session_id"], parent);
+            let next = legacy.session_read(&json!({"session_id": page["session_id"]})).unwrap();
+            assert_eq!(next["kind"], "background");
+            assert!(!next["messages"].to_string().contains("MAIN_CHAT_UNRELATED"));
+            assert!(next["messages"].to_string().contains("CHILD_REPORT_OK"));
+        }
 
         // BUG_0002: live streaming / failed turn updates latest_reply_state even without saved assistant text
         w.member_mut(&mushroom).unwrap().in_flight = true;

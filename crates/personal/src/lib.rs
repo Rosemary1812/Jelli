@@ -80,6 +80,12 @@ pub struct Routine {
 pub struct Task {
     #[serde(default)]
     pub permission_ceiling: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub handoff: bool,
+    #[serde(default)]
+    pub original_goal: String,
     pub requester_id: String,
     pub assignee_id: String,
     pub parent_id: String,

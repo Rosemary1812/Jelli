@@ -592,9 +592,9 @@ mod tests {
                 &json!({"task_id": tid, "text": "只改接口", "mode": "steer"}),
             )
             .unwrap();
-        assert_eq!(steer_task["session_id"], tid);
+        assert_eq!(steer_task["session_id"], w.member(&tid).unwrap().session);
         let q_item = w
-            .member(&mush)
+            .member(&tid)
             .unwrap()
             .queue
             .iter()

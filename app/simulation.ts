@@ -54,6 +54,7 @@ export function createSimulation(scene: string): PersonalModule {
   const status = taskStates[scene];
   let task: Task | undefined = status ? {
     id: "demo-task", requesterId: main, assigneeId: helper, parentId: "", revision: 1, permissionCeiling: "ask",
+    model: "", handoff: false, originalGoal: "",
     title: "汇总沿岸水温记录", goal: "按站点计算平均水温，并返回汇总报告。", status,
     cwd: "", session: "demo", turn: "", result: status === "completed" ? summary : "",
     trace: "", review: "", error: status === "failed" ? "文件不存在，无法读取。" : "",
