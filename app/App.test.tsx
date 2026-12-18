@@ -26,7 +26,8 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
     await app.press("id:avatar");
     await app.waitFor("id:task-panel");
     await app.waitFor("id:agent-library");
-    expect(app.shows("id:routines-section")).toBe(false);
+    await app.waitFor("id:routines-section >> 定时任务");
+    await app.waitFor("id:routines-empty >> 试试在聊天里说");
     expect(app.shows("活动")).toBe(false);
     expect(app.shows("id:task-panel >> 整理项目进展 7")).toBe(false);
     await app.press("关闭事项面板");

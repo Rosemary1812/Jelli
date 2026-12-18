@@ -814,11 +814,9 @@ function App(Personal: typeof native = native) {
         </View>
         <If when={selected()} else={
           <View style={{ flex: 1, paddingHorizontal: 24, paddingVertical: 18, gap: 12 }}>
-            <If when={current().routines.length}>
-              <Scroll style={{ maxHeight: viewport().height * 0.3 }}>
-                <RoutinesSection client={Personal} viewport={viewport()} snapshot={state} refresh={refresh} />
-              </Scroll>
-            </If>
+            <Scroll style={{ maxHeight: viewport().height * 0.3 }}>
+              <RoutinesSection client={Personal} viewport={viewport()} snapshot={state} refresh={refresh} />
+            </Scroll>
             <Text style={{ fontSize: 14, fontWeight: "600", color: c.text }}>资料库</Text>
             <AgentLibrary client={Personal} state={current()} />
           </View>
