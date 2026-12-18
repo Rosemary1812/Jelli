@@ -247,8 +247,8 @@ def test():
             assert res2["ans_s_err"] is True and "敏感操作" in res2["ans_s_text"]
             until(lambda: any("来源：上级代答" in e["text"] and "LRU" in e["text"] for e in records("MUSH")), "child received superior answer", 15)
 
-            # 4. User replies directly in normal chat to answer the remaining sensitive question
-            rpc("chat", agentId=mush_id, id=str(uuid.uuid4()), text="确认清空旧缓存")
+            # 4. User quotes the sensitive question message in normal chat to confirm
+            rpc("chat", agentId=mush_id, id=str(uuid.uuid4()), text="确认清空旧缓存", replyTo=f"question:{sid}")
             until(lambda: any("来源：用户答复" in e["text"] and "确认清空旧缓存" in e["text"] for e in records("MUSH")), "child received direct user chat answer", 15)
 
             print("PASS PR 5 message_edit, agent_update_profile, and superior approval_answer end-to-end test")
