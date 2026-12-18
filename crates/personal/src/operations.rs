@@ -109,7 +109,7 @@ pub fn record(conn: &Connection, before: &Workspace, after: &Workspace, trace: &
     };
     for a in after.members.values() {
         let old = before.members.get(&a.id);
-        if trace.enabled {
+        if trace.enabled() {
             if old.is_none_or(|p| p.status != a.status || p.error != a.error) {
                 trace.push("agent", a.identity(), "", "", &a.status,
                     if a.error.is_empty() { "运行状态" } else { "运行异常" });
@@ -127,7 +127,7 @@ pub fn record(conn: &Connection, before: &Workspace, after: &Workspace, trace: &
             {
                 continue;
             }
-            if trace.enabled {
+            if trace.enabled() {
                 let new = old.and_then(|o| o.messages.get(i)).is_none_or(|p| p.id != m.id);
                 trace.message(a.identity(), m, new);
             }
@@ -166,7 +166,7 @@ pub fn record(conn: &Connection, before: &Workspace, after: &Workspace, trace: &
         }) {
             continue;
         }
-        if trace.enabled {
+        if trace.enabled() {
             trace.push("task", &t.requester_id, &t.assignee_id, &t.id, &t.status,
                 &format!("委派事项 · 第 {} 轮", t.revision));
         }

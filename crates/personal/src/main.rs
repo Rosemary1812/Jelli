@@ -81,8 +81,8 @@ impl App {
         let result = f(&mut next)?;
         next.sequence = next.sequence.wrapping_add(1);
         let bytes = serde_json::to_string(&next).map_err(|e| e.to_string())?;
-        let tx=db.conn.unchecked_transaction().map_err(|e|e.to_string())?;
         let mut pending = db.trace.pending();
+        let tx=db.conn.unchecked_transaction().map_err(|e|e.to_string())?;
         operations::record(&tx,&db.state,&next,&mut pending).map_err(|e|e.to_string())?;
         tx.execute(
                 "INSERT OR REPLACE INTO agents_workspace VALUES(1,?1)",
@@ -176,7 +176,7 @@ impl App {
         if engine.is_some() && method != "context" {
             let mut db = self.db.lock().unwrap();
             let Database { state, trace, .. } = &mut *db;
-            if trace.enabled && let Ok(member) = state.member(&aid) {
+            if trace.enabled() && let Ok(member) = state.member(&aid) {
                 let task = member.queue.iter().find(|q| q.status == "sending")
                     .and_then(|q| q.assignment.as_deref()).unwrap_or_default();
                 trace.push("tool",member.identity(),"",task,"started",method);
