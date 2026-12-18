@@ -79,6 +79,8 @@ fn start(app: &App, member: &Member, token: &str) -> Result<Process, String> {
         }
         if !settings.provider.is_empty() && !settings.model.is_empty() {
             cmd.args(["--provider", &settings.provider, "--model", &settings.model]);
+        } else if !settings.model.is_empty() {
+            cmd.args(["--model", &settings.model]);
         }
         if settings.provider == "openai-codex" && app.root.join("pi-profile/models.json").is_file()
         {
@@ -98,6 +100,7 @@ fn start(app: &App, member: &Member, token: &str) -> Result<Process, String> {
         .env("PERSONAL_ACP_MODEL", &settings.acp_model)
         .env("PERSONAL_CODEX", &settings.codex_path)
         .env("PERSONAL_CODEX_MODEL", &settings.codex_model)
+        .env("PERSONAL_CLAUDE_MODEL", &settings.model)
         .env("PERSONAL_THINKING_EFFORT", &settings.thinking_effort)
         .current_dir(&settings.workspace)
         .stdin(Stdio::piped())
