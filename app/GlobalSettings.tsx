@@ -72,12 +72,12 @@ export function GlobalSettings(p: { settings: ReturnType<typeof createGlobalSett
   const width = () => Math.min(764, p.viewport.width - 24);
   const height = () => Math.min(480, p.viewport.height - 28);
   const compact = () => width() < 580;
-  return <Dialog testID="app-settings" accessibilityLabel="水族馆设置" onOpenChange={e => { if (!e.open) s.close(); }}
+  return <Dialog testID="app-settings" accessibilityLabel="水母设置" onOpenChange={e => { if (!e.open) s.close(); }}
     backdropStyle={{ backgroundColor: "#00000030" }}
     style={{ position: "absolute", top: (p.viewport.height - height()) / 2, left: (p.viewport.width - width()) / 2,
       width: width(), height: height(), padding: 12, gap: 12, flexDirection: compact() ? "column" : "row", borderRadius: 18, backgroundColor: c.card }}>
     <View style={{ width: compact() ? "100%" : 166, backgroundColor: c.sidebar, padding: 8, gap: 4, borderRadius: 12 }}>
-      <If when={!compact()}><Text style={{ padding: 10, marginBottom: 8, fontSize: 18, fontWeight: "600", color: c.text }}>水族馆设置</Text></If>
+      <If when={!compact()}><Text style={{ padding: 10, marginBottom: 8, fontSize: 18, fontWeight: "600", color: c.text }}>水母设置</Text></If>
       <View style={{ flexDirection: compact() ? "row" : "column", flexWrap: compact() ? "wrap" : "nowrap", gap: 3 }}>
         <Each of={[...sections]}>{item => <Button accessibilityLabel={item().label} testID={`settings-tab-${item().id}`}
           onPress={() => s.section.set(item().id)} hoverStyle={{ backgroundColor: c.bubble }}
@@ -109,7 +109,7 @@ export function GlobalSettings(p: { settings: ReturnType<typeof createGlobalSett
         { action: "搜索 Agent", keys: "⌘ K" }, { action: "打开首个搜索结果", keys: "Return" },
         { action: "发送消息", keys: "Return" }, { action: "关闭搜索、引用回复或事项面板", keys: "Esc" },
       ]}>{item => <View style={{ ...row, paddingVertical: 12, borderBottomWidth: 1, borderColor: c.line }}><Text style={{ flex: 1, color: c.text, fontSize: 14 }}>{item().action}</Text><Text style={{ color: c.muted, fontSize: 13 }}>{item().keys}</Text></View>}</Each></Scroll></If>
-      <If when={s.section() === "about"}><View style={{ gap: 8 }}><Text style={{ fontSize: 20, fontWeight: "600", color: c.text }}>Tidepool · 水族馆</Text>
+      <If when={s.section() === "about"}><View style={{ gap: 8 }}><Text style={{ fontSize: 20, fontWeight: "600", color: c.text }}>Jelli · 水母</Text>
         <Note text={`版本 ${manifest.version}`} /><Note text="与本机 Agent 聊天，管理它们的任务和记忆。" /></View></If>
     </View>
   </Dialog>;

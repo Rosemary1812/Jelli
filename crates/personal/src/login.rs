@@ -20,7 +20,7 @@ pub fn access() -> Result<()> {
     if claims["exp"].as_u64().unwrap_or_default()
         <= SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() + 60
     {
-        return Err("Codex login needs refresh. Open Codex, then reconnect Tidepool.".into());
+        return Err("Codex login needs refresh. Open Codex, then reconnect Jelli.".into());
     }
     println!("{access}");
     Ok(())

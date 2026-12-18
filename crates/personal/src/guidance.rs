@@ -11,6 +11,7 @@ pub fn delivered(m: &Message) -> bool {
             | "accepted"
             | "unconfirmed"
             | "paused"
+            | "not_sent"
             | "saved"
             | "deferred"
             | "outdated"
@@ -23,6 +24,20 @@ pub fn delivered(m: &Message) -> bool {
 }
 
 impl Member {
+    pub fn resume_input(&mut self, mid: &str) -> Result<(), String> {
+        let Some(index) = self.queue.iter().position(|q| q.id == mid) else { return Ok(()) };
+        let q = &self.queue[index];
+        if !matches!(q.status.as_str(), "paused" | "not_sent") { return Ok(()); }
+        if self.sending() { return Err("请等待当前执行结束".into()); }
+        if q.status == "not_sent" {
+            self.require_connection()?;
+        } else {
+            self.queue[index].require_resume = false;
+        }
+        self.delivery(mid, "queued");
+        Ok(())
+    }
+
     pub fn delivery(&mut self, mid: &str, status: &str) {
         let Some(q) = self.queue.iter_mut().find(|q| q.id == mid) else {
             return;
@@ -33,6 +48,20 @@ impl Member {
             .iter_mut()
             .filter(|m| m.id == mid || q.joined.contains(&m.id))
         {
+            if m.role == "agent" {
+                let turn = match status {
+                    "guided" => Some(&q.parent),
+                    "sending" => Some(&q.id),
+                    _ => None,
+                };
+                if let Some(turn) = turn {
+                    if turn == &m.id {
+                        self.agent_turns.remove(&m.id);
+                    } else if !turn.is_empty() {
+                        self.agent_turns.insert(m.id.clone(), turn.clone());
+                    }
+                }
+            }
             m.status_detail.clear();
             m.status = if status == "queued" && !q.parent.is_empty() {
                 "guiding"

@@ -63,7 +63,7 @@ fn delivery_stage(status: &str) -> &'static str {
         "queued" => "queued",
         "guiding" => "guiding",
         "sending" | "dispatching" => "delivering",
-        "accepted" | "sent" => "delivered",
+        "accepted" | "sent" | "guided" => "delivered",
         "deferred" => "deferred_to_next_turn",
         "paused" | "saved" => "paused",
         "failed" => "failed",
@@ -137,7 +137,7 @@ impl Workspace {
                 task.map(|t| t.status.clone()),
                 agent_id,
                 agent_name,
-                target.session.clone(),
+                self.conversation_id(target, task).to_owned(),
             )
         };
 
@@ -292,10 +292,21 @@ impl Workspace {
             .ok_or_else(|| format!("未找到消息：{mid}"))?;
         let msg = &target.messages[pos];
 
-        // Look for the first assistant reply following this message
+        // The runtime keys each assistant message to the input that drove the turn.
+        // Adjacent queued inputs may both precede the first assistant response.
+        let turn = target.agent_turns.get(&mid).unwrap_or(&mid);
+        let first = format!("reply:{turn}");
         let reply = target.messages[pos + 1..]
             .iter()
-            .find(|m| m.role == "assistant")
+            .rev()
+            .find(|m| {
+                m.role == "assistant"
+                    && m.status != "outdated"
+                    && (m.id == first
+                        || m.id.strip_prefix("reply:part:")
+                            .and_then(|part| part.split_once(':'))
+                            .is_some_and(|(_, input)| input == turn))
+            })
             .map(|m| {
                 json!({
                     "id": m.id,
@@ -317,7 +328,7 @@ impl Workspace {
             "message_id": msg.id,
             "target_agent_id": target_agent_id,
             "target_agent_name": target_agent_name,
-            "session_id": target.session,
+            "session_id": self.conversation_id(target, task),
             "task_id": task.map(|t| t.id.as_str()).unwrap_or(""),
             "delivery_status": msg.status,
             "delivery_stage": delivery_stage(&msg.status),
@@ -415,6 +426,20 @@ mod tests {
             .unwrap();
         assert_eq!(steer_input.parent, "turn-1");
         assert!(steer_input.text.contains("即时补充"));
+        let target = w.member_mut(&mush).unwrap();
+        target.delivery(s_res["message_id"].as_str().unwrap(), "guided");
+        target.messages.push(Message {
+            id: "reply:turn-1".into(),
+            role: "assistant".into(),
+            text: "已按补充执行".into(),
+            status: "sent".into(),
+            ..Default::default()
+        });
+        let status = |mid: &Value| w.agent_message_status(&json!({
+            "target_id": mush, "message_id": mid
+        })).unwrap();
+        assert_eq!(status(&s_res["message_id"])["reply"]["text"], "已按补充执行");
+        assert!(status(&q_res["message_id"])["reply"].is_null());
     }
 
     #[test]
@@ -447,9 +472,10 @@ mod tests {
             .unwrap_err();
         assert!(err.contains("防循环保护"), "{err}");
 
+        let second = w.member(&mush).unwrap().messages[1].id.clone();
         // Status query returns delivery status & reply when present
         w.member_mut(&mush).unwrap().messages.push(Message {
-            id: "rep-1".into(),
+            id: "reply:msg-fixed".into(),
             role: "assistant".into(),
             text: "收到，还差单测".into(),
             status: "sent".into(),
@@ -460,6 +486,20 @@ mod tests {
             .agent_message_status(&json!({"target_id": mush, "message_id": "msg-fixed"}))
             .unwrap();
         assert_eq!(st["reply"]["text"], "收到，还差单测");
+        let query = json!({"target_id": mush, "message_id": second});
+        let waiting = w.agent_message_status(&query).unwrap();
+        assert_eq!(waiting["delivery_status"], "queued");
+        assert!(waiting["reply"].is_null());
+        let m = w.member_mut(&mush).unwrap();
+        m.delivery(&second, "sending");
+        m.messages.push(Message {
+            id: format!("reply:part:example:{second}"),
+            role: "assistant".into(),
+            text: "第二条回复".into(),
+            status: "sent".into(),
+            ..Default::default()
+        });
+        assert_eq!(w.agent_message_status(&query).unwrap()["reply"]["text"], "第二条回复");
     }
 
     #[test]
@@ -502,6 +542,7 @@ mod tests {
                 &json!({"task_id": tid, "text": "只改接口", "mode": "steer"}),
             )
             .unwrap();
+        assert_eq!(steer_task["session_id"], tid);
         let q_item = w
             .member(&mush)
             .unwrap()
