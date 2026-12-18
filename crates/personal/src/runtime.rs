@@ -532,13 +532,20 @@ fn run_turn(
                         let source_identity = w.member(aid)?.identity().to_owned();
                         let task_id = q.assignment.clone().unwrap_or_default();
                         let method_name = text(&v, "method");
+                        let task_depth = w
+                            .tasks
+                            .iter()
+                            .find(|t| t.id == task_id)
+                            .map(|t| t.event_chain_depth.min(u8::MAX as u32) as u8)
+                            .unwrap_or(0);
+                        let depth = q.event_chain_depth.max(task_depth);
                         w.member_mut(aid)?.approvals.push(Approval {
                             id: key.clone(),
                             task_id: task_id.clone(),
                             method: method_name.clone(),
-                            detail: detail.clone(),
+                            detail,
                             status: "pending".into(),
-                            event_chain_depth: q.event_chain_depth as u32,
+                            event_chain_depth: depth as u32,
                             ..Default::default()
                         });
                         w.dispatch_event_internal(
@@ -546,9 +553,9 @@ fn run_turn(
                             "approval_pending",
                             &source_identity,
                             &task_id,
-                            json!({"approval_id": key, "method": method_name, "detail": detail}),
+                            json!({"approval_id": key, "method": method_name}),
                             &format!("approval_pending:{key}"),
-                            q.event_chain_depth,
+                            depth,
                         );
                         Ok(())
                     })?;

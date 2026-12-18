@@ -106,14 +106,22 @@ impl App {
         let result: Result<&str, String> = (|| {
             self.edit(|w| {
                 let source_identity = w.member(aid)?.identity().to_owned();
-                let a = w.member_mut(aid)?;
-                let turn = a.queue.iter().find(|q| q.status == "sending").ok_or("回合已结束")?;
-                let task_id = turn.assignment.clone().unwrap_or_default();
-                let depth = turn.event_chain_depth;
+                let (task_id, turn_depth) = {
+                    let a = w.member(aid)?;
+                    let turn = a.queue.iter().find(|q| q.status == "sending").ok_or("回合已结束")?;
+                    (turn.assignment.clone().unwrap_or_default(), turn.event_chain_depth)
+                };
+                let task_depth = w
+                    .tasks
+                    .iter()
+                    .find(|t| t.id == task_id)
+                    .map(|t| t.event_chain_depth.min(u8::MAX as u32) as u8)
+                    .unwrap_or(0);
+                let depth = turn_depth.max(task_depth);
                 let detail = format!("{method}（4 分钟后过期）\n{args}");
-                a.approvals.push(Approval {
+                w.member_mut(aid)?.approvals.push(Approval {
                     id: key.clone(), task_id: task_id.clone(),
-                    method: format!("workspace/{method}"), detail: detail.clone(),
+                    method: format!("workspace/{method}"), detail,
                     status: "pending".into(),
                     event_chain_depth: depth as u32,
                     ..Default::default()
@@ -123,7 +131,7 @@ impl App {
                     "approval_pending",
                     &source_identity,
                     &task_id,
-                    json!({"approval_id": key, "method": format!("workspace/{method}"), "detail": detail}),
+                    json!({"approval_id": key, "method": format!("workspace/{method}")}),
                     &format!("approval_pending:{key}"),
                     depth,
                 );

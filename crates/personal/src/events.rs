@@ -546,7 +546,7 @@ impl Workspace {
                         "goal": body,
                         "permission": effective_cap.label(),
                     }),
-                    false,
+                    true,
                     false,
                     root_path,
                 ) {
