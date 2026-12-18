@@ -593,13 +593,7 @@ impl App {
             "resume_guidance" => {
                 let mid = required(args, "id")?;
                 self.mutate(method,args,&aid,engine,|w| {
-                    let a = w.member_mut(&aid)?;
-                    if a.sending() { return Err("请等待当前执行结束".into()); }
-                    if let Some(q) = a.queue.iter_mut().find(|q| q.id == mid && q.status == "paused") {
-                        q.require_resume = false;
-                        a.delivery(&mid, "queued");
-                    }
-                    Ok(())
+                    w.member_mut(&aid)?.resume_input(&mid)
                 })?;
                 self.wake_pending();
                 Ok(json!(true))

@@ -2,6 +2,7 @@ import { Canvas, Path2D, mount, cleanup, openUrl, createAnimatedValue, Easing, r
 import { Button, Dialog, Input, Popover, TextView, Tooltip } from "nsh/base";
 import { currentWindow, Tray } from "nsh/desktop";
 import { Personal } from "personal/native";
+import { MessageRetry } from "./MessageRetry";
 import { AttachmentPreview, Media } from "./Media";
 import { gear16, markGithub16 } from "./vendor/octicons/paths";
 import avatar from "./assets/avatar.svg";
@@ -52,7 +53,7 @@ function PermissionShield(p: { mode?: string; color: string; size?: number }) {
   }} />;
 }
 const statuses: Record<string, string> = {
-  paused: "补充已保留，尚未生效", unconfirmed: "接收未确认，请核查后再发送",
+  not_sent: "未发出", paused: "补充已保留，尚未生效", unconfirmed: "接收未确认，请核查后再发送",
   waiting: "等待协作结果", idle: "随时在这里", connecting: "正在连接", running: "正在处理", starting: "准备执行", approval: "需要你确认", stopping: "正在停止", review: "等待检查", completed: "已完成", failed: "执行失败", error: "连接有问题", cancelled: "已停止", unknown: "需要核查", queued: "等待发送", sent: "已发送", sending: "正在发送", interrupted: "已中断" };
 const status = (value: string) => statuses[value] ?? value;
 function MessageStatus(p: { message: () => Message }) {
@@ -473,6 +474,29 @@ function App() {
       if (!inReply && key === agentId()) draft.set(value); else if (reply()?.id === key) replyDraft.set(value);
     });
   }
+  const retrying = signal<{ agent: string; id: string } | null>(null);
+  const bannerError = computed(() => {
+    const snapshot = state();
+    const error = snapshot?.error;
+    if (!error || snapshot.messages.some(m => m.role === "user" && m.status === "not_sent" && m.statusDetail === error)) return "";
+    return error;
+  });
+  async function retryMessage(message: Message) {
+    if (message.status !== "not_sent" || retrying() || busy() || sending() || connectionError()) return;
+    const aid = agentId();
+    retrying.set({ agent: aid, id: message.id });
+    // Keep fast local acknowledgements visible and absorb a second click.
+    const feedback = new Promise<void>(resolve => setTimeout(resolve, 450));
+    try {
+      await Personal.resumeGuidance(aid, message.id);
+      await refresh();
+    } catch (e) {
+      if (aid === agentId()) notice.set(String(e));
+    } finally {
+      await feedback;
+      retrying.set(null);
+    }
+  }
   function MessageRow(p: { message: () => Message; thread?: boolean }) {
     let anchor: ViewRef | undefined;
     const hovered = signal(false);
@@ -490,6 +514,7 @@ function App() {
     const entering = arrivals.delete(p.message().id) && Date.now() - arrivalTime < 350;
     const lift = entering ? createAnimatedValue(9) : undefined;
     let started = false;
+    const retryPending = () => retrying()?.agent === agentId() && retrying()?.id === p.message().id;
     const showStatus = () => ["failed", "error", "unknown", "interrupted", "cancelled", "unconfirmed", "paused"].includes(p.message().status);
     return <View testID={`message-${p.message().id}`} style={{ width: "100%", maxWidth: width(), alignSelf: "center", backgroundColor: highlightedMessage() === p.message().id ? c.card : "transparent", paddingHorizontal: 20, paddingVertical: 7, alignItems: user() ? "flex-end" : "flex-start" }}>
       <If when={source()}><View style={{ alignSelf: source()?.role === "user" ? "flex-end" : "flex-start", maxWidth: "88%" }}>
@@ -521,6 +546,10 @@ function App() {
         <Canvas style={{ width: 16, height: 16 }} draw={ctx => { ctx.strokeStyle = c.text; ctx.lineWidth = 1.4; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.beginPath(); ctx.moveTo(13, 3); ctx.lineTo(13, 7); ctx.quadraticCurveTo(13, 9, 11, 9); ctx.lineTo(3, 9); ctx.moveTo(6, 6); ctx.lineTo(3, 9); ctx.lineTo(6, 12); ctx.stroke(); }} />
       </Button></If>
       </View>
+      <If when={user() && (p.message().status === "not_sent" || (retryPending() && ["queued", "sending"].includes(p.message().status)))}>
+        <MessageRetry id={p.message().id} reason={p.message().statusDetail ?? ""} pending={retryPending()}
+          disabled={Boolean(retrying() || connectionError()) || busy() || sending()} retry={() => { void retryMessage(p.message()); }} />
+      </If>
       <Each of={p.message().content ?? []}>{content => <If when={content().kind === "ui"} else={<Media content={content()} />}><GenUI content={content} /></If>}</Each>
       <If when={card()} else={<View style={row}>
         <If when={p.message().relatedAgentId}><Action label={agentName(p.message().relatedAgentId) ?? "打开 Agent"} onPress={() => openAgent(p.message().relatedAgentId)} /></If>
@@ -734,7 +763,7 @@ function App() {
       <Text style={{ flex: 1, fontSize: 14, color: c.text }}>这位助手需要更换本地 Agent 才能继续工作。</Text>
       <Action id="migrate-agent" label="选择新连接" primary onPress={() => { panel.set("closed"); reply.set(null); migrating.set(true); }} />
     </View></If>
-    <If when={state()?.setup === "ready" && (notice() || connectionError() || state()?.error || ["connecting", "stopping"].includes(state()?.mainStatus ?? ""))}><View style={{ ...row, paddingHorizontal: 20, paddingVertical: 8, backgroundColor: dark() ? "#392a28" : "#fbefec" }}><Text style={{ flex: 1, fontSize: 12, color: "#b45147", numberOfLines: 3 }}>{notice() || connectionError() || state()?.error || (state()?.mainStatus === "stopping" ? "正在等待停止确认。无响应时可强制重连，未确认的输入不会重发。" : "正在连接…")}</Text><Action id="reconnect" label={state()?.mainStatus === "stopping" ? "强制重连" : "重连"} onPress={() => { void act(() => connectionError() ? Personal.start() : Personal.reconnect(agentId())); }} /><Action label="设置" onPress={() => { openActivity(); }} /></View></If>
+    <If when={state()?.setup === "ready" && (notice() || connectionError() || bannerError() || ["connecting", "stopping"].includes(state()?.mainStatus ?? ""))}><View style={{ ...row, paddingHorizontal: 20, paddingVertical: 8, backgroundColor: dark() ? "#392a28" : "#fbefec" }}><Text style={{ flex: 1, fontSize: 12, color: "#b45147", numberOfLines: 3 }}>{notice() || connectionError() || bannerError() || (state()?.mainStatus === "stopping" ? "正在等待停止确认。无响应时可强制重连，未确认的输入不会重发。" : "正在连接…")}</Text><Action id="reconnect" label={state()?.mainStatus === "stopping" ? "强制重连" : "重连"} onPress={() => { void act(() => connectionError() ? Personal.start() : Personal.reconnect(agentId())); }} /><Action label="设置" onPress={() => { openActivity(); }} /></View></If>
     <View onLayout={e => transcriptTop.set(e.bounds.origin.y)} style={{ flex: 1, opacity: reply() ? 0.30 : 1,
       transitionProperty: "opacity", transitionDuration: reduceMotion() ? 0 : 280 }}>
     <If when={messages().length > 0} else={<View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 10, paddingHorizontal: 28, paddingBottom: 72 }}><Text style={{ fontSize: 20, color: c.text }}>{state()?.setup === "ready" ? "今天，想一起处理什么？" : "这里还没有聊天记录"}</Text><If when={state()?.setup === "ready"}><Text style={{ fontSize: 14, color: c.muted }}>给助手发一条消息，或从这个问题开始。</Text><Action id="conversation-starter" label="你能帮我做什么？" onPress={() => { if (!draft().trim()) edit("你能帮我做什么？"); mainInput?.focus(); }} /></If></View>}>
