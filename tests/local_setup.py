@@ -27,7 +27,7 @@ def running(home, binary=DAEMON, extra_path=None):
 
         def rpc(method, **args):
             result = subprocess.run([DAEMON, 'rpc', method, json.dumps(args)],
-                                    env=env, capture_output=True, text=True, timeout=12)
+                                    env=env, capture_output=True, text=True, timeout=35 if method == 'create_assistant' else 12)
             if result.returncode:
                 raise ValueError(result.stderr)
             return json.loads(result.stdout)
@@ -215,6 +215,9 @@ def test_creation_models():
             rpc('complete_setup', **dict(cfg, name='小满', connection=proof))
             rejected(rpc, 'create_assistant', name='无效', model='missing', **look)
             default = rpc('create_assistant', name='默认', model='', **look)
+            # A valid Codex handshake can outlast the ordinary ten-second RPC deadline.
+            codex = home / 'codex'
+            codex.write_text(codex.read_text().replace('#!/bin/sh\n', '#!/bin/sh\nsleep 11\n'))
             explicit = rpc('create_assistant', name='指定', model='fixture-reasoner', **look)
             pi = rpc('create_assistant', name='多厂商', engine='pi', model='local', provider='openai', **look)
         with running(home) as rpc:
