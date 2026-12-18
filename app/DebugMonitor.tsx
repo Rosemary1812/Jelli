@@ -2,6 +2,7 @@ import { computed, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import type { Personal } from "personal/native";
 import { c, dark, row } from "./palette";
+import { engineSummary } from "./AgentEngineEditor";
 import { Note, SettingButton } from "./SettingsControls";
 import { clockTime, timestamp } from "./sidebar-dates";
 import { filterEvents, isError, taskTree, type DebugEvent } from "./debug-data";
@@ -32,6 +33,10 @@ export function DebugMonitor(p: {
   const names = computed(() => new Map(p.snapshot()?.agents.map(agent => [agent.id, agent.name])));
   const name = (id: string) => names().get(id) || id;
   const route = (from: string, to: string) => [name(from), name(to)].filter(Boolean).join(" → ");
+  const currentEngine = computed(() => {
+    const settings = p.snapshot()?.settings;
+    return settings ? engineSummary(settings) : "";
+  });
   const tree = computed(() => taskTree(p.snapshot()?.tasks ?? []));
   const events = computed(() => filterEvents(frozen() ?? p.events(), tab(), query(), name));
   const switchTo = (next: string) => {
@@ -53,7 +58,7 @@ export function DebugMonitor(p: {
         </View>
         <Text style={{ fontSize: 12, color: c.muted }}>{agent().kernel} · {agent().id}</Text>
         <If when={agent().id === p.snapshot()?.selectedAgentId}>
-          <Text style={{ color: c.text, fontSize: 12 }}>当前助手 · {p.snapshot()?.settings.model || p.snapshot()?.settings.codexModel || "默认模型"} · {p.snapshot()?.effectivePermissionMode}</Text>
+          <Text style={{ color: c.text, fontSize: 12 }}>当前助手 · {currentEngine()} · {p.snapshot()?.effectivePermissionMode}</Text>
         </If>
       </View>}</Each>
     </If>
