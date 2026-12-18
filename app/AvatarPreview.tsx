@@ -7,7 +7,7 @@ import { avatarLabels, type AvatarState } from "./avatar-state";
 const states: AvatarState[] = ["idle", "thinking", "responding", "sending", "queued", "waiting", "failed", "interrupted", "working"];
 function Preview() {
   const state = signal<AvatarState>("idle"), still = signal(false);
-  const window = currentWindow(); window.set({ title: "Tidepool 头像动画 · 测试" }); window.focus();
+  const window = currentWindow(); window.set({ title: "Jelli 头像动画 · 测试" }); window.focus();
   return <View style={{ flex: 1, padding: 30, gap: 24, alignItems: "center", backgroundColor: "#faf9f7" }}>
     <Text style={{ fontSize: 18, color: "#262529" }}>状态动画预览（测试界面）</Text>
     <Avatar size={160} state={state()} static={still()} id="preview-avatar" />

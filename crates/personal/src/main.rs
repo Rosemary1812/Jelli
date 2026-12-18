@@ -3,6 +3,7 @@ mod awareness;
 mod collaboration;
 mod events;
 mod cli;
+mod debug;
 mod messaging;
 mod engine;
 mod login;
@@ -58,6 +59,7 @@ fn required(v: &Value, k: &str) -> Result<String, String> {
     }
 }
 struct Database {
+    trace: debug::Trace,
     conn: Connection,
     state: Workspace,
 }
@@ -84,14 +86,16 @@ impl App {
         let result = f(&mut next)?;
         next.sequence = next.sequence.wrapping_add(1);
         let bytes = serde_json::to_string(&next).map_err(|e| e.to_string())?;
+        let mut pending = db.trace.pending();
         let tx=db.conn.unchecked_transaction().map_err(|e|e.to_string())?;
-        operations::record(&tx,&db.state,&next).map_err(|e|e.to_string())?;
+        operations::record(&tx,&db.state,&next,&mut pending).map_err(|e|e.to_string())?;
         tx.execute(
                 "INSERT OR REPLACE INTO agents_workspace VALUES(1,?1)",
                 [bytes],
             )
             .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e|e.to_string())?;
+        db.trace.commit(pending);
         db.state = next;
         Ok(result)
     }
@@ -212,8 +216,32 @@ impl App {
         {
             return Err("此操作只允许用户使用".into());
         }
+        let tool = if engine.is_some() && method != "context" {
+            let mut db = self.db.lock().unwrap();
+            let Database { state, trace, .. } = &mut *db;
+            if trace.enabled() && let Ok(member) = state.member(&aid) {
+                let task = member.queue.iter().find(|q| q.status == "sending")
+                    .and_then(|q| q.assignment.as_deref()).unwrap_or_default();
+                trace.push("tool", member.identity(), "", task, "started", method);
+                Some((member.identity().to_owned(), task.to_owned()))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let result = self.dispatch(method, args, engine, aid);
+        if let Some((agent, task)) = tool {
+            let status = if result.is_ok() { "completed" } else { "failed" };
+            self.db.lock().unwrap().trace.push("tool", &agent, "", &task, status, method);
+        }
+        result
+    }
+
+    fn dispatch(&self, method: &str, args: &Value, engine: Option<&str>, aid: String) -> Result<Value, String> {
         let snapshot = || self.db.lock().unwrap().state.view(&aid);
         match method {
+            "debug_events" => self.db.lock().unwrap().trace.command(&required(args,"action")?),
             "workspace_search" => Ok(json!(self.db.lock().unwrap().state.search(&text(args, "query")))),
             "setup_receipt" => {
                 let key = format!("false:{aid}:{}", required(args, "request_id")?);
@@ -371,6 +399,25 @@ impl App {
                 let key = text(args, "engine");
                 if !key.is_empty() {
                     self.select_local_engine(&mut settings, &key)?;
+                }
+                if args["kernel"].as_str().is_some_and(|k| k != settings.kernel) {
+                    return Err("内核已变化，请重新打开创建窗口".into());
+                }
+                // A missing model inherits the profile. An explicit empty value requests CLI defaults.
+                let selected = args["model"].as_str();
+                if let Some(id) = selected {
+                    settings.thinking_effort.clear();
+                    match settings.kernel.as_str() {
+                        "codex" => id.clone_into(&mut settings.codex_model),
+                        "pi" => {
+                            id.clone_into(&mut settings.model);
+                            settings.provider = if id.is_empty() { String::new() } else { text(args, "provider") };
+                        }
+                        "claude" if !id.is_empty() => return Err("Claude Code 仅支持默认模型".into()),
+                        _ => id.clone_into(&mut settings.acp_model),
+                    }
+                }
+                if !key.is_empty() || selected.is_some() {
                     connection::probe(&settings)?;
                 }
                 self.mutate(method,args,&aid,engine,|w| {
@@ -739,13 +786,7 @@ impl App {
             "resume_guidance" => {
                 let mid = required(args, "id")?;
                 self.mutate(method,args,&aid,engine,|w| {
-                    let a = w.member_mut(&aid)?;
-                    if a.sending() { return Err("请等待当前执行结束".into()); }
-                    if let Some(q) = a.queue.iter_mut().find(|q| q.id == mid && q.status == "paused") {
-                        q.require_resume = false;
-                        a.delivery(&mid, "queued");
-                    }
-                    Ok(())
+                    w.member_mut(&aid)?.resume_input(&mid)
                 })?;
                 self.wake_pending();
                 Ok(json!(true))
@@ -1003,7 +1044,7 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
             }
             // Address this exact instance, even if another client has since replaced endpoint.json.
             call(&endpoint, "daemon_exit", json!({})).map_err(|detail| {
-                format!("旧版后台暂时无法退出（{detail}）。请在旧版 Tidepool 中处理待确认的请求，等待当前任务结束后重试启动。")
+                format!("旧版后台暂时无法退出（{detail}）。请在旧版 Jelli 中处理待确认的请求，等待当前任务结束后重试启动。")
             })?;
             exiting = Some(endpoint.token);
         }
@@ -1111,7 +1152,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (scheduler, jobs) = mpsc::sync_channel(1);
     let app = App {
         scheduler,
-        db: Arc::new(Mutex::new(Database { conn, state })),
+        db: Arc::new(Mutex::new(Database { conn, state, trace: debug::Trace::default() })),
         root: root.clone(),
         address: endpoint.address.clone(),
         tokens: Default::default(),

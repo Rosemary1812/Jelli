@@ -47,7 +47,7 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
                     continue
                 }
                 let content = UNMutableNotificationContent()
-                content.title = "水族馆"
+                content.title = "水母"
                 content.body = plan.body
                 content.sound = .default
                 content.userInfo = ["agent":plan.agent, "message":message, "home":batch.home]

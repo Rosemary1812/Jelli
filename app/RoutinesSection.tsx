@@ -1,6 +1,6 @@
 import { Canvas, Scroll, computed, Path2D, signal, Text, View } from "nsh";
 import { Button, Dialog, Input, Switch } from "nsh/base";
-import { Personal } from "personal/native";
+import type { Personal } from "personal/native";
 import { c, dark, row } from "./palette";
 import { dayLabel, clockTime } from "./sidebar-dates";
 
@@ -49,7 +49,7 @@ function Link(p: { label: string; press: () => void; danger?: boolean }) {
 
 type Size = { width: number; height: number };
 
-export function RoutinesSection(p: { viewport: Size; snapshot: () => Snapshot | null; refresh: () => Promise<void> }) {
+export function RoutinesSection(p: { client: typeof Personal; viewport: Size; snapshot: () => Snapshot | null; refresh: () => Promise<void> }) {
   const expanded = signal(false), selected = signal(""), showArchive = signal(false);
   const routines = computed(() => (p.snapshot()?.routines ?? [])
     .filter(r => !ended(r))
@@ -57,29 +57,30 @@ export function RoutinesSection(p: { viewport: Size; snapshot: () => Snapshot | 
   const archived = computed(() => (p.snapshot()?.routines ?? []).filter(ended));
   const visible = () => expanded() ? routines() : routines().slice(0, 5);
   function select(id: string) { selected.set(selected() === id ? "" : id); }
-  return <View testID="routines-section" style={{ gap: 7 }}>
-    <Text style={{ fontSize: 13, color: muted(), paddingHorizontal: 12 }}>定时任务</Text>
-    <View style={{ backgroundColor: c.card, borderRadius: 14, borderWidth: 1, borderColor: dark() ? c.line : "#ebebeb", paddingVertical: 4, paddingHorizontal: 5 }}>
-      <If when={!routines().length}><Text style={{ color: muted(), fontSize: 13, padding: 12 }}>试试在聊天里说「每晚九点发今天的资讯」</Text></If>
-      <Each of={visible()} key={r => r.id}>{r => <RoutineRow viewport={p.viewport} routine={r} refresh={p.refresh}
-        open={selected() === r().id} select={() => select(r().id)} />}</Each>
-      <If when={routines().length > 5}>
-        <View style={{ alignItems: "center", paddingTop: 4 }}><Link label={expanded() ? "收起" : "查看更多"} press={() => expanded.set(!expanded())} /></View>
-      </If>
-      <If when={archived().length > 0}>
-        <View style={{ alignItems: "center" }}>
-          <Link label={showArchive() ? "收起已结束的任务" : "查看已结束的任务"} press={() => showArchive.set(!showArchive())} />
-        </View>
-        <If when={showArchive()}>
-          <Each of={archived()} key={r => r.id}>{r => <RoutineRow viewport={p.viewport} routine={r} refresh={p.refresh}
-            open={selected() === r().id} select={() => select(r().id)} />}</Each>
+  return <If when={routines().length > 0 || archived().length > 0}>
+    <View testID="routines-section" style={{ gap: 7 }}>
+      <Text style={{ fontSize: 13, color: muted(), paddingHorizontal: 12 }}>定时任务</Text>
+      <View style={{ backgroundColor: c.card, borderRadius: 14, borderWidth: 1, borderColor: dark() ? c.line : "#ebebeb", paddingVertical: 4, paddingHorizontal: 5 }}>
+        <Each of={visible()} key={r => r.id}>{r => <RoutineRow client={p.client} viewport={p.viewport} routine={r} refresh={p.refresh}
+          open={selected() === r().id} select={() => select(r().id)} />}</Each>
+        <If when={routines().length > 5}>
+          <View style={{ alignItems: "center", paddingTop: 4 }}><Link label={expanded() ? "收起" : "查看更多"} press={() => expanded.set(!expanded())} /></View>
         </If>
-      </If>
+        <If when={archived().length > 0}>
+          <View style={{ alignItems: "center" }}>
+            <Link label={showArchive() ? "收起已结束的任务" : "查看已结束的任务"} press={() => showArchive.set(!showArchive())} />
+          </View>
+          <If when={showArchive()}>
+            <Each of={archived()} key={r => r.id}>{r => <RoutineRow client={p.client} viewport={p.viewport} routine={r} refresh={p.refresh}
+              open={selected() === r().id} select={() => select(r().id)} />}</Each>
+          </If>
+        </If>
+      </View>
     </View>
-  </View>;
+  </If>;
 }
 
-function RoutineRow(p: { viewport: Size; routine: () => Routine; refresh: () => Promise<void>; open: boolean; select: () => void }) {
+function RoutineRow(p: { client: typeof Personal; viewport: Size; routine: () => Routine; refresh: () => Promise<void>; open: boolean; select: () => void }) {
   const r = p.routine;
   const editing = signal(false);
   const saving = signal(false), error = signal(""), draft = signal(""), version = signal(0), confirm = signal(false);
@@ -87,7 +88,7 @@ function RoutineRow(p: { viewport: Size; routine: () => Routine; refresh: () => 
     if (saving()) return;
     saving.set(true); error.set("");
     try {
-      await Personal.changeSchedule(r().agentId, r().id, expected, operation, value);
+      await p.client.changeSchedule(r().agentId, r().id, expected, operation, value);
       if (operation === "cancel") p.select();
       await p.refresh();
       confirm.set(false); version.set(0); editing.set(false);

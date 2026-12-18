@@ -24,7 +24,7 @@ pub fn call(method: &str, args: Value) -> Result<Value> {
 fn invoke(params: &Value, report: bool) -> Result<String> {
     let name = required(params, "name")?;
     if !items(&SCHEMA).any(|t| t["name"] == name) {
-        return Err("未知的 Tidepool 工具".into());
+        return Err("未知的 Jelli 工具".into());
     }
     if report {
         emit(json!({"type":"tool_execution_start","toolName":name}));

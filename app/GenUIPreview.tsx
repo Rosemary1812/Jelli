@@ -1,3 +1,4 @@
+import { Personal } from "personal/native";
 import { colorScheme, mount, Scroll, setColorScheme, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { GenUI } from "./GenUI";
@@ -9,7 +10,7 @@ function Preview() {
   return <View style={{flex:1,padding:24,gap:16,backgroundColor:colorScheme()==="dark"?"#19191c":"#faf9f7"}}>
     <View style={{flexDirection:"row",gap:12}}><Button onPress={()=>setColorScheme(colorScheme()==="dark"?"light":"dark")}><Text style={{color:colorScheme()==="dark"?"white":"black"}}>切换明暗</Text></Button><Button onPress={()=>narrow.set(!narrow())}><Text style={{color:colorScheme()==="dark"?"white":"black"}}>切换窄宽</Text></Button></View>
     <View style={{flexDirection:"row",gap:16}}><Each of={["ready","error","submitted","unsupported"]}>{item=><Button onPress={()=>mode.set(item())}><Text style={{color:colorScheme()==="dark"?"white":"black"}}>{item()}</Text></Button>}</Each></View>
-    <Scroll style={{flex:1}}><View style={{width:narrow()?320:640,maxWidth:"100%",gap:16}}><GenUI content={content}/></View></Scroll>
+    <Scroll style={{flex:1}}><View style={{width:narrow()?320:640,maxWidth:"100%",gap:16}}><GenUI client={Personal} content={content}/></View></Scroll>
   </View>;
 }
 mount(Preview);

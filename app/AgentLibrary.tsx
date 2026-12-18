@@ -1,6 +1,6 @@
 import { Canvas, Path2D, colorScheme, computed, Scroll, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
-import { Personal } from "personal/native";
+import type { Personal } from "personal/native";
 import { agentFiles, fileDate, fileType, groupedFiles, type LibraryItem, type LibraryState } from "./library-data";
 
 const dark = () => colorScheme() === "dark";
@@ -24,7 +24,7 @@ function category(item: LibraryItem) {
   if (item.file.name.toLowerCase().endsWith(".svg")) return "图像";
   return { image: "图像", video: "视频", audio: "音频", file: "文档" }[item.file.kind];
 }
-export function AgentLibrary(p: { state: LibraryState }) {
+export function AgentLibrary(p: { client: typeof Personal; state: LibraryState }) {
   const query = signal("");
   const error = signal(""), previewing = signal("");
   const library = computed(() => agentFiles(p.state));
@@ -36,7 +36,7 @@ export function AgentLibrary(p: { state: LibraryState }) {
   async function preview(item: LibraryItem) {
     if (previewing()) return;
     error.set(""); previewing.set(item.file.path);
-    try { await Personal.previewMedia(item.file.path); }
+    try { await p.client.previewMedia(item.file.path); }
     catch (e) { error.set(`${item.file.name} · ${String(e)}`); }
     finally { previewing.set(""); }
   }
