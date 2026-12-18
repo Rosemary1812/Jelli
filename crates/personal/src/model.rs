@@ -590,7 +590,10 @@ impl Workspace {
                 .map(|m| m.related_task_id.clone())
                 .filter(|id| !id.is_empty())
         };
-        let pending_question = {
+        let pending_question = if task_id_was_inferred && !reply.starts_with("question:") {
+            // Ordinary chat, including a quote of another message, is not a task answer.
+            None
+        } else {
             let quoted_qid = reply.strip_prefix("question:");
             let candidates: Vec<(String, String, bool)> = self
                 .members
@@ -637,8 +640,6 @@ impl Workspace {
                 } else {
                     None
                 }
-            } else if reply.is_empty() && candidates.len() == 1 && !candidates[0].2 {
-                candidates.into_iter().next().map(|(qid, qtid, _)| (qid, qtid))
             } else {
                 None
             }
@@ -1541,6 +1542,23 @@ mod tests {
         }
         q
     }
+    #[test]
+    fn ordinary_chat_does_not_answer_a_lone_background_question() {
+        for mode in [SendMode::Steer, SendMode::Queue] {
+            let mut w = configured_workspace();
+            let owner = w.main.clone();
+            let tid = assign(&mut w, &owner, &owner);
+            let question = w.task_ask(&tid, &json!({"question":"LRU or LFU?"})).unwrap();
+            let quote = format!("question:{}", text(&question, "approval_id"));
+            w.chat(&owner, id(), "翻译论文".into(), String::new(), String::new(), mode).unwrap();
+            assert_eq!(w.members[&owner].queue.last().unwrap().text, "翻译论文");
+            assert_eq!(w.members[&tid].approvals[0].status, "pending");
+            assert!(!w.members[&tid].queue.iter().any(|q| q.text.contains("翻译论文")));
+            w.chat(&owner, id(), "LRU".into(), quote, String::new(), mode).unwrap();
+            assert_eq!(w.members[&tid].approvals[0].answer, "LRU");
+        }
+    }
+
     #[test]
     fn stopping_waiting_handoff_reports_only_to_assignee() {
         let mut w = configured_workspace();
