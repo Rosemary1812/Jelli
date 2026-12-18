@@ -10,7 +10,14 @@ async function call(method, args, signal) {
 const tools=JSON.parse(readFileSync(new URL("./tools.json",import.meta.url),"utf8"));
 export default function coordinator(pi){
   for(const {name,description,inputSchema} of tools){
-    pi.registerTool({name,label:name,description,parameters:inputSchema,async execute(_id,args,signal){return {content:[{type:"text",text:JSON.stringify(await call(name,args,signal))}]};}});
+    pi.registerTool({name,label:name,description,parameters:inputSchema,async execute(_id,args,signal){
+      const result = await call(name,args,signal);
+      if (result && typeof result === "object" && result._mcp_image && result._mcp_image.data && result._mcp_image.mimeType) {
+        const { _mcp_image, ...meta } = result;
+        return {content:[{type:"text",text:JSON.stringify(meta)},{type:"image",data:_mcp_image.data,mimeType:_mcp_image.mimeType}]};
+      }
+      return {content:[{type:"text",text:JSON.stringify(result)}]};
+    }});
   }
   pi.on("before_agent_start",async event=>{
     const context=await call("context",{});
