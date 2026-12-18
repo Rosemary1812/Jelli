@@ -455,13 +455,9 @@ impl Workspace {
                         }
                     })
                     .unwrap_or_default();
-                let session_id = if !isolated {
-                    task.id.as_str()
-                } else if !task.session.is_empty() {
-                    task.session.as_str()
-                } else {
-                    exec_member.map(|m| m.session.as_str()).unwrap_or(task.id.as_str())
-                };
+                let session_id = exec_member
+                    .map(|m| self.conversation_id(m, Some(task)))
+                    .unwrap_or(task.id.as_str());
                 let result_preview: String = task.result.chars().take(240).collect();
                 sessions.push(json!({
                     "session_id": session_id,
@@ -496,6 +492,14 @@ impl Workspace {
             "sessions": sessions,
             "pending_approvals": all_pending_approvals,
         }))
+    }
+
+    pub fn conversation_id<'a>(&self, member: &'a Member, task: Option<&'a Task>) -> &'a str {
+        match task {
+            Some(t) if !self.members.contains_key(&t.id) => &t.id,
+            Some(t) if !t.session.is_empty() => &t.session,
+            _ => &member.session,
+        }
     }
 
     pub fn session_read(&self, args: &Value) -> Result<Value, String> {
@@ -642,7 +646,7 @@ impl Workspace {
 
         if only_last_reply {
             return Ok(json!({
-                "session_id": target_member.session,
+                "session_id": self.conversation_id(target_member, target_task),
                 "kind": if target_task.is_some() { "background" } else { "main" },
                 "agent_id": owner_agent_id,
                 "agent_name": owner_name,
@@ -741,7 +745,7 @@ impl Workspace {
             .collect();
 
         Ok(json!({
-            "session_id": target_member.session,
+            "session_id": self.conversation_id(target_member, target_task),
             "kind": if target_task.is_some() { "background" } else { "main" },
             "agent_id": owner_agent_id,
             "agent_name": owner_name,
@@ -1075,6 +1079,13 @@ mod tests {
         let read_parent = w
             .session_read(&json!({"session_id": parent_entry["session_id"]}))
             .unwrap();
+        for compact in [false, true] {
+            let page = w.session_read(&json!({"task_id": parent, "only_last_reply": compact})).unwrap();
+            assert_eq!(page["session_id"], parent);
+            let next = w.session_read(&json!({"session_id": page["session_id"]})).unwrap();
+            assert_eq!(next["kind"], "background");
+            assert_eq!(next["messages"], read_parent["messages"]);
+        }
         let texts: Vec<_> = read_parent["messages"]
             .as_array()
             .unwrap()

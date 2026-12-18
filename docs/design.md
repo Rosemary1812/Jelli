@@ -34,7 +34,7 @@ Attachments are copied locally and handed to the execution assistant through the
 
 ## Agent documents
 
-Each Agent owns `agents/<id>/PROFILE.md` and `MEMORY.md` under `PERSONAL_HOME`. The same documents follow that Agent across projects, sessions and kernels. Tidepool manages the Agent’s identity and personal memory. Project conventions stay in the project. The marked name in the profile follows the Agent’s name. The previous standalone duty remains in the original SQLite settings for recovery. It is excluded from active identity, including after a rename. User-authored profile prose stays in place.
+Each Agent owns `agents/<id>/PROFILE.md` and `MEMORY.md` under `PERSONAL_HOME`. The same documents follow that Agent across projects, sessions and kernels. Jelli manages the Agent’s identity and personal memory. Project conventions stay in the project. The marked name in the profile follows the Agent’s name. The previous standalone duty remains in the original SQLite settings for recovery. It is excluded from active identity, including after a rename. User-authored profile prose stays in place.
 
 Every turn receives the current documents as background. They grant no permission to act. Each document has a 64 KiB input limit. If an external editor or a legacy import produces a larger file, the turn receives a size notice. The original stays on disk and an oversized memory cannot be overwritten through the model tool.
 

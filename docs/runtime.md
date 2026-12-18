@@ -2,7 +2,7 @@
 
 ## 分发与协议
 
-水族馆把连接检测、Codex app-server、Claude Code stream-json、ACP v1 和 MCP 桥接编入同一个 Rust 可执行文件。Pi 继续使用直连 RPC 和随包提供的扩展。开发版、预览包和独立 CLI 都由自己的后台启动对应子命令。后台协议版本升至 7，避免新客户端继续复用依赖旧脚本的后台。已有工作未结束时，沿用旧版的退出保护。
+水母把连接检测、Codex app-server、Claude Code stream-json、ACP v1 和 MCP 桥接编入同一个 Rust 可执行文件。Pi 继续使用直连 RPC 和随包提供的扩展。开发版、预览包和独立 CLI 都由自己的后台启动对应子命令。后台协议版本升至 7，避免新客户端继续复用依赖旧脚本的后台。已有工作未结束时，沿用旧版的退出保护。
 
 TypeScript 配合 Node.js 可以用异步流和 JSON 表达协议。独立分发还需要为每个支持的平台准备、签名和更新 Node 运行时。本机 Node 22.23.2 的 arm64 可执行文件为 112,937,728 字节，动态库来自系统。按后台的 8 个并发位置，分别启动 8 个 Node 行读取进程和 8 个 Rust 适配进程。写入一条 `get_state`，收到响应后用 `ps -o rss=` 取样。两组合计约 321 MiB 和 27 MiB。Node 端仅做行读取与 JSON 解析。数据包含共享页的重复计数，不含实际 Agent CLI，也不代表完整 TypeScript 实现或单进程复用方案的峰值。
 
@@ -26,7 +26,7 @@ Rust 方案复用后台的工作区请求、权限与持久化逻辑。每轮独
 以下命令会使用所选 CLI 已登录的账号，发送三轮测试消息。测试驱动在沙箱外使用 Python，包内后台和内核在沙箱内运行。Pi 测试预置旧登录配置，可用 `TEST_PI_MODEL` 指定已启用的模型。
 
 ```sh
-export TEST_DAEMON="$PWD/build/Tidepool.app/Contents/MacOS/personal-daemon"
+export TEST_DAEMON="$PWD/build/Jelli.app/Contents/MacOS/personal-daemon"
 export TEST_SANDBOX="$PWD/tests/no-python.sb"
 for kernel in pi codex claude devin; do
   python3 tests/engine_live.py "$kernel" || exit 1
