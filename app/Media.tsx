@@ -1,6 +1,6 @@
 import { AudioPlayer, cleanup, effect, colorScheme, Image, signal, Text, Video, View, type VideoRef } from "nsh";
 import { Button, Dialog, Tooltip } from "nsh/base";
-import { Personal } from "personal/native";
+import type { Personal } from "personal/native";
 import { parseFiles, fileSize, type MediaFile } from "./media-data";
 
 type Presentation = Awaited<ReturnType<typeof Personal.snapshot>>["messages"][number]["content"][number];
@@ -40,14 +40,14 @@ function Audio(p: { file: MediaFile }) {
     <Text style={{ color: muted(), fontSize: 12 }}>{time().toFixed(1)} / {duration().toFixed(1)} 秒</Text>
   </View><If when={error()}><Text style={{ color: "#b45147", fontSize: 12 }}>{error()}</Text></If></View>;
 }
-function FileCard(p: { file: MediaFile; width: number; grouped: boolean; zoom: () => void }) {
+function FileCard(p: { client: typeof Personal; file: MediaFile; width: number; grouped: boolean; zoom: () => void }) {
   const error = signal(""), imageState = signal<"loading" | "ready" | "failed">("loading"), ratio = signal(1.6);
   const paused = signal(true), videoTime = signal(0);
   let video: VideoRef | undefined;
   const imageHeight = () => p.grouped ? Math.round((p.width - 2) * .68) : Math.max(120, Math.min(280, (p.width - 2) / ratio()));
   const extension = () => p.file.name.split(".").at(-1)?.toUpperCase().slice(0, 7) || "FILE";
   async function open(reveal: boolean) {
-    try { await Personal.openMedia(p.file.path, reveal); } catch (e) { error.set(String(e)); }
+    try { await p.client.openMedia(p.file.path, reveal); } catch (e) { error.set(String(e)); }
   }
   function imageError() { imageState.set("failed"); error.set("图片无法读取，可打开文件检查"); }
   return <View testID={`media-${p.file.id}`} style={{ width: p.width, maxWidth: "100%", borderWidth: 1, borderColor: line(), borderRadius: 12, backgroundColor: paper(), overflow: "hidden" }}>
@@ -75,7 +75,7 @@ function FileCard(p: { file: MediaFile; width: number; grouped: boolean; zoom: (
     </View>
   </View>;
 }
-export function Files(p: { files: MediaFile[] }) {
+export function Files(p: { client: typeof Personal; files: MediaFile[] }) {
   const selected = signal<MediaFile | null>(null), scale = signal(1), width = signal(280), zoomError = signal(false);
   const images = () => p.files.filter(f => f.kind === "image");
   const columns = () => images().length > 1 && width() >= 330 ? 2 : 1;
@@ -85,7 +85,7 @@ export function Files(p: { files: MediaFile[] }) {
     selected.set(all[(index + delta + all.length) % all.length] ?? null); scale.set(1); zoomError.set(false);
   }
   return <View testID="media-group" onLayout={e => { if (e.bounds.size.width > 0) width.set(e.bounds.size.width); }} style={{ width: "100%", maxWidth: 560, gap: 10 }}>
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, alignItems: "flex-start" }}><Each of={p.files}>{file => <FileCard file={file()} width={cardWidth(file())} grouped={columns() > 1} zoom={() => { selected.set(file()); scale.set(1); zoomError.set(false); }} />}</Each></View>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, alignItems: "flex-start" }}><Each of={p.files}>{file => <FileCard client={p.client} file={file()} width={cardWidth(file())} grouped={columns() > 1} zoom={() => { selected.set(file()); scale.set(1); zoomError.set(false); }} />}</Each></View>
     <If when={selected()}>{file => <Dialog testID="media-gallery" accessibilityLabel="图片图库" onOpenChange={e => { if (!e.open) selected.set(null); }} backdropStyle={{ backgroundColor: "#000000bb" }} style={{ position: "absolute", left: "6%", right: "6%", top: 60, bottom: 60, padding: 16, gap: 12, backgroundColor: paper(), borderRadius: 18 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}><View style={{ flex: 1, minWidth: 0, gap: 4 }}><Text style={{ color: ink(), fontSize: 14, numberOfLines: 2 }}>{file().name}</Text><Text style={{ color: muted(), fontSize: 12 }}>{images().findIndex(f => f.id === file().id) + 1} / {images().length} · {Math.round(scale() * 100)}%</Text></View><Control label="关闭图库" short="关闭" press={() => selected.set(null)} /></View>
       <View style={{ flex: 1, overflow: "hidden", alignItems: "center", justifyContent: "center", backgroundColor: well(), borderRadius: 8 }}>
@@ -95,20 +95,20 @@ export function Files(p: { files: MediaFile[] }) {
     </Dialog>}</If>
   </View>;
 }
-export function Media(p: { content: Presentation }) {
+export function Media(p: { client: typeof Personal; content: Presentation }) {
   if (p.content.kind !== "files") return <Text style={{ color: ink() }}>此版本暂不支持该展示内容</Text>;
   if (p.content.version !== 1) return <Text style={{ color: ink() }}>请更新客户端以查看此展示</Text>;
-  try { return <Files files={parseFiles(p.content.data)} />; }
+  try { return <Files client={p.client} files={parseFiles(p.content.data)} />; }
   catch { return <Text style={{ color: "#b45147" }}>展示记录损坏，文字历史仍可查看</Text>; }
 }
-export function AttachmentPreview(p: { text: string }) {
+export function AttachmentPreview(p: { client: typeof Personal; text: string }) {
   const files = signal<MediaFile[]>([]), error = signal("");
   effect(() => {
     const text = p.text;
     let current = true;
     if (!text.includes("- `")) { files.set([]); return; }
-    void Personal.attachmentPreview(text).then(data => { if (current) { files.set(parseFiles(data)); error.set(""); } }).catch(e => { if (current) error.set(String(e)); });
+    void p.client.attachmentPreview(text).then(data => { if (current) { files.set(parseFiles(data)); error.set(""); } }).catch(e => { if (current) error.set(String(e)); });
     cleanup(() => { current = false; });
   });
-  return <View><If when={files().length}><Files files={files()} /></If><If when={error()}><Text style={{ color: "#b45147" }}>{error()}</Text></If></View>;
+  return <View><If when={files().length}><Files client={p.client} files={files()} /></If><If when={error()}><Text style={{ color: "#b45147" }}>{error()}</Text></If></View>;
 }

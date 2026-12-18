@@ -1,6 +1,6 @@
 import { cleanup, colorScheme, Scroll, signal, Text, View, type ViewStyle } from "nsh";
 import { Button, Dialog, Select } from "nsh/base";
-import { Personal } from "personal/native";
+import type { Personal } from "personal/native";
 import { kernelLabels } from "./engine-labels";
 import { Avatar } from "./Avatar";
 import type { Mascot } from "./sea-mascots";
@@ -14,7 +14,7 @@ type LocalEngine = Awaited<ReturnType<typeof Personal.localEngines>>[number];
 function engineName(kernel: string, custom: string) {
   return kernel === "custom" && custom.trim() ? custom.trim() : kernelLabels[kernel] ?? kernel;
 }
-function modelId(s: Settings) {
+export function modelId(s: Settings) {
   if (s.kernel === "pi") return s.model;
   if (s.kernel === "codex") return s.codexModel;
   return s.kernel === "claude" ? "" : s.acpModel;
@@ -59,7 +59,7 @@ export function Choice(p: { id: string; label: string; items: { value: string; t
   </View>;
 }
 
-export function AgentEngineEditor(p: { agentId: string; value: Settings; mascot: Mascot; tint: string; viewport: { width: number; height: number }; manage: (resume: () => void) => void; close: () => void }) {
+export function AgentEngineEditor(p: { client: typeof Personal; agentId: string; value: Settings; mascot: Mascot; tint: string; viewport: { width: number; height: number }; manage: (resume: () => void) => void; close: () => void }) {
   const id = p.agentId, original = p.value;
   const draft = signal<Settings>({ ...original });
   const managing = signal(false);
@@ -98,14 +98,14 @@ export function AgentEngineEditor(p: { agentId: string; value: Settings; mascot:
   function patch(values: Partial<Settings>) { draft.set({ ...draft(), ...values }); error.set(""); }
   async function discover() {
     scanError.set("");
-    try { const available = await Personal.localEngines(); if (active) engines.set(available); }
+    try { const available = await p.client.localEngines(); if (active) engines.set(available); }
     catch (e) { if (active) scanError.set(String(e)); }
   }
   async function probe() {
     const attempt = ++generation;
     catalog.set({ kind: "loading" });
     try {
-      const available = await Personal.engineModels(id, draft());
+      const available = await p.client.engineModels(id, draft());
       if (active && generation === attempt) {
         catalog.set({ kind: "ready", models: available });
         if (draft().thinkingEffort && !currentModel()?.efforts.includes(draft().thinkingEffort)) patch({ thinkingEffort: "" });
@@ -145,7 +145,7 @@ export function AgentEngineEditor(p: { agentId: string; value: Settings; mascot:
     if (saving() || modelUnavailable()) return;
     saving.set(true); error.set("");
     try {
-      await Personal.switchEngine(id, draft());
+      await p.client.switchEngine(id, draft());
       if (active) p.close();
     } catch (e) { if (active) error.set(String(e)); }
     finally { if (active) saving.set(false); }
