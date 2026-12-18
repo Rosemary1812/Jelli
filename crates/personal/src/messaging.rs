@@ -100,18 +100,33 @@ impl Workspace {
             .get(&sender_identity)
             .map(|m| m.settings.name.clone())
             .unwrap_or_else(|| sender.settings.name.clone());
+        let sender_base = sender
+            .effective_permission
+            .map(|p| p.min(sender.permission))
+            .unwrap_or(sender.permission);
         let sender_cap = sender
             .queue
             .iter()
             .find(|q| q.status == "sending")
             .and_then(|q| q.permission_cap)
-            .map(|c| c.min(sender.permission))
-            .unwrap_or(sender.permission);
+            .map(|c| c.min(sender_base))
+            .unwrap_or(sender_base);
 
         let (target_member_id, target_task_id, target_agent_id, target_agent_name, target_session) = {
             let (target, task) = resolve_target_member(self, args)?;
             if target.id == sender_aid || (task.is_none() && target.identity() == sender_identity) {
                 return Err("不能通过 agent_message 给自己发送消息".into());
+            }
+            if let Some(t) = task
+                && !matches!(
+                    t.status.as_str(),
+                    "queued" | "starting" | "running" | "waiting" | "approval"
+                )
+            {
+                return Err(format!(
+                    "任务 {} 已处于 {} 状态，不能通过 agent_message 直接发送；如需继续请使用 task_continue，或发往目标 Agent 主会话",
+                    t.id, t.status
+                ));
             }
             target.require_connection()?;
             let agent_id = target.identity().to_owned();
@@ -195,7 +210,7 @@ impl Workspace {
             .find(|q| {
                 matches!(q.status.as_str(), "sending" | "queued")
                     && !q.id.starts_with("routine:")
-                    && (target_task_id.is_some() || q.assignment.is_none())
+                    && q.assignment.as_deref() == target_task_id.as_deref()
                     && a.engine_for(Some(q)).1 == a.session
             })
             .map(|q| q.id.clone());
@@ -436,5 +451,78 @@ mod tests {
             .agent_message_status(&json!({"target_id": mush, "message_id": "msg-fixed"}))
             .unwrap();
         assert_eq!(st["reply"]["text"], "收到，还差单测");
+    }
+
+    #[test]
+    fn review_fixes_enforce_effective_permission_task_guards_and_deferred_agent_steer() {
+        let (dir, mut w, star, mush) = setup_pair();
+        // SEC_0001: downgraded effective_permission (Ask < Auto) caps forwarded message
+        w.member_mut(&star).unwrap().permission = model::Permission::Auto;
+        w.member_mut(&star).unwrap().effective_permission = Some(model::Permission::Ask);
+        w.agent_message(&star, &json!({"target_id": mush, "text": "受限请求"}))
+            .unwrap();
+        assert!(w.member(&mush).unwrap().queue[0].permission_cap == Some(model::Permission::Ask));
+        w.member_mut(&mush).unwrap().queue.clear();
+        w.member_mut(&mush).unwrap().messages.clear();
+
+        // BUG_0002 & BUG_0003: completed task is rejected; active task only steers its own turn
+        let ws_dir = dir.path().join("proj");
+        fs::create_dir_all(&ws_dir).unwrap();
+        w.member_mut(&mush).unwrap().settings.workspace = ws_dir.to_string_lossy().into_owned();
+        let tid = text(
+            &w.assign(
+                &star,
+                &json!({"title": "后端开发", "goal": "实现接口", "target_id": mush}),
+                false,
+                false,
+                dir.path(),
+            )
+            .unwrap(),
+            "id",
+        );
+        // Simulate another unrelated turn currently running ahead of task `tid`
+        {
+            let m = w.member_mut(&mush).unwrap();
+            m.enqueue("other-turn".into(), "主会话任务".into(), "主会话任务".into(), "user", String::new(), None);
+            m.delivery("other-turn", "sending");
+            m.queue.rotate_right(1);
+        }
+        let steer_task = w
+            .agent_message(
+                &star,
+                &json!({"task_id": tid, "text": "只改接口", "mode": "steer"}),
+            )
+            .unwrap();
+        let q_item = w
+            .member(&mush)
+            .unwrap()
+            .queue
+            .iter()
+            .find(|q| q.id == steer_task["message_id"].as_str().unwrap())
+            .unwrap();
+        // Must NOT attach to unrelated `other-turn`
+        assert_ne!(q_item.parent, "other-turn");
+
+        // Completed task rejects agent_message
+        w.tasks[0].status = "completed".into();
+        let err = w
+            .agent_message(&star, &json!({"task_id": tid, "text": "追问"}))
+            .unwrap_err();
+        assert!(err.contains("task_continue"), "{err}");
+
+        // BUG_0004: deferred agent steer degrades to queued next-turn execution instead of stalling paused
+        let m = w.member_mut(&mush).unwrap();
+        m.queue.clear();
+        m.messages.clear();
+        m.status = "running".into();
+        m.enqueue("parent-t".into(), "原任务".into(), "原任务".into(), "user", String::new(), None);
+        m.delivery("parent-t", "sending");
+        let turn = m.queue[0].clone();
+        m.enqueue("steer-a".into(), "补充".into(), "补充".into(), "agent", String::new(), None);
+        m.queue.last_mut().unwrap().parent = "parent-t".into();
+        m.delivery("steer-a", "deferred");
+        m.finish_guidance(&turn, "review");
+        assert_eq!(m.queue[0].id, "steer-a");
+        assert_eq!(m.queue[0].status, "queued");
     }
 }
