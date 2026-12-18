@@ -306,7 +306,7 @@ impl Turn {
         let result = match self.kernel.as_str() {
             "codex" => self.codex(&mut peer, message, &system),
             "claude" => self.claude(&mut peer, message),
-            _ => self.acp(&mut peer, message, system, &address),
+            _ => self.acp(&mut peer, message, system, &context, &address),
         };
         if peer.lost && peer.prompt_sent {
             return result;

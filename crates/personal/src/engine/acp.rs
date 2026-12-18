@@ -1,4 +1,48 @@
 use super::*;
+use sha2::{Digest, Sha256};
+
+fn context_fingerprint(context: &Value) -> String {
+    let agents: Vec<_> = items(&context["agents"])
+        .map(|a| {
+            json!({
+                "id": a["id"],
+                "name": a["name"],
+                "duty": a["duty"],
+                "kernel": a["kernel"],
+            })
+        })
+        .collect();
+    let out_of_band: Vec<_> = items(&context["recent_messages"])
+        .filter(|m| {
+            m["role"] == "agent"
+                || (m["role"] == "assistant" && field(m, "text").starts_with("提醒你："))
+        })
+        .map(|m| json!({"role": m["role"], "text": m["text"]}))
+        .collect();
+    let stable = json!({
+        "instructions": include_str!("instructions.txt"),
+        "agent_id": context["agent_id"],
+        "name": context["name"],
+        "kernel": context["kernel"],
+        "workspace": context["workspace"],
+        "agent_documents": context["agent_documents"],
+        "agents": agents,
+        "out_of_band": out_of_band,
+    });
+    format!("{:x}", Sha256::digest(stable.to_string().as_bytes()))
+}
+
+fn should_send_system(
+    method: &str,
+    previous_session: &str,
+    current_session: &str,
+    previous_fingerprint: &str,
+    current_fingerprint: &str,
+) -> bool {
+    method == "session/new"
+        || previous_session != current_session
+        || previous_fingerprint != current_fingerprint
+}
 pub(super) struct Acp<'a> {
     resumable: bool,
     peer: &'a mut Peer,
@@ -306,6 +350,7 @@ impl Turn {
         peer: &mut Peer,
         message: &str,
         mut system: String,
+        context: &Value,
         address: &Path,
     ) -> Result<()> {
         peer.deadline = Some(Instant::now() + Duration::from_secs(60));
@@ -319,11 +364,15 @@ impl Turn {
         let fresh = changed
             && (matches!(self.kernel.as_str(), "dsh" | "goose")
                 || self.kernel == "opencode" && self.mode == "full");
-        let session = field(&self.state, "session");
+        let previous_session = field(&self.state, "session").to_owned();
+        let previous_fingerprint = text(&self.state, "context_fingerprint");
+        let fingerprint = context_fingerprint(context);
         let history = text(&self.state, "history");
-        let method = if !fresh && !session.is_empty() && caps["loadSession"] == true {
+        let method = if !fresh && !previous_session.is_empty() && caps["loadSession"] == true {
             "session/load"
-        } else if !fresh && !session.is_empty() && caps["sessionCapabilities"]["resume"].is_object()
+        } else if !fresh
+            && !previous_session.is_empty()
+            && caps["sessionCapabilities"]["resume"].is_object()
         {
             "session/resume"
         } else {
@@ -342,18 +391,38 @@ impl Turn {
         if self.require_resume && method == "session/new" {
             return Err("原会话无法恢复，补充尚未发送。请核查执行记录后再继续".into());
         }
-        let info = acp.open(method, json!([server]), session)?;
-        if self.require_resume && info.get("sessionId").is_some_and(|actual| actual != session) {
+        let info = acp.open(method, json!([server]), &previous_session)?;
+        if self.require_resume
+            && info
+                .get("sessionId")
+                .is_some_and(|actual| actual != previous_session.as_str())
+        {
             return Err("恢复的会话不匹配，补充尚未发送".into());
         }
         let session = acp.session.clone();
+        let send_system = should_send_system(
+            method,
+            &previous_session,
+            &session,
+            &previous_fingerprint,
+            &fingerprint,
+        );
         self.save(
             &session,
-            json!({"history":history,"permission_mode":self.mode}),
+            json!({
+                "history": history,
+                "permission_mode": self.mode,
+                "context_fingerprint": if send_system { "" } else { previous_fingerprint.as_str() }
+            }),
         )?;
         acp.model(&info, &env::var("PERSONAL_ACP_MODEL").unwrap_or_default())?;
         acp.configure(&info, &self.mode, self.argv.iter().any(|s| s == "acp"))?;
-        let result = acp.request("session/prompt", json!({"sessionId":session,"prompt":[{"type":"text","text":system},{"type":"text","text":message}]}))?;
+        let prompt = if send_system {
+            json!([{"type":"text","text":system},{"type":"text","text":message}])
+        } else {
+            json!([{"type":"text","text":message}])
+        };
+        let result = acp.request("session/prompt", json!({"sessionId":session,"prompt":prompt}))?;
         usage(
             &result["usage"],
             if method == "session/new" {
@@ -370,7 +439,11 @@ impl Turn {
                 let start = h.char_indices().rev().nth(15999).map_or(0, |(i, _)| i);
                 self.save(
                     &session,
-                    json!({"history":&h[start..],"permission_mode":self.mode}),
+                    json!({
+                        "history": &h[start..],
+                        "permission_mode": self.mode,
+                        "context_fingerprint": fingerprint
+                    }),
                 )?;
             }
             reason => return Err(format!("ACP 回合未完成：{reason}").into()),
@@ -406,4 +479,62 @@ fn copilot_requires_matching_permission_ack() {
         &key,
         &target
     ));
+}
+
+#[test]
+fn resumed_acp_session_skips_system_prompt_unless_stable_context_changes() {
+    let base = json!({
+        "agent_id": "a1",
+        "name": "小满",
+        "kernel": "custom",
+        "workspace": "/tmp/ws",
+        "agent_documents": {"profile": "p1", "memory": "m1", "memory_revision": "r1"},
+        "agents": [{"id": "a1", "name": "小满"}],
+        "recent_messages": [{"role": "user", "text": "turn 1"}]
+    });
+    let mut only_messages_changed = base.clone();
+    only_messages_changed["recent_messages"] = json!([
+        {"role": "user", "text": "turn 1"},
+        {"role": "assistant", "text": "reply 1"}
+    ]);
+    only_messages_changed["agents"] = json!([{
+        "id": "a1",
+        "name": "小满",
+        "status": "running",
+        "activity": "thinking",
+        "last_message": "reply 1"
+    }]);
+    let mut memory_changed = base.clone();
+    memory_changed["agent_documents"]["memory"] = json!("m2");
+    let mut reminder_fired = only_messages_changed.clone();
+    reminder_fired["recent_messages"] = json!([
+        {"role": "user", "text": "turn 1"},
+        {"role": "assistant", "text": "reply 1"},
+        {"role": "assistant", "text": "提醒你：喝水"}
+    ]);
+    let mut task_supplemented = only_messages_changed.clone();
+    task_supplemented["recent_messages"] = json!([
+        {"role": "user", "text": "turn 1"},
+        {"role": "assistant", "text": "reply 1"},
+        {"role": "agent", "text": "向 执行 补充要求：加测试"}
+    ]);
+
+    let fp1 = context_fingerprint(&base);
+    let fp2 = context_fingerprint(&only_messages_changed);
+    let fp3 = context_fingerprint(&memory_changed);
+    let fp4 = context_fingerprint(&reminder_fired);
+    let fp5 = context_fingerprint(&task_supplemented);
+    assert_eq!(fp1, fp2);
+    assert_ne!(fp1, fp3);
+    assert_ne!(fp2, fp4);
+    assert_ne!(fp2, fp5);
+
+    assert!(should_send_system("session/new", "s1", "s1", &fp1, &fp1));
+    assert!(!should_send_system("session/load", "s1", "s1", &fp1, &fp2));
+    assert!(!should_send_system("session/resume", "s1", "s1", &fp1, &fp2));
+    assert!(should_send_system("session/load", "s1", "s1", &fp1, &fp3));
+    assert!(should_send_system("session/load", "s1", "s1", &fp2, &fp4));
+    assert!(should_send_system("session/load", "s1", "s1", &fp2, &fp5));
+    assert!(should_send_system("session/load", "s1", "s2", &fp1, &fp2));
+    assert!(should_send_system("session/load", "s1", "s1", "", &fp1));
 }
