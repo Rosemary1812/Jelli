@@ -468,14 +468,8 @@ impl Workspace {
                 let ext = Path::new(&name)
                     .extension()
                     .and_then(|s| s.to_str())
-                    .map(|s| {
-                        let clean: String = s
-                            .chars()
-                            .filter(|c| c.is_ascii_alphanumeric())
-                            .take(16)
-                            .collect();
-                        if clean.is_empty() { String::new() } else { format!(".{clean}") }
-                    })
+                    .filter(|s| !s.is_empty() && s.len() <= 16 && s.chars().all(|c| c.is_ascii_alphanumeric()))
+                    .map(|s| format!(".{s}"))
                     .unwrap_or_default();
                 let stem_raw = Path::new(&name)
                     .file_stem()
@@ -487,13 +481,15 @@ impl Workspace {
                     .take(160)
                     .collect();
                 let safe_name = format!("{}{}", if stem.is_empty() { "attachment" } else { &stem }, ext);
-                let dest = managed_dir.join(format!("{fid}-{safe_name}"));
+                // Always allocate a unique staging filename so a rollback never deletes an earlier archive
+                let dest = managed_dir.join(format!("{}-{safe_name}", id()));
                 if let Err(e) = fs::copy(&path, &dest) {
                     for f in &created_files {
                         let _ = fs::remove_file(f);
                     }
                     return Err(format!("无法归档转发附件 {name}：{e}"));
                 }
+                let _ = fs::set_permissions(&dest, fs::Permissions::from_mode(0o600));
                 created_files.push(dest.clone());
                 dest
             };
