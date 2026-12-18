@@ -112,21 +112,17 @@ impl Workspace {
             .map(|c| c.min(sender_base))
             .unwrap_or(sender_base);
 
-        let (target_member_id, target_task_id, target_agent_id, target_agent_name, target_session) = {
+        let (
+            target_member_id,
+            target_task_id,
+            target_task_status,
+            target_agent_id,
+            target_agent_name,
+            target_session,
+        ) = {
             let (target, task) = resolve_target_member(self, args)?;
             if target.id == sender_aid || (task.is_none() && target.identity() == sender_identity) {
                 return Err("不能通过 agent_message 给自己发送消息".into());
-            }
-            if let Some(t) = task
-                && !matches!(
-                    t.status.as_str(),
-                    "queued" | "starting" | "running" | "waiting" | "approval"
-                )
-            {
-                return Err(format!(
-                    "任务 {} 已处于 {} 状态，不能通过 agent_message 直接发送；如需继续请使用 task_continue，或发往目标 Agent 主会话",
-                    t.id, t.status
-                ));
             }
             target.require_connection()?;
             let agent_id = target.identity().to_owned();
@@ -138,6 +134,7 @@ impl Workspace {
             (
                 target.id.clone(),
                 task.map(|t| t.id.clone()),
+                task.map(|t| t.status.clone()),
                 agent_id,
                 agent_name,
                 target.session.clone(),
@@ -145,6 +142,7 @@ impl Workspace {
         };
 
         // Idempotency: if message ID already exists on target, return its current status
+        // (checked before task-active guard so retries after task completion still return delivery status)
         if let Some(existing) = self
             .member(&target_member_id)?
             .messages
@@ -166,6 +164,17 @@ impl Workspace {
                 "deduplicated": true,
                 "note": "该消息已发送，返回当前投递状态",
             }));
+        }
+
+        if let (Some(tid), Some(tstatus)) = (&target_task_id, &target_task_status)
+            && !matches!(
+                tstatus.as_str(),
+                "queued" | "starting" | "running" | "waiting" | "approval"
+            )
+        {
+            return Err(format!(
+                "任务 {tid} 已处于 {tstatus} 状态，不能通过 agent_message 直接发送；如需继续请使用 task_continue，或发往目标 Agent 主会话"
+            ));
         }
 
         // Loop protection: cap consecutive back-and-forth agent messages without user intervention
