@@ -95,7 +95,22 @@ pub fn mcp(address: Option<&Path>) -> Result<()> {
             "tools/list" => json!({"tools":*SCHEMA}),
             "tools/call" => {
                 let r = forward(address, p);
-                json!({"isError":r.is_err(),"content":[{"type":"text","text":r.unwrap_or_else(|e|e.to_string())}]})
+                match r {
+                    Ok(raw) => {
+                        let mut content = Vec::new();
+                        if let Ok(mut parsed) = serde_json::from_str::<Value>(&raw)
+                            && let Some(img) = parsed.as_object_mut().and_then(|o| o.remove("_mcp_image"))
+                            && let (Some(data), Some(mime)) = (img["data"].as_str(), img["mimeType"].as_str())
+                        {
+                            content.push(json!({"type": "text", "text": parsed.to_string()}));
+                            content.push(json!({"type": "image", "data": data, "mimeType": mime}));
+                        } else {
+                            content.push(json!({"type": "text", "text": raw}));
+                        }
+                        json!({"isError": false, "content": content})
+                    }
+                    Err(e) => json!({"isError": true, "content": [{"type": "text", "text": e.to_string()}]}),
+                }
             }
             _ => {
                 reply["error"] = json!({"code":-32601,"message":"Unknown MCP method"});

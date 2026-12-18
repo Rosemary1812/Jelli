@@ -1,3 +1,4 @@
+mod attachments;
 mod awareness;
 mod cli;
 mod debug;
@@ -161,6 +162,8 @@ impl App {
                     | "agent_create"
                     | "session_list"
                     | "session_read"
+                    | "attachment_list"
+                    | "attachment_read"
                     | "agent_message"
                     | "agent_message_status"
                     | "task_start"
@@ -412,8 +415,16 @@ impl App {
                 let db = self.db.lock().unwrap();
                 db.state.session_read(args)
             }
+            "attachment_list" => {
+                let db = self.db.lock().unwrap();
+                db.state.attachment_list(args)
+            }
+            "attachment_read" => {
+                let db = self.db.lock().unwrap();
+                db.state.attachment_read(&self.root, args)
+            }
             "agent_message" => {
-                let out = self.edit(|w| w.agent_message(&aid, args))?;
+                let out = self.edit(|w| w.agent_message(&self.root, &aid, args))?;
                 self.wake_pending();
                 Ok(out)
             }
