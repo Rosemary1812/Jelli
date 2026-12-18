@@ -98,6 +98,11 @@ impl Workspace {
     ) -> Vec<StoredAttachment> {
         let session_task = session_filter
             .and_then(|sf| self.tasks.iter().find(|t| t.id == sf));
+        if let (Some(st), Some(tf)) = (session_task, task_filter)
+            && st.id != tf
+        {
+            return Vec::new();
+        }
         let session_task_exec = session_task.map(|t| self.executor(t).to_owned());
         let mut out = Vec::new();
         for member in self.members.values() {
@@ -165,6 +170,16 @@ impl Workspace {
                         let size = f["size"]
                             .as_u64()
                             .unwrap_or_else(|| fs::metadata(&path).map(|m| m.len()).unwrap_or(0));
+                        let task_id = if !member.owner_id.is_empty() {
+                            member.id.clone()
+                        } else {
+                            msg.related_task_id.clone()
+                        };
+                        let att_session_id = if member.owner_id.is_empty() && !task_id.is_empty() {
+                            task_id.clone()
+                        } else {
+                            member.session.clone()
+                        };
                         out.push(StoredAttachment {
                             id: fid,
                             name,
@@ -176,12 +191,8 @@ impl Workspace {
                             message_text: msg.text.clone(),
                             agent_id: owner_id.to_owned(),
                             agent_name: owner_name.clone(),
-                            session_id: member.session.clone(),
-                            task_id: if !member.owner_id.is_empty() {
-                                member.id.clone()
-                            } else {
-                                msg.related_task_id.clone()
-                            },
+                            session_id: att_session_id,
+                            task_id,
                         });
                     }
                 }
@@ -374,7 +385,8 @@ impl Workspace {
         let managed_dir = root.join("attachments");
         let managed_canon = fs::canonicalize(&managed_dir).ok();
         let known = self.collect_attachments(None, None, None);
-        let mut resolved = Vec::new();
+        // Validate every attachment before staging any copies on disk
+        let mut pending: Vec<(String, String, String, u64, PathBuf, bool)> = Vec::new();
 
         for trimmed in non_empty {
             let (fid, name, kind, path) = if let Some(found) = known
@@ -434,32 +446,62 @@ impl Workspace {
             if !meta.is_file() || meta.len() > MAX_FORWARD_FILE_BYTES {
                 return Err(format!("仅支持转发不超过 100 MB 的普通文件：{name}"));
             }
-            // Stage non-managed workspace files into root/attachments so desktop stored_media can open/reveal them
-            let staged_path = {
-                let path_canon = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-                let already_managed = managed_canon
-                    .as_deref()
-                    .is_some_and(|dir| path_canon.starts_with(dir));
-                if already_managed {
-                    path
-                } else {
-                    fs::create_dir_all(&managed_dir)
-                        .map_err(|e| format!("无法创建附件目录：{e}"))?;
-                    let safe_name: String = name
-                        .chars()
-                        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' })
-                        .collect();
-                    let dest = managed_dir.join(format!("{fid}-{safe_name}"));
-                    fs::copy(&path, &dest)
-                        .map_err(|e| format!("无法归档转发附件 {name}：{e}"))?;
-                    dest
+            let path_canon = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            let already_managed = managed_canon
+                .as_deref()
+                .is_some_and(|dir| path_canon.starts_with(dir));
+            pending.push((fid, name, kind, meta.len(), path, already_managed));
+        }
+
+        let mut resolved = Vec::with_capacity(pending.len());
+        let mut created_files: Vec<PathBuf> = Vec::new();
+        for (fid, name, kind, size, path, already_managed) in pending {
+            let staged_path = if already_managed {
+                path
+            } else {
+                if let Err(e) = fs::create_dir_all(&managed_dir) {
+                    for f in &created_files {
+                        let _ = fs::remove_file(f);
+                    }
+                    return Err(format!("无法创建附件目录：{e}"));
                 }
+                let ext = Path::new(&name)
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .map(|s| {
+                        let clean: String = s
+                            .chars()
+                            .filter(|c| c.is_ascii_alphanumeric())
+                            .take(16)
+                            .collect();
+                        if clean.is_empty() { String::new() } else { format!(".{clean}") }
+                    })
+                    .unwrap_or_default();
+                let stem_raw = Path::new(&name)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("attachment");
+                let stem: String = stem_raw
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') { c } else { '_' })
+                    .take(160)
+                    .collect();
+                let safe_name = format!("{}{}", if stem.is_empty() { "attachment" } else { &stem }, ext);
+                let dest = managed_dir.join(format!("{fid}-{safe_name}"));
+                if let Err(e) = fs::copy(&path, &dest) {
+                    for f in &created_files {
+                        let _ = fs::remove_file(f);
+                    }
+                    return Err(format!("无法归档转发附件 {name}：{e}"));
+                }
+                created_files.push(dest.clone());
+                dest
             };
             resolved.push(json!({
                 "id": fid,
                 "name": name,
                 "kind": kind,
-                "size": meta.len(),
+                "size": size,
                 "path": staged_path,
             }));
         }

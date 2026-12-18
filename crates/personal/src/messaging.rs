@@ -90,12 +90,6 @@ impl Workspace {
         if content_raw.is_empty() && raw_attachments.is_empty() {
             return Err("text 和 attachments 不能同时为空".into());
         }
-        let forwarded = self.resolve_forwarded_attachments(root, sender_aid, &raw_attachments)?;
-        let content = if content_raw.is_empty() {
-            format!("转发了 {} 个附件", forwarded.len())
-        } else {
-            content_raw
-        };
         let mode = match args.get("mode").and_then(Value::as_str).unwrap_or("queue") {
             "queue" => model::SendMode::Queue,
             "steer" => model::SendMode::Steer,
@@ -215,6 +209,13 @@ impl Workspace {
                 .find(|m| m.id == reply_to)
                 .ok_or("引用消息不存在")?;
             Some((m.id.clone(), m.text.clone()))
+        };
+
+        let forwarded = self.resolve_forwarded_attachments(root, sender_aid, &raw_attachments)?;
+        let content = if content_raw.is_empty() {
+            format!("转发了 {} 个附件", forwarded.len())
+        } else {
+            content_raw
         };
 
         let header = if mode == model::SendMode::Steer {
