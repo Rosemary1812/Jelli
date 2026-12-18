@@ -47,8 +47,8 @@ impl Workspace {
                 .position(|m| m.id == *mid)
                 .ok_or("找不到可编辑的消息，仅支持编辑当前会话中自己发出的回复")?;
             let m = &member.messages[pos];
-            if m.role != "assistant" {
-                return Err("只能编辑自己发出的助手回复，不能修改用户或其他来源的消息".into());
+            if m.role != "assistant" || m.id.starts_with("question:") {
+                return Err("只能编辑自己发出的助手回复，不能修改用户、任务提问或其他来源的消息".into());
             }
             if matches!(m.status.as_str(), "streaming" | "sending" | "queued") {
                 return Err("正在生成或排队中的消息暂不能编辑".into());
@@ -60,6 +60,7 @@ impl Workspace {
                 .iter()
                 .rposition(|m| {
                     m.role == "assistant"
+                        && !m.id.starts_with("question:")
                         && !matches!(m.status.as_str(), "streaming" | "sending" | "queued")
                 })
                 .ok_or("当前会话没有可编辑的上一条回复")?
@@ -357,9 +358,12 @@ impl Workspace {
                 chat_text.push_str(&format!("\n{}. {opt}", idx + 1));
             }
         }
+        if sensitive {
+            chat_text.push_str("\n（敏感操作：请引用回复本消息以确认或拒绝）");
+        }
         let owner = self.member_mut(&identity_id)?;
         owner.messages.push(Message {
-            id: id(),
+            id: format!("question:{aid}"),
             role: "assistant".into(),
             text: chat_text,
             status: "sent".into(),

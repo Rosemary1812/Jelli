@@ -601,23 +601,54 @@ impl Workspace {
                 .filter(|id| !id.is_empty())
         };
         let pending_question = {
-            let candidates: Vec<(String, String)> = self
+            let quoted_qid = reply.strip_prefix("question:");
+            let candidates: Vec<(String, String, bool)> = self
                 .members
                 .values()
                 .filter(|m| m.id == aid || m.owner_id == aid)
                 .flat_map(|m| {
                     m.approvals
                         .iter()
-                        .filter(|p| p.status == "pending" && p.method == "task_question")
-                        .map(|p| (p.id.clone(), p.task_id.clone()))
+                        .filter(|p| {
+                            if p.status != "pending" || p.method != "task_question" {
+                                return false;
+                            }
+                            if !p.task_id.is_empty() {
+                                let Some(t) = self.tasks.iter().find(|t| t.id == p.task_id) else {
+                                    return false;
+                                };
+                                if matches!(t.status.as_str(), "completed" | "cancelled" | "failed") {
+                                    return false;
+                                }
+                                if p.task_revision != 0 && t.revision != p.task_revision {
+                                    return false;
+                                }
+                            }
+                            true
+                        })
+                        .map(|p| {
+                            let is_sensitive = p.category.eq_ignore_ascii_case("sensitive");
+                            (p.id.clone(), p.task_id.clone(), is_sensitive)
+                        })
                 })
                 .collect();
-            if let Some(ref tid) = explicit {
+            if let Some(exact_qid) = quoted_qid {
                 candidates
                     .into_iter()
-                    .find(|(_, qtid)| qtid == tid)
-            } else if reply.is_empty() && candidates.len() == 1 {
-                candidates.into_iter().next()
+                    .find(|(qid, _, _)| qid == exact_qid)
+                    .map(|(qid, qtid, _)| (qid, qtid))
+            } else if let Some(ref tid) = explicit {
+                let matching: Vec<_> = candidates
+                    .into_iter()
+                    .filter(|(_, qtid, is_sens)| qtid == tid && !*is_sens)
+                    .collect();
+                if matching.len() == 1 {
+                    matching.into_iter().next().map(|(qid, qtid, _)| (qid, qtid))
+                } else {
+                    None
+                }
+            } else if reply.is_empty() && candidates.len() == 1 && !candidates[0].2 {
+                candidates.into_iter().next().map(|(qid, qtid, _)| (qid, qtid))
             } else {
                 None
             }
