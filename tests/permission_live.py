@@ -47,7 +47,7 @@ def verify(source, target):
                         if approval["status"] == "pending":
                             rpc("approval", id=approval["id"], decision="decline")
                     msg = next(m for m in view["messages"] if m["id"] == mid)
-                    if msg["status"] == "failed":
+                    if msg["status"] in ("failed", "not_sent"):
                         raise RuntimeError(view["error"])
                     return (view["main_status"] == "idle" and
                             msg["status"] in ("sent", "cancelled") and view)

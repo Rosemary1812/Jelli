@@ -176,6 +176,22 @@ def test():
             cfg = dict(settings, kernel='custom', acp_name='Test', acp_command=sys.executable,
                        acp_args=[str(Path(__file__).resolve()), 'fixture'], acp_model='test')
             connect_assistant(rpc, cfg, '小满')
+            if sys.argv[1:2] == ['--retry-ui']:
+                command = home / 'missing'
+                rpc('settings', **{**cfg, 'acp_command':str(command)})
+                rpc('chat', id='missing', text='整理一下这份笔记')
+                until(lambda: any(m['id'] == 'missing' and m['status'] == 'not_sent'
+                                  for m in rpc('snapshot')['messages']), 'confirmed unsent', 10)
+                command.symlink_to(sys.executable)
+                cli = os.environ.get('NSH_BIN', '/Users/lulingxi/Coding/ContactSheet/toolchain/nsh/target/debug/nsh')
+                subprocess.run([cli, 'test', 'app/MessageRetry.test.tsx', *sys.argv[2:]], cwd=ROOT, env=env, check=True)
+                pending = until(lambda: next((a for a in rpc('snapshot')['approvals']
+                                              if a['status'] == 'pending'), None), 'retried prompt', 10)
+                rpc('approval', id=pending['id'], decision='decline')
+                until(lambda: rpc('snapshot')['main_status'] == 'idle', 'retry settled', 10)
+                users = [m for m in rpc('snapshot')['messages'] if m['role'] == 'user']
+                assert [(m['id'], m['status']) for m in users] == [('missing', 'sent')], users
+                return
             if sys.argv[1:2] == ['--ui']:
                 rpc('settings', **{**cfg, 'kernel':'codex', 'acp_name':''})
                 rpc('save_local_engine', id='', name='协议测试', command=cfg['acp_command'], args=cfg['acp_args'], model='test')
@@ -220,7 +236,7 @@ def test():
                     rpc('set_permission', mode=mode)
                     rpc('chat', id=kernel+'-'+mode, text='preset check '+mode)
                     if kernel == 'amp' and mode != 'full':
-                        until(lambda: any(m['id'] == kernel+'-'+mode and m['status'] == 'failed'
+                        until(lambda: any(m['id'] == kernel+'-'+mode and m['status'] == 'not_sent'
                                           for m in rpc('snapshot')['messages']), 'Amp restricted mode blocked', 12)
                         assert '受限权限' in rpc('snapshot')['error']
                         continue
