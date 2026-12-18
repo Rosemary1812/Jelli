@@ -575,7 +575,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Workspace;
+    use crate::model::{Permission, Workspace};
     use serde_json::json;
 
     #[test]
