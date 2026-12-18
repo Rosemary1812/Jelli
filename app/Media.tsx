@@ -40,7 +40,7 @@ function Audio(p: { file: MediaFile }) {
     <Text style={{ color: muted(), fontSize: 12 }}>{time().toFixed(1)} / {duration().toFixed(1)} 秒</Text>
   </View><If when={error()}><Text style={{ color: "#b45147", fontSize: 12 }}>{error()}</Text></If></View>;
 }
-function FileCard(p: { file: MediaFile; width: number; grouped: boolean; zoom: () => void }) {
+function FileCard(p: { readOnly?: boolean; file: MediaFile; width: number; grouped: boolean; zoom: () => void }) {
   const error = signal(""), imageState = signal<"loading" | "ready" | "failed">("loading"), ratio = signal(1.6);
   const paused = signal(true), videoTime = signal(0);
   let video: VideoRef | undefined;
@@ -67,7 +67,7 @@ function FileCard(p: { file: MediaFile; width: number; grouped: boolean; zoom: (
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <If when={p.file.kind === "file" || p.file.kind === "audio"}><View style={{ width: 38, height: 38, borderRadius: 8, backgroundColor: well(), alignItems: "center", justifyContent: "center" }}><Text style={{ fontSize: 10, color: muted() }}>{extension()}</Text></View></If>
         <View tooltip={<Tooltip style={{ maxWidth: 320, padding: 8, backgroundColor: ink(), borderRadius: 7 }}><Text style={{ color: paper(), fontSize: 12 }}>{p.file.name}</Text></Tooltip>} style={{ flex: 1, minWidth: 0, gap: 3 }}><Text style={{ color: ink(), fontSize: 13, numberOfLines: 1 }}>{p.file.name}</Text><Text style={{ color: muted(), fontSize: 11 }}>{extension()} · {fileSize(p.file.size)}</Text></View>
-        <View style={{ flexDirection: "row", gap: 2 }}><Control label="打开文件" short="打开" press={() => { void open(false); }} /><Control label="在访达中显示" short="定位" press={() => { void open(true); }} /></View>
+        <View style={{ flexDirection: "row", gap: 2 }}><Control label="打开文件" short="打开" disabled={p.readOnly} press={() => { void open(false); }} /><Control label="在访达中显示" short="定位" disabled={p.readOnly} press={() => { void open(true); }} /></View>
       </View>
       <If when={p.file.kind === "video"}><View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><Control label={paused() ? "播放视频" : "暂停视频"} press={() => paused.set(!paused())} /><Text testID="video-time" style={{ color: muted(), fontSize: 12 }}>{videoTime().toFixed(1)} 秒</Text></View></If>
       <If when={p.file.kind === "audio"}><Audio file={p.file} /></If>
@@ -75,7 +75,7 @@ function FileCard(p: { file: MediaFile; width: number; grouped: boolean; zoom: (
     </View>
   </View>;
 }
-export function Files(p: { files: MediaFile[] }) {
+export function Files(p: { readOnly?: boolean; files: MediaFile[] }) {
   const selected = signal<MediaFile | null>(null), scale = signal(1), width = signal(280), zoomError = signal(false);
   const images = () => p.files.filter(f => f.kind === "image");
   const columns = () => images().length > 1 && width() >= 330 ? 2 : 1;
@@ -85,7 +85,7 @@ export function Files(p: { files: MediaFile[] }) {
     selected.set(all[(index + delta + all.length) % all.length] ?? null); scale.set(1); zoomError.set(false);
   }
   return <View testID="media-group" onLayout={e => { if (e.bounds.size.width > 0) width.set(e.bounds.size.width); }} style={{ width: "100%", maxWidth: 560, gap: 10 }}>
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, alignItems: "flex-start" }}><Each of={p.files}>{file => <FileCard file={file()} width={cardWidth(file())} grouped={columns() > 1} zoom={() => { selected.set(file()); scale.set(1); zoomError.set(false); }} />}</Each></View>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, alignItems: "flex-start" }}><Each of={p.files}>{file => <FileCard readOnly={p.readOnly} file={file()} width={cardWidth(file())} grouped={columns() > 1} zoom={() => { selected.set(file()); scale.set(1); zoomError.set(false); }} />}</Each></View>
     <If when={selected()}>{file => <Dialog testID="media-gallery" accessibilityLabel="图片图库" onOpenChange={e => { if (!e.open) selected.set(null); }} backdropStyle={{ backgroundColor: "#000000bb" }} style={{ position: "absolute", left: "6%", right: "6%", top: 60, bottom: 60, padding: 16, gap: 12, backgroundColor: paper(), borderRadius: 18 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}><View style={{ flex: 1, minWidth: 0, gap: 4 }}><Text style={{ color: ink(), fontSize: 14, numberOfLines: 2 }}>{file().name}</Text><Text style={{ color: muted(), fontSize: 12 }}>{images().findIndex(f => f.id === file().id) + 1} / {images().length} · {Math.round(scale() * 100)}%</Text></View><Control label="关闭图库" short="关闭" press={() => selected.set(null)} /></View>
       <View style={{ flex: 1, overflow: "hidden", alignItems: "center", justifyContent: "center", backgroundColor: well(), borderRadius: 8 }}>
