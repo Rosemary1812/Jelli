@@ -34,7 +34,7 @@ impl Workspace {
         }
         let mut seen_files = HashSet::new();
         for m in self.members.values() {
-            for msg in m.messages.iter().rev() {
+            for msg in m.chat_messages().rev() {
                 if m.owner_id.is_empty()
                     && let Some(context) = excerpt(&msg.text, &query)
                 {

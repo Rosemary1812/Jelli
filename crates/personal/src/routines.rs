@@ -416,7 +416,6 @@ impl Member {
             "【自动化到点事件 · {} · {}】直接执行下列已登记指令，不要再次安排、复述内部指令或扩大授权。只汇报结果或具体障碍。\n{}",
             r.plan.timezone, local, r.plan.prompt
         );
-        let visible = format!("自动化 · {}", r.plan.title);
         let cap = r.ceiling.min(self.permission);
         // The cursor and input are committed in the same workspace transaction.
         if r.plan.frequency == "once" {
@@ -440,14 +439,14 @@ impl Member {
             self.messages.push(Message {
                 id: mid,
                 role: "agent".into(),
-                text: format!("{visible} · {}", r.plan.last_result),
+                text: String::new(),
                 at: now.as_second().to_string(),
                 status: "skipped".into(),
                 ..Default::default()
             });
             return Ok(false);
         }
-        self.enqueue(mid, prompt, visible, "agent", String::new(), None);
+        self.enqueue(mid, prompt, String::new(), "agent", String::new(), None);
         let q = self.queue.last_mut().unwrap();
         q.permission_cap = Some(cap);
         if standalone {
@@ -689,6 +688,35 @@ mod tests {
             result
         );
         assert_eq!(agent.routines.len(), 1);
+    }
+
+    #[test]
+    fn routine_records_stay_in_history_and_only_replies_reach_chat() {
+        for (status, reply, reason) in [
+            ("review", "喝口水吧", ""),
+            ("failed", "", "already has an active writer"),
+        ] {
+            let mut w = Workspace::new(std::path::Path::new("/tmp"));
+            let aid = w.main.clone();
+            let a = w.member_mut(&aid).unwrap();
+            a.settings.kernel = "pi".into();
+            let now = instant("2025-04-05T01:09:59Z");
+            let rid = text(&a.create_routine(&daily(), Permission::Ask, now).unwrap(), "id");
+            assert!(a.enqueue_routine(&rid, instant("2025-04-05T01:10:01Z")).unwrap());
+            let input = a.queue[0].clone();
+            assert!(a.messages[0].text.is_empty());
+            // Simulate a record persisted by an older daemon.
+            a.messages[0].text = "自动化 · 喝水提醒".into();
+            assert!(a.summary().last_message.is_empty());
+            assert!(w.view(&aid).unwrap().messages.is_empty());
+            assert!(w.search("自动化 ·").is_empty());
+            w.finish(&aid, &input, reply, status, reason);
+            let view = w.view(&aid).unwrap();
+            assert_eq!(view.messages.len(), usize::from(!reply.is_empty()));
+            assert_eq!(view.agents[0].last_message, reply);
+            assert_eq!(view.routines[0].history.len(), 1);
+            assert!(view.routines[0].history[0].contains(reason));
+        }
     }
 
     #[test]

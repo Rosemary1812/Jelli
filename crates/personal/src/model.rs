@@ -135,7 +135,7 @@ impl Member {
                 routine.plan.target_id.clone_from(&self.session);
             }
         }
-        let context = self.messages.iter().rev().filter(|m| guidance::delivered(m)).take(24).collect::<Vec<_>>();
+        let context = self.chat_messages().rev().filter(|m| guidance::delivered(m)).take(24).collect::<Vec<_>>();
         let context = context
             .into_iter()
             .rev()
@@ -209,11 +209,18 @@ impl Member {
             ..Default::default()
         });
     }
+    // Routine inputs track execution history. Only their replies belong in chat.
+    pub fn chat_messages(&self) -> impl DoubleEndedIterator<Item = &Message> {
+        self.chat_messages_from(0)
+    }
+    pub fn chat_messages_from(&self, offset: usize) -> impl DoubleEndedIterator<Item = &Message> {
+        self.messages.iter().skip(offset).filter(|m| !m.id.starts_with("routine:"))
+    }
     pub fn summary(&self) -> Agent {
         Agent {
             mascot: self.mascot.clone(),
             tint: self.tint.clone(),
-            last_message: self.messages.iter().rev()
+            last_message: self.chat_messages().rev()
                 .find(|m| !m.text.trim().is_empty())
                 .map(|m| m.text.split_whitespace().collect::<Vec<_>>().join(" ")
                     .chars().take(180).collect())
@@ -461,7 +468,7 @@ impl Workspace {
             activity: a.activity.clone(),
             error: a.error.clone(),
             pi_session: a.session.clone(),
-            messages: a.messages.clone(),
+            messages: a.chat_messages().cloned().collect(),
             received_files: self.delegated_files(aid),
             routines: self.identity_member(aid)?.routines.iter().map(|r| r.view(self.identity_member(aid).unwrap())).collect(),
             tasks,

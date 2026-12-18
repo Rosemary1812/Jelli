@@ -56,7 +56,11 @@ impl App {
                 .ok_or("会话不存在或已切换")?;
             let mut result = summary(a);
             let offset = args["after"].as_u64().unwrap_or(0) as usize;
-            result["messages"] = json!(a.messages.get(offset..).ok_or("无效消息游标")?);
+            // Keep the cursor in persisted offsets for existing session readers.
+            if offset > a.messages.len() {
+                return Err("无效消息游标".into());
+            }
+            result["messages"] = json!(a.chat_messages_from(offset).collect::<Vec<_>>());
             result["cursor"] = json!(
                 a.messages
                     .iter()
