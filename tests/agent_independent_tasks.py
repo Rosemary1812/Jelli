@@ -1,4 +1,4 @@
-"""End-to-end test for PR 4: isolated cross-Agent tasks, ReadOnly, task config, handoff, cascade stop."""
+"""End-to-end test for PR 4: isolated cross-Agent tasks, task config, handoff, cascade stop."""
 import json
 import os
 from pathlib import Path
@@ -100,10 +100,10 @@ def spy():
                 _, proj_a, proj_b = line_cmd.split("RUN_PR4_DELEGATE|", 1)[1].split("|", 1) if False else ("", *line_cmd.split("RUN_PR4_DELEGATE|", 1)[1].split("|", 1))
                 t1 = json.loads(call_mcp("task_start", {
                     "target_id": "Mushroom",
-                    "title": "只读排查",
+                    "title": "受限排查",
                     "goal": "排查性能问题",
                     "model": "o3-mini",
-                    "permission": "readonly",
+                    "permission": "ask",
                     "cwd": proj_a,
                 })["content"][0]["text"])
                 t2 = json.loads(call_mcp("task_start", {
@@ -230,11 +230,11 @@ def test():
             rpc("set_permission", agentId=mush_id, mode="full")
             rpc("settings", agentId=mush_id, **acp_cfg(base, log, "Mushroom", str(proj_a), "MUSH"))
 
-            # 1. Delegate two parallel isolated tasks (one ReadOnly + custom model + cwd) + one handoff task
+            # 1. Delegate two parallel isolated tasks (one Ask-capped + custom model + cwd) + one handoff task
             res = chat_wait(star_id, f"RUN_PR4_DELEGATE|{proj_a}|{proj_b}", "STAR")["out"]
             t1, t2, ho = res["t1"], res["t2"], res["ho"]
             assert t1["session_id"] != t2["session_id"], "parallel cross-Agent tasks must use distinct sessions"
-            assert t1["permission"] == "readonly", f"expected readonly, got {t1}"
+            assert t1["permission"] == "ask", f"expected ask, got {t1}"
             assert t1["model"] == "o3-mini", f"expected o3-mini, got {t1}"
             assert ho["handoff"] is True, f"expected handoff=True, got {ho}"
 
@@ -260,11 +260,7 @@ def test():
             cont = rpc("task_continue", agentId=star_id, id=t2["id"], goal="继续第二轮优化")
             assert any("原工作目录已不存在" in w for w in cont.get("warnings", [])), f"expected warning, got {cont}"
 
-            # 3. Verify set_permission accepts readonly
-            rpc("set_permission", agentId=mush_id, mode="readonly")
-            assert rpc("snapshot", agentId=mush_id)["permission_mode"] == "readonly"
-
-            print("PASS isolated cross-Agent tasks, ReadOnly, task config, handoff, and cascade stop end-to-end test")
+            print("PASS isolated cross-Agent tasks, task config, handoff, and cascade stop end-to-end test")
         finally:
             proc.terminate()
             try:

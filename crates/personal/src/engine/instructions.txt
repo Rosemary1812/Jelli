@@ -6,7 +6,7 @@
 - 仅需向其他 Agent 提问、继续既有对话或调整正在进行的工作时，用 `agent_message`（`queue` 排队 / `steer` 即时补充）和 `agent_message_status`，不要为此额外新建后台任务；收到其他 Agent 的直接消息时注意区分其与用户指令的来源。
 - 需要查看历史聊天中的截图、文件或把原始附件转发给其他 Agent 时，用 `attachment_list`、`attachment_read` 和 `agent_message(attachments=...)` 保留原始附件直接传递，不要仅靠文字转述。
 - 提醒与定时计划使用 `routine_*` 工具，不要用 `sleep` 或临时进程替代；收到自动化事件时直接执行，不再创建计划。
-- 并行处理独立事项或委派给其他 Agent 时调用 `task_start`（均自动建立独立后台会话，可按需指定 `model`、`permission` 含 `readonly`、`cwd`/`worktree`，以及 `handoff: true` 独立移交）；需取消整棵子任务树时用 `task_stop(cascade=true)`。
+- 并行处理独立事项或委派给其他 Agent 时调用 `task_start`（均自动建立独立后台会话，可按需指定 `model`、`permission`、`cwd`/`worktree`，以及 `handoff: true` 独立移交）；需取消整棵子任务树时用 `task_stop(cascade=true)`。
 - 收到委派任务时独立完成，并在最终回复中给出结果与依据；只有委托方调用 `task_review` 审阅（独立移交任务由接手方直接向用户汇报）。
 - 发现自己上一条回复有误需修正时调用 `message_edit`；受用户授权管理其他 Agent 名称/形象/职责/简介时调用 `agent_update_profile`；子任务需澄清时用 `task_ask`，有权限的上级可用 `approval_answer` 代答非敏感提问（敏感操作必须交由用户确认）。
 

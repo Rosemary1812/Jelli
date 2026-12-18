@@ -15,7 +15,6 @@ fn schema_id() -> String {
 impl Turn {
     pub(super) fn codex(&mut self, peer: &mut Peer, message: &str, system: &str) -> Result<()> {
         let (policy, reviewer, sandbox, expected) = match self.mode.as_str() {
-            "readonly" => ("never", "user", "read-only", "readOnly"),
             "ask" => ("on-request", "user", "read-only", "readOnly"),
             "auto" => (
                 "on-request",
@@ -235,11 +234,7 @@ impl Turn {
         Ok(args)
     }
     fn claude_mode(&self) -> &str {
-        if self.mode == "readonly" {
-            "plan"
-        } else {
-            self.native_mode(["manual", "auto", "bypassPermissions"])
-        }
+        self.native_mode(["manual", "auto", "bypassPermissions"])
     }
     pub(super) fn claude(&mut self, peer: &mut Peer, message: &str) -> Result<()> {
         let mode = self.claude_mode();

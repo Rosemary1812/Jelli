@@ -10,7 +10,6 @@ pub enum SendMode {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Permission {
-    ReadOnly,
     #[default]
     Ask,
     Auto,
@@ -19,7 +18,6 @@ pub enum Permission {
 impl Permission {
     pub fn label(self) -> &'static str {
         match self {
-            Self::ReadOnly => "readonly",
             Self::Ask => "ask",
             Self::Auto => "auto",
             Self::Full => "full",
@@ -27,11 +25,10 @@ impl Permission {
     }
     pub fn parse(raw: &str) -> Result<Self, String> {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "readonly" | "read_only" | "read-only" => Ok(Self::ReadOnly),
             "ask" => Ok(Self::Ask),
             "auto" => Ok(Self::Auto),
             "full" => Ok(Self::Full),
-            other => Err(format!("未知的权限模式：{other}（仅支持 readonly / ask / auto / full）")),
+            other => Err(format!("未知的权限模式：{other}（仅支持 ask / auto / full）")),
         }
     }
 }
@@ -222,9 +219,7 @@ impl Member {
         self.engine_for(self.queue.iter().find(|q| q.status == "sending"))
     }
     pub fn writes_project(&self) -> bool {
-        self.permission != Permission::ReadOnly
-            && self.effective_permission != Some(Permission::ReadOnly)
-            && !matches!(self.settings.kernel.as_str(), "" | "pi")
+        !matches!(self.settings.kernel.as_str(), "" | "pi")
     }
     pub fn task_session(&self, task_id: &str) -> &str {
         self.task_engines.get(task_id).map_or(&self.session, |b| &b.session)
@@ -1349,7 +1344,6 @@ pub fn task_ceiling(task: &Task) -> Permission {
     match task.permission_ceiling.as_str() {
         "full" | "" => Permission::Full,
         "auto" => Permission::Auto,
-        "readonly" | "read_only" | "read-only" => Permission::ReadOnly,
         _ => Permission::Ask,
     }
 }
@@ -1823,7 +1817,7 @@ mod tests {
     }
 
     #[test]
-    fn pr4_covers_parallel_cross_agent_tasks_readonly_config_handoff_cascade_stop_and_continue_warnings() {
+    fn pr4_covers_parallel_cross_agent_tasks_config_handoff_cascade_stop_and_continue_warnings() {
         let dir = tempfile::tempdir().unwrap();
         let proj_a = dir.path().join("proj-a");
         let proj_b = dir.path().join("proj-b");
@@ -1846,10 +1840,10 @@ mod tests {
                 &star,
                 &json!({
                     "target_id": "Mushroom",
-                    "title": "只读排查",
+                    "title": "受限排查",
                     "goal": "排查性能问题",
                     "model": "o3-mini",
-                    "permission": "readonly",
+                    "permission": "ask",
                     "cwd": proj_a.to_string_lossy(),
                 }),
                 false,
@@ -1876,11 +1870,10 @@ mod tests {
         assert_ne!(t1["session_id"], t2["session_id"]);
         assert!(w.members[&mush].queue.is_empty());
         assert_eq!(w.members[&tid1].settings.codex_model, "o3-mini");
-        assert_eq!(w.members[&tid1].permission, Permission::ReadOnly);
-        assert!(!w.members[&tid1].writes_project());
-        assert_eq!(t1["permission"], "readonly");
+        assert_eq!(w.members[&tid1].permission, Permission::Ask);
+        assert_eq!(t1["permission"], "ask");
 
-        // 2. ReadOnly caller cannot escalate a child task to full permission
+        // 2. Ask-capped caller cannot escalate a child task to full permission
         let err = w
             .assign(
                 &tid1,

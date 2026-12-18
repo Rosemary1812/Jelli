@@ -205,15 +205,9 @@ fn admit(w: &mut Workspace) -> Result<Vec<(Member, Input)>, String> {
             member.effective_permission = Some(if mode == model::Permission::Auto {
                 member.permission_detail = "Pi 不提供自动审批，涉及更改的工具会询问你".into();
                 model::Permission::Ask
-            } else if mode == model::Permission::ReadOnly {
-                member.permission_detail = "只读模式（禁止修改文件、写入与危险操作）".into();
-                model::Permission::ReadOnly
             } else {
                 mode
             });
-        } else if mode == model::Permission::ReadOnly {
-            member.effective_permission = Some(model::Permission::ReadOnly);
-            member.permission_detail = "只读模式（禁止修改文件、写入与危险操作）".into();
         }
         member.usage.insert(q.id.clone(), local_settings::TurnUsage::start(&engine));
         let mut member = member.clone();
