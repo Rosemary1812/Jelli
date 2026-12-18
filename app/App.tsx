@@ -205,7 +205,7 @@ function App() {
   const busy = () => ["running", "stopping"].includes(state()?.mainStatus ?? "");
   const cards = computed(() => taskCards(state()));
   const messages = () => state()?.messages.filter(m =>
-    m.text || m.content?.length || (m.role === "user" && ["paused", "unconfirmed", "failed", "interrupted"].includes(m.status)) || cards().has(m.id) || (m.relatedAgentId && !m.relatedTaskId)
+    m.text || m.content?.length || (m.role === "user" && ["paused", "unconfirmed", "failed", "interrupted"].includes(m.status)) || cards().has(m.id)
   ) ?? [];
   const byId = computed(() => new Map(messages().map(m => [m.id, m])));
   // Consecutive replies to one message share the same inline excerpt.
