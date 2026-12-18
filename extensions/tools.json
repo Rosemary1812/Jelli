@@ -500,7 +500,7 @@
   },
   {
     "name": "task_start",
-    "description": "并行派发独立后台任务（无论是给自己还是给其他 Agent 均建立独立后台会话，不干扰对方主会话）。可指定模型、权限模式（含 readonly 只读）、工作目录/工作树以及是否独立移交（handoff: true 时由对方独立执行并直接向用户汇报）。",
+    "description": "并行派发独立后台任务（无论是给自己还是给其他 Agent 均建立独立后台会话，不干扰对方主会话）。可指定模型、权限模式、工作目录/工作树以及是否独立移交（handoff: true 时由对方独立执行并直接向用户汇报）。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -521,12 +521,11 @@
         "permission": {
           "type": "string",
           "enum": [
-            "readonly",
             "ask",
             "auto",
             "full"
           ],
-          "description": "可选：本次任务的权限模式（不能超过发起方与目标 Agent 的权限上限；readonly 为严格只读模式）"
+          "description": "可选：本次任务的权限模式（不能超过发起方与目标 Agent 的权限上限）"
         },
         "cwd": {
           "type": "string",

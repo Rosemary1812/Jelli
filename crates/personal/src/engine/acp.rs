@@ -50,7 +50,6 @@ pub(super) struct Acp<'a> {
     auth: Value,
     session: String,
     full: bool,
-    readonly: bool,
     kernel: String,
     tools: HashMap<String, Value>,
 }
@@ -106,9 +105,7 @@ fn select(info: &Value, k: &str, wanted: &str) -> Option<(String, String, String
             .collect(),
     ));
     for (mode, targets) in [("auto", modes[1]), ("ask", modes[0]), ("full", modes[2])] {
-        if mode != wanted
-            && !(mode == "ask" && matches!(wanted, "auto" | "readonly"))
-        {
+        if mode != wanted && !(mode == "ask" && wanted == "auto") {
             continue;
         }
         for (key, values) in &selectors {
@@ -131,7 +128,6 @@ impl<'a> Acp<'a> {
             auth: Value::Null,
             session: String::new(),
             full: false,
-            readonly: false,
             kernel: k.into(),
             tools: HashMap::new(),
         }
@@ -159,13 +155,6 @@ impl<'a> Acp<'a> {
             return self.peer.send(no);
         }
         let yes = reply(Some(once[0]));
-        if self.readonly {
-            let kind = field(&detail, "kind");
-            if matches!(kind, "read" | "search") {
-                return self.peer.send(yes);
-            }
-            return self.peer.send(no);
-        }
         if self.full && !(self.kernel == "antigravity" && key.starts_with("interaction_")) {
             return self.peer.send(yes);
         }
@@ -284,12 +273,9 @@ impl<'a> Acp<'a> {
             return Err("Amp Orb 在远端项目控制权限，水族馆无法确认本轮权限".into());
         }
         self.full = wanted == "full";
-        self.readonly = wanted == "readonly";
         if k == "dsh" {
             if self.full {
                 permission("full", "DSH 完全访问")
-            } else if self.readonly {
-                permission("readonly", "DSH 只读模式")
             } else {
                 permission("ask", "DSH 只读，扩大权限需要确认")
             }
@@ -310,9 +296,7 @@ impl<'a> Acp<'a> {
                     return Err("内核未确认所选权限，本轮未发送".into());
                 }
             }
-            let detail = if wanted == "readonly" {
-                "只读模式（禁止写入与越权工具授权）"
-            } else if k == "antigravity" && self.full {
+            let detail = if k == "antigravity" && self.full {
                 if native_acp {
                     "已请求 Antigravity 完全访问，组织策略仍有效"
                 } else {
@@ -325,10 +309,10 @@ impl<'a> Acp<'a> {
             } else {
                 ""
             };
-            permission(if wanted == "readonly" { "readonly" } else { &effective }, detail)
+            permission(&effective, detail)
         } else if self.full {
             permission("full", fallback)
-        } else if !self.readonly && matches!(k.as_str(), "kiro" | "cursor") {
+        } else if matches!(k.as_str(), "kiro" | "cursor") {
             permission("ask", "此内核按自身规则执行，发给水族馆的授权请求逐次询问")
         } else {
             return Err("当前 ACP 内核未提供可确认的受限权限模式，本轮未发送".into());
@@ -348,12 +332,7 @@ impl Turn {
                 let mut cfg: Value = serde_json::from_str(
                     &env::var("OPENCODE_CONFIG_CONTENT").unwrap_or("{}".into()),
                 )?;
-                let perm = if self.mode == "readonly" {
-                    json!({"*": "deny", "read": "allow", "glob": "allow", "grep": "allow", "list": "allow"})
-                } else {
-                    json!("ask")
-                };
-                cfg["agent"]["tidepool-supervised"] = json!({"mode":"primary","description":"Tidepool supervised conversation","permission":perm});
+                cfg["agent"]["tidepool-supervised"] = json!({"mode":"primary","description":"Tidepool supervised conversation","permission":"ask"});
                 cmd.env("OPENCODE_CONFIG_CONTENT", cfg.to_string());
             }
             "goose" => {
