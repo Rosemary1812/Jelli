@@ -1,21 +1,23 @@
-import { cleanup, keymap, Scroll, signal, Text, View } from "nsh";
+import { type JSX, cleanup, keymap, Scroll, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Personal } from "personal/native";
 import { c, row } from "./palette";
 import { Note, SettingButton } from "./SettingsControls";
 import { DebugMonitor, type DebugEvent } from "./DebugMonitor";
-import { DebugScenes } from "./DebugScenes";
+import { createSimulation, scenes } from "./simulation";
 import { DebugCapture } from "./DebugCapture";
 
+type RenderClient = (client: typeof Personal) => JSX.Element;
 type Snapshot = Awaited<ReturnType<typeof Personal.snapshot>>;
 const id = "developer-tools";
 
-export function createDeveloperTools(snapshot: () => Snapshot | null) {
+export function createDeveloperTools(snapshot: () => Snapshot | null, render?: RenderClient) {
   const enabled = signal(false);
   const events = signal<DebugEvent[]>([]), error = signal(""), busy = signal(false);
   let timer: ReturnType<typeof setInterval> | undefined;
   let reading = false, revision = 0;
   async function command(action: "read" | "clear" | "enable" | "disable") {
+    if (!render) { error.set("请在主窗口操作调试模式"); return; }
     const poll = action === "read";
     if (busy() || (poll && reading)) return;
     const request = ++revision;
@@ -47,8 +49,8 @@ export function createDeveloperTools(snapshot: () => Snapshot | null) {
     }
   }
   function open() {
-    if (!enabled()) return;
-    Window.open(() => <Tools snapshot={snapshot} events={events} error={error} clear={() => { void command("clear"); }} />, {
+    if (!enabled() || !render) return;
+    Window.open(() => <Tools render={render} snapshot={snapshot} events={events} error={error} clear={() => { void command("clear"); }} />, {
       id, title: "水族馆 · 开发者工具", defaultSize: { width: 800, height: 720 },
       minSize: { width: 580, height: 420 }, closeOnPress: true,
     }).focus();
@@ -56,8 +58,8 @@ export function createDeveloperTools(snapshot: () => Snapshot | null) {
   function toggle() {
     void command(enabled() ? "disable" : "enable");
   }
-  cleanup(keymap.bind("mod+alt+d", open, { when: "always" }));
-  cleanup(() => { revision++; clearInterval(timer); Window.get(id)?.close(); });
+  if (render) cleanup(keymap.bind("mod+alt+d", open, { when: "always" }));
+  if (render) cleanup(() => { revision++; clearInterval(timer); Window.get(id)?.close(); });
   return { enabled, toggle, open, error, busy };
 }
 
@@ -79,18 +81,35 @@ export function DeveloperSettings(p: { tools: ReturnType<typeof createDeveloperT
   </View>;
 }
 
-function Tools(p: { snapshot: () => Snapshot | null; events: () => DebugEvent[]; error: () => string; clear: () => void }) {
-  const tab = signal("界面预览");
+function Tools(p: { render: RenderClient; snapshot: () => Snapshot | null; events: () => DebugEvent[]; error: () => string; clear: () => void }) {
+  const session = signal<{ id: number; scene: string }[]>([]);
+  let sequence = 0;
+  const windowId = "developer-simulation";
+  function simulate(scene: string) {
+    session.set([{ id: ++sequence, scene }]);
+    Window.open(() => <View style={{ flex: 1 }}>
+      <Each of={session()} key={s => s.id}>{s => <Simulation scene={s().scene} render={p.render} />}</Each>
+    </View>, {
+      id: windowId, title: "水族馆 · 模拟数据", defaultSize: { width: 1000, height: 780 }, closeOnPress: true,
+    }).focus();
+  }
+  cleanup(() => Window.get(windowId)?.close());
+  const tab = signal("场景模拟");
   return <View testID="developer-panel" style={{ flex: 1, backgroundColor: c.paper }}>
     <View style={{ ...row, backgroundColor: c.card, padding: 14, borderBottomWidth: 1, borderColor: c.line }}>
-      <Each of={["界面预览", "运行监视", "本机样本"]}>{item =>
+      <Each of={["场景模拟", "运行监视", "本机样本"]}>{item =>
         <SettingButton label={item()} selected={tab() === item()} onPress={() => tab.set(item())} />
       }</Each>
       <View style={{ flex: 1 }} />
       <Text style={{ fontSize: 12, color: p.error() ? "#c35643" : c.muted }}>{p.error() ? "连接中断" : "记录中 · " + p.events().length}</Text>
     </View>
     <If when={p.error()}><Note error text={p.error()} /></If>
-    <If when={tab() === "界面预览"}><Scroll style={{ flex: 1 }} contentStyle={{ padding: 20 }}><DebugScenes /></Scroll></If>
+    <If when={tab() === "场景模拟"}><Scroll style={{ flex: 1 }} contentStyle={{ padding: 20 }}><View style={{ gap: 16 }}>
+      <Note text="选择场景，在独立窗口打开水族馆。每次选择都会重置模拟数据，不会向真实助手发送消息或执行审批。" />
+      <View style={{ ...row, flexWrap: "wrap" }}>
+        <Each of={scenes}>{scene => <SettingButton id={"scene-" + scene()} label={scene()} selected={session()[0]?.scene === scene()} onPress={() => simulate(scene())} />}</Each>
+      </View>
+    </View></Scroll></If>
     <If when={tab() === "运行监视"}><Scroll style={{ flex: 1 }} contentStyle={{ padding: 20 }}>
       <DebugMonitor snapshot={p.snapshot} events={p.events} clear={p.clear} />
     </Scroll></If>
@@ -98,4 +117,8 @@ function Tools(p: { snapshot: () => Snapshot | null; events: () => DebugEvent[];
       <DebugCapture snapshot={p.snapshot} />
     </Scroll></If>
   </View>;
+}
+
+function Simulation(p: { scene: string; render: RenderClient }) {
+  return p.render(createSimulation(p.scene));
 }

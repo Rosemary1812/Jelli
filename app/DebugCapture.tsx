@@ -1,10 +1,8 @@
-import { signal, Storage, Text, View } from "nsh";
+import { signal, Storage, View } from "nsh";
 import type { Personal } from "personal/native";
-import { BubbleBody, bubbleStyle } from "./ChatBubble";
-import { Avatar } from "./Avatar";
 import { avatarLabels, avatarState } from "./avatar-state";
 import { Note, SettingButton } from "./SettingsControls";
-import { c, row } from "./palette";
+import { row } from "./palette";
 
 type Snapshot = Awaited<ReturnType<typeof Personal.snapshot>>;
 const key = "debug.layout.v1";
@@ -44,22 +42,16 @@ export function DebugCapture(p: { snapshot: () => Snapshot | null }) {
   }
   void update("load");
   return <View style={{ gap: 12 }}>
-    <Note text="仅保留最近 12 条消息的布局信息和最近 12 项任务的状态。正文以示例文字代替，最多 240 字。样本保存在本机，关闭调试后仍保留。" />
+    <Note text="仅保留最近 12 条消息的布局信息和最近 12 项任务的状态。仅统计正文长度，最多 240 字。样本保存在本机，关闭调试后仍保留。" />
     <View style={row}>
       <SettingButton label={saved() ? "用当前会话覆盖" : "保存当前会话布局"} disabled={busy() || !p.snapshot()} onPress={() => { void update("save"); }} />
       <SettingButton label="删除样本" disabled={busy() || !saved()} onPress={() => { void update("delete"); }} />
     </View>
     <If when={error()}><Note error text={error()} /></If>
     <If when={saved()}>
-      <View style={row}><Avatar size={48} state={saved()?.avatar ?? "idle"} static id="saved-avatar" />
-        <Text style={{ color: c.text }}>{avatarLabels[saved()?.avatar ?? "idle"]}</Text></View>
+      <Note text={`助手状态 · ${avatarLabels[saved()?.avatar ?? "idle"]}    消息 ${saved()?.messages.length} 条    任务 ${saved()?.tasks.length} 项`} />
       <Note text={saved()?.tasks.join(" · ") || "无任务"} />
-      <Each of={saved()?.messages ?? []}>{m => <View style={{ alignItems: m().user ? "flex-end" : "flex-start", gap: 4 }}>
-        <View style={bubbleStyle(m().user)}>
-          <BubbleBody user={m().user} text={"示例文本".repeat(60).slice(0, m().length)} size={16} streaming={m().status === "streaming"} />
-        </View>
-        <Note text={m().status + (m().files ? " · " + m().files + " 组附件" : "")} />
-      </View>}</Each>
+      <Each of={saved()?.messages ?? []}>{m => <Note text={`${m().user ? "用户" : "助手"} · ${m().status} · ${m().length} 字 · ${m().files} 组附件`} />}</Each>
     </If>
   </View>;
 }

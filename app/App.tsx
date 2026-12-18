@@ -3,7 +3,7 @@ import { createDeveloperTools } from "./DeveloperTools";
 import { Canvas, Path2D, mount, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
 import { Button, Dialog, Input, Popover, TextView, Tooltip } from "nsh/base";
 import { currentWindow, Tray } from "nsh/desktop";
-import { Personal } from "personal/native";
+import { Personal as native } from "personal/native";
 import { AttachmentPreview, Media } from "./Media";
 import { gear16, markGithub16 } from "./vendor/octicons/paths";
 import avatar from "./assets/avatar.svg";
@@ -23,7 +23,7 @@ import { clockTime, dayLabel, timestamp } from "./sidebar-dates";
 import { AgentLibrary } from "./AgentLibrary";
 import { avatarState, type AvatarState } from "./avatar-state";
 
-type State = Awaited<ReturnType<typeof Personal.snapshot>>;
+type State = Awaited<ReturnType<typeof native.snapshot>>;
 type Agent = State["agents"][number];
 type Message = State["messages"][number];
 type Task = State["tasks"][number];
@@ -112,9 +112,10 @@ function EngineSummary(p: { value: Settings; open: () => void }) {
     </Button>
   </View>;
 }
-function App() {
+function App(Personal: typeof native = native) {
+  const simulated = Personal !== native;
   const mainAgentId = signal("");
-  const appSettings = createGlobalSettings();
+  const appSettings = createGlobalSettings(simulated);
   const engineOpen = signal(false);
   const compact = signal(false), searchOpen = signal(false), searchQuery = signal("");
   const migrating = signal(false);
@@ -130,13 +131,13 @@ function App() {
   let arrivalTime = 0;
   const startupError = signal("");
   let mounted = true, started = false, starting = false;
-  const developer = createDeveloperTools(state);
+  const developer = createDeveloperTools(state, simulated ? undefined : App);
   const window = currentWindow();
-  window.set({ title: "Tidepool", titleBar: { style: "hidden", height: 42 } });
-  window.on("closePress", () => window.hide());
+  window.set({ title: simulated ? "水族馆 · 模拟数据" : "Tidepool", titleBar: { style: "hidden", height: 42 } });
+  if (!simulated) window.on("closePress", () => window.hide());
   window.focus();
-  Tray.set({ icon: avatar, tooltip: "Tidepool", onClick: () => window.focus(), menu: [{ label: "打开 Tidepool", onSelect: () => window.focus() }, { label: "停止当前 Agent", onSelect: () => { void act(() => Personal.stop(agentId())); } }, { label: "退出客户端（后台继续）", role: "quit" }] });
-  cleanup(() => { mounted = false; Tray.set(null); });
+  if (!simulated) Tray.set({ icon: avatar, tooltip: "Tidepool", onClick: () => window.focus(), menu: [{ label: "打开 Tidepool", onSelect: () => window.focus() }, { label: "停止当前 Agent", onSelect: () => { void act(() => Personal.stop(agentId())); } }, { label: "退出客户端（后台继续）", role: "quit" }] });
+  cleanup(() => { mounted = false; if (!simulated) Tray.set(null); });
   let polling: Promise<void> | undefined;
   async function refresh() {
     if (!started) return;
@@ -521,7 +522,7 @@ function App() {
         <Canvas style={{ width: 16, height: 16 }} draw={ctx => { ctx.strokeStyle = c.text; ctx.lineWidth = 1.4; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.beginPath(); ctx.moveTo(13, 3); ctx.lineTo(13, 7); ctx.quadraticCurveTo(13, 9, 11, 9); ctx.lineTo(3, 9); ctx.moveTo(6, 6); ctx.lineTo(3, 9); ctx.lineTo(6, 12); ctx.stroke(); }} />
       </Button></If>
       </View>
-      <Each of={p.message().content ?? []}>{content => <If when={content().kind === "ui"} else={<Media content={content()} />}><GenUI content={content} /></If>}</Each>
+      <Each of={p.message().content ?? []}>{content => <If when={content().kind === "ui"} else={<Media client={Personal} content={content()} />}><GenUI client={Personal} content={content} /></If>}</Each>
       <If when={card()} else={<View style={row}>
         <If when={p.message().relatedAgentId}><Action label={agentName(p.message().relatedAgentId) ?? "打开 Agent"} onPress={() => openAgent(p.message().relatedAgentId)} /></If>
         <If when={p.message().relatedTaskId && tasks().some(t => t.id === p.message().relatedTaskId)}><Action label="查看事项" onPress={() => openActivity(p.message().relatedTaskId)} /></If>
@@ -571,7 +572,7 @@ function App() {
     const hasDraft = () => Boolean((p.inReply ? replyDraft() : draft()).trim());
     const stopping = () => state()?.mainStatus === "stopping";
     return <View style={{ width: "100%", maxWidth: width(), alignSelf: "center", paddingHorizontal: 20, paddingBottom: 18, paddingTop: 8 }}>
-      <Scroll style={{ maxHeight: 180 }}><AttachmentPreview text={p.inReply ? replyDraft() : draft()} /></Scroll>
+      <Scroll style={{ maxHeight: 180 }}><AttachmentPreview client={Personal} text={p.inReply ? replyDraft() : draft()} /></Scroll>
       <If when={state()?.setup === "ready" && panel() !== "profile" && Boolean(p.inReply) === Boolean(reply()) && runningTasks().length > 0}>
         <View testID="running-tasks" style={{ paddingHorizontal: 8, paddingBottom: 4 }}>
           <Each of={runningTasks().slice(0, 2)} key={t => t.id}>{task =>
@@ -778,15 +779,15 @@ function App() {
             <ProfileTab tab="activity" label="活动" /><ProfileTab tab="library" label="资料库" />
           </View>
         </View>
-        <If when={profileTab() === "activity"} else={<View style={{ flex: 1, paddingHorizontal: 24, paddingVertical: 18 }}><AgentLibrary state={current()} /></View>}>
-          <If when={selected()} else={<AgentActivity state={state} colors={c} statusLabel={status} onTask={openActivity} onApproval={closePanel} routines={<RoutinesSection viewport={viewport()} snapshot={state} refresh={refresh} />} />}>
+        <If when={profileTab() === "activity"} else={<View style={{ flex: 1, paddingHorizontal: 24, paddingVertical: 18 }}><AgentLibrary client={Personal} state={current()} /></View>}>
+          <If when={selected()} else={<AgentActivity state={state} colors={c} statusLabel={status} onTask={openActivity} onApproval={closePanel} routines={<RoutinesSection client={Personal} viewport={viewport()} snapshot={state} refresh={refresh} />} />}>
             <Scroll style={{ flex: 1 }} contentStyle={{ padding: 22 }}><TaskDetail task={task} /></Scroll>
           </If>
         </If>
       </View>
     }</If>
     </View>
-    <If when={appSettings.section()}><GlobalSettings developer={developer} settings={appSettings} viewport={viewport()} /></If>
+    <If when={appSettings.section()}><GlobalSettings client={Personal} developer={developer} settings={appSettings} viewport={viewport()} /></If>
     <If when={reply()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="reply-panel" accessibilityLabel="引用回复" closeOnEscape={!searchOpen() && !composing()} onOpen={() => replyInput?.focus()} onClose={() => mainInput?.focus()} onOpenChange={e => { if (!e.open) closeReply(); }}
       backdropStyle={{ backgroundColor: "transparent" }} style={{ position: "absolute", top: transcriptTop(), bottom: 0, left: chatColumn().x, width: chatColumn().width, backgroundColor: "transparent" }}>
       <View style={{ flex: 1, justifyContent: "center" }}>
@@ -811,15 +812,15 @@ function App() {
       </View>
       <If when={state()?.setup === "ready"}><Composer inReply /></If>
     </Dialog></If>
-    <If when={engineOpen() && state()}><AgentEngineEditor manage={resume => appSettings.open("engines", resume)} agentId={agentId()} viewport={viewport()} mascot={agentMascot(agentId())} tint={agentTint(agentId())} value={state()?.settings ?? defaultSettings} close={() => engineOpen.set(false)} /></If>
-    <If when={creating()}>{animal => <IdentityEditor viewport={viewport()} mascot={animal()} tint={mascots[animal()].fill} name=""
+    <If when={engineOpen() && state()}><AgentEngineEditor client={Personal} manage={resume => appSettings.open("engines", resume)} agentId={agentId()} viewport={viewport()} mascot={agentMascot(agentId())} tint={agentTint(agentId())} value={state()?.settings ?? defaultSettings} close={() => engineOpen.set(false)} /></If>
+    <If when={creating()}>{animal => <IdentityEditor client={Personal} viewport={viewport()} mascot={animal()} tint={mascots[animal()].fill} name=""
       mainKernel={appearance(mainAgentId())?.kernel}
       save={async (name, mascot, tint, engine) => {
         const id = await Personal.createAssistant(name, mascot, tint, engine);
         await polling;
         openAgent(id);
       }} close={() => creating.set(null)} />}</If>
-    <If when={panel() === "identity" && state()}><IdentityEditor viewport={viewport()} mascot={agentMascot(agentId())} tint={agentTint(agentId())} name={state()?.settings.name ?? ""}
+    <If when={panel() === "identity" && state()}><IdentityEditor client={Personal} viewport={viewport()} mascot={agentMascot(agentId())} tint={agentTint(agentId())} name={state()?.settings.name ?? ""}
       save={async (name, mascot, tint) => {
         await Personal.renameAgent(agentId(), name, mascot, tint);
         await polling;
@@ -843,8 +844,8 @@ function App() {
       <Text style={{ fontSize: 11, color: c.muted }}>↑ ↓ 选择 · Enter 打开 · Esc 关闭</Text>
     </Dialog></If>
     </>}>
-      <AgentSetup width={viewport().width} height={viewport().height} agentId={agentId()} initial={state()?.settings ?? defaultSettings} migration={state()?.setup === "migration"} mascot={agentMascot(agentId())} tint={agentTint(agentId())} refresh={refresh} history={() => migrating.set(false)} />
+      <AgentSetup client={Personal} width={viewport().width} height={viewport().height} agentId={agentId()} initial={state()?.settings ?? defaultSettings} migration={state()?.setup === "migration"} mascot={agentMascot(agentId())} tint={agentTint(agentId())} refresh={refresh} history={() => migrating.set(false)} />
     </If></If>
   </View>;
 }
-mount(App);
+mount(() => App());

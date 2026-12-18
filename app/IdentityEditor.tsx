@@ -1,4 +1,4 @@
-import { Personal } from "personal/native";
+import type { Personal } from "personal/native";
 import { Choice } from "./AgentEngineEditor";
 import { kernelLabels } from "./engine-labels";
 import { marinePaint } from "./marine-paint";
@@ -17,7 +17,7 @@ const colors = [
   ["海蓝", mascots.ray.fill], ["香芋", mascots.moon.fill], ["樱粉", mascots.ribbon.fill],
 ] as const;
 
-export function IdentityEditor(p: {
+export function IdentityEditor(p: { client: typeof Personal;
   viewport: { width: number; height: number };
   name: string; mascot: Mascot; tint: string;
   mainKernel?: string;
@@ -32,7 +32,7 @@ export function IdentityEditor(p: {
   const engine = signal("main");
   const choices = signal([{ value: "main", title: (kernelLabels[p.mainKernel ?? ""] ?? p.mainKernel ?? "") + "（默认）" }]);
   if (creating) {
-    void Personal.localEngines().then(list => {
+    void p.client.localEngines().then(list => {
       choices.set([...choices(), ...list.filter(e => e.kernel === "custom" || (e.detected && e.kernel !== p.mainKernel))
         .map(e => ({ value: e.id, title: e.name }))]);
     }).catch(() => error.set("未能读取其他内核，仍可使用主 Agent 的内核"));

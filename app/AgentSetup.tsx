@@ -1,6 +1,6 @@
 import { Canvas, Path2D, cleanup, computed, openUrl, signal, Scroll, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
-import { Personal } from "personal/native";
+import type { Personal } from "personal/native";
 import { Avatar } from "./Avatar";
 import type { Mascot } from "./sea-mascots";
 import { c, dark, row } from "./palette";
@@ -54,7 +54,7 @@ function Tile(p: { id: string; engine: string; title: string; selected: boolean;
   </Button>;
 }
 
-export function AgentSetup(p: { agentId: string; initial: Settings; migration: boolean; mascot: Mascot; tint: string; refresh: () => Promise<void>; history: () => void; width: number; height: number }) {
+export function AgentSetup(p: { client: typeof Personal; agentId: string; initial: Settings; migration: boolean; mascot: Mascot; tint: string; refresh: () => Promise<void>; history: () => void; width: number; height: number }) {
   const id = p.agentId, initial = p.initial;
   const page = signal<Page>("choose"), error = signal(""), saving = signal(false);
   const found = signal<string[]>([]), selected = signal<string[]>([]), scanning = signal(false);
@@ -87,7 +87,7 @@ export function AgentSetup(p: { agentId: string; initial: Settings; migration: b
     if (scanning()) return;
     scanning.set(true); error.set("");
     try {
-      const ids = await Personal.discoverAgents(id);
+      const ids = await p.client.discoverAgents(id);
       if (!active) return;
       const manual = selected().filter(k => !found().includes(k) && !ids.includes(k));
       found.set(ids);
@@ -134,7 +134,7 @@ export function AgentSetup(p: { agentId: string; initial: Settings; migration: b
     } catch (e) { error.set(message(e)); }
   }
   async function browse() {
-    try { const path = await Personal.chooseExecutable(); if (path && active) command.set(path); }
+    try { const path = await p.client.chooseExecutable(); if (path && active) command.set(path); }
     catch (e) { error.set(message(e)); }
   }
   function addCustom() {
@@ -157,7 +157,7 @@ export function AgentSetup(p: { agentId: string; initial: Settings; migration: b
         const k = keys[index++];
         const settings: Settings = { ...(k === "custom" ? custom()! : initial), kernel: k, acpModel: "", codexPath: codexPath().trim(), piPath: piPath().trim() };
         try {
-          const proof = await Personal.connectAgent(id, settings);
+          const proof = await p.client.connectAgent(id, settings);
           if (run !== generation) return;
           verified.set({ ...verified(), [k]: { proof, settings } });
           failed.set({ ...failed(), [k]: "" });
@@ -183,8 +183,8 @@ export function AgentSetup(p: { agentId: string; initial: Settings; migration: b
     saving.set(true); error.set("");
     try {
       const profile = verified().custom?.settings;
-      if (profile) await Personal.saveLocalEngine("", profile.acpName, profile.acpCommand, profile.acpArgs, "");
-      await Personal.completeSetup(id, { ...chosen.settings, name: p.migration ? initial.name : name().trim() }, chosen.proof);
+      if (profile) await p.client.saveLocalEngine("", profile.acpName, profile.acpCommand, profile.acpArgs, "");
+      await p.client.completeSetup(id, { ...chosen.settings, name: p.migration ? initial.name : name().trim() }, chosen.proof);
       if (active) await p.refresh();
     } catch (e) { if (active) error.set(message(e)); }
     finally { if (active) saving.set(false); }

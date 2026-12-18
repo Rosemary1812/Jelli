@@ -18,7 +18,7 @@ function Preview() {
     }).catch(reason => error.set(String(reason)));
   });
   return <View style={{ flex: 1, padding: 20, backgroundColor: colorScheme() === "dark" ? "#19191c" : "#faf9f7" }}>
-    <Scroll style={{ flex: 1 }}><Files files={files()} /></Scroll><Text>{error()}</Text>
+    <Scroll style={{ flex: 1 }}><Files client={Personal} files={files()} /></Scroll><Text>{error()}</Text>
   </View>;
 }
 mount(Preview);
