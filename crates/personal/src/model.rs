@@ -267,6 +267,15 @@ impl Member {
             }
             !retire
         });
+        for p in &mut self.approvals {
+            if p.status == "pending"
+                && p.method == "task_question"
+                && p.task_id == tid
+                && (revision == 0 || p.task_revision == 0 || p.task_revision <= revision)
+            {
+                p.status = "expired".into();
+            }
+        }
     }
     pub fn enqueue(
         &mut self,
@@ -632,6 +641,15 @@ impl Workspace {
         let requester = task.requester_id.clone();
         let instructions = format!("事项 {tid} 第 {revision} 版：\n{}\n当前输入：{body}", task.goal);
         let member = self.member_mut(&target)?;
+        for p in &mut member.approvals {
+            if p.status == "pending"
+                && p.method == "task_question"
+                && p.task_id == tid
+                && p.task_revision < revision
+            {
+                p.status = "expired".into();
+            }
+        }
         let mut superseded = Vec::new();
         member.queue.retain(|q| {
             if q.assignment.as_ref() == Some(&tid) && q.status == "queued" {
