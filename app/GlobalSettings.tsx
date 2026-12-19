@@ -27,7 +27,7 @@ export function createGlobalSettings(simulated = false) {
   const changingAppearance = signal(false), changingSize = signal(false);
   const sendMode = signal<SendMode>("steer"), changingMode = signal(false);
   const changingLanguage = signal(false);
-  const languageReady = Storage.getItem("uiLanguage").then(value => {
+  const languageReady = simulated ? Promise.resolve() : Storage.getItem("uiLanguage").then(value => {
     if (value === "en" || value === "zh-CN" || value === "system") language.set(value);
   }).catch(() => error.set(t("无法读取界面语言", "Could not load language")));
   const modeReady = Storage.getItem("chatSendMode").then(value => {
@@ -50,11 +50,12 @@ export function createGlobalSettings(simulated = false) {
     changingLanguage,
     async chooseLanguage(value: Language) {
       if (changingLanguage()) return;
+      if (simulated) { error.set(t("请在主窗口切换界面语言。", "Change language in the main window.")); return; }
       changingLanguage.set(true);
       await languageReady;
       error.set("");
       try {
-        if (!simulated) await Storage.setItem("uiLanguage", value);
+        await Storage.setItem("uiLanguage", value);
         language.set(value);
       } catch { error.set(t("无法保存界面语言，请重试", "Could not save language. Try again.")); }
       finally { changingLanguage.set(false); }

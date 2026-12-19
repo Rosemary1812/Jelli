@@ -13,7 +13,7 @@ test("prefer supported languages and preserve missing translations and diagnosti
 });
 
 test("switch immediately, reopen with a manual choice and return to system", async () => {
-  const options = { platform: "macos" as const, localeSettings: { languages: ["en-GB"] }, width: 480, height: 720, reducedMotion: true };
+  const options = { platform: "macos" as const, localeSettings: { languages: ["en-GB"] }, width: 1000, height: 720, reducedMotion: true };
   const app = await open("./App.tsx", options);
   await app.waitFor("Settings");
   await app.press("Settings");
