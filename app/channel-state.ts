@@ -7,7 +7,8 @@ export type Message = {
   question_id: string; status: string; options: string[]; answer: string; reply_to: string;
   deliveries: Delivery[];
 };
-type ChannelState = { sequence: number; messages: Message[]; busy: boolean; error: string };
+type Approval = { id: string; detail: string; owner: string };
+type ChannelState = { approvals?: Approval[]; sequence: number; messages: Message[]; busy: boolean; error: string };
 type Draft = { text: string; quote: string; sequence: number; request: string };
 const draftKey = "decision-channel";
 const empty = (): Draft => ({ text: "", quote: "", sequence: 0, request: "" });
@@ -68,7 +69,18 @@ export function createChannel(client: PersonalModule) {
     } catch (e) { sendError.set(String(e)); }
     finally { sending.set(false); }
   }
+  const deciding = signal(false);
+  async function decide(approval: Approval, accept: boolean) {
+    if (deciding()) return;
+    deciding.set(true);
+    sendError.set("");
+    try {
+      await client.approve(approval.owner, approval.id, accept);
+      await refresh();
+    } catch (e) { sendError.set(String(e)); }
+    finally { deciding.set(false); }
+  }
   const byId = computed(() => new Map((state()?.messages ?? []).map(m => [m.id, m])));
-  return { active, state, draft, sending, open, refresh, edit, send, byId,
+  return { decide, deciding, active, state, draft, sending, open, refresh, edit, send, byId,
     error: () => sendError() || readError() || state()?.error || "" };
 }

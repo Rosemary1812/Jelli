@@ -142,14 +142,55 @@ impl Workspace {
                     .iter()
                     .any(|q| matches!(q.status.as_str(), "sending" | "queued"))
             });
-        let error = match m {
-            Some(a) if a.approvals.iter().any(|p| p.status == "pending") => {
-                "请在主助手对话中确认频道操作"
-            }
-            Some(a) => &a.error,
-            None => "",
-        };
-        json!({"sequence":self.sequence,"busy":busy,"error":error,"messages":self.channel.entries.iter().map(|e|self.channel_row(e)).collect::<Vec<_>>()})
+        let approvals = m
+            .into_iter()
+            .flat_map(|a| &a.approvals)
+            .filter(|p| p.status == "pending" && p.method == "workspace/channel_commit")
+            .map(|p| json!({"id":p.id,"detail":p.detail,"owner":self.main}))
+            .collect::<Vec<_>>();
+        json!({
+            "sequence":self.sequence,"busy":busy,"error":m.map_or("",|a|a.error.as_str()),
+            "approvals":approvals,
+            "messages":self.channel.entries.iter().map(|e|self.channel_row(e)).collect::<Vec<_>>()
+        })
+    }
+
+    pub fn channel_approval_summary(&self, args: &Value) -> Result<String, String> {
+        let (_, _, source) = self.channel_turn()?;
+        let actions: Vec<Action> =
+            serde_json::from_value(args["actions"].clone()).map_err(|e| e.to_string())?;
+        let mut lines = vec![format!(
+            "请示频道 · 仅批准本次安排（4 分钟后过期）\n你的原话：{}",
+            source.text
+        )];
+        for a in actions {
+            let label = match a.kind.as_str() {
+                "stop" => "停止任务",
+                "start" => "新建任务",
+                "ask" => "追问",
+                "consult" => "私下咨询",
+                "answer" => "答复",
+                "message" => "指导",
+                "say" => "频道发言",
+                _ => return Err("未知频道操作".into()),
+            };
+            let question = self.channel_question(&a.question_id);
+            let task = self.tasks.iter().find(|t| t.id == a.task_id);
+            let recipient = question
+                .map(|(m, _)| m.identity())
+                .or_else(|| task.map(|t| t.assignee_id.as_str()))
+                .unwrap_or(&a.target_id);
+            let name = self
+                .members
+                .get(recipient)
+                .map_or("", |m| m.settings.name.as_str());
+            let subject = question
+                .map(|(_, q)| q.detail.as_str())
+                .or_else(|| task.map(|t| t.title.as_str()))
+                .unwrap_or(&a.title);
+            lines.push(format!("{label} · {name} {subject}\n{}", a.text));
+        }
+        Ok(lines.join("\n\n"))
     }
     pub fn channel_send(&mut self, root: &Path, args: &Value) -> Result<String, String> {
         let body = required(args, "text")?;

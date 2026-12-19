@@ -46,3 +46,19 @@ test("late channel reads cannot undo a send or erase newer edits", async () => {
   expect(ch.draft().text).toBe("下一句话");
   expect(ch.state()?.sequence).toBe(5);
 });
+
+test("channel confirms the exact pending workspace request using its original owner", async () => {
+  const client = createSimulation("会话");
+  const approval = { id: "approve-1", owner: "main-channel", detail: "新建任务" };
+  const received: string[] = [];
+  client.channelRead = async () => JSON.stringify({
+    sequence: received.length + 1, messages: [], approvals: received.length ? [] : [approval], busy: true, error: "",
+  });
+  client.approve = async (owner, id, yes) => { received.push(owner, id, String(yes)); };
+  const ch = createChannel(client);
+  await ch.open();
+  const item = ch.state()!.approvals![0];
+  await Promise.all([ch.decide(item, false), ch.decide(item, false)]);
+  expect(received).toEqual(["main-channel", "approve-1", "false"]);
+  expect(ch.state()!.approvals).toEqual([]);
+});

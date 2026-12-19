@@ -124,7 +124,11 @@ impl App {
                     .map(|t| t.event_chain_depth.min(u8::MAX as u32) as u8)
                     .unwrap_or(0);
                 let depth = turn_depth.max(task_depth);
-                let detail = format!("{method}（4 分钟后过期）\n{args}");
+                let detail = if aid == channel::COORDINATOR && method == "channel_commit" {
+                    w.channel_approval_summary(args)?
+                } else {
+                    format!("{method}（4 分钟后过期）\n{args}")
+                };
                 w.member_mut(aid)?.approvals.push(Approval {
                     id: key.clone(), task_id: task_id.clone(),
                     method: format!("workspace/{method}"), detail,
