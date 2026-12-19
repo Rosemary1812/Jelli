@@ -1,6 +1,6 @@
 """Exercise one signed-in coordinator with real model calls and isolated sample questions.
 
-Usage: python3 tests/channel_live.py codex  (or claude, pi, ...).
+Usage: python3 tests/channel_live.py codex [--multi]  (or claude, pi, ...).
 Only test data is submitted to the model. No project or external actions are requested.
 """
 import json
@@ -14,7 +14,7 @@ import uuid
 from agent_workspace import DAEMON, ROOT, connect_assistant, until
 
 
-def verify(kernel, home):
+def verify(kernel, home, multi):
     daemon = Path(os.getenv("TEST_DAEMON", DAEMON)).resolve()
     extension = (daemon.parents[1] / "Resources" if daemon.parent.name == "MacOS" else ROOT) / "extensions/coordinator.mjs"
     env = dict(os.environ, PERSONAL_HOME=str(home), PERSONAL_EXTENSION=str(extension))
@@ -40,12 +40,21 @@ def verify(kernel, home):
         questions = {m["text"]: m for m in messages if m["question_id"]}
         for question, choice in picks.items():
             row = questions[question]
+            assert row["agent_id"] == owners[question], row
             if choice:
                 assert row["status"] == "answered" and choice in row["answer"], row
             else:
                 assert row["status"] == "pending" and not row["answer"], row
         assert sum(m["role"] == "user" for m in messages) == 1
-        assert len(rpc("snapshot")["agents"]) == 1
+        assert len(rpc("snapshot")["agents"]) == len(set(owners.values()))
+        sent = next(m for m in messages if m["role"] == "user")["deliveries"]
+        assert len(sent) == 2 and all(d["kind"] == "answer" for d in sent), sent
+        for question, choice in picks.items():
+            if choice:
+                assert any(d["agent_id"] == owners[question] and choice in d["text"] for d in sent), sent
+        if multi:
+            for delivery in sent:
+                assert sum(v in delivery["text"] for v in picks.values() if v) == 1, delivery
 
     picks = {
         "展厅样稿的封面用海星还是章鱼？": "海星",
@@ -61,11 +70,16 @@ def verify(kernel, home):
         if kernel == "pi":
             cfg.update(provider="openai-codex", model=os.getenv("TEST_PI_MODEL", "gpt-6.1-terra"))
         connect_assistant(rpc, cfg, "海月")
-        for question in picks:
-            rpc("task_ask", question=question, channel=True)
+        main = rpc("snapshot")["main_agent_id"]
+        owners = {q: main for q in picks}
+        if multi:
+            for q, name in zip((q for q, choice in picks.items() if choice), ["阿澜", "墨墨"]):
+                owners[q] = rpc("agent_create", name=name)["id"]
+        for question, aid in owners.items():
+            rpc("task_ask", agentId=aid, question=question, channel=True)
         channel = rpc("channel_read")
         assert len(channel["messages"]) == len(picks), channel
-        print(kernel, "published", len(picks), "questions", flush=True)
+        print(kernel, "published", len(picks), "questions from", len(set(owners.values())), "agents", flush=True)
         request = dict(
             request_id=str(uuid.uuid4()), visible_seq=channel["sequence"],
             text="标题用黑体吧，封面我选海星。开场还没想好，那件事保留待答。只答复这两条请示，无需创建任务或实际制作。",
@@ -74,7 +88,17 @@ def verify(kernel, home):
         messages = until(completed, "channel processing", 150)
         check(messages)
         print(kernel, "two decisions delivered; unrelated question remains open", flush=True)
-        until(lambda: rpc("snapshot")["main_status"] == "idle", "recipient completion", 120)
+        for aid in set(owners.values()):
+            def drained():
+                snapshot = rpc("snapshot", agentId=aid)
+                if snapshot["error"]:
+                    raise RuntimeError(snapshot["error"])
+                return snapshot["main_status"] == "idle" and not snapshot["queued_session_count"]
+            until(drained, "recipient completion", 180)
+        delivered = until(completed, "results", 30)
+        check(delivered)
+        results = next(m for m in delivered if m["role"] == "user")["deliveries"]
+        assert all(d["status"] == "sent" for d in results), results
         rpc("daemon_exit")
         proc.wait(timeout=10)
         proc = start()
@@ -89,4 +113,4 @@ def verify(kernel, home):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
-        verify(sys.argv[1], Path(tmp))
+        verify(sys.argv[1], Path(tmp), "--multi" in sys.argv[2:])
