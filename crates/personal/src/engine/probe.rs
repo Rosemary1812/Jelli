@@ -233,6 +233,7 @@ pub fn run(action: &str) -> Result<()> {
     let mut s: Value = serde_json::from_reader(io::stdin())?;
     let timeout = match field(&s, "kernel") {
         "codex" => 25,
+        "qoder" if action == "models" => 28,
         // Pi may load two profiles and ACP initializes a session before listing.
         _ if action == "models" => 16,
         _ => 8,
