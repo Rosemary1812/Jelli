@@ -41,6 +41,10 @@ pub struct MessageRevision {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Message {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub exchange_from: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub exchange_to: String,
     // Legacy agent records were generated task notices.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub agent_prose: bool,

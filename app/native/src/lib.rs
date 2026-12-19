@@ -53,7 +53,7 @@ impl Personal {
     /// Read the persisted state through the local daemon.
     pub async fn snapshot(agent_id: String) -> Result<Snapshot, String> {
         blocking(move || {
-            serde_json::from_value(request("snapshot", json!({"agentId":agent_id}))?).map_err(|e| e.to_string())
+            serde_json::from_value(request("snapshot", json!({"agentId":agent_id,"includeExchanges":true}))?).map_err(|e| e.to_string())
         })
         .await
         .map_err(|e| e.to_string())?
@@ -257,34 +257,15 @@ impl Personal {
         )
         .await?
         .unwrap_or_default();
+        blocking(move || attachments::store(&personal::data_dir(), paths, Vec::new()))
+            .await.map_err(|e| e.to_string())?
+    }
+    /// Import local file URLs and encoded clipboard images into the attachment store.
+    pub async fn attach_pasted_files(uris: Vec<String>, images: Vec<Vec<u8>>) -> Result<String, String> {
         blocking(move || {
-            if paths.is_empty() {
-                return Ok(String::new());
-            }
-            if paths.len() > 10 {
-                return Err("一次最多添加 10 个文件".into());
-            }
-            for path in &paths {
-                let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
-                if !meta.is_file() || meta.len() > 20 * 1024 * 1024 {
-                    return Err("请选择不超过 20 MB 的普通文件".into());
-                }
-            }
-            let dir = personal::data_dir()
-                .join("attachments")
-                .join(uuid::Uuid::new_v4().to_string());
-            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            let mut lines = Vec::with_capacity(paths.len());
-            for (index, path) in paths.iter().enumerate() {
-                let name = path.file_name().ok_or("文件没有名称")?.to_string_lossy();
-                let dest = dir.join(format!("{index}-{name}"));
-                std::fs::copy(path, &dest).map_err(|e| e.to_string())?;
-                lines.push(format!("- `{}`", dest.display()));
-            }
-            Ok(lines.join("\n"))
-        })
-        .await
-        .map_err(|e| e.to_string())?
+            let paths = attachments::local_paths(uris)?;
+            attachments::store(&personal::data_dir(), paths, images)
+        }).await.map_err(|e| e.to_string())?
     }
     /// Resolve attachment previews from a saved input draft.
     pub async fn attachment_preview(text: String) -> Result<String, String> {
@@ -354,6 +335,7 @@ fn native(registry: &mut Registry) {
     registry.module::<Personal>();
 }
 
+mod attachments;
 #[cfg(target_os = "macos")]
 mod genui;
 #[native_components(macos)]

@@ -1,8 +1,9 @@
 import { Channel } from "./Channel";
 import { createChannel } from "./channel-state";
+import { Exchange, ExchangeLink, peerOf, type ExchangeTarget } from "./Exchange";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
-import { Canvas, Path2D, mount, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
+import { Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
 import { Button, Dialog, Input, Popover, TextView, Tooltip } from "nsh/base";
 import { currentWindow, Tray } from "nsh/desktop";
 import { Personal as native } from "personal/native";
@@ -16,7 +17,7 @@ import { GenUI } from "./GenUI";
 import { RoutinesSection } from "./RoutinesSection";
 import { GlobalSettings, createGlobalSettings } from "./GlobalSettings";
 import { AgentSetup } from "./AgentSetup";
-import { c, dark, row } from "./palette";
+import { c, dark, profile, row } from "./palette";
 import { Avatar } from "./Avatar";
 import { AgentEngineEditor, engineSummary } from "./AgentEngineEditor";
 import { taskCards } from "./task-cards";
@@ -108,8 +109,8 @@ function EngineSummary(p: { value: Settings; open: () => void }) {
     <Button testID="engine-settings" accessibilityLabel={`运行引擎 · ${engineSummary(p.value)}`} onPress={p.open}
       hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
       style={{ ...row, maxWidth: "100%", minHeight: 28, paddingHorizontal: 10, borderRadius: 8 }}>
-      <Text style={{ flexShrink: 1, fontSize: 13, color: c.muted, numberOfLines: 1 }}>{engineSummary(p.value)}</Text>
-      <Text style={{ fontSize: 16, color: c.muted }}>›</Text>
+      <Text style={{ flexShrink: 1, fontSize: 13, color: profile.muted, numberOfLines: 1 }}>{engineSummary(p.value)}</Text>
+      <Text style={{ fontSize: 16, color: profile.muted }}>›</Text>
     </Button>
   </View>;
 }
@@ -121,6 +122,7 @@ function App(Personal: typeof native = native) {
   const engineOpen = signal(false);
   const compact = signal(false), searchOpen = signal(false), searchQuery = signal("");
   const migrating = signal(false);
+  const exchange = signal<ExchangeTarget | null>(null);
   const agentId = signal(""), rosterOpen = signal(false), roster = signal<State["agents"]>([]);
   const state = signal<State | null>(null), notice = signal(""), connectionError = signal(""), panel = signal<Panel>("closed"), selected = signal("");
   const draft = signal(""), reply = signal<Message | null>(null), replyDraft = signal(""), sending = signal(false), followup = signal("");
@@ -139,18 +141,31 @@ function App(Personal: typeof native = native) {
   window.focus();
   if (!simulated) Tray.set({ icon: avatar, tooltip: "Jelli", onClick: () => window.focus(), menu: [{ label: "打开 Jelli", onSelect: () => window.focus() }, { label: "停止当前 Agent", onSelect: () => { void act(() => Personal.stop(agentId())); } }, { label: "退出客户端（后台继续）", role: "quit" }] });
   cleanup(() => { mounted = false; if (!simulated) Tray.set(null); });
+  // Only reuse snapshots at the current workspace revision (including permissions).
+  const recent = new Map<string, State>();
+  const positions = new Map<string, { id: string; offset: number }>();
+  function updateRoster(next: State) {
+    mainAgentId.set(next.mainAgentId);
+    if (next.sequence !== state()?.sequence) {
+      roster.set([...next.agents].sort((a, b) => Number(b.id === next.mainAgentId) - Number(a.id === next.mainAgentId)));
+    }
+  }
+  let conversationVersion = 0;
   let polling: Promise<void> | undefined;
   async function refresh() {
     if (!started) return;
-    return polling ??= readSnapshot().finally(() => { polling = undefined; });
+    if (polling) return polling;
+    const request = readSnapshot().finally(() => { if (polling === request) polling = undefined; });
+    polling = request;
+    return request;
   }
   async function readSnapshot() {
-    try { const requested = agentId();
+    const requested = agentId(), version = conversationVersion;
+    try {
       const next = await Personal.snapshot(requested);
-      if (mounted && requested === agentId() && !(state()?.selectedAgentId === requested && next.sequence < (state()?.sequence ?? 0))) {
+      if (mounted && version === conversationVersion && requested === agentId() && !(state()?.selectedAgentId === requested && next.sequence < (state()?.sequence ?? 0))) {
         void channel.refresh(next.sequence);
-        mainAgentId.set(next.mainAgentId);
-        if (next.sequence !== state()?.sequence) roster.set([...next.agents].sort((a, b) => Number(b.id === next.mainAgentId) - Number(a.id === next.mainAgentId)));
+        updateRoster(next);
         if (next.selectedAgentId !== state()?.selectedAgentId) {
           agentId.set(next.selectedAgentId); draft.set(Personal.draft(next.selectedAgentId));
         }
@@ -168,19 +183,20 @@ function App(Personal: typeof native = native) {
         }
         connectionError.set("");
         if (!sending()) {
+          const ticket = navigation;
           const route = await Personal.notificationRoute();
           if (route && mounted) {
             const target = JSON.parse(route) as { agent: string; message: string };
             const snapshot = await Personal.snapshot(target.agent);
-            openAgent(target.agent);
-            state.set(snapshot);
+            if (!mounted || sending() || ticket !== navigation) return;
+            openAgent(target.agent, snapshot);
             revealMessage(target.agent, target.message);
             window.focus();
           }
         }
       }
     }
-    catch (e) { if (mounted) connectionError.set(String(e)); }
+    catch (e) { if (mounted && version === conversationVersion && requested === agentId()) connectionError.set(String(e)); }
   }
   async function act(work: () => Promise<void>) { notice.set(""); try { await work(); await refresh(); } catch (e) { notice.set(String(e)); } }
   async function start() {
@@ -193,9 +209,10 @@ function App(Personal: typeof native = native) {
   void start();
   const timer = setInterval(() => { void refresh(); }, 350); cleanup(() => clearInterval(timer));
   effect(() => {
-    if (engineOpen() || appSettings.section() || composing() || (!searchOpen() && !reply() && panel() === "closed")) return;
+    if (engineOpen() || appSettings.section() || composing() || (!searchOpen() && !exchange() && !reply() && panel() === "closed")) return;
     return keymap.bind("escape", () => {
       if (searchOpen()) closeSearch();
+      else if (exchange()) closeExchange();
       else if (reply()) closeReply();
       else closePanel();
     }, { when: "always" });
@@ -211,10 +228,18 @@ function App(Personal: typeof native = native) {
   const width = () => viewport().width >= 1024 ? 768 : 640;
   const busy = () => ["running", "stopping"].includes(state()?.mainStatus ?? "");
   const cards = computed(() => taskCards(state()));
-  const messages = () => state()?.messages.filter(m =>
+  const timeline = computed(() => {
+    const rows = state()?.messages ?? [];
+    if (!rows.some(m => m.exchangeFrom)) return rows;
+    // Remote rows arrive after the local transcript. Keep insertion order for ties.
+    return rows.map(m => ({ m, time: timestamp(m.at) ?? 0 }))
+      .sort((a, b) => a.time - b.time).map(entry => entry.m);
+  });
+  const transcript = computed(() => timeline().filter(m =>
     m.text || m.content?.length || (m.role === "user" && ["paused", "unconfirmed", "failed", "interrupted"].includes(m.status)) || cards().has(m.id)
-  ) ?? [];
-  const byId = computed(() => new Map(messages().map(m => [m.id, m])));
+  ));
+  const messages = computed(() => transcript().filter(m => !m.exchangeFrom || m.exchangeFrom !== agentId()));
+  const byId = computed(() => new Map(messages().filter(m => !peerOf(m, agentId())).map(m => [m.id, m])));
   // Consecutive replies to one message share the same inline excerpt.
   const excerpts = computed(() => {
     const timeline = messages(), roots = byId();
@@ -223,7 +248,7 @@ function App(Personal: typeof native = native) {
       return original?.text && timeline[i - 1]?.replyTo !== m.replyTo ? [[m.id, original] as const] : [];
     }));
   });
-  const replies = () => messages().filter(m => m.replyTo === reply()?.id);
+  const replies = () => messages().filter(m => !peerOf(m, agentId()) && m.replyTo === reply()?.id);
   const tasks = () => [...(state()?.tasks ?? [])].reverse();
   const runningTasks = computed(() => connectionError() ? [] : tasks().filter(t =>
     t.assigneeId === agentId() && t.status === "running" && t.title.trim()
@@ -264,9 +289,8 @@ function App(Personal: typeof native = native) {
         ? snapshot.approvals.some(a => a.id === item.id && a.status === "pending")
         : snapshot.tasks.some(t => t.id === item.id && t.status === "unknown");
       if (!valid) { notice.set("这项待办已处理"); await refresh(); return; }
-      openAgent(item.agentId);
+      openAgent(item.agentId, snapshot);
       const focusTicket = navigation;
-      state.set(snapshot);
       reply.set(null);
       if (item.kind === "task") { openProfile(item.id); return; }
       panel.set("closed"); focusedApproval.set(item.id);
@@ -286,14 +310,47 @@ function App(Personal: typeof native = native) {
     try { await act(() => Personal.approve(owner, id, accept)); }
     finally { deciding.set(deciding().filter(key => key !== id)); }
   }
-  function openAgent(id: string) {
+  function openAgent(id: string, ready?: State) {
     if (sending()) return;
-    channel.active.set(false);
-    navigation++; focusedApproval.set("");
+    const ticket = ++navigation;
+    focusedApproval.set("");
     rosterOpen.set(false); searchOpen.set(false); searchQuery.set("");
-    if (agentId() === id) return;
-    engineOpen.set(false); migrating.set(false); agentId.set(id); state.set(null); draft.set(Personal.draft(id)); reply.set(null);
-    panel.set("closed"); selected.set(""); notice.set(""); void refresh();
+    if (agentId() === id) {
+      channel.active.set(false); exchange.set(null);
+      if (ready && ready.sequence >= (state()?.sequence ?? 0)) { updateRoster(ready); state.set(ready); }
+      return;
+    }
+    const cached = recent.get(id);
+    if (ready) switchConversation(ready);
+    else if (cached && cached.sequence === state()?.sequence) {
+      switchConversation(cached);
+      void refresh();
+    } else {
+      // Leave the current conversation intact until its replacement is ready.
+      // This request must not queue behind the previous agent's periodic poll.
+      void Personal.snapshot(id).then(next => {
+        if (!mounted || ticket !== navigation || sending()) return;
+        if (next.selectedAgentId !== id) { notice.set("找不到这位助手"); return; }
+        switchConversation(next);
+      }).catch(e => { if (mounted && ticket === navigation) notice.set(String(e)); });
+    }
+  }
+  function switchConversation(next: State) {
+    const previous = state(), id = next.selectedAgentId;
+    recent.delete(id);
+    if (previous && previous.selectedAgentId !== id) {
+      recent.set(previous.selectedAgentId, previous);
+      if (recent.size > 5) recent.delete(recent.keys().next().value!);
+    }
+    conversationVersion++;
+    polling = undefined;
+    arrivals.clear();
+    batch(() => {
+      channel.active.set(false); exchange.set(null); engineOpen.set(false); migrating.set(false);
+      updateRoster(next);
+      agentId.set(id); state.set(next); draft.set(Personal.draft(id)); reply.set(null);
+      panel.set("closed"); selected.set(""); notice.set(""); connectionError.set("");
+    });
   }
   function closeSearch() { searchNavigation++; searchOpen.set(false); }
   function rosterState(a: Agent): AvatarState {
@@ -383,9 +440,8 @@ function App(Personal: typeof native = native) {
       if (!current()) return;
       if (hit.kind === "message" && !next.messages.some(m => m.id === hit.id)
         || hit.kind === "task" && !next.tasks.some(t => t.id === hit.id)) throw new Error("这条结果已移除");
-      openAgent(hit.agentId);
+      openAgent(hit.agentId, next);
       searchQuery.set(query);
-      state.set(next);
       if (hit.kind === "agent") { reply.set(null); panel.set("closed"); }
       if (hit.kind === "task") { reply.set(null); openProfile(hit.id); }
       if (hit.kind === "message") revealMessage(hit.agentId, hit.id);
@@ -405,7 +461,11 @@ function App(Personal: typeof native = native) {
     const path = new Path2D(paths[p.kind]);
     const footer = p.kind === "settings" || p.kind === "github";
     const size = p.kind === "settings" ? 19 : p.kind === "github" ? 17 : 22;
-    return <Button accessibilityLabel={p.label} onPress={p.onPress} tooltip={<Tooltip><Text>{p.label}</Text></Tooltip>} hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }} style={{ width: compact() ? 38 : 36, height: compact() && !footer ? 38 : 36, borderRadius: compact() ? 10 : 18, alignItems: "center", justifyContent: "center", backgroundColor: !compact() && (p.kind === "search" || p.kind === "add") ? c.card : "transparent" }}>
+    return <Button accessibilityLabel={p.label} onPress={p.onPress}
+      tooltip={<Tooltip placement={compact() ? "right" : footer ? "top" : "bottom"} style={{ padding: 7, borderRadius: 7, backgroundColor: c.text }}>
+        <Text style={{ fontSize: 12, color: c.paper }}>{p.label}</Text>
+      </Tooltip>}
+      hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }} style={{ width: compact() ? 38 : 36, height: compact() && !footer ? 38 : 36, borderRadius: compact() ? 10 : 18, alignItems: "center", justifyContent: "center", backgroundColor: !compact() && (p.kind === "search" || p.kind === "add") ? c.card : "transparent" }}>
       <Canvas style={{ width: size, height: size }} draw={cx => {
         if (footer) {
           cx.fillStyle = dark() ? "#B8B6BE" : "#65636B";
@@ -423,6 +483,14 @@ function App(Personal: typeof native = native) {
     const small = () => compact() && !p.result;
     const selected = () => !channel.active() && agentId() === p.agent().id;
     return <Button testID={`${p.result ? "search-agent" : "agent"}-${p.agent().name}`} accessibilityLabel={`打开 ${p.agent().name}`} onPress={() => openAgent(p.agent().id)}
+      tooltip={small() ? <Tooltip placement="right" delay={220} style={{ width: 268, paddingHorizontal: 10, paddingVertical: 9, gap: 4,
+        borderRadius: 13, borderWidth: 1, borderColor: c.line, backgroundColor: c.card, boxShadow: "0 4px 14px rgba(0,0,0,0.10)" }}>
+        <View testID={`agent-preview-${p.agent().name}`} style={{ ...row, gap: 5 }}>
+          <Avatar id={`preview-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={18} state={rosterState(p.agent())} static />
+          <Text style={{ flexShrink: 1, color: c.text, fontSize: 14, fontWeight: "600", numberOfLines: 1 }}>{p.agent().name}</Text>
+        </View>
+        <Text style={{ color: c.muted, fontSize: 14, lineHeight: 19, numberOfLines: 2 }}>{preview(p.agent())}</Text>
+      </Tooltip> : undefined}
       hoverStyle={{ backgroundColor: selected() ? c.rosterSelected : c.rosterHover }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }}
       style={{ flexDirection: p.pinned || small() ? "column" : "row", alignItems: "center", gap: 9, padding: small() ? 5 : 10, minHeight: small() ? 52 : 66, borderRadius: small() ? 13 : 16, backgroundColor: selected() ? c.rosterSelected : "transparent", alignSelf: p.pinned || small() ? "center" : "stretch", width: small() ? 52 : p.pinned ? 108 : undefined }}>
       <Avatar id={`roster-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={p.pinned && !small() ? 64 : 42} state={rosterState(p.agent())} static={rosterState(p.agent()) === "idle"} />
@@ -434,6 +502,45 @@ function App(Personal: typeof native = native) {
   }
   function agentName(id: string | undefined) {
     return state()?.agents.find(a => a.id === id)?.name;
+  }
+  function identity(id: string) {
+    return { name: agentName(id) ?? "已移除的 Agent", mascot: agentMascot(id), tint: agentTint(id) };
+  }
+  function Conversation(p: { owner: string }) {
+    const owner = p.owner, anchor = positions.get(owner);
+    const index = anchor ? messages().findIndex(m => m.id === anchor.id) : -1;
+    let measurement = 0;
+    return (
+      <List testID="messages" ref={ref => {
+        list = ref;
+        if (anchor && index >= 0) ref.scrollToIndex({ index, viewOffset: -anchor.offset, animated: false });
+      }} each={messages()} keyExtractor={m => m.id} estimatedItemSize={100} initialScrollAtEnd={index < 0}
+      onScroll={e => {
+        if (owner !== agentId() || !list) return;
+        const token = ++measurement;
+        if (e.offset.y + e.size.height >= e.contentSize.height - 60) {
+          positions.delete(owner);
+          return;
+        }
+        const rows = messages(), ref = list;
+        void ref.measureScrollPosition().then(at => {
+          if (at && token === measurement && list === ref && rows[at.index])
+            positions.set(owner, { id: rows[at.index].id, offset: at.offset });
+        });
+      }} maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 60 }} style={{ flex: 1, marginTop: -underlap() }} contentStyle={{ paddingTop: underlap() + 10, paddingBottom: 12 }}>{item =>
+        <If when={peerOf(item(), agentId())} else={<MessageRow message={item} />}>
+          <ExchangeLink message={item} identity={identity} open={target => exchange.set(target)} />
+        </If>
+      }</List>
+    );
+  }
+  function closeExchange() {
+    const anchor = exchange()?.anchor;
+    exchange.set(null);
+    if (anchor) {
+      const index = messages().findIndex(m => m.id === anchor);
+      setTimeout(() => { if (index >= 0) list?.scrollToIndex({ index, viewPosition: 0.5, animated: false }); }, 0);
+    }
   }
   function openProfile(taskId = "") {
     selected.set(taskId);
@@ -458,9 +565,11 @@ function App(Personal: typeof native = native) {
     try { Personal.saveDraft(key, value); } catch (e) { notice.set(String(e)); }
   }
   const savingPermission = signal(false);
+  const importing = signal<string[]>([]);
   async function send(inReply = false) {
     const original = inReply ? replyDraft() : draft(), value = original.trim(), key = inReply ? reply()?.id : agentId();
-    if (!key || !value || savingPermission() || sending() || state()?.setup !== "ready") return;
+    if (!key || !value || importing().includes(key) || savingPermission() || sending() || state()?.setup !== "ready") return;
+    navigation++;
     sending.set(true); notice.set("");
     try {
       const aid = agentId();
@@ -472,16 +581,25 @@ function App(Personal: typeof native = native) {
       else { list?.scrollToEnd({ animated: !reduceMotion() }); mainInput?.focus(); }
     } catch (e) { notice.set(String(e)); } finally { sending.set(false); }
   }
-  async function attach(inReply: boolean) {
+  async function attach(inReply: boolean, load: () => Promise<string>) {
     const key = inReply ? reply()?.id : agentId();
     if (!key) return;
-    await act(async () => {
-      const files = await Personal.attachFiles();
+    importing.set([...importing(), key]);
+    try {
+      notice.set("");
+      const files = await load();
       if (!files) return;
-      const value = `${Personal.draft(key)}\n\n${files}`.trim();
+      const current = Personal.draft(key);
+      const value = current ? `${current}\n\n${files}` : files;
       Personal.saveDraft(key, value);
       if (!inReply && key === agentId()) draft.set(value); else if (reply()?.id === key) replyDraft.set(value);
-    });
+    } catch (e) {
+      notice.set(String(e));
+    } finally {
+      const pending = importing().slice();
+      pending.splice(pending.indexOf(key), 1);
+      importing.set(pending);
+    }
   }
   const retrying = signal<{ agent: string; id: string } | null>(null);
   const bannerError = computed(() => {
@@ -510,7 +628,7 @@ function App(Personal: typeof native = native) {
     let anchor: ViewRef | undefined;
     const hovered = signal(false);
     const user = () => p.message().role === "user";
-    const count = () => messages().filter(m => m.replyTo === p.message().id).length;
+    const count = () => messages().filter(m => !peerOf(m, agentId()) && m.replyTo === p.message().id).length;
     const source = () => p.thread ? undefined : excerpts().get(p.message().id);
     const card = () => cards().get(p.message().id);
     const cardStatus = () => status(card()?.approvals.length ? "approval" : card()?.task.status ?? "");
@@ -640,9 +758,21 @@ function App(Personal: typeof native = native) {
         </View>
       </If>
       <View style={{ ...row, gap: 4, padding: 7, borderWidth: 1, borderColor: c.line, borderRadius: 27, backgroundColor: c.card, alignItems: "flex-end" }}>
-        <Action label="添加文件" icon="＋" onPress={() => { void attach(Boolean(p.inReply)); }} />
+        <Action label="添加文件" icon="＋" onPress={() => { void attach(Boolean(p.inReply), () => Personal.attachFiles()); }} />
         <Input ref={ref => { if (p.inReply) replyInput = ref; else mainInput = ref; }} autoFocus accessibilityLabel={p.inReply ? "引用回复内容" : `给${state()?.settings.name ?? ""}发消息`}
           testID={p.inReply ? "reply-input" : "composer"} value={p.inReply ? replyDraft() : draft()} onChange={e => edit(e.value, p.inReply)} placeholder={p.inReply ? "回复这条消息…" : "发消息…"}
+          pasteBehavior="report" onPaste={({ text, files, uris }) => {
+            if (!files.length && !uris.length) {
+              if (text) (p.inReply ? replyInput : mainInput)?.insertText(text);
+              return;
+            }
+            void attach(Boolean(p.inReply), async () => {
+              if (files.length + uris.length > 10) throw new Error("一次最多添加 10 个文件");
+              if (files.some(file => file.size > 20 * 1024 * 1024)) throw new Error("请粘贴不超过 20 MB 的图片");
+              const images = await Promise.all(files.map(async file => new Uint8Array(await file.arrayBuffer())));
+              return Personal.attachPastedFiles(uris, images);
+            });
+          }}
           onCompositionChange={e => composing.set(e.composing)} multiline submitBehavior="submit" onSubmit={() => { void send(p.inReply); }} onContentSizeChange={e => height.set(Math.max(22, Math.min(132, e.size.height)))}
           style={{ flex: 1, height: Math.max(height(), appSettings.fontSize() + 6) + 10, paddingHorizontal: 4, paddingVertical: 5, fontSize: appSettings.fontSize(), lineHeight: appSettings.fontSize() + 6, color: c.text, placeholderColor: c.muted }} />
         <If when={state()?.setup === "ready"}>
@@ -684,12 +814,37 @@ function App(Personal: typeof native = native) {
           </Popover>
         </If>
         <If when={!busy() || hasDraft()}>
-          <Action id={p.inReply ? "reply-send" : "send"} label="发送消息" icon="↑" primary disabled={savingPermission() || sending() || !hasDraft()} onPress={() => { void send(p.inReply); }} />
+          <Action id={p.inReply ? "reply-send" : "send"} label="发送消息" icon="↑" primary disabled={savingPermission() || sending() || importing().includes(p.inReply ? reply()?.id ?? "" : agentId()) || !hasDraft()} onPress={() => { void send(p.inReply); }} />
         </If>
         <If when={busy()}>
           <Action id={p.inReply ? "reply-stop" : "stop"} label={stopping() ? "正在停止回复" : "停止回复"} icon="■" disabled={stopping()} onPress={() => { void act(() => Personal.stop(agentId())); }} />
         </If>
       </View>
+    </View>;
+  }
+  function ProfileContent(p: { current: State }) {
+    const tab = signal<"routines" | "library">("routines");
+    const query = signal("");
+    const tabs = [{ id: "routines", label: "定时任务" }, { id: "library", label: "资料库" }] as const;
+    return <View style={{ flex: 1, minHeight: 0, paddingHorizontal: 24, paddingBottom: 18, gap: 18 }}>
+      <View style={{ ...row, justifyContent: "center", gap: 2 }}>
+        <Each of={tabs}>{item => {
+          const active = () => tab() === item().id;
+          return <Button testID={`profile-${item().id}`} accessibilityLabel={item().label} selected={active()}
+            onPress={() => tab.set(item().id)} hoverStyle={{ backgroundColor: active() ? c.selected : c.bubble }}
+            style={{ paddingHorizontal: 9, height: 27, justifyContent: "center", borderRadius: 14,
+              backgroundColor: active() ? c.selected : "transparent" }}>
+            <Text style={{ fontSize: 13, color: active() ? profile.text : profile.muted }}>{item().label}</Text>
+          </Button>;
+        }}</Each>
+      </View>
+      <If when={tab() === "routines"} else={
+        <AgentLibrary client={Personal} state={p.current} query={query()} onQuery={value => query.set(value)} />
+      }>
+        <Scroll style={{ flex: 1 }}>
+          <RoutinesSection client={Personal} viewport={viewport()} snapshot={state} refresh={refresh} />
+        </Scroll>
+      </If>
     </View>;
   }
   function TaskDetail(p: { task: () => Task | undefined }) {
@@ -742,7 +897,7 @@ function App(Personal: typeof native = native) {
       <Each of={roster().filter(a => a.id === mainAgentId())}>{a => <AgentEntry agent={a} pinned />}</Each>
       <If when={state()?.setup === "ready"}>
         <Button testID="channel-entry" accessibilityLabel="请示频道" disabled={sending()} onPress={() => {
-          navigation++; focusedApproval.set(""); panel.set("closed"); reply.set(null); rosterOpen.set(false); void channel.open();
+          navigation++; focusedApproval.set(""); panel.set("closed"); exchange.set(null); reply.set(null); rosterOpen.set(false); void channel.open();
         }} hoverStyle={{ backgroundColor: channel.active() ? c.rosterSelected : c.rosterHover }}
           style={{ ...row, justifyContent: compact() ? "center" : "flex-start", backgroundColor: channel.active() ? c.rosterSelected : "transparent", paddingHorizontal: 10, minHeight: 42, borderRadius: 12 }}>
           <Text style={{ color: c.muted, fontSize: 18 }}>#</Text>
@@ -774,16 +929,17 @@ function App(Personal: typeof native = native) {
       name={agentName} mascot={agentMascot} tint={agentTint} participants={roster().map(a => a.id)}
       toggleRoster={() => rosterOpen.set(!rosterOpen())} composition={value => composing.set(value)} />}>
     <View onLayout={e => chatColumn.set({ x: e.bounds.origin.x, width: e.bounds.size.width })} style={{ flex: 1 }}>
+    <If when={exchange()} else={<View style={{ flex: 1 }}>
     <View style={{ height: headerHeight }} />
     <If when={state()?.setup === "migration"}><View style={{ ...row, flexWrap: "wrap", paddingHorizontal: 20, paddingVertical: 12, backgroundColor: c.card }}>
       <Text style={{ flex: 1, fontSize: 14, color: c.text }}>这位助手需要更换本地 Agent 才能继续工作。</Text>
       <Action id="migrate-agent" label="选择新连接" primary onPress={() => { panel.set("closed"); reply.set(null); migrating.set(true); }} />
     </View></If>
     <If when={state()?.setup === "ready" && (notice() || connectionError() || bannerError() || ["connecting", "stopping"].includes(state()?.mainStatus ?? ""))}><View style={{ ...row, paddingHorizontal: 20, paddingVertical: 8, backgroundColor: dark() ? "#392a28" : "#fbefec" }}><Text style={{ flex: 1, fontSize: 12, color: "#b45147", numberOfLines: 3 }}>{notice() || connectionError() || bannerError() || (state()?.mainStatus === "stopping" ? "正在等待停止确认。无响应时可强制重连，未确认的输入不会重发。" : "正在连接…")}</Text><Action id="reconnect" label={state()?.mainStatus === "stopping" ? "强制重连" : "重连"} onPress={() => { void act(() => connectionError() ? Personal.start() : Personal.reconnect(agentId())); }} /><Action label="设置" onPress={() => { openProfile(); }} /></View></If>
-    <View onLayout={e => transcriptTop.set(e.bounds.origin.y)} style={{ flex: 1, opacity: reply() ? 0.30 : 1,
+    <View onLayout={e => transcriptTop.set(e.bounds.origin.y)} style={{ flex: 1, opacity: reply() ? 0.13 : 1,
       transitionProperty: "opacity", transitionDuration: reduceMotion() ? 0 : 280 }}>
     <If when={messages().length > 0}>
-      <List testID="messages" ref={list} each={messages()} keyExtractor={m => m.id} estimatedItemSize={100} initialScrollAtEnd maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 60 }} style={{ flex: 1, marginTop: -underlap() }} contentStyle={{ paddingTop: underlap() + 10, paddingBottom: 12 }}>{item => <MessageRow message={item} />}</List>
+      <Each of={[agentId()]} key={id => id}>{id => <Conversation owner={id()} />}</Each>
     </If>
     <If when={state()?.approvals.some(a => a.status === "pending")}><Scroll style={{ maxHeight: viewport().height * 0.32, flexShrink: 1 }} contentStyle={{ gap: 6 }}>
       <Each of={state()?.approvals.filter(a => a.status === "pending") ?? []} key={a => a.id}>{a => <View
@@ -801,6 +957,8 @@ function App(Personal: typeof native = native) {
     </Scroll></If>
     <If when={state()?.setup === "ready"}><Composer /></If>
     </View>
+    <If when={reply()}><View style={{ position: "absolute", top: transcriptTop() - underlap(), bottom: 0, right: 0, left: 0, pointerEvents: "none",
+      backdropFilter: "blur(3px)", maskImage: "linear-gradient(white, white)" }} /></If>
     <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: headerHeight, pointerEvents: "box-none", paddingTop: 8, alignItems: "center", justifyContent: "center" }}>
       <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, pointerEvents: "none",
         backgroundColor: c.paper, maskImage: "linear-gradient(white, #ffffff88 40%, transparent)" }} />
@@ -812,30 +970,23 @@ function App(Personal: typeof native = native) {
         <Action label="切换 Agent" onPress={() => rosterOpen.set(!rosterOpen())} />
       </View></If>
     </View>
-    <If when={reply()}><View style={{ position: "absolute", top: transcriptTop(), bottom: 0, right: 0, left: 0, pointerEvents: "none",
-      backdropFilter: "blur(14px)", maskImage: "linear-gradient(white, white)" }} /></If>
+    </View>
+    }>{target => <Exchange target={target} me={agentId()} messages={transcript} size={appSettings.fontSize()} client={Personal}
+      identity={identity} close={closeExchange} open={id => { if (id === agentId()) closeExchange(); else if (appearance(id)) openAgent(id); }} />}</If>
     </View>
     </If>
     <If when={panel() === "profile" ? state() : null}>{current =>
       <View testID="task-panel" style={{ ...(viewport().width < 760 ? { position: "absolute", top: 0, right: 0, bottom: 0, width: Math.min(372, viewport().width) } : { width: 372 }),
-        borderLeftWidth: 1, borderColor: c.line, backgroundColor: dark() ? c.sidebar : "#fffefa" }}>
-        <View style={{ alignItems: "center", paddingTop: 24, paddingHorizontal: 24, paddingBottom: 16, borderBottomWidth: 1, borderColor: c.line }}>
+        borderLeftWidth: 1, borderColor: profile.line, backgroundColor: profile.background }}>
+        <View style={{ alignItems: "center", paddingTop: 24, paddingHorizontal: 24, paddingBottom: 16, borderBottomWidth: selected() ? 1 : 0, borderColor: profile.line }}>
           <View style={{ position: "absolute", top: 44, right: 14 }}><Action label="关闭事项面板" icon="×" onPress={closePanel} /></View>
           <Avatar mascot={agentMascot(agentId())} tint={agentTint(agentId())} size={60} state={avatarActivity()} />
-          <Text style={{ fontSize: 21, fontWeight: "600", color: c.text, numberOfLines: 1, maxWidth: "100%", marginTop: 4 }}>{current().settings.name}</Text>
+          <Text style={{ fontSize: 21, fontWeight: "600", color: profile.text, numberOfLines: 1, maxWidth: "100%", marginTop: 4 }}>{current().settings.name}</Text>
           <If when={current().setup === "ready"} else={<Action label="选择新连接" onPress={() => { closePanel(); migrating.set(true); }} />}>
             <EngineSummary value={current().settings} open={() => engineOpen.set(true)} />
           </If>
         </View>
-        <If when={selected()} else={
-          <View style={{ flex: 1, paddingHorizontal: 24, paddingVertical: 18, gap: 12 }}>
-            <Scroll style={{ maxHeight: viewport().height * 0.3 }}>
-              <RoutinesSection client={Personal} viewport={viewport()} snapshot={state} refresh={refresh} />
-            </Scroll>
-            <Text style={{ fontSize: 14, fontWeight: "600", color: c.text }}>资料库</Text>
-            <AgentLibrary client={Personal} state={current()} />
-          </View>
-        }>
+        <If when={selected()} else={<ProfileContent current={current()} />}>
           <Scroll style={{ flex: 1 }} contentStyle={{ padding: 22 }}><TaskDetail task={task} /></Scroll>
         </If>
       </View>

@@ -20,7 +20,8 @@ impl ScheduledRoutine {
         if plan.state.is_empty() {
             plan.state = if plan.enabled { "active" } else { "paused" }.into();
         }
-        if plan.enabled {
+        // Keep the original local date available to the reschedule editor while paused.
+        if plan.enabled || (plan.frequency == "once" && plan.state == "paused") {
             if let (Ok(at), Ok(zone)) = (
                 Timestamp::from_second(self.next_due),
                 TimeZone::get(&plan.timezone),
@@ -315,7 +316,7 @@ impl Member {
                 );
             }
             let mut updated = Self::parse_schedule(&data, ceiling, now)?;
-            if !old.enabled && updated.plan.frequency == "once" {
+            if !old.enabled && old.frequency != "once" && updated.plan.frequency == "once" {
                 return Err("请先恢复已暂停的计划".into());
             }
             updated.plan.original_request = old.original_request;
@@ -360,7 +361,7 @@ impl Member {
             .iter_mut()
             .find(|r| r.plan.id == rid)
             .ok_or("找不到当前 Agent 的例行任务")?;
-        if routine.plan.frequency == "once" || routine.plan.state == "cancelled" {
+        if matches!(routine.plan.state.as_str(), "completed" | "cancelled") {
             return Err("此计划不能切换".into());
         }
         if let Some(v) = args.get("version")
@@ -369,6 +370,9 @@ impl Member {
             return Err("版本冲突，请刷新计划".into());
         }
         if enabled && !routine.plan.enabled {
+            if routine.plan.frequency == "once" && routine.next_due <= now.as_second() {
+                return Err("原定时间已过，请先修改时间再启用".into());
+            }
             // Keep the cursor ahead of previously admitted occurrences after a clock reset.
             routine.next_due = routine.next_due.max(next_due(&routine.plan, now)?);
             routine.ceiling = routine.ceiling.min(ceiling);
@@ -513,6 +517,68 @@ mod tests {
             kernel: "pi".into(),
             ..Default::default()
         })
+    }
+
+    #[test]
+    fn paused_one_shot_survives_restart_and_requires_rescheduling_after_its_due_time() {
+        let now = instant("2026-12-15T15:43:00+08:00");
+        let due = instant("2026-12-15T16:13:00+08:00");
+        let mut a = member();
+        let plan = a.create_routine(
+            &json!({"title":"晒衣服","prompt":"晒衣服","frequency":"once","in_seconds":1800,"timezone":"Asia/Shanghai"}),
+            Permission::Ask, now,
+        ).unwrap();
+        let rid = text(&plan, "id");
+        let toggle =
+            |enabled: bool, version: u32| json!({"id":rid, "enabled":enabled, "version":version});
+        a.set_routine_enabled(&toggle(false, 1), Permission::Ask, now)
+            .unwrap();
+        a = serde_json::from_value(json!(a)).unwrap();
+        let paused = a.routines[0].view(&a);
+        assert_eq!(paused.state, "paused");
+        assert_eq!(paused.next_at, plan["next_at"]);
+        assert!(
+            a.set_routine_enabled(&toggle(true, 1), Permission::Ask, now)
+                .is_err()
+        );
+        assert!(!a.enqueue_routine(&rid, due).unwrap());
+        assert!(a.queue.is_empty() && a.messages.is_empty());
+        assert!(
+            a.set_routine_enabled(&toggle(true, 2), Permission::Ask, due)
+                .unwrap_err()
+                .contains("修改时间")
+        );
+        let changed = a
+            .change_routine(
+                &json!({"id":rid, "version":2, "local_time":"2026-12-15 16:30"}),
+                Permission::Ask,
+                due,
+                false,
+            )
+            .unwrap();
+        assert_eq!(changed["state"], "paused");
+        assert_eq!(changed["next_at"], "2026-12-15T16:30:00+08:00");
+        let resumed = a
+            .set_routine_enabled(&toggle(true, 3), Permission::Ask, due)
+            .unwrap();
+        assert_eq!(resumed["state"], "active");
+        assert_eq!(resumed["next_at"], changed["next_at"]);
+        assert_eq!(resumed["notification"], "none");
+        let later = instant("2026-12-15T16:30:00+08:00");
+        assert!(a.enqueue_routine(&rid, later).unwrap());
+        assert_eq!(a.routines[0].view(&a).state, "queued");
+        assert!(
+            a.set_routine_enabled(&toggle(false, 5), Permission::Ask, later)
+                .is_err()
+        );
+        assert_eq!(a.queue.len(), 1);
+        a.queue.clear();
+        assert_eq!(a.routines[0].view(&a).state, "completed");
+        assert!(
+            a.set_routine_enabled(&toggle(true, 5), Permission::Ask, later)
+                .is_err()
+        );
+        assert!(!a.enqueue_routine(&rid, later).unwrap());
     }
 
     #[test]

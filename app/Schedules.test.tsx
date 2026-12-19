@@ -1,6 +1,6 @@
 import { expect, open, test } from "nsh/test";
 
-test("Profile keeps reminders, history and switches scoped to the open assistant", async () => {
+test("Profile keeps unfinished reminders and switches scoped to the open assistant", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
   await app.waitFor("id:avatar");
   await app.press("id:avatar");
@@ -9,7 +9,11 @@ test("Profile keeps reminders, history and switches scoped to the open assistant
   expect(app.shows("查看定时任务 每日新闻")).toBe(false);
   expect(app.shows("全部助手 ⌄")).toBe(false);
   expect(app.shows("即将执行")).toBe(false);
+  await app.press("暂停 晒衣服");
+  await app.waitFor("启用 晒衣服");
+  await app.waitFor("已暂停");
   await app.press("查看定时任务 晒衣服");
+  await app.waitFor("原定时间");
   await app.press("修改时间");
   await app.waitFor("id:schedule-time");
   await app.type("id:schedule-time", " ");
@@ -18,19 +22,25 @@ test("Profile keeps reminders, history and switches scoped to the open assistant
   await app.type("id:schedule-time", "2035-09-01 16:30");
   await app.press("保存时间");
   await app.waitFor("text:/16:30/");
+  await app.press("关闭详情");
+  await app.waitFor("启用 晒衣服");
+  await app.press("启用 晒衣服");
+  await app.waitFor("暂停 晒衣服");
+  await app.waitFor("text:/下午 4:30 · 仅一次/");
+  await app.press("查看定时任务 晒衣服");
 
   await app.press("取消任务");
   await app.press("确认取消");
   await app.waitFor("查看定时任务 晒衣服", { state: "gone" });
-  await app.waitFor("查看已结束的任务");
-  expect(app.shows("id:routines-empty")).toBe(false);
-  await app.press("查看已结束的任务");
-  await app.waitFor("查看定时任务 晒衣服");
+  await app.waitFor("id:routines-empty");
+  expect(app.shows("查看已结束的任务")).toBe(false);
+  expect(app.shows("收起已结束的任务")).toBe(false);
   await app.press("关闭事项面板");
   await app.press("id:agent-阿青");
   await app.waitFor("给阿青发消息");
   await app.press("id:avatar");
   await app.waitFor("暂停 每日新闻");
+  await app.waitFor("工作日 上午 9:00 左右");
   expect(app.shows("查看定时任务 晒衣服")).toBe(false);
   await app.press("查看定时任务 每日新闻");
   await app.waitFor("显示更多");
@@ -53,6 +63,7 @@ test("Profile keeps reminders, history and switches scoped to the open assistant
   await app.waitFor("id:routine-detail", { state: "gone" });
   await app.press("暂停 每日新闻");
   await app.waitFor("启用 每日新闻");
+  expect(app.shows("id:routines-empty")).toBe(false);
   expect(app.shows("查看已结束的任务")).toBe(false);
   await app.press("启用 每日新闻");
   await app.waitFor("暂停 每日新闻");
@@ -60,6 +71,8 @@ test("Profile keeps reminders, history and switches scoped to the open assistant
   await app.press("id:agent-小满");
   await app.waitFor("给小满发消息");
   await app.press("id:avatar");
-  await app.waitFor("查看已结束的任务");
+  await app.waitFor("id:routines-empty");
+  expect(app.shows("查看已结束的任务")).toBe(false);
+  expect(app.shows("查看定时任务 晒衣服")).toBe(false);
   expect(app.shows("查看定时任务 每日新闻")).toBe(false);
 }, 60000);

@@ -1,32 +1,36 @@
 import { Canvas, Scroll, computed, Path2D, signal, Text, View } from "nsh";
 import { Button, Dialog, Input, Switch } from "nsh/base";
 import type { Personal } from "personal/native";
-import { c, dark, row } from "./palette";
+import { c, dark, profile, row } from "./palette";
 import { dayLabel, clockTime } from "./sidebar-dates";
 
 type Snapshot = Awaited<ReturnType<typeof Personal.snapshot>>;
 type Routine = Snapshot["routines"][number];
-const clock = new Path2D("M10 2.5a7.5 7.5 0 1 0 .01 0 M10 5.7V10H6");
+const clock = new Path2D("M10 3a7 7 0 1 0 .01 0 M10 6.5V10H6.5");
 const weekdays = ["", "一", "二", "三", "四", "五", "六", "日"];
-const muted = () => dark() ? "#b5b2bc" : "#706e76";
+const muted = () => dark() ? "#b5b2bc" : profile.muted;
+const listText = () => ({ fontSize: 13.1, lineHeight: 18, fontFamily: "PingFang SC", fontWeight: "300" as const, color: dark() ? muted() : "#666666" });
 const ended = (r: Routine) => ["completed", "cancelled"].includes(r.state);
+
+function displayTime(time: string) {
+  const hour = Number(time.slice(0, 2));
+  return `${hour < 12 ? "上午" : "下午"} ${hour % 12 || 12}:${time.slice(3, 5)}`;
+}
 
 function schedule(r: Routine) {
   if (r.state === "queued") return "排队中";
-  if (r.state === "cancelled") return "已取消";
-  if (r.state === "completed") return r.history[0]?.includes("failed") ? "执行失败" : "已触发";
   if (!r.enabled) return "已暂停";
   if (r.frequency === "once") {
     const at = Date.parse(r.nextAt);
-    return `${dayLabel(at)} ${clockTime(at)} · 仅一次`;
+    const day = dayLabel(at).replace(/ /g, "");
+    return `${day} ${displayTime(clockTime(at))} · 仅一次`;
   }
-  return repeatSchedule(r);
+  return `${repeatDays(r)} ${displayTime(r.time)} 左右`;
 }
 
-function repeatSchedule(r: Routine) {
-  const days = r.frequency === "daily" ? "每天" : r.weekdays.join(",") === "1,2,3,4,5" ? "工作日"
+function repeatDays(r: Routine) {
+  return r.frequency === "daily" ? "每天" : r.weekdays.join(",") === "1,2,3,4,5" ? "工作日"
     : "每周" + r.weekdays.map(d => weekdays[d]).join("、");
-  return `${days} ${r.time}`;
 }
 
 function historyLine(value: string) {
@@ -50,35 +54,25 @@ function Link(p: { label: string; press: () => void; danger?: boolean }) {
 type Size = { width: number; height: number };
 
 export function RoutinesSection(p: { client: typeof Personal; viewport: Size; snapshot: () => Snapshot | null; refresh: () => Promise<void> }) {
-  const expanded = signal(false), selected = signal(""), showArchive = signal(false);
+  const expanded = signal(false), selected = signal("");
   const routines = computed(() => (p.snapshot()?.routines ?? [])
     .filter(r => !ended(r))
     .sort((a,b) => Number(b.enabled) - Number(a.enabled) || Date.parse(a.nextAt) - Date.parse(b.nextAt)));
-  const archived = computed(() => (p.snapshot()?.routines ?? []).filter(ended));
   const visible = () => expanded() ? routines() : routines().slice(0, 5);
   function select(id: string) { selected.set(selected() === id ? "" : id); }
-  return <View testID="routines-section" style={{ gap: 12 }}>
-    <Text style={{ fontSize: 14, fontWeight: "600", color: c.text }}>定时任务</Text>
-    <If when={routines().length || archived().length} else={
-      <View testID="routines-empty" style={{ alignItems: "center", paddingVertical: 24, gap: 5 }}>
-        <Text style={{ fontSize: 14, color: muted() }}>试试在聊天里说</Text>
-        <Text style={{ fontSize: 14, color: muted() }}>「每天早上九点提醒我喝水」</Text>
+  return <View testID="routines-section">
+    <If when={routines().length} else={
+      <View testID="routines-empty" style={{ paddingVertical: 38 }}>
+        <Text style={{ fontSize: 14, lineHeight: 21, textAlign: "center", color: dark() ? "#b5b5b5" : "#777777" }}>
+          {"你可以在聊天里安排定时任务，\n然后在这里查看和管理。"}
+        </Text>
       </View>
     }>
-      <View style={{ backgroundColor: c.card, borderRadius: 14, borderWidth: 1, borderColor: dark() ? c.line : "#ebebeb", paddingVertical: 4, paddingHorizontal: 5 }}>
+      <View style={{ backgroundColor: c.card, borderRadius: 12, borderWidth: 0.5, borderColor: dark() ? c.line : "#ececec", paddingVertical: 4, paddingLeft: 11, paddingRight: 10 }}>
         <Each of={visible()} key={r => r.id}>{r => <RoutineRow client={p.client} viewport={p.viewport} routine={r} refresh={p.refresh}
           open={selected() === r().id} select={() => select(r().id)} />}</Each>
         <If when={routines().length > 5}>
           <View style={{ alignItems: "center", paddingTop: 4 }}><Link label={expanded() ? "收起" : "查看更多"} press={() => expanded.set(!expanded())} /></View>
-        </If>
-        <If when={archived().length > 0}>
-          <View style={{ alignItems: "center" }}>
-            <Link label={showArchive() ? "收起已结束的任务" : "查看已结束的任务"} press={() => showArchive.set(!showArchive())} />
-          </View>
-          <If when={showArchive()}>
-            <Each of={archived()} key={r => r.id}>{r => <RoutineRow client={p.client} viewport={p.viewport} routine={r} refresh={p.refresh}
-              open={selected() === r().id} select={() => select(r().id)} />}</Each>
-          </If>
         </If>
       </View>
     </If>
@@ -113,23 +107,23 @@ function RoutineRow(p: { client: typeof Personal; viewport: Size; routine: () =>
   const label = () => ({ fontSize: 13, color: muted() });
   const value = () => ({ fontSize: 15, lineHeight: 22, color: c.text });
   return <View>
-    <View style={{ ...row, paddingHorizontal: 7, minHeight: 49 }}>
+    <View style={{ ...row, gap: 6, minHeight: 48 }}>
       <Button testID={`schedule-${r().id}`} accessibilityLabel={"查看定时任务 " + r().title} onPress={select}
-        hoverStyle={{ backgroundColor: c.bubble }} style={{ ...row, flex: 1, borderRadius: 9, paddingVertical: 6 }}>
+        style={{ ...row, gap: 8, flex: 1, minHeight: 48 }}>
         <Canvas style={{ width: 20, height: 20 }} draw={ctx => {
-          ctx.strokeStyle = muted(); ctx.lineWidth = 1.5; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke(clock);
+          ctx.strokeStyle = dark() ? muted() : "#949494"; ctx.lineWidth = 1.25; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke(clock);
         }} />
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text style={{ color: c.text, fontSize: 13, numberOfLines: 1 }}>{r().title}</Text>
-          <Text style={{ color: muted(), fontSize: 13, numberOfLines: 1 }}>{schedule(r())}</Text>
+        <View style={{ flex: 1 }}>
+          <Text style={{ ...listText(), color: profile.text, numberOfLines: 1 }}>{r().title}</Text>
+          <Text style={{ ...listText(), numberOfLines: 1 }}>{schedule(r())}</Text>
         </View>
       </Button>
-      <If when={!once() && !ended(r())}>
+      <If when={!ended(r()) && r().state !== "queued"}>
         <Switch testID={`routine-switch-${r().id}`} accessibilityLabel={`${r().enabled ? "暂停" : "启用"} ${r().title}`}
           checked={r().enabled} disabled={saving()} onChange={e => { void save("toggle", String(e.checked), r().version); }}
           hitSlop={5} style={{ padding: 2, borderRadius: 12 }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
-          trackStyle={{ width: 32, height: 20, borderRadius: 10, backgroundColor: r().enabled ? c.accent : dark() ? "#63666d" : "#eeeeef" }}
-          thumbStyle={{ position: "absolute", top: 2, left: r().enabled ? 14 : 2, width: 16, height: 16, borderRadius: 8, backgroundColor: r().enabled ? c.onAccent : "#ffffff" }} />
+          trackStyle={{ width: 32, height: 20, borderRadius: 10, borderWidth: 0.5, borderColor: r().enabled ? "#187ff8" : dark() ? "#63666d" : "#dddddd", backgroundColor: r().enabled ? "#187ff8" : dark() ? "#63666d" : "#ededed" }}
+          thumbStyle={{ position: "absolute", top: 1.5, left: r().enabled ? 13.5 : 1.5, width: 16, height: 16, borderRadius: 8, backgroundColor: "#ffffff", boxShadow: "0 0.5px 1.6px rgba(0,0,0,0.12)" }} />
       </If>
     </View>
     <If when={p.open}>
@@ -151,10 +145,10 @@ function RoutineRow(p: { client: typeof Personal; viewport: Size; routine: () =>
         <Scroll style={{ flex: 1 }} contentStyle={{ gap: 14 }}>
           <View style={{ gap: 5 }}>
             <Text style={label()}>执行计划</Text>
-            <Text style={value()}>{once() ? "仅一次" : repeatSchedule(r())}</Text>
+            <Text style={value()}>{once() ? "仅一次" : repeatDays(r()) + " " + r().time}</Text>
           </View>
-          <If when={active() && !!r().nextAt}><View style={{ gap: 5 }}>
-            <Text style={label()}>下次执行</Text>
+          <If when={(active() || (once() && r().state === "paused")) && !!r().nextAt}><View style={{ gap: 5 }}>
+            <Text style={label()}>{active() ? "下次执行" : "原定时间"}</Text>
             <Text style={value()}>{r().nextAt.slice(0, 16).replace("T", " ") + " · " + r().timezone}</Text>
           </View></If>
           <View style={{ gap: 5 }}>
@@ -197,7 +191,7 @@ function RoutineRow(p: { client: typeof Personal; viewport: Size; routine: () =>
           <If when={version() > 0} else={<View style={{ ...row, justifyContent: "space-between" }}>
             <Link label={confirm() ? "确认取消" : "取消任务"} danger press={() => confirm() ? void save("cancel", "", r().version) : confirm.set(true)} />
             <View style={row}>
-              <If when={!once()}><Action label={r().enabled ? "暂停" : "恢复"} press={() => void save("toggle", String(!r().enabled), r().version)} /></If>
+              <If when={r().state !== "queued"}><Action label={r().enabled ? "暂停" : "恢复"} press={() => void save("toggle", String(!r().enabled), r().version)} /></If>
               <If when={r().state !== "queued"}><Action label="修改时间" press={() => { confirm.set(false); draft.set(once() ? r().nextAt.slice(0, 16).replace("T", " ") : r().time); version.set(r().version); }} /></If>
             </View>
           </View>}>

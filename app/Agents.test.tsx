@@ -77,3 +77,19 @@ test("a permission chosen from a reply is reflected in the main composer", async
   await app.press("id:permission-ask");
   await app.waitFor("对话权限，需要确认");
 });
+
+test("returning to an agent restores the part of history being read", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
+  await app.waitFor("id:reply-assistant-17");
+  const visible = () => app.texts().filter(text => /^第 \d+ 件事/.test(text));
+  await app.scroll("id:messages", -1150);
+  await app.waitUntil(() => !app.shows("id:reply-assistant-17") && visible().length > 0);
+  const history = visible().join("/");
+  await app.press("id:agent-阿青");
+  await app.waitFor("给阿青发消息");
+  expect(app.shows("id:messages")).toBe(false);
+  await app.press("id:agent-小满");
+  await app.waitFor("给小满发消息");
+  await app.waitUntil(() => visible().join("/") === history);
+  expect(app.shows("id:reply-assistant-17")).toBe(false);
+});

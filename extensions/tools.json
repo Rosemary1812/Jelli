@@ -182,6 +182,18 @@
     }
   },
   {
+    "name": "message_user",
+    "description": "仅在独立私信回合中使用，向用户主聊天单独发送一条汇报。普通回复仍归入双方私信。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text": { "type": "string", "minLength": 1 }
+      },
+      "required": ["text"],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "agent_message",
     "description": "直接向其他 Agent 的主会话或指定后台任务会话发送消息，无需新建任务。支持排队发送（queue）或工作中即时补充（steer），若对方未启动会自动唤醒。权限不超过双方下限。",
     "inputSchema": {

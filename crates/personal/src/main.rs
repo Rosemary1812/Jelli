@@ -3,6 +3,7 @@ mod awareness;
 mod collaboration;
 mod channel;
 mod events;
+mod exchange;
 mod cli;
 mod debug;
 mod messaging;
@@ -11,6 +12,7 @@ mod login;
 mod notifications;
 mod operations;
 mod connection;
+mod catalog;
 mod documents;
 mod execution_dir;
 mod genui;
@@ -71,6 +73,7 @@ struct ConnectionCheck {
 }
 #[derive(Clone)]
 struct App {
+    catalogs: Arc<catalog::Catalogs>,
     db: Arc<Mutex<Database>>,
     root: PathBuf,
     address: String,
@@ -218,6 +221,7 @@ impl App {
                     | "session_read"
                     | "attachment_list"
                     | "attachment_read"
+                    | "message_user"
                     | "agent_message"
                     | "agent_message_status"
                     | "task_start"
@@ -300,6 +304,9 @@ impl App {
             "snapshot" => {
                 let db = self.db.lock().unwrap();
                 let mut view = db.state.view(&aid)?;
+                if args["includeExchanges"] == true && engine.is_none() {
+                    db.state.add_exchanges(&mut view);
+                }
                 view.attention = db.state.attention();
                 match documents::legacy_view(&self.root, db.state.member(&aid)?) {
                     Ok(rows) => view.memories = rows,
@@ -486,6 +493,7 @@ impl App {
                 let db = self.db.lock().unwrap();
                 db.state.attachment_read(&self.root, args)
             }
+            "message_user" => self.edit(|w| w.member_mut(&aid)?.message_user(args)),
             "agent_message" => {
                 let out = self.edit(|w| w.agent_message(&self.root, &aid, args))?;
                 self.wake_pending();
@@ -601,7 +609,7 @@ impl App {
                 model::kernel(&candidate.kernel)?;
                 candidate.validate_acp()?;
                 if method == "engine_models" {
-                    return Ok(json!(connection::models(&candidate)?));
+                    return self.catalogs.read(candidate);
                 }
                 connection::probe(&candidate)?;
                 self.mutate(method,args,&aid,engine,|w| w.switch_engine(&aid, &selected, candidate))?;
@@ -1179,6 +1187,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let (scheduler, jobs) = mpsc::sync_channel(1);
     let app = App {
+        catalogs: Default::default(),
         scheduler,
         db: Arc::new(Mutex::new(Database { conn, state, trace: debug::Trace::default() })),
         root: root.clone(),

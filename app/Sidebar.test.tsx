@@ -7,13 +7,22 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
     const selected = appearance === "light" ? "#eeedebff" : "#303034ff";
     expect(app.viewStyle("id:agent-小满")?.backgroundColor).toBe(selected);
     await app.hover("id:agent-阿青");
+    await app.wait(300);
+    expect(app.shows("id:agent-preview-阿青")).toBe(false);
     expect(app.viewStyle("id:agent-小满")?.backgroundColor).toBe(selected);
     await app.clear("id:composer");
     await app.type("id:composer", "保留搜索前的草稿");
     await app.press("收起侧栏");
     expect(app.shows("展开侧栏")).toBe(true);
     await app.hover("id:agent-小满");
-    await app.wait(1200);
+    await app.wait(350);
+    expect(app.shows("id:agent-preview-小满")).toBe(true);
+    expect(app.shows("先看第二项。")).toBe(true);
+    await app.hover("id:agent-阿青");
+    expect(app.shows("id:agent-preview-阿青")).toBe(true);
+    expect(app.shows("id:agent-preview-小满")).toBe(false);
+    await app.hover("id:composer");
+    expect(app.shows("id:agent-preview-阿青")).toBe(false);
     expect(app.texts().some(text => text.startsWith("小满 · "))).toBe(false);
     await app.press("搜索 Agent");
     await app.waitFor("id:agent-search-input");
@@ -62,4 +71,21 @@ test("workspace search restores the quoted reply editor on Escape", async () => 
   await app.waitFor("id:agent-search", { state: "gone" });
   await app.keyboard.press("backspace");
   expect(app.value("id:reply-input")).toBe("引用草稿");
+});
+
+test("sidebar icons show a single hint and dismiss it on pointer exit", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
+  await app.waitFor("id:agent-roster");
+  for (const toggle of ["收起侧栏", "展开侧栏"]) {
+    const labels = [toggle, "搜索 Agent", "新建 Agent", "设置", "打开 GitHub 仓库"];
+    for (const label of labels) {
+      await app.hover(label);
+      await app.wait(700);
+      expect(app.texts().filter(text => labels.includes(text))).toEqual([label]);
+    }
+    await app.hover("id:composer");
+    await app.wait(300);
+    expect(app.texts().some(text => labels.includes(text))).toBe(false);
+    await app.press(toggle);
+  }
 });

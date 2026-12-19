@@ -25,11 +25,26 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
     await app.press("关闭引用回复");
     await app.press("id:avatar");
     await app.waitFor("id:task-panel");
-    await app.waitFor("id:agent-library");
-    await app.waitFor("id:routines-section >> 定时任务");
-    await app.waitFor("id:routines-empty >> 试试在聊天里说");
+    await app.waitFor("id:routines-section");
+    expect(app.shows("id:agent-library")).toBe(false);
+    expect(app.shows("id:routines-section >> 定时任务")).toBe(false);
+    await app.waitFor("id:routines-empty >> text:/在聊天里安排定时任务/");
+    expect(app.shows("「每天早上九点提醒我喝水」")).toBe(false);
     expect(app.shows("活动")).toBe(false);
     expect(app.shows("id:task-panel >> 整理项目进展 7")).toBe(false);
+    await app.press("id:profile-library");
+    await app.waitFor("id:agent-library");
+    expect(app.shows("id:routines-section")).toBe(false);
+    await app.press("id:profile-routines");
+    await app.waitFor("id:routines-empty");
+    expect(app.shows("id:agent-library")).toBe(false);
+    await app.press("id:profile-library");
+    await app.waitFor("id:agent-library");
+    await app.press("关闭事项面板");
+    await app.waitFor("id:task-panel", { state: "gone" });
+    await app.press("id:avatar");
+    await app.waitFor("id:routines-section");
+    expect(app.shows("id:agent-library")).toBe(false);
     await app.press("关闭事项面板");
     await app.press("id:task-card-task-6");
     expect(app.shows("UI_FIXTURE_TRACE: this is fixture output, not an engine execution.")).toBe(false);
@@ -37,6 +52,7 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
     expect(app.shows("UI_FIXTURE_TRACE: this is fixture output, not an engine execution.")).toBe(true);
     await app.press("关闭事项面板");
     await app.press("id:avatar");
+    await app.press("id:profile-library");
     await app.waitFor("id:agent-library");
     expect(app.shows("Pi 程序路径")).toBe(false);
     expect(app.shows("工作目录")).toBe(false);
@@ -57,7 +73,7 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
       await app.waitFor("给阿青发消息");
       expect(app.shows("id:task-panel")).toBe(false);
       await app.press("id:avatar");
-      await app.waitFor("id:agent-library");
+      await app.waitFor("id:routines-section");
       await app.press("关闭事项面板");
     }
   });
