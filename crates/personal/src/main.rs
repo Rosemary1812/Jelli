@@ -11,6 +11,7 @@ mod login;
 mod notifications;
 mod operations;
 mod connection;
+mod catalog;
 mod documents;
 mod execution_dir;
 mod genui;
@@ -71,6 +72,7 @@ struct ConnectionCheck {
 }
 #[derive(Clone)]
 struct App {
+    catalogs: Arc<catalog::Catalogs>,
     db: Arc<Mutex<Database>>,
     root: PathBuf,
     address: String,
@@ -579,7 +581,7 @@ impl App {
                 model::kernel(&candidate.kernel)?;
                 candidate.validate_acp()?;
                 if method == "engine_models" {
-                    return Ok(json!(connection::models(&candidate)?));
+                    return self.catalogs.read(candidate);
                 }
                 connection::probe(&candidate)?;
                 self.mutate(method,args,&aid,engine,|w| w.switch_engine(&aid, &selected, candidate))?;
@@ -1157,6 +1159,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let (scheduler, jobs) = mpsc::sync_channel(1);
     let app = App {
+        catalogs: Default::default(),
         scheduler,
         db: Arc::new(Mutex::new(Database { conn, state, trace: debug::Trace::default() })),
         root: root.clone(),

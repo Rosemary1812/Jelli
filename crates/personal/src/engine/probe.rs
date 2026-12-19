@@ -45,20 +45,23 @@ impl Peer {
         }
         Ok(v.get("result").ok_or("连接请求失败")?.clone())
     }
-    fn codex_models(&mut self, list: bool) -> Result<Vec<Value>> {
+    fn codex_models(&mut self, list: bool, selected: &str) -> Result<Vec<Value>> {
         self.result(json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"tidepool","version":"1"}}}))?;
         self.send(json!({"method":"initialized","params":{}}))?;
-        let a =
-            self.result(json!({"id":2,"method":"account/read","params":{"refreshToken":false}}))?;
-        if a["account"].is_null() && a["requiresOpenaiAuth"] != false {
-            return Err("请先在终端运行 codex login，然后重新连接".into());
+        // Catalog reads need no account round trip. Keep authentication on connection probes.
+        if !list {
+            let a = self
+                .result(json!({"id":2,"method":"account/read","params":{"refreshToken":false}}))?;
+            if a["account"].is_null() && a["requiresOpenaiAuth"] != false {
+                return Err("请先在终端运行 codex login，然后重新连接".into());
+            }
+            if selected.is_empty() {
+                return Ok(vec![]);
+            }
         }
         let mut models = vec![];
         let mut cursor = Value::Null;
         let mut seen = std::collections::HashSet::new();
-        if !list {
-            return Ok(models);
-        }
         loop {
             let v =
                 self.response(json!({"id":3,"method":"model/list","params":{"cursor":cursor}}))?;
@@ -180,7 +183,7 @@ fn probe(s: &Value, list: bool, deadline: Instant) -> Result<Vec<Value>> {
             }
             vec![]
         }
-        "codex" => peer.codex_models(list || !selected.is_empty())?,
+        "codex" => peer.codex_models(list, selected)?,
         _ => {
             let mut acp = acp::Acp::new(&mut peer, k);
             acp.initialize()?;
@@ -228,11 +231,18 @@ fn probe(s: &Value, list: bool, deadline: Instant) -> Result<Vec<Value>> {
 }
 pub fn run(action: &str) -> Result<()> {
     let mut s: Value = serde_json::from_reader(io::stdin())?;
-    let deadline =
-        Instant::now() + Duration::from_secs(if s["kernel"] == "codex" { 25 } else { 8 });
+    let timeout = match field(&s, "kernel") {
+        "codex" => 25,
+        "qoder" if action == "models" => 28,
+        // Pi may load two profiles and ACP initializes a session before listing.
+        _ if action == "models" => 16,
+        _ => 8,
+    };
+    let deadline = Instant::now() + Duration::from_secs(timeout);
     let value = match action {
         "discover" => inventory(&s, &Value::Null, true)?,
         "inventory" => inventory(&s["settings"], &s["profiles"], false)?,
+        "models" if s["kernel"] == "claude" => json!([]),
         "models" => match probe(&s, true, deadline) {
             Err(_)
                 if s["kernel"] == "pi"
