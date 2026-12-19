@@ -501,6 +501,53 @@ impl Workspace {
         Ok((json!({"committed":true,"deliveries":count}), stops))
     }
 
+    // Revising or retiring a task can discard queued inputs without ever
+    // invoking finish. Never resume an old decision against a different task.
+    pub fn reconcile_consultations(&mut self) {
+        let mut cancelled = false;
+        self.channel.turns.retain(|key, turn| {
+            if !key.starts_with("wait:") {
+                return true;
+            }
+            let Some(entry) = self
+                .channel
+                .entries
+                .iter_mut()
+                .find(|e| e.id == turn.source)
+            else {
+                return false;
+            };
+            let mut keep = true;
+            for d in entry
+                .deliveries
+                .iter_mut()
+                .filter(|d| d.kind == "consult" && d.status == "queued")
+            {
+                let member = if d.task_id.is_empty() {
+                    self.members.get(&d.agent_id)
+                } else {
+                    self.tasks
+                        .iter()
+                        .find(|t| t.id == d.task_id && turn.tasks.get(&t.id) == Some(&t.revision))
+                        .and_then(|t| {
+                            self.members
+                                .get(&t.id)
+                                .or_else(|| self.members.get(&t.assignee_id))
+                        })
+                };
+                if !member.is_some_and(|m| m.queue.iter().any(|q| q.id == d.message_id)) {
+                    d.status = "superseded".into();
+                    keep = false;
+                    cancelled = true;
+                }
+            }
+            keep
+        });
+        if cancelled && let Some(m) = self.members.get_mut(COORDINATOR) {
+            m.error = "咨询关联的工作已变化，本次协调已停止，请核对后再发。".into();
+        }
+    }
+
     pub fn channel_finish(&mut self, aid: &str, q: &Input, reply: &str, status: &str) {
         if aid == COORDINATOR {
             if !matches!(status, "not_sent" | "unsent")

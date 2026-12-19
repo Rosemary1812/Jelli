@@ -85,6 +85,7 @@ impl App {
         let mut db = self.db.lock().unwrap();
         let mut next = db.state.clone();
         let result = f(&mut next)?;
+        next.reconcile_consultations();
         next.sequence = next.sequence.wrapping_add(1);
         let bytes = serde_json::to_string(&next).map_err(|e| e.to_string())?;
         let mut pending = db.trace.pending();

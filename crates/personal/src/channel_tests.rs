@@ -177,3 +177,45 @@ fn revision_or_target_change_rejects_stale_instructions() {
     );
     assert_eq!(w.members[&tid].queue.len(), 1);
 }
+
+#[test]
+fn old_turn_cannot_replace_revised_task_and_superseded_consultation_releases_wait() {
+    let (dir, mut w, a, b) = setup();
+    let task = w
+        .assign(
+            &a,
+            &json!({"target_id":b,"goal":"原计划","title":"样本"}),
+            false,
+            true,
+            dir.path(),
+        )
+        .unwrap();
+    let tid = text(&task, "id");
+    let first = begin(&mut w, &tid);
+    w.finish(&tid, &first, "完成初稿", "review", "");
+    w.tasks[0].status = "waiting".into();
+    let turn = speak(&mut w, dir.path());
+    w.channel_commit(
+        dir.path(),
+        &json!({"actions":[
+            {"kind":"message","task_id":tid,"text":"继续修改"},
+            {"kind":"consult","task_id":tid,"text":"还需要什么材料？"}
+        ]}),
+    )
+    .unwrap();
+    w.finish(COORDINATOR, &turn, "", "review", "");
+    let old = begin(&mut w, &tid);
+    w.assign(
+        &a,
+        &json!({"id":tid,"goal":"改成完全不同的方案"}),
+        true,
+        true,
+        dir.path(),
+    )
+    .unwrap();
+    w.reconcile_consultations();
+    w.finish(&tid, &old, "旧的结果", "review", "");
+    assert_eq!(w.tasks[0].status, "queued");
+    assert!(w.tasks[0].result.is_empty());
+    assert!(!w.channel.turns.keys().any(|k| k.starts_with("wait:")));
+}

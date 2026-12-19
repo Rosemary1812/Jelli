@@ -181,6 +181,7 @@ impl Workspace {
         }
 
         if let (Some(tid), Some(tstatus)) = (&target_task_id, &target_task_status)
+            && !(sender_aid == channel::COORDINATOR && tstatus == "review")
             && !matches!(
                 tstatus.as_str(),
                 "queued" | "starting" | "running" | "waiting" | "approval"
@@ -245,6 +246,9 @@ impl Workspace {
 
         let was_idle = awareness::member_status(target_ref) == "idle";
         let target_permission = target_ref.permission;
+        let revision = target_task_id.as_deref()
+            .and_then(|id| self.tasks.iter().find(|t| t.id == id))
+            .map_or(0, |t| t.revision);
         let effective_cap = sender_cap.min(target_permission);
 
         let a = self.member_mut(&target_member_id)?;
@@ -282,6 +286,7 @@ impl Workspace {
         }
         if let Some(input) = a.queue.last_mut() {
             input.permission_cap = Some(effective_cap);
+            input.revision = revision;
             if mode == model::SendMode::Steer
                 && let Some(parent) = active.clone()
             {
