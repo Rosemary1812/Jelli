@@ -81,7 +81,7 @@ export function createSimulation(scene: string): PersonalModule {
     const messages = chats[selected.id];
     const mode = permissions.get(selected.id) ?? "ask";
     return {
-      sequence, setup: "ready", mainAgentId: main, selectedAgentId: selected.id, messages,
+      sequence, channelPending: 0, setup: "ready", mainAgentId: main, selectedAgentId: selected.id, messages,
       agents: agents.map(a => ({ ...a, lastMessage: chats[a.id].at(-1)?.text ?? "",
         status: a.id === owner && approvals.length ? "approval" : a.id === helper && task?.status === "running" ? "running" : "idle" })),
       mainStatus: messages.some(m => m.status === "streaming") ? "running" : "idle",
@@ -102,6 +102,7 @@ export function createSimulation(scene: string): PersonalModule {
   }
   return {
     newId,
+    channelRead: unsupported, channelSend: unsupported,
     async start() { offline = false; },
     async reconnect() { offline = false; },
     async snapshot(id) {

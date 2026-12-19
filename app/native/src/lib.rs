@@ -58,6 +58,15 @@ impl Personal {
         .await
         .map_err(|e| e.to_string())?
     }
+    pub async fn channel_read() -> Result<String, String> {
+        blocking(|| request("channel_read", json!({})).map(|v| v.to_string()))
+            .await.map_err(|e| e.to_string())?
+    }
+    pub async fn channel_send(request_id: String, text: String, reply_to: String, visible_seq: u32) -> Result<String, String> {
+        blocking(move || request("channel_send", json!({
+            "request_id":request_id, "text":text, "reply_to":reply_to, "visible_seq":visible_seq
+        })).map(|v| v.to_string())).await.map_err(|e| e.to_string())?
+    }
     /// Search visible conversations, tasks and file names in the local workspace.
     pub async fn workspace_search(query: String) -> Result<Vec<personal::SearchHit>, String> {
         blocking(move || serde_json::from_value(request("workspace_search", json!({"query": query}))?)
