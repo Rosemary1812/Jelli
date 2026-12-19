@@ -124,6 +124,10 @@ def spy():
             elif m:
                 reply = m.group(1)
             elif "还差什么" in user_text:
+                if "[独立私信回合]" in user_text:
+                    tools["report"] = json.loads(
+                        call_mcp("message_user", {"text": "我会继续补齐交付内容"})["content"][0]["text"]
+                    )
                 reply = "还差单测与文档"
             else:
                 reply = "OK"
@@ -238,7 +242,11 @@ def test():
             assert "问问你还差什么" in mush_rec["user_text"]
             assert mush_rec["reply"] == "还差单测与文档"
             # No background task was created for direct chat
-            assert rpc("snapshot", agentId=mush_id)["tasks"] == []
+            snapshot = rpc("snapshot", agentId=mush_id)
+            assert snapshot["tasks"] == []
+            report_id = mush_rec["tools"]["report"]["message_id"]
+            assert any(m["id"] == report_id and m["text"] == "我会继续补齐交付内容"
+                       for m in snapshot["messages"])
 
             # Check delivery status + reply via agent_message_status
             check = chat_wait(star_id, f"查投递 ACT:CHECK_MSG:Mushroom:{mid} ACT:REPLY:CHECKED", "STAR")

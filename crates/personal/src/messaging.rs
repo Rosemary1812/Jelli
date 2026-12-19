@@ -504,6 +504,30 @@ mod tests {
     }
 
     #[test]
+    fn third_party_cannot_steer_another_agents_private_turn() {
+        let (dir, mut w, star, mush) = setup_pair();
+        let third = text(&w.create(&star, &json!({"name":"C", "kernel":"pi"})).unwrap(), "id");
+        w.agent_message(dir.path(), &star, &json!({
+            "target_id": mush, "text": "第一个请求", "id": "one"
+        })).unwrap();
+        let m = w.member_mut(&mush).unwrap();
+        m.delivery("one", "sending");
+        let first = m.queue[0].clone();
+        let result = w.agent_message(dir.path(), &third, &json!({
+            "target_id": mush, "text": "第二个请求", "id": "two", "mode": "steer"
+        })).unwrap();
+        assert_eq!(result["delivery_status"], "queued");
+        w.finish(&mush, &first, "第一条回复", "review", "");
+        let m = w.member_mut(&mush).unwrap();
+        assert_eq!(m.messages.last().unwrap().exchange_to, star);
+        m.delivery("two", "sending");
+        let second = m.queue[0].clone();
+        assert!(second.parent.is_empty());
+        w.finish(&mush, &second, "第二条回复", "review", "");
+        assert_eq!(w.member(&mush).unwrap().messages.last().unwrap().exchange_to, third);
+    }
+
+    #[test]
     fn steer_attaches_to_running_turn_while_queue_waits_in_line() {
         let (dir, mut w, star, mush) = setup_pair();
         // Simulate Mushroom actively running a turn
