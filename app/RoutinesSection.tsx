@@ -59,12 +59,7 @@ export function RoutinesSection(p: { client: typeof Personal; viewport: Size; sn
   function select(id: string) { selected.set(selected() === id ? "" : id); }
   return <View testID="routines-section" style={{ gap: 12 }}>
     <Text style={{ fontSize: 14, fontWeight: "600", color: c.text }}>定时任务</Text>
-    <If when={routines().length || archived().length} else={
-      <View testID="routines-empty" style={{ alignItems: "center", paddingVertical: 24, gap: 5 }}>
-        <Text style={{ fontSize: 14, color: muted() }}>试试在聊天里说</Text>
-        <Text style={{ fontSize: 14, color: muted() }}>「每天早上九点提醒我喝水」</Text>
-      </View>
-    }>
+    <If when={routines().length || archived().length}>
       <View style={{ backgroundColor: c.card, borderRadius: 14, borderWidth: 1, borderColor: dark() ? c.line : "#ebebeb", paddingVertical: 4, paddingHorizontal: 5 }}>
         <Each of={visible()} key={r => r.id}>{r => <RoutineRow client={p.client} viewport={p.viewport} routine={r} refresh={p.refresh}
           open={selected() === r().id} select={() => select(r().id)} />}</Each>

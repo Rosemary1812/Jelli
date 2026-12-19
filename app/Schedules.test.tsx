@@ -5,7 +5,6 @@ test("Profile keeps reminders, history and switches scoped to the open assistant
   await app.waitFor("id:avatar");
   await app.press("id:avatar");
   await app.waitFor("查看定时任务 晒衣服");
-  expect(app.shows("id:routines-empty")).toBe(false);
   expect(app.shows("查看定时任务 每日新闻")).toBe(false);
   expect(app.shows("全部助手 ⌄")).toBe(false);
   expect(app.shows("即将执行")).toBe(false);
@@ -23,7 +22,6 @@ test("Profile keeps reminders, history and switches scoped to the open assistant
   await app.press("确认取消");
   await app.waitFor("查看定时任务 晒衣服", { state: "gone" });
   await app.waitFor("查看已结束的任务");
-  expect(app.shows("id:routines-empty")).toBe(false);
   await app.press("查看已结束的任务");
   await app.waitFor("查看定时任务 晒衣服");
   await app.press("关闭事项面板");
