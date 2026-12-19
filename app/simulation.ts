@@ -161,7 +161,7 @@ export function createSimulation(scene: string): PersonalModule {
     switchEngine: unsupported, connectAgent: unsupported, completeSetup: unsupported,
     resumeGuidance: unsupported, changeSchedule: unsupported, createAssistant: unsupported,
     renameAgent: unsupported, saveSettings: unsupported, removeMemory: unsupported,
-    chooseWorkspace: unsupported, chooseExecutable: unsupported, attachFiles: unsupported,
+    chooseWorkspace: unsupported, chooseExecutable: unsupported, attachFiles: unsupported, attachPastedFiles: unsupported,
     openMedia: unsupported, previewMedia: unsupported,
   };
 }
