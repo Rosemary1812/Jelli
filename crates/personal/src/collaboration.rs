@@ -373,7 +373,8 @@ impl Workspace {
             ..Default::default()
         });
         owner.last_active_at = ts;
-        if !sensitive && args["channel"] == true {
+        let published = !sensitive && args["channel"] == true;
+        if published {
             self.publish_question(&source_identity, &question, &aid);
         }
 
@@ -392,6 +393,7 @@ impl Workspace {
             "task_id": task_id,
             "category": category,
             "question": question,
+            "channel": published,
             "options": options,
             "status": "pending",
         }))

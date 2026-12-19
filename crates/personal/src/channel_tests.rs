@@ -88,6 +88,7 @@ fn cannot_answer_sensitive_private_late_or_already_handled_questions() {
             &json!({"question":"敏感","channel":true,"sensitive":true}),
         )
         .unwrap();
+    assert_eq!(sensitive["channel"], false);
     let private = w.task_ask(&b, &json!({"question":"内部"})).unwrap();
     speak(&mut w, dir.path());
     let late = post(&mut w, &b, "后来");

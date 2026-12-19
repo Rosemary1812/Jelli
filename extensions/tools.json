@@ -826,7 +826,7 @@
         },
         "sensitive": {
           "type": "boolean",
-          "description": "是否涉及敏感操作（为 true 时禁止上级 Agent 代答，必须由用户确认）"
+          "description": "是否涉及敏感操作。普通偏好选择不属于敏感操作。设为 true 时仅在原会话请求本人确认，禁止代答，不发布到频道。"
         },
         "task_id": {
           "type": "string",
