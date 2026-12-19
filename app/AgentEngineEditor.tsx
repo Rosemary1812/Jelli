@@ -189,8 +189,7 @@ export function AgentEngineEditor(p: { client: typeof Personal; agentId: string;
       <View style={{ width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: dark() ? color.field : "#f7ece6" }}>
         <Avatar name={original.name} size={38} mascot={p.mascot} tint={p.tint} state="idle" static />
       </View>
-      <View style={{ flex: 1, minWidth: 0, gap: 3 }}><Text style={{ fontSize: 21, fontWeight: "600", color: color.ink, numberOfLines: 1 }}>{`${original.name}的运行引擎`}</Text>
-        <Text style={{ fontSize: 13, color: color.muted, numberOfLines: 1 }}>{`当前使用 ${engineSummary(original)}`}</Text>
+      <View style={{ flex: 1, minWidth: 0 }}><Text style={{ fontSize: 21, fontWeight: "600", color: color.ink, numberOfLines: 1 }}>{`${original.name}的运行引擎`}</Text>
       </View>
       <Command id="engine-close" label="关闭引擎编辑器" title="×" link disabled={saving()} press={dismiss} />
     </View>
@@ -206,14 +205,12 @@ export function AgentEngineEditor(p: { client: typeof Personal; agentId: string;
         </View>
         <Choice id="engine-model" label="模型" items={modelChoices()} value={currentKey()} change={chooseModel} disabled={saving() || modelChoices().length === 1} />
         <If when={(currentModel()?.efforts.length ?? 0) > 0}><Choice id="engine-effort" label="思考强度" items={effortChoices()} value={draft().thinkingEffort || "default"} disabled={saving()} change={v => patch({ thinkingEffort: v === "default" ? "" : v })} /></If>
-        <If when={catalog().kind === "ready" && !modelId(draft())}><Text style={{ fontSize: 13, color: color.muted }}>此引擎使用本机 CLI 的模型配置。</Text></If>
         <If when={modelUnavailable()}><Text style={{ fontSize: 13, color: color.error }}>所选模型已不可用。请选择其他模型或使用引擎默认模型。</Text></If>
         <If when={problem()}><View style={{ alignItems: "flex-start", gap: 6 }}><Text style={{ fontSize: 13, color: color.error }}>{problem()}</Text><Command id="engine-retry" label="重新验证" link disabled={saving()} press={() => { void probe(); }} /></View></If>
         <If when={error() || scanError()}><Text style={{ fontSize: 13, color: color.error }}>{error() || scanError()}</Text></If>
       </Scroll>
     </View>
     <View style={{ ...row, flexWrap: "wrap", justifyContent: "flex-end", borderTopWidth: 1, borderColor: color.line, paddingTop: 12 }}>
-      <Text style={{ flex: 1, minWidth: 80, fontSize: 13, color: color.muted }}>{`新启动的任务使用 ${name(draft().kernel)}。`}</Text>
       <Command id="engine-cancel" label="取消" disabled={saving()} press={dismiss} />
       <Command id="engine-apply" label={saving() ? "正在验证…" : draft().kernel === original.kernel ? "验证并保存" : `切换到 ${name(draft().kernel)}`} primary disabled={saving() || modelUnavailable()} press={() => { void apply(); }} />
     </View>

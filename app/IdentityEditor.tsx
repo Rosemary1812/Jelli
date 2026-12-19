@@ -57,13 +57,27 @@ export function IdentityEditor(p: { client: typeof Personal;
           <Each of={marineColors}>{color =>
             <Button testID={tint() === color().tint ? "selected-" + color().label : undefined} selected={tint() === color().tint}
               accessibilityLabel={color().label} disabled={saving()} onPress={() => tint.set(color().tint)}
-              style={{ padding: 3, borderWidth: 2, borderRadius: 24, borderColor: tint() === color().tint ? c.text : "transparent" }}>
+              focusVisibleStyle={{ borderColor: c.accent }}
+              style={{ padding: 3, borderWidth: 2, borderRadius: 24, borderColor: "transparent" }}>
               <Canvas style={{ width: compact() ? 28 : 36, height: compact() ? 28 : 36 }} draw={(cx, size) => {
                 const radius = size.width / 2;
                 cx.fillStyle = marinePaint(cx, color().tint, size.width);
                 cx.beginPath();
                 cx.arc(radius, radius, radius, 0, Math.PI * 2);
                 cx.fill();
+                if (tint() !== color().tint) return;
+                cx.beginPath();
+                cx.moveTo(radius * .56, radius);
+                cx.lineTo(radius * .88, radius * 1.32);
+                cx.lineTo(radius * 1.46, radius * .68);
+                cx.lineCap = "round";
+                cx.lineJoin = "round";
+                cx.lineWidth = radius * .19;
+                cx.shadowColor = "#402b5470";
+                cx.shadowBlur = 2;
+                cx.shadowOffsetY = 1;
+                cx.strokeStyle = "#ffffff";
+                cx.stroke();
               }} />
             </Button>}
           </Each>
@@ -76,9 +90,11 @@ export function IdentityEditor(p: { client: typeof Personal;
             <Each of={group()}>{item =>
               <Button testID={animal() === item()[0] ? "selected-" + item()[1] : undefined} selected={animal() === item()[0]}
                 accessibilityLabel={item()[1]} disabled={saving()} onPress={() => animal.set(item()[0])}
-                hoverStyle={{ backgroundColor: c.paper }}
+                hoverStyle={{ backgroundColor: animal() === item()[0] ? c.bubble : c.paper }}
+                focusVisibleStyle={{ borderColor: c.accent }}
                 style={{ alignItems: "center", justifyContent: "center", width: tile() + 8, height: tile() + 8,
-                  borderRadius: 18, borderWidth: 2, borderColor: animal() === item()[0] ? c.text : "transparent" }}>
+                  borderRadius: 18, borderWidth: 2, borderColor: "transparent",
+                  backgroundColor: animal() === item()[0] ? c.bubble : "transparent" }}>
                 <Avatar name={item()[1]} mascot={item()[0]} tint={tint()} size={tile() - 8} state="idle" static />
               </Button>}
             </Each>
