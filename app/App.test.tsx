@@ -27,7 +27,7 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
     await app.waitFor("id:task-panel");
     await app.waitFor("id:agent-library");
     await app.waitFor("id:routines-section >> 定时任务");
-    expect(app.shows("试试在聊天里说")).toBe(false);
+    await app.waitFor("id:routines-empty >> text:/在聊天里安排定时任务/");
     expect(app.shows("「每天早上九点提醒我喝水」")).toBe(false);
     expect(app.shows("活动")).toBe(false);
     expect(app.shows("id:task-panel >> 整理项目进展 7")).toBe(false);
