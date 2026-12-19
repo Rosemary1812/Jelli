@@ -400,7 +400,7 @@ function App(Personal: typeof native = native) {
     const path = new Path2D(paths[p.kind]);
     const footer = p.kind === "settings" || p.kind === "github";
     const size = p.kind === "settings" ? 19 : p.kind === "github" ? 17 : 22;
-    return <Button accessibilityLabel={p.label} onPress={p.onPress} tooltip={<Tooltip><Text>{p.label}</Text></Tooltip>} hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }} style={{ width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: p.kind === "search" || p.kind === "add" ? c.card : "transparent" }}>
+    return <Button accessibilityLabel={p.label} onPress={p.onPress} tooltip={<Tooltip><Text>{p.label}</Text></Tooltip>} hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }} style={{ width: compact() ? 38 : 36, height: compact() && !footer ? 38 : 36, borderRadius: compact() ? 10 : 18, alignItems: "center", justifyContent: "center", backgroundColor: !compact() && (p.kind === "search" || p.kind === "add") ? c.card : "transparent" }}>
       <Canvas style={{ width: size, height: size }} draw={cx => {
         if (footer) {
           cx.fillStyle = dark() ? "#B8B6BE" : "#65636B";
@@ -418,7 +418,7 @@ function App(Personal: typeof native = native) {
     const small = () => compact() && !p.result;
     return <Button testID={`${p.result ? "search-agent" : "agent"}-${p.agent().name}`} accessibilityLabel={`打开 ${p.agent().name}`} onPress={() => openAgent(p.agent().id)}
       hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }}
-      style={{ flexDirection: p.pinned || small() ? "column" : "row", alignItems: "center", gap: 9, padding: small() ? 6 : 10, minHeight: small() ? 58 : 66, borderRadius: 16, backgroundColor: agentId() === p.agent().id ? c.bubble : "transparent", alignSelf: p.pinned ? "center" : "stretch", width: p.pinned ? (small() ? 58 : 108) : undefined }}>
+      style={{ flexDirection: p.pinned || small() ? "column" : "row", alignItems: "center", gap: 9, padding: small() ? 5 : 10, minHeight: small() ? 52 : 66, borderRadius: small() ? 13 : 16, backgroundColor: agentId() === p.agent().id ? (small() ? (dark() ? "#36373e" : c.card) : c.bubble) : "transparent", alignSelf: p.pinned || small() ? "center" : "stretch", width: small() ? 52 : p.pinned ? 108 : undefined }}>
       <Avatar id={`roster-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={p.pinned && !small() ? 64 : 42} state={rosterState(p.agent())} static={rosterState(p.agent()) === "idle"} />
       <If when={!small()}><View style={{ flex: p.pinned ? undefined : 1, gap: 4 }}>
         <Text style={{ color: c.text, fontSize: p.pinned ? 14 : 15, fontWeight: "500", numberOfLines: 1 }}>{p.agent().name}</Text>
@@ -727,12 +727,12 @@ function App(Personal: typeof native = native) {
     <If when={state()} else={<View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12 }}><Text style={{ color: c.muted }}>{startupError() || connectionError() || "正在打开 Jelli…"}</Text><If when={startupError()}><Action label="重试启动" primary onPress={() => { void start(); }} /></If></View>}>
     <If when={state()?.setup === "new" || (state()?.setup === "migration" && migrating())} else={<>
     <View style={{ flex: 1, flexDirection: "row" }}>
-    <If when={viewport().width >= 640 || rosterOpen()}><View testID="agent-roster" style={{ width: compact() ? 80 : 248, paddingTop: 44, paddingHorizontal: 10, paddingBottom: 14, gap: 18, borderRightWidth: 1, borderColor: c.line, backgroundColor: c.sidebar }}>
-      <If when={!compact()}><View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8 }}>
+    <If when={viewport().width >= 640 || rosterOpen()}><View testID="agent-roster" style={{ width: compact() ? 72 : 248, paddingTop: compact() ? 42 : 44, paddingHorizontal: compact() ? 9 : 10, paddingBottom: 14, gap: compact() ? 12 : 18, borderRightWidth: 1, borderColor: c.line, backgroundColor: compact() && !dark() ? "#f5f5f5" : c.sidebar }}>
+      <View style={{ flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "flex-end", gap: compact() ? 5 : 8, marginBottom: compact() ? 6 : 0 }}>
         <SidebarIcon kind="collapse" label={compact() ? "展开侧栏" : "收起侧栏"} onPress={() => compact.set(!compact())} />
         <SidebarIcon kind="search" label="搜索 Agent" onPress={() => searchOpen.set(true)} />
         <If when={state()?.setup === "ready"}><SidebarIcon kind="add" label="新建 Agent" onPress={startCreating} /></If>
-      </View></If>
+      </View>
       <Each of={roster().filter(a => a.id === mainAgentId())}>{a => <AgentEntry agent={a} pinned />}</Each>
       <If when={state()?.attention.length}><View testID="attention" style={{ gap: 3, maxHeight: viewport().height * 0.24 }}>
         <Text style={{ fontSize: 12, fontWeight: "600", paddingHorizontal: 6, color: c.muted }}>等我处理</Text>
@@ -744,17 +744,12 @@ function App(Personal: typeof native = native) {
           <Text style={{ fontSize: 11, color: c.muted, numberOfLines: 1 }}>{agentName(item().agentId)}{compact() ? "" : item().kind === "approval" ? " · 待批准" : " · 需要核查"}</Text>
         </Button>}</Each></Scroll>
       </View></If>
-      <View style={{ height: 1, marginHorizontal: compact() ? 10 : 12, backgroundColor: c.line }} />
-      <Scroll style={{ flex: 1 }} contentStyle={{ gap: 5 }}>
+      <View style={{ height: 1, marginHorizontal: compact() ? 11 : 12, backgroundColor: c.line }} />
+      <Scroll style={{ flex: 1 }} contentStyle={{ gap: compact() ? 6 : 5 }}>
         <If when={!compact()}><Text style={{ fontSize: 12, paddingHorizontal: 10, paddingBottom: 6, color: c.muted }}>我的 Agent</Text></If>
         <Each of={roster().filter(a => a.id !== mainAgentId())}>{a => <AgentEntry agent={a} />}</Each>
       </Scroll>
-      <If when={compact()}><View style={{ alignItems: "center", gap: 12 }}>
-        <SidebarIcon kind="collapse" label="展开侧栏" onPress={() => compact.set(false)} />
-        <SidebarIcon kind="search" label="搜索 Agent" onPress={() => searchOpen.set(true)} />
-        <If when={state()?.setup === "ready"}><SidebarIcon kind="add" label="新建 Agent" onPress={startCreating} /></If>
-      </View></If>
-      <View style={{ flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "space-between", gap: 4, borderTopWidth: 1, borderColor: c.line, paddingTop: 10 }}>
+      <View style={{ flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "space-between", gap: compact() ? 6 : 4, borderTopWidth: compact() ? 0 : 1, borderColor: c.line, paddingTop: 10 }}>
         <SidebarIcon kind="settings" label="设置" onPress={() => appSettings.open()} />
         <SidebarIcon kind="github" label="打开 GitHub 仓库" onPress={() => { void openUrl("https://github.com/Rosemary1812/Tidepool").then(result => { if (!result.opened) { appSettings.error.set("无法打开 GitHub，请检查默认浏览器"); appSettings.open(); } }).catch(() => { appSettings.error.set("无法打开 GitHub，请检查默认浏览器"); appSettings.open(); }); }} />
       </View>
