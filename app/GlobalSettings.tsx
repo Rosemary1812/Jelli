@@ -133,13 +133,38 @@ export function GlobalSettings(p: { channelEnabled: boolean; setChannelEnabled: 
             thumbStyle={{ position: "absolute", top: 2, left: p.channelEnabled ? 14 : 2, width: 16, height: 16, borderRadius: 8, backgroundColor: "#ffffff", boxShadow: "0 0.5px 1.6px rgba(0,0,0,0.12)" }} />
         </View>
       </If>
-      <If when={s.section() === "shortcuts"}><Scroll style={{ flex: 1 }}><Each of={[
-        { action: "搜索 Agent", keys: "⌘ K" }, { action: "打开首个搜索结果", keys: "Return" },
-        { action: "发送消息", keys: "Return" }, { action: "关闭搜索、引用回复或事项面板", keys: "Esc" },
-      ]}>{item => <View style={{ ...row, paddingVertical: 12, borderBottomWidth: 1, borderColor: c.line }}><Text style={{ flex: 1, color: c.text, fontSize: 14 }}>{item().action}</Text><Text style={{ color: c.muted, fontSize: 13 }}>{item().keys}</Text></View>}</Each></Scroll></If>
+      <If when={s.section() === "shortcuts"}><ShortcutList /></If>
       <If when={s.section() === "developer"}><DeveloperSettings tools={p.developer} close={s.close} /></If>
       <If when={s.section() === "about"}><View style={{ gap: 8 }}><Text style={{ fontSize: 20, fontWeight: "600", color: c.text }}>Jelli · 水母</Text>
         <Note text={`版本 ${manifest.version}`} /><Note text="与本机 Agent 聊天，管理它们的任务和记忆。" /></View></If>
     </View>
   </Dialog>;
+}
+
+const shortcuts = [
+  { action: "打开或关闭工作区搜索", keys: "⌘ K" },
+  { action: "选择上一个搜索结果", keys: "↑" },
+  { action: "选择下一个搜索结果", keys: "↓" },
+  { action: "打开选中的搜索结果", keys: "Return" },
+  { action: "发送消息", keys: "Return" },
+  { action: "关闭搜索、交流详情、引用回复或侧面板", keys: "Esc" },
+];
+
+function ShortcutList() {
+  const line = { ...row, paddingHorizontal: 16 };
+  return <Scroll style={{ flex: 1 }}>
+    <View style={{ borderWidth: 1, borderColor: c.line, borderRadius: 12, overflow: "hidden", backgroundColor: c.paper }}>
+      <View style={{ ...line, paddingVertical: 10 }}>
+        <Text style={{ flex: 1, fontSize: 13, color: c.muted }}>操作</Text>
+        <Text style={{ width: 96, fontSize: 13, color: c.muted }}>按键</Text>
+      </View>
+      <Each of={shortcuts}>{item => <View style={{ ...line, paddingVertical: 12, borderTopWidth: 1, borderColor: c.line }}>
+        <Text style={{ flex: 1, fontSize: 14, color: c.text }}>{item().action}</Text>
+        <View style={{ width: 96, alignItems: "flex-start" }}>
+          <Text style={{ fontSize: 13, fontWeight: "500", color: c.text, backgroundColor: c.bubble,
+            borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 }}>{item().keys}</Text>
+        </View>
+      </View>}</Each>
+    </View>
+  </Scroll>;
 }
