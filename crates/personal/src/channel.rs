@@ -91,24 +91,57 @@ impl Workspace {
         } else {
             "assistant"
         };
-        let deliveries=e.deliveries.iter().map(|d|{
-            let status=if d.kind=="stop"{
-                self.tasks.iter().find(|t|t.id==d.task_id).map(|t|t.status.as_str()).unwrap_or(&d.status)
-            }else{&d.status};
-            json!({"agent_id":d.agent_id,"task_id":d.task_id,"text":d.text,"status":status,"kind":d.kind})
-        }).collect::<Vec<_>>();
-        json!({"id":e.id,"agent_id":e.agent_id,"text":e.text,"role":role,"created_at":e.created_at,
-        "question_id":e.question_id,"reply_to":e.reply_to,"deliveries":deliveries,
-        "task_id":question.map_or("",|a|a.task_id.as_str()),"options":question.map(|a|a.options.as_slice()).unwrap_or_default(),
-        "status":question.map_or("sent",|a|a.status.as_str()),"answer":question.map_or("",|a|a.answer.as_str())})
+        let deliveries = e
+            .deliveries
+            .iter()
+            .map(|d| {
+                let task = self.tasks.iter().find(|t| t.id == d.task_id);
+                let status = if d.kind == "stop" {
+                    task.map(|t| t.status.as_str()).unwrap_or(&d.status)
+                } else if matches!(d.status.as_str(), "queued" | "guiding") {
+                    // A steering message may be consumed by an existing turn, without
+                    // a separate finish callback. Read the recipient's actual receipt.
+                    let executor = task.map_or(d.agent_id.as_str(), |t| self.executor(t));
+                    self.members
+                        .get(executor)
+                        .and_then(|m| m.messages.iter().rev().find(|m| m.id == d.message_id))
+                        .map_or(d.status.as_str(), |m| m.status.as_str())
+                } else {
+                    &d.status
+                };
+                json!({
+                    "agent_id":d.agent_id, "task_id":d.task_id, "text":d.text,
+                    "status":status, "kind":d.kind
+                })
+            })
+            .collect::<Vec<_>>();
+        json!({
+            "id":e.id, "agent_id":e.agent_id, "text":e.text, "role":role,
+            "created_at":e.created_at, "question_id":e.question_id,
+            "reply_to":e.reply_to, "deliveries":deliveries,
+            "task_id":question.map_or("",|a|a.task_id.as_str()),
+            "options":question.map(|a|a.options.as_slice()).unwrap_or_default(),
+            "status":question.map_or("sent",|a|a.status.as_str()),
+            "answer":question.map_or("",|a|a.answer.as_str())
+        })
+    }
+
+    pub fn channel_inquiry(&self, mid: &str) -> bool {
+        self.channel.entries.iter().rev().any(|entry| {
+            entry
+                .deliveries
+                .iter()
+                .any(|d| d.message_id == mid && matches!(d.kind.as_str(), "ask" | "consult"))
+        })
     }
     pub fn channel_read(&self) -> Value {
         let m = self.members.get(COORDINATOR);
-        let busy = m.is_some_and(|a| {
-            a.queue
-                .iter()
-                .any(|q| matches!(q.status.as_str(), "sending" | "queued"))
-        });
+        let busy = self.channel.turns.keys().any(|k| k.starts_with("wait:"))
+            || m.is_some_and(|a| {
+                a.queue
+                    .iter()
+                    .any(|q| matches!(q.status.as_str(), "sending" | "queued"))
+            });
         let error = match m {
             Some(a) if a.approvals.iter().any(|p| p.status == "pending") => {
                 "请在主助手对话中确认频道操作"
@@ -224,11 +257,21 @@ impl Workspace {
     }
     pub fn channel_context(&self, root: &Path) -> Result<Value, String> {
         let (_, turn, source) = self.channel_turn()?;
-        let agents=self.members.values().filter(|m|turn.sessions.contains_key(&m.id)).map(|m|{
-            let duty=if m.settings.duty.is_empty(){documents::profile_summary(root,m).0}else{m.settings.duty.clone()};
+        let agents = self.members.values().filter(|m| turn.sessions.contains_key(&m.id)).map(|m| {
+            let duty = if m.settings.duty.is_empty() { documents::profile_summary(root, m).0 } else { m.settings.duty.clone() };
             json!({"id":m.id,"name":m.settings.name,"duty":duty,"status":awareness::member_status(m)})
         }).collect::<Vec<_>>();
-        let tasks=self.tasks.iter().filter(|t|self.available_task(t,turn)).map(|t|json!({"id":t.id,"agent_id":t.assignee_id,"title":t.title,"status":t.status,"revision":t.revision})).collect::<Vec<_>>();
+        let tasks = self
+            .tasks
+            .iter()
+            .filter(|t| self.available_task(t, turn))
+            .map(|t| {
+                json!({
+                    "id":t.id,"agent_id":t.assignee_id,"title":t.title,
+                    "status":t.status,"revision":t.revision
+                })
+            })
+            .collect::<Vec<_>>();
         let visible = || {
             self.channel
                 .entries
@@ -251,7 +294,17 @@ impl Workspace {
         let quoted = visible()
             .find(|e| e.id == source.reply_to)
             .map(|e| self.channel_row(e));
-        let consultations=source.deliveries.iter().filter(|d|d.kind=="consult").map(|d|json!({"agent_id":d.agent_id,"task_id":d.task_id,"question":d.text,"result":d.result,"status":d.status})).collect::<Vec<_>>();
+        let consultations = source
+            .deliveries
+            .iter()
+            .filter(|d| d.kind == "consult")
+            .map(|d| {
+                json!({
+                    "agent_id":d.agent_id,"task_id":d.task_id,"question":d.text,
+                    "result":d.result,"status":d.status
+                })
+            })
+            .collect::<Vec<_>>();
         Ok(
             json!({"current":self.channel_row(source),"quoted":quoted,"recent":recent,"pending":pending,"agents":agents,"tasks":tasks,"consultations":consultations}),
         )
@@ -377,7 +430,11 @@ impl Workspace {
                 if !tid.is_empty() {
                     return Err("新任务不能覆盖已有任务".into());
                 }
-                let r=self.assign(&self.main.clone(),&json!({"target_id":target,"title":a.title,"goal":d.text,"permission":"ask","handoff":true}),false,false,root)?;
+                let task = json!({
+                    "target_id":target, "title":a.title, "goal":d.text,
+                    "permission":"ask", "handoff":true
+                });
+                let r = self.assign(&self.main.clone(), &task, false, false, root)?;
                 d.task_id = text(&r, "id");
                 d.message_id = self
                     .member(&d.task_id)?
@@ -388,6 +445,7 @@ impl Workspace {
                     .clone();
             }
             "stop" => {
+                // The HTTP boundary requires direct workspace approval for stop/start.
                 let (active, _) = self.stop_task_tree(&target, &tid, true, false)?;
                 stops.extend(active);
                 d.status = "stopping".into();
@@ -445,7 +503,10 @@ impl Workspace {
 
     pub fn channel_finish(&mut self, aid: &str, q: &Input, reply: &str, status: &str) {
         if aid == COORDINATOR {
-            if self.channel.turns.remove(&q.id).is_some() && status == "review" {
+            if !matches!(status, "not_sent" | "unsent")
+                && self.channel.turns.remove(&q.id).is_some()
+                && status == "review"
+            {
                 let m = self.members.get_mut(aid).unwrap();
                 m.error = "协调 Agent 未提交处理结果，本轮未派发。".into();
             }
@@ -457,6 +518,13 @@ impl Workspace {
             let mut consulted = false;
             for d in &mut entry.deliveries {
                 if d.message_id != q.id && !q.joined.contains(&d.message_id) {
+                    continue;
+                }
+                if self
+                    .members
+                    .get(aid)
+                    .is_none_or(|m| m.identity() != d.agent_id)
+                {
                     continue;
                 }
                 d.status = if status == "review" { "sent" } else { status }.into();
@@ -499,3 +567,7 @@ impl Workspace {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "channel_tests.rs"]
+mod tests;

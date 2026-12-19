@@ -152,11 +152,11 @@ def run():
             dispatched = pool.submit(engine, 'task_start', title='fixture', goal='fixture', target_id=worker)
             approval = until(pending, 'delegate approval', 4)
             rpc('approval', id=approval['id'], decision='accept')
-            assert 'result' in dispatched.result()
+            worker_task = dispatched.result()['result']['id']
             rpc('main_stop')
-            until(lambda: rpc('snapshot', agentId=worker)['effective_permission_mode'] == 'ask',
+            until(lambda: rpc('snapshot', agentId=worker_task)['effective_permission_mode'] == 'ask',
                   'delegated permission ceiling', 8)
-            rpc('main_stop', agentId=worker)
+            rpc('main_stop', agentId=worker_task)
             rpc('set_permission', mode='full')
         with running(home) as rpc:
             restored, cancelled = rpc('routine_list')

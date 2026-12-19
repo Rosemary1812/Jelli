@@ -1338,6 +1338,7 @@ impl Workspace {
             }
         }
         self.channel_finish(aid, q, reply, status);
+        if self.channel_inquiry(&q.id) { return; }
         let Some(tid) = &q.assignment else { return };
         let a = self.members.get_mut(aid).unwrap();
         let waiting = status == "review"
@@ -1515,7 +1516,7 @@ impl Workspace {
         // sides of a nested delegation may have been running when the daemon died.
         for member in self.members.values() {
             for q in member.queue.iter().filter(|q| q.status == "sending") {
-                if let Some(task) = self.tasks.iter_mut().find(|t| Some(&t.id) == q.assignment.as_ref()
+                if !self.channel_inquiry(&q.id) && let Some(task) = self.tasks.iter_mut().find(|t| Some(&t.id) == q.assignment.as_ref()
                     && (q.revision == 0 || t.revision == q.revision) && t.status != "completed") {
                     task.status = "unknown".into();
                 }
