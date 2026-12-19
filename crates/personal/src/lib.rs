@@ -314,6 +314,8 @@ pub struct AttentionItem {
 #[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Snapshot {
     #[serde(default)]
+    pub channel_pending: u32,
+    #[serde(default)]
     pub attention: Vec<AttentionItem>,
     #[serde(default)]
     pub running_session_count: u32,
@@ -348,7 +350,7 @@ pub struct Endpoint {
     pub address: String,
     pub token: String,
 }
-pub const DAEMON_PROTOCOL: u64 = 12;
+pub const DAEMON_PROTOCOL: u64 = 13;
 
 pub fn compatible_daemon(snapshot: &serde_json::Value) -> bool {
     snapshot["daemon_protocol"].as_u64().is_some_and(|version| version >= DAEMON_PROTOCOL)

@@ -530,7 +530,7 @@ impl Workspace {
         } else if !session_id_arg.is_empty() {
             if let Some(t) = self.tasks.iter().find(|t| t.id == session_id_arg) {
                 (self.member(self.executor(t))?, Some(t))
-            } else if let Some(m) = self.members.values().find(|m| m.session == session_id_arg) {
+            } else if let Some(m) = self.members.values().find(|m| m.id != channel::COORDINATOR && m.session == session_id_arg) {
                 let t = if !m.owner_id.is_empty() {
                     self.tasks.iter().find(|t| t.id == m.id)
                 } else {

@@ -373,6 +373,9 @@ impl Workspace {
             ..Default::default()
         });
         owner.last_active_at = ts;
+        if !sensitive && args["channel"] == true {
+            self.publish_question(&source_identity, &question, &aid);
+        }
 
         self.dispatch_event_internal(
             None,
@@ -483,7 +486,9 @@ impl Workspace {
             } else {
                 target_member_id.as_str()
             };
-            if !self.is_superior_of(caller, tid) {
+            // The channel validates the originating user turn and the specific
+            // visible question. It never acquires user approval authority.
+            if caller != channel::COORDINATOR && !self.is_superior_of(caller, tid) {
                 return Err("只有有权限的上级 Agent 才能代答该子会话的提问".into());
             }
         }
@@ -545,6 +550,7 @@ impl Workspace {
         }
 
         let mut runtime_ctrl = None;
+        let mut message_id = None;
         if is_question {
             let assignment = if !approval_snap.task_id.is_empty() {
                 Some(approval_snap.task_id.clone())
@@ -552,7 +558,10 @@ impl Workspace {
                 None
             };
             let msg_id = id();
-            let header = if user {
+            message_id = Some(msg_id.clone());
+            let header = if caller == channel::COORDINATOR {
+                "[来源：请示频道转达]".to_owned()
+            } else if user {
                 "[来源：用户答复]".to_owned()
             } else {
                 format!("[来源：上级代答 · {caller_name}]")
@@ -576,6 +585,7 @@ impl Workspace {
             }
             let chain_depth = approval_snap.event_chain_depth.min(u8::MAX as u32) as u8;
             if let Some(last_q) = m.queue.last_mut() {
+                if caller == channel::COORDINATOR { last_q.permission_cap = Some(model::Permission::Ask); }
                 last_q.revision = enqueue_revision;
                 last_q.event_chain_depth = chain_depth;
             }
@@ -602,6 +612,7 @@ impl Workspace {
                 "status": if is_question { "answered" } else if accept { "accepted" } else { "declined" },
                 "answer": effective_answer,
                 "answered_by": answered_by,
+                "message_id": message_id,
                 "matched_option": matched_option,
             }),
         ))

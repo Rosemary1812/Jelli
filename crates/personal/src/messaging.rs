@@ -135,7 +135,7 @@ impl Workspace {
             target_session,
         ) = {
             let (target, task) = resolve_target_member(self, args)?;
-            if target.id == sender_aid || (task.is_none() && target.identity() == sender_identity) {
+            if target.id == channel::COORDINATOR || target.id == sender_aid || (sender_aid != channel::COORDINATOR && task.is_none() && target.identity() == sender_identity) {
                 return Err("不能通过 agent_message 给自己发送消息".into());
             }
             target.require_connection()?;
@@ -194,7 +194,7 @@ impl Workspace {
         // Loop protection: cap consecutive back-and-forth agent messages without user intervention
         let target_ref = self.member(&target_member_id)?;
         let recent_from_sender = count_recent_agent_messages_since_user(target_ref, &sender_identity);
-        if recent_from_sender >= MAX_CONSECUTIVE_AGENT_EXCHANGES {
+        if sender_aid != channel::COORDINATOR && recent_from_sender >= MAX_CONSECUTIVE_AGENT_EXCHANGES {
             return Err(format!(
                 "已触发防循环保护：在没有用户介入的情况下，已连续向 {target_agent_name} 发送 {recent_from_sender} 条跨 Agent 消息，请先向用户汇报现状"
             ));
@@ -218,7 +218,9 @@ impl Workspace {
             content_raw
         };
 
-        let header = if mode == model::SendMode::Steer {
+        let header = if sender_aid == channel::COORDINATOR {
+            "[来源：请示频道转达]".to_string()
+        } else if mode == model::SendMode::Steer {
             format!("[来自 Agent {sender_name}（{sender_identity}）的即时补充]")
         } else {
             format!("[来自 Agent {sender_name}（{sender_identity}）的直接消息]")

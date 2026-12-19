@@ -1,6 +1,7 @@
 mod attachments;
 mod awareness;
 mod collaboration;
+mod channel;
 mod events;
 mod cli;
 mod debug;
@@ -177,6 +178,20 @@ impl App {
                     .map(String::from)
             })
             .unwrap_or_else(|| self.db.lock().unwrap().state.main.clone());
+        if engine == Some(channel::COORDINATOR) {
+            return match method {
+                "channel_context" => self.db.lock().unwrap().state.channel_context(&self.root),
+                "channel_commit" => {
+                    let (result, stops) = self.edit(|w| w.channel_commit(&self.root, args))?;
+                    for (target, mid) in stops {
+                        let _ = self.control(&target, runtime::Control::Stop(mid));
+                    }
+                    self.wake_pending();
+                    Ok(result)
+                }
+                _ => Err("频道协调回合无权调用此工具".into()),
+            };
+        }
         if engine.is_some()
             && !matches!(
                 method,
@@ -242,6 +257,14 @@ impl App {
         let snapshot = || self.db.lock().unwrap().state.view(&aid);
         match method {
             "debug_events" => self.db.lock().unwrap().trace.command(&required(args,"action")?),
+            "channel_read" => Ok(self.db.lock().unwrap().state.channel_read()),
+            "channel_send" => {
+                required(args, "request_id")?;
+                let main = self.db.lock().unwrap().state.main.clone();
+                self.mutate(method,args,&main,None,|w| w.channel_send(&self.root,args))?;
+                self.wake_pending();
+                Ok(self.db.lock().unwrap().state.channel_read())
+            }
             "workspace_search" => Ok(json!(self.db.lock().unwrap().state.search(&text(args, "query")))),
             "setup_receipt" => {
                 let key = format!("false:{aid}:{}", required(args, "request_id")?);
@@ -1192,7 +1215,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         let method = text(&request, "method");
         if let Some(aid) = &engine
-            && matches!(method.as_str(), "agent_create" | "agent_update_profile" | "event_rule_create" | "event_rule_update" | "event_emit" | "task_start" | "task_continue" | "task_stop" | "task_review" | "memory_update" | "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel")
+            && (if aid == channel::COORDINATOR {
+                method == "channel_commit" && request["args"]["actions"].as_array().is_some_and(|a|
+                    a.iter().any(|item| matches!(item["kind"].as_str(), Some("stop" | "start"))))
+            } else { matches!(method.as_str(), "agent_create" | "agent_update_profile" | "event_rule_create" | "event_rule_update" | "event_emit" | "task_start" | "task_continue" | "task_stop" | "task_review" | "memory_update" | "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel") })
             && app.db.lock().unwrap().state.member(aid).ok().and_then(|a| a.effective_permission) != Some(model::Permission::Full)
         {
             let token = auth;

@@ -376,6 +376,8 @@ impl Member {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Workspace {
     #[serde(default)]
+    pub channel: channel::Channel,
+    #[serde(default)]
     pub receipts: BTreeMap<String,Value>,
     pub sequence: u32,
     pub main: String,
@@ -400,6 +402,7 @@ impl Workspace {
             ..Default::default()
         });
         Self {
+            channel: Default::default(),
             receipts: Default::default(),
             local_engines: vec![],
             sequence: 0,
@@ -564,6 +567,7 @@ impl Workspace {
             t
         }).collect();
         Ok(Snapshot {
+            channel_pending: self.channel_pending(),
             attention: Vec::new(),
             running_session_count: running,
             approval_session_count: approving,
@@ -1333,7 +1337,9 @@ impl Workspace {
                 p.status = "expired".into()
             }
         }
+        self.channel_finish(aid, q, reply, status);
         let Some(tid) = &q.assignment else { return };
+        let a = self.members.get_mut(aid).unwrap();
         let waiting = status == "review"
             && self.tasks.iter().any(|t| {
                 t.parent_id == *tid
