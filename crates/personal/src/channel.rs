@@ -71,6 +71,9 @@ impl Workspace {
         })
     }
     pub fn channel_pending(&self) -> u32 {
+        if !self.channel_enabled {
+            return 0;
+        }
         let pending: std::collections::HashSet<_> = self
             .members
             .values()
@@ -134,25 +137,44 @@ impl Workspace {
                 .any(|d| d.message_id == mid && matches!(d.kind.as_str(), "ask" | "consult"))
         })
     }
-    pub fn channel_read(&self) -> Value {
-        let m = self.members.get(COORDINATOR);
-        let busy = self.channel.turns.keys().any(|k| k.starts_with("wait:"))
-            || m.is_some_and(|a| {
+    fn channel_busy(&self) -> bool {
+        self.channel.turns.keys().any(|k| k.starts_with("wait:"))
+            || self.members.get(COORDINATOR).is_some_and(|a| {
                 a.queue
                     .iter()
                     .any(|q| matches!(q.status.as_str(), "sending" | "queued"))
-            });
+            })
+    }
+
+    pub fn set_channel_enabled(&mut self, enabled: bool) -> Result<bool, String> {
+        if self.channel_enabled && !enabled && self.channel_busy() {
+            return Err("请示频道正在协调，请等本轮结束后再关闭".into());
+        }
+        self.channel_enabled = enabled;
+        Ok(enabled)
+    }
+
+    fn require_channel(&self) -> Result<(), String> {
+        if !self.channel_enabled {
+            return Err("请示频道未开启".into());
+        }
+        Ok(())
+    }
+
+    pub fn channel_read(&self) -> Result<Value, String> {
+        self.require_channel()?;
+        let m = self.members.get(COORDINATOR);
         let approvals = m
             .into_iter()
             .flat_map(|a| &a.approvals)
             .filter(|p| p.status == "pending" && p.method == "workspace/channel_commit")
             .map(|p| json!({"id":p.id,"detail":p.detail,"owner":self.main}))
             .collect::<Vec<_>>();
-        json!({
-            "sequence":self.sequence,"busy":busy,"error":m.map_or("",|a|a.error.as_str()),
+        Ok(json!({
+            "sequence":self.sequence,"busy":self.channel_busy(),"error":m.map_or("",|a|a.error.as_str()),
             "approvals":approvals,
             "messages":self.channel.entries.iter().map(|e|self.channel_row(e)).collect::<Vec<_>>()
-        })
+        }))
     }
 
     pub fn channel_approval_summary(&self, args: &Value) -> Result<String, String> {
@@ -193,6 +215,7 @@ impl Workspace {
         Ok(lines.join("\n\n"))
     }
     pub fn channel_send(&mut self, root: &Path, args: &Value) -> Result<String, String> {
+        self.require_channel()?;
         let body = required(args, "text")?;
         let reply = text(args, "reply_to");
         let visible = args["visible_seq"]
@@ -270,6 +293,7 @@ impl Workspace {
         Ok(mid)
     }
     fn channel_turn(&self) -> Result<(&str, &Turn, &Entry), String> {
+        self.require_channel()?;
         let q = self
             .member(COORDINATOR)?
             .queue

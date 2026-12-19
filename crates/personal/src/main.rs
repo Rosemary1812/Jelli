@@ -266,13 +266,21 @@ impl App {
         let snapshot = || self.db.lock().unwrap().state.view(&aid);
         match method {
             "debug_events" => self.db.lock().unwrap().trace.command(&required(args,"action")?),
-            "channel_read" => Ok(self.db.lock().unwrap().state.channel_read()),
+            "channel_set_enabled" => {
+                let enabled = args["enabled"].as_bool().ok_or("enabled 必须为布尔值")?;
+                self.edit(|w| w.set_channel_enabled(enabled))?;
+                if enabled {
+                    self.wake_pending();
+                }
+                Ok(json!(enabled))
+            }
+            "channel_read" => self.db.lock().unwrap().state.channel_read(),
             "channel_send" => {
                 required(args, "request_id")?;
                 let main = self.db.lock().unwrap().state.main.clone();
                 self.mutate(method,args,&main,None,|w| w.channel_send(&self.root,args))?;
                 self.wake_pending();
-                Ok(self.db.lock().unwrap().state.channel_read())
+                self.db.lock().unwrap().state.channel_read()
             }
             "workspace_search" => Ok(json!(self.db.lock().unwrap().state.search(&text(args, "query")))),
             "setup_receipt" => {
@@ -390,6 +398,7 @@ impl App {
                     agents: agents_for_model,
                 };
                 let mut context = json!(ctx);
+                context["channel_enabled"] = json!(s.channel_enabled);
                 context["system_prompt"] = json!(engine::prompt::render(&context));
                 Ok(context)
             }

@@ -46,6 +46,15 @@ fn escape_section_tags(content: &str) -> String {
     out
 }
 
+pub(super) fn instructions(context: &Value) -> String {
+    let mut text = INSTRUCTIONS.trim().to_owned();
+    if context["channel_enabled"] == true {
+        text.push_str("\n\n");
+        text.push_str(include_str!("channel-member.txt").trim());
+    }
+    text
+}
+
 pub fn render(context: &Value) -> String {
     let agent_id = context["agent_id"].as_str().unwrap_or_default();
     let name = context["name"].as_str().unwrap_or_default();
@@ -71,7 +80,7 @@ pub fn render(context: &Value) -> String {
          <agent_profile>\n{profile}\n</agent_profile>\n\n\
          <agent_memory revision=\"{revision}\">\n{memory}\n</agent_memory>\n\n\
          <recent_messages>\n{recent}\n</recent_messages>",
-        instructions = INSTRUCTIONS.trim(),
+        instructions = instructions(context),
         agent_id = escape_section_tags(agent_id),
         name = escape_section_tags(name),
         kernel = escape_section_tags(kernel),
@@ -88,6 +97,15 @@ pub fn render(context: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn channel_guidance_requires_explicit_opt_in() {
+        for context in [json!({}), json!({"channel_enabled":false})] {
+            assert!(!render(&context).contains("channel=true"));
+            assert!(render(&context).contains("task_ask"));
+        }
+        assert!(render(&json!({"channel_enabled":true})).contains("task_ask(channel=true)"));
+    }
 
     #[test]
     fn renders_xml_sections_and_escapes_closing_tags() {

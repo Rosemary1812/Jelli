@@ -168,12 +168,17 @@ fn blocked(w: &Workspace, member: &Member) -> Option<String> {
 fn admit(w: &mut Workspace) -> Result<Vec<(Member, Input)>, String> {
     let mut jobs = Vec::new();
     let mut candidates: Vec<_> = w.members.values()
+        .filter(|m| w.channel_enabled || m.id != crate::channel::COORDINATOR)
         .filter(|m| m.setup() == "ready" && !m.sending() && m.queue.iter().any(|q| q.status == "queued"))
         .map(|m| m.id.clone()).collect();
     // Prefer the visible conversation, then older background tasks.
     let order: HashMap<_, _> = w.tasks.iter().enumerate().map(|(i,t)| (t.id.clone(), i + 1)).collect();
     candidates.sort_by_key(|aid| order.get(aid).copied().unwrap_or(0));
     for aid in candidates {
+        // A suspended consultation must not block later chat messages.
+        let Some(queued) = w.members[&aid].queue.iter().find(|q| {
+            q.status == "queued" && (w.channel_enabled || !w.channel_inquiry(&q.id))
+        }) else { continue };
         if let Some(reason) = blocked(w, &w.members[&aid]) {
             let m = w.member_mut(&aid)?;
             m.activity = reason;
@@ -181,17 +186,17 @@ fn admit(w: &mut Workspace) -> Result<Vec<(Member, Input)>, String> {
             continue;
         }
         let owner_permission = w.member(w.members[&aid].identity())?.permission;
-        let assigned_cap = w.members[&aid].queue.iter().find(|q| q.status == "queued")
-            .and_then(|q| q.assignment.as_ref())
+        let assigned_cap = queued.assignment.as_ref()
             .and_then(|id| w.tasks.iter().find(|t| &t.id == id))
             .map(model::task_ceiling).unwrap_or(model::Permission::Full);
+        let queued_id = queued.id.clone();
+        let use_handoff = w.members[&aid].engine_for(Some(queued)).1 == w.members[&aid].session;
         let member = w.member_mut(&aid)?;
-        let queued = member.queue.iter().find(|q| q.status == "queued").unwrap();
-        let handoff = if member.engine_for(Some(queued)).1 == member.session {
+        let handoff = if use_handoff {
             member.queue.iter().position(|q| q.status == "handoff")
                 .map(|idx| member.queue.remove(idx).text)
         } else { None };
-        let q = member.queue.iter_mut().find(|q| q.status == "queued").unwrap();
+        let q = member.queue.iter_mut().find(|q| q.id == queued_id).unwrap();
         if let Some(history) = handoff {
             q.text = format!("{history}\n\n当前输入：\n{}", q.text);
         }
@@ -727,6 +732,37 @@ mod retry_tests {
         a.enqueue("m".into(), "引用原文和消息".into(), "消息".into(), "user", "source".into(), None);
         let (member, q) = admit(&mut w).unwrap().pop().unwrap();
         (w, aid, member, q)
+    }
+
+    #[test]
+    fn disabled_channel_holds_queued_coordinator_turns() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut w = Workspace::new(dir.path());
+        let main = w.main.clone();
+        let member = w.member_mut(&main).unwrap();
+        member.settings.name = "小满".into();
+        member.settings.kernel = "pi".into();
+        w.channel_enabled = true;
+        w.channel_send(dir.path(), &json!({"text":"请协调"})).unwrap();
+        w.channel_enabled = false;
+        assert!(admit(&mut w).unwrap().is_empty());
+        w.channel_enabled = true;
+        let jobs = admit(&mut w).unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].0.id, crate::channel::COORDINATOR);
+
+        w.channel_commit(dir.path(), &json!({"actions":[
+            {"kind":"consult", "target_id":main, "text":"现状？"}
+        ]})).unwrap();
+        w.finish(crate::channel::COORDINATOR, &jobs[0].1, "", "review", "");
+        w.channel_enabled = false;
+        assert!(admit(&mut w).unwrap().is_empty());
+        w.member_mut(&main).unwrap().enqueue(
+            "chat".into(), "你好".into(), "你好".into(), "user", String::new(), None,
+        );
+        let jobs = admit(&mut w).unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].1.id, "chat");
     }
 
     #[test]

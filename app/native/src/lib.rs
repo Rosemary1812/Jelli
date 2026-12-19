@@ -58,6 +58,10 @@ impl Personal {
         .await
         .map_err(|e| e.to_string())?
     }
+    /// Enable or disable the experimental decision channel in this workspace.
+    pub async fn channel_set_enabled(enabled: bool) -> Result<(), String> {
+        call("channel_set_enabled", json!({"enabled": enabled})).await
+    }
     pub async fn channel_read() -> Result<String, String> {
         blocking(|| request("channel_read", json!({})).map(|v| v.to_string()))
             .await.map_err(|e| e.to_string())?

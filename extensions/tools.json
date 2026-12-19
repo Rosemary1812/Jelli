@@ -817,7 +817,7 @@
   },
   {
     "name": "task_ask",
-    "description": "执行中需要上级 Agent 或用户做选择/澄清时发起结构化提问。自行决定是否需要用户亲自拍板并在频道请示。高危或敏感决策设 sensitive=true，由用户本人直接确认。",
+    "description": "执行中需要上级 Agent 或用户做选择/澄清时发起结构化提问。高危或敏感决策设 sensitive=true，由用户本人直接确认。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -834,7 +834,7 @@
         },
         "channel": {
           "type": "boolean",
-          "description": "公开向用户请示时设 true。仅用于需要用户决定、适合公开的普通问题；不发送进度、私密材料或敏感审批。"
+          "description": "默认省略。仅当本轮系统指令明确启用请示频道时，才可设为 true 公开需要用户决定的普通问题。不得公开进度、私密材料或敏感审批。"
         },
         "sensitive": {
           "type": "boolean",

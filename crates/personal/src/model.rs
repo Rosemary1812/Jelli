@@ -376,6 +376,8 @@ impl Member {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Workspace {
     #[serde(default)]
+    pub channel_enabled: bool,
+    #[serde(default)]
     pub channel: channel::Channel,
     #[serde(default)]
     pub receipts: BTreeMap<String,Value>,
@@ -402,6 +404,7 @@ impl Workspace {
             ..Default::default()
         });
         Self {
+            channel_enabled: false,
             channel: Default::default(),
             receipts: Default::default(),
             local_engines: vec![],
@@ -567,6 +570,7 @@ impl Workspace {
             t
         }).collect();
         Ok(Snapshot {
+            channel_enabled: self.channel_enabled,
             channel_pending: self.channel_pending(),
             attention: Vec::new(),
             running_session_count: running,

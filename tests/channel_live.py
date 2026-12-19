@@ -103,6 +103,7 @@ def verify(kernel, home, multi, interactive):
         if kernel == "pi":
             cfg.update(provider="openai-codex", model=os.getenv("TEST_PI_MODEL", "gpt-6.1-terra"))
         connect_assistant(rpc, cfg, "海月")
+        rpc("channel_set_enabled", enabled=True)
         if interactive:
             return conversation(rpc)
         main = rpc("snapshot")["main_agent_id"]

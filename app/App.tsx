@@ -164,7 +164,8 @@ function App(Personal: typeof native = native) {
     try {
       const next = await Personal.snapshot(requested);
       if (mounted && version === conversationVersion && requested === agentId() && !(state()?.selectedAgentId === requested && next.sequence < (state()?.sequence ?? 0))) {
-        void channel.refresh(next.sequence);
+        if (next.channelEnabled) void channel.refresh(next.sequence);
+        else channel.active.set(false);
         updateRoster(next);
         if (next.selectedAgentId !== state()?.selectedAgentId) {
           agentId.set(next.selectedAgentId); draft.set(Personal.draft(next.selectedAgentId));
@@ -895,7 +896,7 @@ function App(Personal: typeof native = native) {
         <If when={state()?.setup === "ready"}><SidebarIcon kind="add" label="新建 Agent" onPress={startCreating} /></If>
       </View>
       <Each of={roster().filter(a => a.id === mainAgentId())}>{a => <AgentEntry agent={a} pinned />}</Each>
-      <If when={state()?.setup === "ready"}>
+      <If when={state()?.setup === "ready" && state()?.channelEnabled}>
         <Button testID="channel-entry" accessibilityLabel="请示频道" disabled={sending()} onPress={() => {
           navigation++; focusedApproval.set(""); panel.set("closed"); exchange.set(null); reply.set(null); rosterOpen.set(false); void channel.open();
         }} hoverStyle={{ backgroundColor: channel.active() ? c.rosterSelected : c.rosterHover }}
@@ -992,7 +993,10 @@ function App(Personal: typeof native = native) {
       </View>
     }</If>
     </View>
-    <If when={appSettings.section()}><GlobalSettings client={Personal} developer={developer} settings={appSettings} viewport={viewport()} /></If>
+    <If when={appSettings.section()}><GlobalSettings channelEnabled={state()?.channelEnabled === true} setChannelEnabled={async enabled => {
+      await Personal.channelSetEnabled(enabled);
+      await readSnapshot();
+    }} client={Personal} developer={developer} settings={appSettings} viewport={viewport()} /></If>
     <If when={reply()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="reply-panel" accessibilityLabel="引用回复" closeOnEscape={!searchOpen() && !composing()} onOpen={() => replyInput?.focus()} onClose={() => mainInput?.focus()} onOpenChange={e => { if (!e.open) closeReply(); }}
       backdropStyle={{ backgroundColor: "transparent" }} style={{ position: "absolute", top: transcriptTop(), bottom: 0, left: chatColumn().x, width: chatColumn().width, backgroundColor: "transparent" }}>
       <View style={{ flex: 1, justifyContent: "center" }}>

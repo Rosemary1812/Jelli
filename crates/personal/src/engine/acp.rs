@@ -20,7 +20,7 @@ fn context_fingerprint(context: &Value) -> String {
         .map(|m| json!({"role": m["role"], "text": m["text"]}))
         .collect();
     let stable = json!({
-        "instructions": include_str!("instructions.txt"),
+        "instructions": prompt::instructions(context),
         "agent_id": context["agent_id"],
         "name": context["name"],
         "kernel": context["kernel"],
@@ -530,6 +530,9 @@ fn resumed_acp_session_skips_system_prompt_unless_stable_context_changes() {
     ]);
 
     let fp1 = context_fingerprint(&base);
+    let mut channel_enabled = base.clone();
+    channel_enabled["channel_enabled"] = json!(true);
+    assert_ne!(fp1, context_fingerprint(&channel_enabled));
     let fp2 = context_fingerprint(&only_messages_changed);
     let fp3 = context_fingerprint(&memory_changed);
     let fp4 = context_fingerprint(&reminder_fired);
