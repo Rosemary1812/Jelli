@@ -63,3 +63,20 @@ test("workspace search restores the quoted reply editor on Escape", async () => 
   await app.keyboard.press("backspace");
   expect(app.value("id:reply-input")).toBe("引用草稿");
 });
+
+test("sidebar icons show a single hint and dismiss it on pointer exit", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
+  await app.waitFor("id:agent-roster");
+  for (const toggle of ["收起侧栏", "展开侧栏"]) {
+    const labels = [toggle, "搜索 Agent", "新建 Agent", "设置", "打开 GitHub 仓库"];
+    for (const label of labels) {
+      await app.hover(label);
+      await app.wait(700);
+      expect(app.texts().filter(text => labels.includes(text))).toEqual([label]);
+    }
+    await app.hover("id:composer");
+    await app.wait(300);
+    expect(app.texts().some(text => labels.includes(text))).toBe(false);
+    await app.press(toggle);
+  }
+});

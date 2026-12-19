@@ -412,7 +412,11 @@ function App(Personal: typeof native = native) {
     const path = new Path2D(paths[p.kind]);
     const footer = p.kind === "settings" || p.kind === "github";
     const size = p.kind === "settings" ? 19 : p.kind === "github" ? 17 : 22;
-    return <Button accessibilityLabel={p.label} onPress={p.onPress} tooltip={<Tooltip><Text>{p.label}</Text></Tooltip>} hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }} style={{ width: compact() ? 38 : 36, height: compact() && !footer ? 38 : 36, borderRadius: compact() ? 10 : 18, alignItems: "center", justifyContent: "center", backgroundColor: !compact() && (p.kind === "search" || p.kind === "add") ? c.card : "transparent" }}>
+    return <Button accessibilityLabel={p.label} onPress={p.onPress}
+      tooltip={<Tooltip placement={compact() ? "right" : footer ? "top" : "bottom"} style={{ padding: 7, borderRadius: 7, backgroundColor: c.text }}>
+        <Text style={{ fontSize: 12, color: c.paper }}>{p.label}</Text>
+      </Tooltip>}
+      hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }} style={{ width: compact() ? 38 : 36, height: compact() && !footer ? 38 : 36, borderRadius: compact() ? 10 : 18, alignItems: "center", justifyContent: "center", backgroundColor: !compact() && (p.kind === "search" || p.kind === "add") ? c.card : "transparent" }}>
       <Canvas style={{ width: size, height: size }} draw={cx => {
         if (footer) {
           cx.fillStyle = dark() ? "#B8B6BE" : "#65636B";
