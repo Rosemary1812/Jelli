@@ -1,7 +1,7 @@
 import { Exchange, ExchangeLink, peerOf, type ExchangeTarget } from "./Exchange";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
-import { Canvas, Path2D, mount, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
+import { Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
 import { Button, Dialog, Input, Popover, TextView, Tooltip } from "nsh/base";
 import { currentWindow, Tray } from "nsh/desktop";
 import { Personal as native } from "personal/native";
@@ -138,17 +138,30 @@ function App(Personal: typeof native = native) {
   window.focus();
   if (!simulated) Tray.set({ icon: avatar, tooltip: "Jelli", onClick: () => window.focus(), menu: [{ label: "打开 Jelli", onSelect: () => window.focus() }, { label: "停止当前 Agent", onSelect: () => { void act(() => Personal.stop(agentId())); } }, { label: "退出客户端（后台继续）", role: "quit" }] });
   cleanup(() => { mounted = false; if (!simulated) Tray.set(null); });
+  // Only reuse snapshots at the current workspace revision (including permissions).
+  const recent = new Map<string, State>();
+  const positions = new Map<string, { id: string; offset: number }>();
+  function updateRoster(next: State) {
+    mainAgentId.set(next.mainAgentId);
+    if (next.sequence !== state()?.sequence) {
+      roster.set([...next.agents].sort((a, b) => Number(b.id === next.mainAgentId) - Number(a.id === next.mainAgentId)));
+    }
+  }
+  let conversationVersion = 0;
   let polling: Promise<void> | undefined;
   async function refresh() {
     if (!started) return;
-    return polling ??= readSnapshot().finally(() => { polling = undefined; });
+    if (polling) return polling;
+    const request = readSnapshot().finally(() => { if (polling === request) polling = undefined; });
+    polling = request;
+    return request;
   }
   async function readSnapshot() {
-    try { const requested = agentId();
+    const requested = agentId(), version = conversationVersion;
+    try {
       const next = await Personal.snapshot(requested);
-      if (mounted && requested === agentId() && !(state()?.selectedAgentId === requested && next.sequence < (state()?.sequence ?? 0))) {
-        mainAgentId.set(next.mainAgentId);
-        if (next.sequence !== state()?.sequence) roster.set([...next.agents].sort((a, b) => Number(b.id === next.mainAgentId) - Number(a.id === next.mainAgentId)));
+      if (mounted && version === conversationVersion && requested === agentId() && !(state()?.selectedAgentId === requested && next.sequence < (state()?.sequence ?? 0))) {
+        updateRoster(next);
         if (next.selectedAgentId !== state()?.selectedAgentId) {
           agentId.set(next.selectedAgentId); draft.set(Personal.draft(next.selectedAgentId));
         }
@@ -166,19 +179,20 @@ function App(Personal: typeof native = native) {
         }
         connectionError.set("");
         if (!sending()) {
+          const ticket = navigation;
           const route = await Personal.notificationRoute();
           if (route && mounted) {
             const target = JSON.parse(route) as { agent: string; message: string };
             const snapshot = await Personal.snapshot(target.agent);
-            openAgent(target.agent);
-            state.set(snapshot);
+            if (!mounted || sending() || ticket !== navigation) return;
+            openAgent(target.agent, snapshot);
             revealMessage(target.agent, target.message);
             window.focus();
           }
         }
       }
     }
-    catch (e) { if (mounted) connectionError.set(String(e)); }
+    catch (e) { if (mounted && version === conversationVersion && requested === agentId()) connectionError.set(String(e)); }
   }
   async function act(work: () => Promise<void>) { notice.set(""); try { await work(); await refresh(); } catch (e) { notice.set(String(e)); } }
   async function start() {
@@ -271,9 +285,8 @@ function App(Personal: typeof native = native) {
         ? snapshot.approvals.some(a => a.id === item.id && a.status === "pending")
         : snapshot.tasks.some(t => t.id === item.id && t.status === "unknown");
       if (!valid) { notice.set("这项待办已处理"); await refresh(); return; }
-      openAgent(item.agentId);
+      openAgent(item.agentId, snapshot);
       const focusTicket = navigation;
-      state.set(snapshot);
       reply.set(null);
       if (item.kind === "task") { openProfile(item.id); return; }
       panel.set("closed"); focusedApproval.set(item.id);
@@ -293,14 +306,47 @@ function App(Personal: typeof native = native) {
     try { await act(() => Personal.approve(owner, id, accept)); }
     finally { deciding.set(deciding().filter(key => key !== id)); }
   }
-  function openAgent(id: string) {
+  function openAgent(id: string, ready?: State) {
     if (sending()) return;
-    exchange.set(null);
-    navigation++; focusedApproval.set("");
+    const ticket = ++navigation;
+    focusedApproval.set("");
     rosterOpen.set(false); searchOpen.set(false); searchQuery.set("");
-    if (agentId() === id) return;
-    engineOpen.set(false); migrating.set(false); agentId.set(id); state.set(null); draft.set(Personal.draft(id)); reply.set(null);
-    panel.set("closed"); selected.set(""); notice.set(""); void refresh();
+    if (agentId() === id) {
+      exchange.set(null);
+      if (ready && ready.sequence >= (state()?.sequence ?? 0)) { updateRoster(ready); state.set(ready); }
+      return;
+    }
+    const cached = recent.get(id);
+    if (ready) switchConversation(ready);
+    else if (cached && cached.sequence === state()?.sequence) {
+      switchConversation(cached);
+      void refresh();
+    } else {
+      // Leave the current conversation intact until its replacement is ready.
+      // This request must not queue behind the previous agent's periodic poll.
+      void Personal.snapshot(id).then(next => {
+        if (!mounted || ticket !== navigation || sending()) return;
+        if (next.selectedAgentId !== id) { notice.set("找不到这位助手"); return; }
+        switchConversation(next);
+      }).catch(e => { if (mounted && ticket === navigation) notice.set(String(e)); });
+    }
+  }
+  function switchConversation(next: State) {
+    const previous = state(), id = next.selectedAgentId;
+    recent.delete(id);
+    if (previous && previous.selectedAgentId !== id) {
+      recent.set(previous.selectedAgentId, previous);
+      if (recent.size > 5) recent.delete(recent.keys().next().value!);
+    }
+    conversationVersion++;
+    polling = undefined;
+    arrivals.clear();
+    batch(() => {
+      exchange.set(null); engineOpen.set(false); migrating.set(false);
+      updateRoster(next);
+      agentId.set(id); state.set(next); draft.set(Personal.draft(id)); reply.set(null);
+      panel.set("closed"); selected.set(""); notice.set(""); connectionError.set("");
+    });
   }
   function closeSearch() { searchNavigation++; searchOpen.set(false); }
   function rosterState(a: Agent): AvatarState {
@@ -390,9 +436,8 @@ function App(Personal: typeof native = native) {
       if (!current()) return;
       if (hit.kind === "message" && !next.messages.some(m => m.id === hit.id)
         || hit.kind === "task" && !next.tasks.some(t => t.id === hit.id)) throw new Error("这条结果已移除");
-      openAgent(hit.agentId);
+      openAgent(hit.agentId, next);
       searchQuery.set(query);
-      state.set(next);
       if (hit.kind === "agent") { reply.set(null); panel.set("closed"); }
       if (hit.kind === "task") { reply.set(null); openProfile(hit.id); }
       if (hit.kind === "message") revealMessage(hit.agentId, hit.id);
@@ -445,6 +490,34 @@ function App(Personal: typeof native = native) {
   function identity(id: string) {
     return { name: agentName(id) ?? "已移除的 Agent", mascot: agentMascot(id), tint: agentTint(id) };
   }
+  function Conversation(p: { owner: string }) {
+    const owner = p.owner, anchor = positions.get(owner);
+    const index = anchor ? messages().findIndex(m => m.id === anchor.id) : -1;
+    let measurement = 0;
+    return (
+      <List testID="messages" ref={ref => {
+        list = ref;
+        if (anchor && index >= 0) ref.scrollToIndex({ index, viewOffset: -anchor.offset, animated: false });
+      }} each={messages()} keyExtractor={m => m.id} estimatedItemSize={100} initialScrollAtEnd={index < 0}
+      onScroll={e => {
+        if (owner !== agentId() || !list) return;
+        const token = ++measurement;
+        if (e.offset.y + e.size.height >= e.contentSize.height - 60) {
+          positions.delete(owner);
+          return;
+        }
+        const rows = messages(), ref = list;
+        void ref.measureScrollPosition().then(at => {
+          if (at && token === measurement && list === ref && rows[at.index])
+            positions.set(owner, { id: rows[at.index].id, offset: at.offset });
+        });
+      }} maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 60 }} style={{ flex: 1, marginTop: -underlap() }} contentStyle={{ paddingTop: underlap() + 10, paddingBottom: 12 }}>{item =>
+        <If when={peerOf(item(), agentId())} else={<MessageRow message={item} />}>
+          <ExchangeLink message={item} identity={identity} open={target => exchange.set(target)} />
+        </If>
+      }</List>
+    );
+  }
   function closeExchange() {
     const anchor = exchange()?.anchor;
     exchange.set(null);
@@ -479,6 +552,7 @@ function App(Personal: typeof native = native) {
   async function send(inReply = false) {
     const original = inReply ? replyDraft() : draft(), value = original.trim(), key = inReply ? reply()?.id : agentId();
     if (!key || !value || savingPermission() || sending() || state()?.setup !== "ready") return;
+    navigation++;
     sending.set(true); notice.set("");
     try {
       const aid = agentId();
@@ -789,11 +863,7 @@ function App(Personal: typeof native = native) {
     <View onLayout={e => transcriptTop.set(e.bounds.origin.y)} style={{ flex: 1, opacity: reply() ? 0.30 : 1,
       transitionProperty: "opacity", transitionDuration: reduceMotion() ? 0 : 280 }}>
     <If when={messages().length > 0}>
-      <List testID="messages" ref={list} each={messages()} keyExtractor={m => m.id} estimatedItemSize={100} initialScrollAtEnd maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 60 }} style={{ flex: 1, marginTop: -underlap() }} contentStyle={{ paddingTop: underlap() + 10, paddingBottom: 12 }}>{item =>
-        <If when={peerOf(item(), agentId())} else={<MessageRow message={item} />}>
-          <ExchangeLink message={item} identity={identity} open={target => exchange.set(target)} />
-        </If>
-      }</List>
+      <Each of={[agentId()]} key={id => id}>{id => <Conversation owner={id()} />}</Each>
     </If>
     <If when={state()?.approvals.some(a => a.status === "pending")}><Scroll style={{ maxHeight: viewport().height * 0.32, flexShrink: 1 }} contentStyle={{ gap: 6 }}>
       <Each of={state()?.approvals.filter(a => a.status === "pending") ?? []} key={a => a.id}>{a => <View
