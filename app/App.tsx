@@ -475,6 +475,14 @@ function App(Personal: typeof native = native) {
     const small = () => compact() && !p.result;
     const selected = () => agentId() === p.agent().id;
     return <Button testID={`${p.result ? "search-agent" : "agent"}-${p.agent().name}`} accessibilityLabel={`打开 ${p.agent().name}`} onPress={() => openAgent(p.agent().id)}
+      tooltip={small() ? <Tooltip placement="right" delay={220} style={{ width: 268, paddingHorizontal: 10, paddingVertical: 9, gap: 4,
+        borderRadius: 13, borderWidth: 1, borderColor: c.line, backgroundColor: c.card, boxShadow: "0 4px 14px rgba(0,0,0,0.10)" }}>
+        <View testID={`agent-preview-${p.agent().name}`} style={{ ...row, gap: 5 }}>
+          <Avatar id={`preview-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={18} state={rosterState(p.agent())} static />
+          <Text style={{ flexShrink: 1, color: c.text, fontSize: 14, fontWeight: "600", numberOfLines: 1 }}>{p.agent().name}</Text>
+        </View>
+        <Text style={{ color: c.muted, fontSize: 14, lineHeight: 19, numberOfLines: 2 }}>{preview(p.agent())}</Text>
+      </Tooltip> : undefined}
       hoverStyle={{ backgroundColor: selected() ? c.rosterSelected : c.rosterHover }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }}
       style={{ flexDirection: p.pinned || small() ? "column" : "row", alignItems: "center", gap: 9, padding: small() ? 5 : 10, minHeight: small() ? 52 : 66, borderRadius: small() ? 13 : 16, backgroundColor: selected() ? c.rosterSelected : "transparent", alignSelf: p.pinned || small() ? "center" : "stretch", width: small() ? 52 : p.pinned ? 108 : undefined }}>
       <Avatar id={`roster-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={p.pinned && !small() ? 64 : 42} state={rosterState(p.agent())} static={rosterState(p.agent()) === "idle"} />
