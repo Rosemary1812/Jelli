@@ -15,7 +15,7 @@ import { GenUI } from "./GenUI";
 import { RoutinesSection } from "./RoutinesSection";
 import { GlobalSettings, createGlobalSettings } from "./GlobalSettings";
 import { AgentSetup } from "./AgentSetup";
-import { c, dark, row } from "./palette";
+import { c, dark, profile, row } from "./palette";
 import { Avatar } from "./Avatar";
 import { AgentEngineEditor, engineSummary } from "./AgentEngineEditor";
 import { taskCards } from "./task-cards";
@@ -107,8 +107,8 @@ function EngineSummary(p: { value: Settings; open: () => void }) {
     <Button testID="engine-settings" accessibilityLabel={`运行引擎 · ${engineSummary(p.value)}`} onPress={p.open}
       hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
       style={{ ...row, maxWidth: "100%", minHeight: 28, paddingHorizontal: 10, borderRadius: 8 }}>
-      <Text style={{ flexShrink: 1, fontSize: 13, color: c.muted, numberOfLines: 1 }}>{engineSummary(p.value)}</Text>
-      <Text style={{ fontSize: 16, color: c.muted }}>›</Text>
+      <Text style={{ flexShrink: 1, fontSize: 13, color: profile.muted, numberOfLines: 1 }}>{engineSummary(p.value)}</Text>
+      <Text style={{ fontSize: 16, color: profile.muted }}>›</Text>
     </Button>
   </View>;
 }
@@ -830,11 +830,11 @@ function App(Personal: typeof native = native) {
     </View>
     <If when={panel() === "profile" ? state() : null}>{current =>
       <View testID="task-panel" style={{ ...(viewport().width < 760 ? { position: "absolute", top: 0, right: 0, bottom: 0, width: Math.min(372, viewport().width) } : { width: 372 }),
-        borderLeftWidth: 1, borderColor: c.line, backgroundColor: dark() ? c.sidebar : "#fffefa" }}>
-        <View style={{ alignItems: "center", paddingTop: 24, paddingHorizontal: 24, paddingBottom: 16, borderBottomWidth: 1, borderColor: c.line }}>
+        borderLeftWidth: 1, borderColor: profile.line, backgroundColor: profile.background }}>
+        <View style={{ alignItems: "center", paddingTop: 24, paddingHorizontal: 24, paddingBottom: 16, borderBottomWidth: 1, borderColor: profile.line }}>
           <View style={{ position: "absolute", top: 44, right: 14 }}><Action label="关闭事项面板" icon="×" onPress={closePanel} /></View>
           <Avatar mascot={agentMascot(agentId())} tint={agentTint(agentId())} size={60} state={avatarActivity()} />
-          <Text style={{ fontSize: 21, fontWeight: "600", color: c.text, numberOfLines: 1, maxWidth: "100%", marginTop: 4 }}>{current().settings.name}</Text>
+          <Text style={{ fontSize: 21, fontWeight: "600", color: profile.text, numberOfLines: 1, maxWidth: "100%", marginTop: 4 }}>{current().settings.name}</Text>
           <If when={current().setup === "ready"} else={<Action label="选择新连接" onPress={() => { closePanel(); migrating.set(true); }} />}>
             <EngineSummary value={current().settings} open={() => engineOpen.set(true)} />
           </If>
@@ -844,7 +844,7 @@ function App(Personal: typeof native = native) {
             <Scroll style={{ maxHeight: viewport().height * 0.3 }}>
               <RoutinesSection client={Personal} viewport={viewport()} snapshot={state} refresh={refresh} />
             </Scroll>
-            <Text style={{ fontSize: 14, fontWeight: "600", color: c.text }}>资料库</Text>
+            <Text style={{ fontSize: 14, fontWeight: "600", color: profile.text }}>资料库</Text>
             <AgentLibrary client={Personal} state={current()} />
           </View>
         }>
