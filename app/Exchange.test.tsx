@@ -13,6 +13,8 @@ test("both directions open a read-only history without copying private text to c
   await app.press("id:exchange-msg-5");
   await app.waitFor("id:private-msg-5");
   await app.waitFor("id:private-msg-6");
+  await app.waitFor("id:exchange-time-msg-5");
+  expect(app.shows("id:exchange-time-msg-6")).toBe(false);
   expect(app.shows("给小满发消息")).toBe(false);
   expect(app.shows("id:message-msg-7")).toBe(false);
   await app.window("main").screenshot(".local/a2.png");
