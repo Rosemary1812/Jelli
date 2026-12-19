@@ -9,7 +9,7 @@ type Routine = Snapshot["routines"][number];
 const clock = new Path2D("M10 3a7 7 0 1 0 .01 0 M10 6.5V10H6.5");
 const weekdays = ["", "一", "二", "三", "四", "五", "六", "日"];
 const muted = () => dark() ? "#b5b2bc" : "#706e76";
-const listText = () => ({ fontSize: 13, fontFamily: "PingFang SC", fontWeight: "300" as const, color: dark() ? muted() : "#666666" });
+const listText = () => ({ fontSize: 13.1, lineHeight: 18, fontFamily: "PingFang SC", fontWeight: "300" as const, color: dark() ? muted() : "#666666" });
 const ended = (r: Routine) => ["completed", "cancelled"].includes(r.state);
 
 function displayTime(time: string) {
@@ -64,15 +64,15 @@ export function RoutinesSection(p: { client: typeof Personal; viewport: Size; sn
   const visible = () => expanded() ? routines() : routines().slice(0, 5);
   function select(id: string) { selected.set(selected() === id ? "" : id); }
   const populated = () => routines().length > 0 || archived().length > 0;
-  return <View testID="routines-section" style={{ gap: 10, width: "100%", maxWidth: populated() ? 287 : "100%", alignSelf: "center" }}>
-    <Text style={populated() ? { ...listText(), paddingHorizontal: 11 } : { fontSize: 14, fontWeight: "600", color: c.text }}>定时任务</Text>
+  return <View testID="routines-section" style={{ gap: 9, paddingBottom: populated() ? 3 : 0, width: "100%", maxWidth: populated() ? 287 : "100%", alignSelf: "center" }}>
+    <Text style={populated() ? { ...listText(), paddingLeft: 11 } : { fontSize: 14, fontWeight: "600", color: c.text }}>定时任务</Text>
     <If when={populated()} else={
       <View testID="routines-empty" style={{ alignItems: "center", paddingVertical: 24, gap: 5 }}>
         <Text style={{ fontSize: 14, color: muted() }}>试试在聊天里说</Text>
         <Text style={{ fontSize: 14, color: muted() }}>「每天早上九点提醒我喝水」</Text>
       </View>
     }>
-      <View style={{ backgroundColor: c.card, borderRadius: 12, borderWidth: 0.5, borderColor: dark() ? c.line : "#ececec", paddingVertical: 4, paddingHorizontal: 10 }}>
+      <View style={{ backgroundColor: c.card, borderRadius: 12, borderWidth: 0.5, borderColor: dark() ? c.line : "#ececec", paddingVertical: 4, paddingLeft: 11, paddingRight: 10 }}>
         <Each of={visible()} key={r => r.id}>{r => <RoutineRow client={p.client} viewport={p.viewport} routine={r} refresh={p.refresh}
           open={selected() === r().id} select={() => select(r().id)} />}</Each>
         <If when={routines().length > 5}>
@@ -122,11 +122,11 @@ function RoutineRow(p: { client: typeof Personal; viewport: Size; routine: () =>
   return <View>
     <View style={{ ...row, gap: 6, minHeight: 48 }}>
       <Button testID={`schedule-${r().id}`} accessibilityLabel={"查看定时任务 " + r().title} onPress={select}
-        style={{ ...row, flex: 1, minHeight: 48 }}>
+        style={{ ...row, gap: 8, flex: 1, minHeight: 48 }}>
         <Canvas style={{ width: 20, height: 20 }} draw={ctx => {
           ctx.strokeStyle = dark() ? muted() : "#949494"; ctx.lineWidth = 1.25; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke(clock);
         }} />
-        <View style={{ flex: 1, gap: 2 }}>
+        <View style={{ flex: 1 }}>
           <Text style={{ ...listText(), color: dark() ? c.text : "#1d1d1d", numberOfLines: 1 }}>{r().title}</Text>
           <Text style={{ ...listText(), numberOfLines: 1 }}>{schedule(r())}</Text>
         </View>
@@ -135,8 +135,8 @@ function RoutineRow(p: { client: typeof Personal; viewport: Size; routine: () =>
         <Switch testID={`routine-switch-${r().id}`} accessibilityLabel={`${r().enabled ? "暂停" : "启用"} ${r().title}`}
           checked={r().enabled} disabled={saving()} onChange={e => { void save("toggle", String(e.checked), r().version); }}
           hitSlop={5} style={{ padding: 2, borderRadius: 12 }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
-          trackStyle={{ width: 32, height: 20, borderRadius: 10, backgroundColor: r().enabled ? "#187ff8" : dark() ? "#63666d" : "#ededed" }}
-          thumbStyle={{ position: "absolute", top: 2, left: r().enabled ? 14 : 2, width: 16, height: 16, borderRadius: 8, backgroundColor: "#ffffff" }} />
+          trackStyle={{ width: 32, height: 20, borderRadius: 10, borderWidth: 0.5, borderColor: r().enabled ? "#187ff8" : dark() ? "#63666d" : "#dddddd", backgroundColor: r().enabled ? "#187ff8" : dark() ? "#63666d" : "#ededed" }}
+          thumbStyle={{ position: "absolute", top: 1.5, left: r().enabled ? 13.5 : 1.5, width: 16, height: 16, borderRadius: 8, backgroundColor: "#ffffff", boxShadow: "0 0.5px 1.6px rgba(0,0,0,0.12)" }} />
       </If>
     </View>
     <If when={p.open}>
