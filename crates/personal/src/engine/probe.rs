@@ -231,11 +231,17 @@ fn probe(s: &Value, list: bool, deadline: Instant) -> Result<Vec<Value>> {
 }
 pub fn run(action: &str) -> Result<()> {
     let mut s: Value = serde_json::from_reader(io::stdin())?;
-    let deadline =
-        Instant::now() + Duration::from_secs(if s["kernel"] == "codex" { 25 } else { 8 });
+    let timeout = match field(&s, "kernel") {
+        "codex" => 25,
+        // Pi may load two profiles and ACP initializes a session before listing.
+        _ if action == "models" => 16,
+        _ => 8,
+    };
+    let deadline = Instant::now() + Duration::from_secs(timeout);
     let value = match action {
         "discover" => inventory(&s, &Value::Null, true)?,
         "inventory" => inventory(&s["settings"], &s["profiles"], false)?,
+        "models" if s["kernel"] == "claude" => json!([]),
         "models" => match probe(&s, true, deadline) {
             Err(_)
                 if s["kernel"] == "pi"
