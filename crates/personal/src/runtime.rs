@@ -408,6 +408,12 @@ fn run_turn(
                     sent = true;
                     submitted = true;
                     let mut prompt = json!({"type":"prompt","id":q.id,"message":q.text});
+                    if member.exchange_sender(q).is_some() {
+                        prompt["message"] = json!(format!(
+                            "[独立私信回合] 普通回复自动记入双方往来，发信方可查询，无需再调用 agent_message。若另需告知用户，请单独调用 message_user。\n{}",
+                            q.text
+                        ));
+                    }
                     if q.require_resume { prompt["requireResume"] = json!(true); }
                     p.send(prompt)?;
                 }
@@ -512,7 +518,7 @@ fn run_turn(
                                 at: now(),
                                 reply_to: reply_to.clone(),
                                 related_task_id: q.assignment.clone().unwrap_or_default(),
-                                ..Default::default()
+                                ..a.reply_envelope(q)
                             });
                             Ok(())
                         })?;

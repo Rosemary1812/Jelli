@@ -1,3 +1,4 @@
+import { Exchange, ExchangeLink, peerOf, type ExchangeTarget } from "./Exchange";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
 import { Canvas, Path2D, mount, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
@@ -118,6 +119,7 @@ function App(Personal: typeof native = native) {
   const engineOpen = signal(false);
   const compact = signal(false), searchOpen = signal(false), searchQuery = signal("");
   const migrating = signal(false);
+  const exchange = signal<ExchangeTarget | null>(null);
   const agentId = signal(""), rosterOpen = signal(false), roster = signal<State["agents"]>([]);
   const state = signal<State | null>(null), notice = signal(""), connectionError = signal(""), panel = signal<Panel>("closed"), selected = signal("");
   const draft = signal(""), reply = signal<Message | null>(null), replyDraft = signal(""), sending = signal(false), followup = signal("");
@@ -189,9 +191,10 @@ function App(Personal: typeof native = native) {
   void start();
   const timer = setInterval(() => { void refresh(); }, 350); cleanup(() => clearInterval(timer));
   effect(() => {
-    if (engineOpen() || appSettings.section() || composing() || (!searchOpen() && !reply() && panel() === "closed")) return;
+    if (engineOpen() || appSettings.section() || composing() || (!searchOpen() && !exchange() && !reply() && panel() === "closed")) return;
     return keymap.bind("escape", () => {
       if (searchOpen()) closeSearch();
+      else if (exchange()) closeExchange();
       else if (reply()) closeReply();
       else closePanel();
     }, { when: "always" });
@@ -207,10 +210,18 @@ function App(Personal: typeof native = native) {
   const width = () => viewport().width >= 1024 ? 768 : 640;
   const busy = () => ["running", "stopping"].includes(state()?.mainStatus ?? "");
   const cards = computed(() => taskCards(state()));
-  const messages = () => state()?.messages.filter(m =>
+  const timeline = computed(() => {
+    const rows = state()?.messages ?? [];
+    if (!rows.some(m => m.exchangeFrom)) return rows;
+    // Remote rows arrive after the local transcript. Keep insertion order for ties.
+    return rows.map(m => ({ m, time: timestamp(m.at) ?? 0 }))
+      .sort((a, b) => a.time - b.time).map(entry => entry.m);
+  });
+  const transcript = computed(() => timeline().filter(m =>
     m.text || m.content?.length || (m.role === "user" && ["paused", "unconfirmed", "failed", "interrupted"].includes(m.status)) || cards().has(m.id)
-  ) ?? [];
-  const byId = computed(() => new Map(messages().map(m => [m.id, m])));
+  ));
+  const messages = computed(() => transcript().filter(m => !m.exchangeFrom || m.exchangeFrom !== agentId()));
+  const byId = computed(() => new Map(messages().filter(m => !peerOf(m, agentId())).map(m => [m.id, m])));
   // Consecutive replies to one message share the same inline excerpt.
   const excerpts = computed(() => {
     const timeline = messages(), roots = byId();
@@ -219,7 +230,7 @@ function App(Personal: typeof native = native) {
       return original?.text && timeline[i - 1]?.replyTo !== m.replyTo ? [[m.id, original] as const] : [];
     }));
   });
-  const replies = () => messages().filter(m => m.replyTo === reply()?.id);
+  const replies = () => messages().filter(m => !peerOf(m, agentId()) && m.replyTo === reply()?.id);
   const tasks = () => [...(state()?.tasks ?? [])].reverse();
   const runningTasks = computed(() => connectionError() ? [] : tasks().filter(t =>
     t.assigneeId === agentId() && t.status === "running" && t.title.trim()
@@ -284,6 +295,7 @@ function App(Personal: typeof native = native) {
   }
   function openAgent(id: string) {
     if (sending()) return;
+    exchange.set(null);
     navigation++; focusedApproval.set("");
     rosterOpen.set(false); searchOpen.set(false); searchQuery.set("");
     if (agentId() === id) return;
@@ -430,6 +442,17 @@ function App(Personal: typeof native = native) {
   function agentName(id: string | undefined) {
     return state()?.agents.find(a => a.id === id)?.name;
   }
+  function identity(id: string) {
+    return { name: agentName(id) ?? "已移除的 Agent", mascot: agentMascot(id), tint: agentTint(id) };
+  }
+  function closeExchange() {
+    const anchor = exchange()?.anchor;
+    exchange.set(null);
+    if (anchor) {
+      const index = messages().findIndex(m => m.id === anchor);
+      setTimeout(() => { if (index >= 0) list?.scrollToIndex({ index, viewPosition: 0.5, animated: false }); }, 0);
+    }
+  }
   function openProfile(taskId = "") {
     selected.set(taskId);
     if (taskId) followup.set(Personal.draft(`task-${taskId}`));
@@ -505,7 +528,7 @@ function App(Personal: typeof native = native) {
     let anchor: ViewRef | undefined;
     const hovered = signal(false);
     const user = () => p.message().role === "user";
-    const count = () => messages().filter(m => m.replyTo === p.message().id).length;
+    const count = () => messages().filter(m => !peerOf(m, agentId()) && m.replyTo === p.message().id).length;
     const source = () => p.thread ? undefined : excerpts().get(p.message().id);
     const card = () => cards().get(p.message().id);
     const cardStatus = () => status(card()?.approvals.length ? "approval" : card()?.task.status ?? "");
@@ -756,6 +779,7 @@ function App(Personal: typeof native = native) {
       </View>
     </View></If>
     <View onLayout={e => chatColumn.set({ x: e.bounds.origin.x, width: e.bounds.size.width })} style={{ flex: 1 }}>
+    <If when={exchange()} else={<View style={{ flex: 1 }}>
     <View style={{ height: headerHeight }} />
     <If when={state()?.setup === "migration"}><View style={{ ...row, flexWrap: "wrap", paddingHorizontal: 20, paddingVertical: 12, backgroundColor: c.card }}>
       <Text style={{ flex: 1, fontSize: 14, color: c.text }}>这位助手需要更换本地 Agent 才能继续工作。</Text>
@@ -765,7 +789,11 @@ function App(Personal: typeof native = native) {
     <View onLayout={e => transcriptTop.set(e.bounds.origin.y)} style={{ flex: 1, opacity: reply() ? 0.30 : 1,
       transitionProperty: "opacity", transitionDuration: reduceMotion() ? 0 : 280 }}>
     <If when={messages().length > 0}>
-      <List testID="messages" ref={list} each={messages()} keyExtractor={m => m.id} estimatedItemSize={100} initialScrollAtEnd maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 60 }} style={{ flex: 1, marginTop: -underlap() }} contentStyle={{ paddingTop: underlap() + 10, paddingBottom: 12 }}>{item => <MessageRow message={item} />}</List>
+      <List testID="messages" ref={list} each={messages()} keyExtractor={m => m.id} estimatedItemSize={100} initialScrollAtEnd maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 60 }} style={{ flex: 1, marginTop: -underlap() }} contentStyle={{ paddingTop: underlap() + 10, paddingBottom: 12 }}>{item =>
+        <If when={peerOf(item(), agentId())} else={<MessageRow message={item} />}>
+          <ExchangeLink message={item} identity={identity} open={target => exchange.set(target)} />
+        </If>
+      }</List>
     </If>
     <If when={state()?.approvals.some(a => a.status === "pending")}><Scroll style={{ maxHeight: viewport().height * 0.32, flexShrink: 1 }} contentStyle={{ gap: 6 }}>
       <Each of={state()?.approvals.filter(a => a.status === "pending") ?? []} key={a => a.id}>{a => <View
@@ -796,6 +824,9 @@ function App(Personal: typeof native = native) {
     </View>
     <If when={reply()}><View style={{ position: "absolute", top: transcriptTop(), bottom: 0, right: 0, left: 0, pointerEvents: "none",
       backdropFilter: "blur(14px)", maskImage: "linear-gradient(white, white)" }} /></If>
+    </View>
+    }>{target => <Exchange target={target} me={agentId()} messages={transcript} size={appSettings.fontSize()} client={Personal}
+      identity={identity} close={closeExchange} open={id => { if (id === agentId()) closeExchange(); else if (appearance(id)) openAgent(id); }} />}</If>
     </View>
     <If when={panel() === "profile" ? state() : null}>{current =>
       <View testID="task-panel" style={{ ...(viewport().width < 760 ? { position: "absolute", top: 0, right: 0, bottom: 0, width: Math.min(372, viewport().width) } : { width: 372 }),

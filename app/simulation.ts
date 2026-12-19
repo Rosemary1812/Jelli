@@ -13,7 +13,7 @@ const main = "demo-main", helper = "demo-helper";
 const unsupported = async (): Promise<never> => { throw new Error("模拟会话不支持此操作。"); };
 
 function message(id: string, role: string, text: string, status = "completed"): Message {
-  return { id, role, text, status, editedAt: "", editHistory: [], agentProse: false, at: new Date().toISOString(), replyTo: "", statusDetail: "",
+  return { id, role, text, status, editedAt: "", editHistory: [], exchangeFrom: "", exchangeTo: "", agentProse: false, at: new Date().toISOString(), replyTo: "", statusDetail: "",
     relatedAgentId: "", relatedTaskId: "", content: [] };
 }
 

@@ -74,6 +74,41 @@ fn delivery_stage(status: &str) -> &'static str {
     }
 }
 
+impl Member {
+    // Only a standalone direct message changes the audience. A steer (including
+    // a deferred continuation) or a task still owes its original recipient a result.
+    pub(crate) fn exchange_sender(&self, q: &Input) -> Option<&str> {
+        if q.assignment.is_some() || !q.parent.is_empty() || !q.joined.is_empty() {
+            return None;
+        }
+        self.messages.iter().rev()
+            .find(|m| m.id == q.id && m.exchange_to == self.identity() && !m.exchange_from.is_empty())
+            .map(|m| m.exchange_from.as_str())
+    }
+
+    pub(crate) fn reply_envelope(&self, q: &Input) -> Message {
+        let mut reply = Message::default();
+        if let Some(sender) = self.exchange_sender(q) {
+            reply.exchange_from = self.identity().to_owned();
+            reply.exchange_to = sender.to_owned();
+        }
+        reply
+    }
+
+    pub(crate) fn message_user(&mut self, args: &Value) -> Result<Value, String> {
+        let text = required(args, "text")?;
+        if !self.queue.iter().any(|q| q.status == "sending" && self.exchange_sender(q).is_some()) {
+            return Err("仅独立私信回合需要 message_user，其他回合请直接回复".into());
+        }
+        let mid = id();
+        self.messages.push(Message {
+            id: mid.clone(), role: "assistant".into(), text,
+            status: "sent".into(), at: now(), ..Default::default()
+        });
+        Ok(json!({"message_id": mid}))
+    }
+}
+
 impl Workspace {
     pub fn agent_message(&mut self, root: &Path, sender_aid: &str, args: &Value) -> Result<Value, String> {
         let raw_attachments: Vec<String> = args
@@ -255,6 +290,8 @@ impl Workspace {
                     && q.assignment.as_deref() == target_task_id.as_deref()
                     && a.engine_for(Some(q)).1 == a.session
             })
+            // Never combine a third party's guidance with a private reply.
+            .filter(|q| a.exchange_sender(q).is_none())
             .map(|q| q.id.clone());
 
         a.enqueue(
@@ -266,6 +303,10 @@ impl Workspace {
             target_task_id.clone(),
         );
         if let Some(msg) = a.messages.last_mut() {
+            if sender_identity != target_agent_id {
+                msg.exchange_from = sender_identity.clone();
+                msg.exchange_to = target_agent_id.clone();
+            }
             msg.related_agent_id = sender_identity;
             if !forwarded.is_empty() {
                 msg.content.push(Presentation {
@@ -432,6 +473,61 @@ mod tests {
     }
 
     #[test]
+    fn private_reply_and_explicit_user_report_keep_their_audiences_on_reload() {
+        let (dir, mut w, star, mush) = setup_pair();
+        let query = json!({"target_id": mush, "message_id": "dm"});
+        w.agent_message(dir.path(), &star, &json!({
+            "target_id": mush, "text": "核对时间", "id": "dm"
+        })).unwrap();
+        let m = w.member_mut(&mush).unwrap();
+        m.delivery("dm", "sending");
+        let q = m.queue[0].clone();
+        m.message_user(&json!({"text": "已为你安排提醒"})).unwrap();
+        assert!(w.agent_message_status(&query).unwrap()["reply"].is_null());
+        w.chat(&mush, "user".into(), "查天气".into(), String::new(),
+            String::new(), model::SendMode::Steer).unwrap();
+        w.finish(&mush, &q, "时间已核对", "review", "");
+        let mut restored: Workspace = serde_json::from_value(json!(w)).unwrap();
+        assert_eq!(restored.agent_message_status(&query).unwrap()["reply"]["text"], "时间已核对");
+        assert!(restored.member(&star).unwrap().queue.is_empty());
+        let m = restored.member_mut(&mush).unwrap();
+        assert_eq!(m.messages[0].exchange_from, star);
+        assert_eq!(m.messages[0].exchange_to, mush);
+        assert_eq!(m.messages[1].text, "已为你安排提醒");
+        assert!(m.messages[1].exchange_to.is_empty());
+        let reply = m.messages.last().unwrap();
+        assert_eq!(reply.exchange_from, mush);
+        assert_eq!(reply.exchange_to, star);
+        assert_eq!(m.queue[0].id, "user");
+        assert!(m.queue[0].parent.is_empty());
+        assert!(m.message_user(&json!({"text": "重复"})).is_err());
+    }
+
+    #[test]
+    fn third_party_cannot_steer_another_agents_private_turn() {
+        let (dir, mut w, star, mush) = setup_pair();
+        let third = text(&w.create(&star, &json!({"name":"C", "kernel":"pi"})).unwrap(), "id");
+        w.agent_message(dir.path(), &star, &json!({
+            "target_id": mush, "text": "第一个请求", "id": "one"
+        })).unwrap();
+        let m = w.member_mut(&mush).unwrap();
+        m.delivery("one", "sending");
+        let first = m.queue[0].clone();
+        let result = w.agent_message(dir.path(), &third, &json!({
+            "target_id": mush, "text": "第二个请求", "id": "two", "mode": "steer"
+        })).unwrap();
+        assert_eq!(result["delivery_status"], "queued");
+        w.finish(&mush, &first, "第一条回复", "review", "");
+        let m = w.member_mut(&mush).unwrap();
+        assert_eq!(m.messages.last().unwrap().exchange_to, star);
+        m.delivery("two", "sending");
+        let second = m.queue[0].clone();
+        assert!(second.parent.is_empty());
+        w.finish(&mush, &second, "第二条回复", "review", "");
+        assert_eq!(w.member(&mush).unwrap().messages.last().unwrap().exchange_to, third);
+    }
+
+    #[test]
     fn steer_attaches_to_running_turn_while_queue_waits_in_line() {
         let (dir, mut w, star, mush) = setup_pair();
         // Simulate Mushroom actively running a turn
@@ -475,13 +571,9 @@ mod tests {
         assert!(steer_input.text.contains("即时补充"));
         let target = w.member_mut(&mush).unwrap();
         target.delivery(s_res["message_id"].as_str().unwrap(), "guided");
-        target.messages.push(Message {
-            id: "reply:turn-1".into(),
-            role: "assistant".into(),
-            text: "已按补充执行".into(),
-            status: "sent".into(),
-            ..Default::default()
-        });
+        let turn = target.queue[0].clone();
+        w.finish(&mush, &turn, "已按补充执行", "review", "");
+        assert!(w.member(&mush).unwrap().messages.last().unwrap().exchange_to.is_empty());
         let status = |mid: &Value| w.agent_message_status(&json!({
             "target_id": mush, "message_id": mid
         })).unwrap();

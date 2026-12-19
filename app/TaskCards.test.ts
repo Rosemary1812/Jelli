@@ -12,7 +12,7 @@ test("a revision keeps its original card and deduplicates delivered files", () =
   const state = {
     selectedAgentId: "owner",
     tasks: [{ ...task, revision: 2, status: "review" }, { ...task, id: "two", status: "running" }],
-    messages: [message, { ...message, id: "later" }, { ...message, id: "other", relatedTaskId: "two" }],
+    messages: [{ ...message, id: "dm", exchangeFrom: "worker" }, message, { ...message, id: "later" }, { ...message, id: "other", relatedTaskId: "two" }],
     receivedFiles: [delivery, delivery],
     attention: [{ kind: "approval", agentId: "worker", taskId: "two", id: "request", title: "确认归档" }],
   };

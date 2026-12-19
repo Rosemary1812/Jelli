@@ -302,7 +302,7 @@ impl Member {
         Agent {
             mascot: self.mascot.clone(),
             tint: self.tint.clone(),
-            last_message: self.chat_messages().rev()
+            last_message: self.chat_messages().rev().filter(|m| !exchange::private(m))
                 .map(chat_text).find(|text| !text.trim().is_empty())
                 .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" ")
                     .chars().take(180).collect())
@@ -761,6 +761,7 @@ impl Workspace {
             let a = self.member_mut(aid)?;
             let active = a.queue.iter().find(|q| matches!(q.status.as_str(), "sending" | "queued") && q.assignment.is_none()
                 && !q.id.starts_with("routine:") && a.engine_for(Some(q)).1 == a.session)
+                .filter(|q| a.exchange_sender(q).is_none())
                 .map(|q| q.id.clone());
             a.enqueue(mid.clone(), body, text, "user", reply, None);
             if let Some(parent) = active {
@@ -1322,7 +1323,7 @@ impl Workspace {
                     .map(|m| m.reply_to.clone())
                     .unwrap_or_default(),
                 related_task_id: q.assignment.clone().unwrap_or_default(),
-                ..Default::default()
+                ..a.reply_envelope(q)
             });
         }
         for p in &mut a.approvals {
