@@ -113,6 +113,30 @@ class Presentation(unittest.TestCase):
   self.start()
   verify()
 
+ def test_attachment_list_and_read_preserve_types_without_picker_text(self):
+  self.start()
+  settings=custom(self.rpc('snapshot')['settings'])
+  proof=self.rpc('connect_agent',settings)
+  self.rpc('complete_setup',{**settings,'name':'小满','connection':proof})
+  folder=self.home/'attachments'/'batch';folder.mkdir(parents=True)
+  types={'pdf':'application/pdf','DOCX':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+         'doc':'application/msword','mp4':'video/mp4','wav':'audio/wav'}
+  paths=[folder/f'{i}-sample.{ext}' for i,ext in enumerate(types)]
+  for path in paths: path.write_bytes(b'fixture')
+  self.rpc('chat',{'id':'batch','text':'查看文件\n'+'\n'.join(f'- `{p}`' for p in paths)})
+  for attempt in range(2):
+   if attempt: self.stop();self.start()
+   items=self.rpc('attachment_list')['attachments']
+   self.assertEqual(len(items),len(types))
+   for item in items:
+    self.assertEqual(item['message_preview'],'查看文件')
+    mime=types[item['name'].split('.')[-1]]
+    self.assertEqual(item['mime_type'],mime)
+    read=self.rpc('attachment_read',{'attachment_id':item['id']})
+    self.assertTrue(read['exists'])
+    self.assertIn(read['path'],list(map(str,paths)))
+    self.assertEqual(read['mime_type'],mime)
+
  def presentation_codex(self):
   fake=self.home/'fake-codex'
   fake.write_text(r'''#!/usr/bin/env python3
