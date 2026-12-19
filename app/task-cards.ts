@@ -4,7 +4,7 @@ import { readFileGroup, type MediaFile } from "./media-data";
 type Snapshot = Awaited<ReturnType<typeof Personal.snapshot>>;
 type Task = Pick<Snapshot["tasks"][number], "id" | "title" | "assigneeId" | "revision" | "status">;
 type Message = Pick<Snapshot["messages"][number], "id" | "role" | "relatedTaskId">
-  & Partial<Pick<Snapshot["messages"][number], "relatedAgentId">>
+  & Partial<Pick<Snapshot["messages"][number], "relatedAgentId" | "exchangeFrom">>
   & { content?: Pick<Snapshot["messages"][number]["content"][number], "kind" | "version" | "agentId" | "data">[] };
 type Source = Pick<Snapshot, "selectedAgentId" | "attention">
   & { messages: Message[]; tasks: Task[]; receivedFiles?: Message[] };
@@ -19,7 +19,7 @@ export function taskCards(state: Source | null) {
   if (!state) return byMessage;
   const anchors = new Map<string, string>();
   for (const message of state.messages) {
-    if (!message.relatedTaskId || message.role === "user" || anchors.has(message.relatedTaskId)) continue;
+    if (message.exchangeFrom || !message.relatedTaskId || message.role === "user" || anchors.has(message.relatedTaskId)) continue;
     anchors.set(message.relatedTaskId, message.id);
   }
   const byTask = new Map<string, Card>();
@@ -35,7 +35,7 @@ export function taskCards(state: Source | null) {
   }
   function collect(message: Message, owner: string) {
     const card = byTask.get(message.relatedTaskId);
-    if (!card || message.role === "user") return;
+    if (!card || message.exchangeFrom || message.role === "user") return;
     for (const group of message.content ?? []) {
       if (group.kind !== "files" || group.version !== 1 || (group.agentId && group.agentId !== owner)) continue;
       for (const file of readFileGroup(group.data).files) {
