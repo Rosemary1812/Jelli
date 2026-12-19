@@ -1,6 +1,20 @@
 import { Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
-import { c } from "./palette";
+import { c, dark } from "./palette";
+
+export const selectionShadow = () => dark()
+  ? "0 1px 4px #00000033, 0 0 0 1px #ffffff12"
+  : "0 1px 4px #00000011, 0 0 0 1px #00000008";
+
+export function SettingSegment(p: { label: string; onPress: () => void; selected: boolean; disabled: boolean; text?: string; id?: string }) {
+  return <Button testID={p.id} accessibilityLabel={p.label} disabled={p.disabled} onPress={p.onPress}
+    style={{ minWidth: 54, minHeight: 29, alignItems: "center", justifyContent: "center", borderRadius: 9,
+      paddingHorizontal: 12, paddingVertical: 5, backgroundColor: p.selected ? c.lift : "transparent",
+      boxShadow: p.selected ? selectionShadow() : "none", opacity: p.disabled ? 0.55 : 1 }}
+    focusVisibleStyle={{ borderColor: c.accent, borderWidth: 1 }}>
+    <Text style={{ fontSize: 13, fontWeight: p.selected ? "500" : "400", color: p.selected ? c.text : c.muted }}>{p.text ?? p.label}</Text>
+  </Button>;
+}
 
 export function SettingButton(p: { label: string; onPress: () => void; selected?: boolean; disabled?: boolean; text?: string; id?: string }) {
   return <Button testID={p.id} accessibilityLabel={p.label} disabled={p.disabled} onPress={p.onPress}

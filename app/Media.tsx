@@ -1,3 +1,4 @@
+import { c } from "./palette";
 import { AudioPlayer, cleanup, effect, colorScheme, Image, signal, Text, Video, View, type VideoRef } from "nsh";
 import { Button, Dialog, Tooltip } from "nsh/base";
 import type { Personal } from "personal/native";
@@ -13,7 +14,7 @@ const line = () => dark() ? "#3b393f" : "#e6e3e7";
 function Control(p: { label: string; press: () => void; short?: string; disabled?: boolean }) {
   return <Button accessibilityLabel={p.label} disabled={p.disabled} onPress={p.press}
     tooltip={<Tooltip style={{ padding: 7, backgroundColor: ink(), borderRadius: 7 }}><Text style={{ color: paper(), fontSize: 12 }}>{p.label}</Text></Tooltip>}
-    hoverStyle={{ backgroundColor: well() }} focusVisibleStyle={{ borderWidth: 2, borderColor: "#3566f0" }}
+    hoverStyle={{ backgroundColor: well() }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }}
     style={{ minHeight: 32, minWidth: 32, paddingHorizontal: 7, justifyContent: "center", alignItems: "center", borderRadius: 7, opacity: p.disabled ? 0.35 : 1 }}>
     <Text style={{ color: ink(), fontSize: 12 }}>{p.short ?? p.label}</Text>
   </Button>;

@@ -20,9 +20,9 @@ function message(e: unknown) {
 
 function Control(p: { id?: string; label: string; press: () => void; primary?: boolean; disabled?: boolean }) {
   return <Button testID={p.id} accessibilityLabel={p.label} disabled={p.disabled} onPress={p.press}
-    hoverStyle={{ backgroundColor: p.primary ? "#455eb9" : c.bubble }} focusVisibleStyle={{ borderColor: c.accent, borderWidth: 2 }}
-    style={{ alignItems: "center", justifyContent: "center", height: p.primary ? 46 : 32, paddingHorizontal: 6, borderRadius: p.primary ? 23 : 10, backgroundColor: p.primary ? "#536ecc" : "transparent", opacity: p.disabled ? 0.45 : 1 }}>
-    <Text style={{ fontSize: p.primary ? 16 : 14, fontWeight: p.primary ? "500" : "400", color: p.primary ? "#ffffff" : muted() }}>{p.label}</Text>
+    hoverStyle={{ backgroundColor: p.primary ? c.accentHover : c.bubble }} focusVisibleStyle={{ borderColor: c.accent, borderWidth: 2 }}
+    style={{ alignItems: "center", justifyContent: "center", height: p.primary ? 46 : 32, paddingHorizontal: 6, borderRadius: p.primary ? 23 : 10, backgroundColor: p.primary ? c.accent : "transparent", opacity: p.disabled ? 0.45 : 1 }}>
+    <Text style={{ fontSize: p.primary ? 16 : 14, fontWeight: p.primary ? "500" : "400", color: p.primary ? c.onAccent : muted() }}>{p.label}</Text>
   </Button>;
 }
 

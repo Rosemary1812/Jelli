@@ -1,3 +1,4 @@
+import { c } from "./palette";
 import { cleanup, colorScheme, effect, platform, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import type { Personal } from "personal/native";
@@ -74,8 +75,8 @@ function PagePanel(p: { client: typeof Personal; content: () => Presentation }) 
       <Text style={{ fontSize: 12, color: muted() }}>{`确认操作 · ${pending()?.action}`}</Text>
       <Text style={{ fontSize: 12, color: muted() }}>以下数据已固定。要修改，请先返回调整，再提交。</Text>
       <Scroll style={{ maxHeight: 120 }}><View selectable><Text style={{ fontSize: 12, color: muted() }}>{JSON.stringify(pending()?.data, null, 2)}</Text></View></Scroll>
-      <Button testID={`ui-confirm-${p.content().id}`} disabled={sending()} onPress={() => { void submit(); }} style={{ padding: 10, borderRadius: 10, backgroundColor: "#3566f0" }}>
-        <Text style={{ color: "#ffffff", fontSize: 14 }}>{sending() ? "正在发送…" : "确认发送给原 Agent"}</Text>
+      <Button testID={`ui-confirm-${p.content().id}`} disabled={sending()} onPress={() => { void submit(); }} style={{ padding: 10, borderRadius: 10, backgroundColor: c.accent }}>
+        <Text style={{ color: c.onAccent, fontSize: 14 }}>{sending() ? "正在发送…" : "确认发送给原 Agent"}</Text>
       </Button>
       <Button disabled={sending()} onPress={() => pending.set(null)} style={{ padding: 8 }}><Text style={{ color: muted(), fontSize: 12 }}>返回调整</Text></Button>
     </View></If>
