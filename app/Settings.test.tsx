@@ -7,9 +7,12 @@ for (const scheme of ["light", "dark"] satisfies ("light" | "dark")[]) {
     expect(app.shows("打开 GitHub 仓库")).toBe(true);
     await app.press("设置");
     await app.waitFor("id:app-settings");
+    const lift = scheme === "dark" ? "#424242ff" : "#ffffffff";
+    await app.waitUntil(() => app.viewStyle("id:settings-tab-general")?.backgroundColor === lift);
+    await app.waitUntil(() => app.viewStyle("id:chat-font-16")?.backgroundColor === lift);
     await app.press("深色");
     await app.waitUntil(() => app.storage().appearance === "dark");
-    await app.waitUntil(() => app.viewStyle("id:agent-roster")?.backgroundColor === "#202023ff");
+    await app.waitUntil(() => app.viewStyle("id:agent-roster")?.backgroundColor === "#202020ff");
     await app.press("大字号");
     await app.waitUntil(() => app.storage().chatFontSize === "19");
     await app.press("排队发送");
@@ -34,14 +37,14 @@ for (const scheme of ["light", "dark"] satisfies ("light" | "dark")[]) {
     await app.waitFor("id:engine-dialog");
     const next = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, colorScheme: "light", storage: app.storage(), reducedMotion: true });
     await next.waitFor("id:agent-roster");
-    await next.waitUntil(() => next.viewStyle("id:agent-roster")?.backgroundColor === "#202023ff");
+    await next.waitUntil(() => next.viewStyle("id:agent-roster")?.backgroundColor === "#202020ff");
     await next.press("设置");
     await next.waitFor("id:app-settings");
-    await next.waitUntil(() => next.viewStyle("id:chat-mode-queue")?.backgroundColor === "#303034ff");
+    await next.waitUntil(() => next.viewStyle("id:chat-mode-queue")?.backgroundColor === "#424242ff");
     await next.press("立即引导");
     await next.waitUntil(() => next.storage().chatSendMode === "steer");
     expect(next.storage().appearance).toBe("dark");
     expect(next.storage().chatFontSize).toBe("19");
-    await next.waitUntil(() => next.viewStyle("id:chat-font-19")?.backgroundColor === "#303034ff");
+    await next.waitUntil(() => next.viewStyle("id:chat-font-19")?.backgroundColor === "#424242ff");
   });
 }

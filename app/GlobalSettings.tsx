@@ -4,7 +4,7 @@ import { Scroll, setColorScheme, signal, Storage, Text, View } from "nsh";
 import { Button, Dialog } from "nsh/base";
 import manifest from "./nsh.json";
 import { c, row } from "./palette";
-import { Note, SettingButton } from "./SettingsControls";
+import { Note, selectionShadow, SettingButton, SettingSegment } from "./SettingsControls";
 import { LocalEngines } from "./LocalEngines";
 import { LocalUsage } from "./LocalUsage";
 
@@ -74,6 +74,7 @@ export function GlobalSettings(p: { client: typeof Personal; developer: ReturnTy
   const s = p.settings;
   const width = () => Math.min(764, p.viewport.width - 24);
   const height = () => Math.min(480, p.viewport.height - 28);
+  const segments = () => ({ ...row, alignSelf: "flex-start" as const, backgroundColor: c.well, borderRadius: 11, padding: 3, gap: 0 });
   const compact = () => width() < 580;
   return <Dialog testID="app-settings" accessibilityLabel="水母设置" onOpenChange={e => { if (!e.open) s.close(); }}
     backdropStyle={{ backgroundColor: "#00000030" }}
@@ -83,9 +84,10 @@ export function GlobalSettings(p: { client: typeof Personal; developer: ReturnTy
       <If when={!compact()}><Text style={{ padding: 10, marginBottom: 8, fontSize: 18, fontWeight: "600", color: c.text }}>水母设置</Text></If>
       <View style={{ flexDirection: compact() ? "row" : "column", flexWrap: compact() ? "wrap" : "nowrap", gap: 3 }}>
         <Each of={[...sections]}>{item => <Button accessibilityLabel={item().label} testID={`settings-tab-${item().id}`}
-          onPress={() => s.section.set(item().id)} hoverStyle={{ backgroundColor: c.bubble }}
-          style={{ paddingHorizontal: 12, paddingVertical: 9, borderRadius: 7, backgroundColor: s.section() === item().id ? c.card : "transparent" }}>
-          <Text style={{ fontSize: 14, fontWeight: s.section() === item().id ? "600" : "400", color: s.section() === item().id ? c.accent : c.text }}>{item().label}</Text>
+          onPress={() => s.section.set(item().id)} hoverStyle={{ backgroundColor: s.section() === item().id ? c.lift : c.well }}
+          style={{ paddingHorizontal: 12, paddingVertical: 9, borderRadius: 9, backgroundColor: s.section() === item().id ? c.lift : "transparent",
+            boxShadow: s.section() === item().id ? selectionShadow() : "none" }}>
+          <Text style={{ fontSize: 14, fontWeight: s.section() === item().id ? "500" : "400", color: s.section() === item().id ? c.text : c.muted }}>{item().label}</Text>
         </Button>}</Each>
       </View>
     </View>
@@ -97,14 +99,14 @@ export function GlobalSettings(p: { client: typeof Personal; developer: ReturnTy
       <If when={s.section() === "usage"}><LocalUsage client={p.client} /></If>
       <If when={s.section() === "general"}><Scroll style={{ flex: 1 }} contentStyle={{ gap: 20 }}>
         <View style={{ gap: 8 }}><Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>外观</Text>
-          <View style={row}><Each of={[...appearances]}>{item => <SettingButton label={item().label} selected={s.appearance() === item().value} disabled={s.changingAppearance()} onPress={() => { void s.chooseAppearance(item().value); }} />}</Each></View></View>
+          <View style={segments()}><Each of={[...appearances]}>{item => <SettingSegment label={item().label} selected={s.appearance() === item().value} disabled={s.changingAppearance()} onPress={() => { void s.chooseAppearance(item().value); }} />}</Each></View></View>
         <View style={{ borderTopWidth: 1, borderColor: c.line, paddingTop: 15, gap: 6 }}>
           <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>聊天字号</Text>
-          <View style={row}><Each of={[...sizes]}>{item => <SettingButton id={`chat-font-${item().value}`} label={`${item().label}字号`} text={item().label} selected={s.fontSize() === item().value} disabled={s.changingSize()} onPress={() => { void s.chooseSize(item().value); }} />}</Each></View>
+          <View style={segments()}><Each of={[...sizes]}>{item => <SettingSegment id={`chat-font-${item().value}`} label={`${item().label}字号`} text={item().label} selected={s.fontSize() === item().value} disabled={s.changingSize()} onPress={() => { void s.chooseSize(item().value); }} />}</Each></View>
           <Text testID="font-preview" style={{ padding: 10, fontSize: s.fontSize(), lineHeight: s.fontSize() + 6, color: c.text, backgroundColor: c.paper, borderRadius: 8 }}>今天，想一起处理什么？</Text></View>
         <View style={{ borderTopWidth: 1, borderColor: c.line, paddingTop: 15, gap: 6 }}>
           <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>Agent 工作时发送消息</Text>
-          <View style={row}><Each of={[...sendModes]}>{item => <SettingButton id={`chat-mode-${item().value}`} label={item().label}
+          <View style={segments()}><Each of={[...sendModes]}>{item => <SettingSegment id={`chat-mode-${item().value}`} label={item().label}
             selected={s.sendMode() === item().value} disabled={s.changingMode()} onPress={() => { void s.chooseMode(item().value); }} />}</Each></View>
         </View>
       </Scroll></If>

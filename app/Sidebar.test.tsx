@@ -4,6 +4,10 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
   test(`${appearance}: compact sidebar, search and draft preservation`, async () => {
     const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, colorScheme: appearance, reducedMotion: true });
     await app.waitFor("id:agent-阿青");
+    const selected = appearance === "light" ? "#eeedebff" : "#303034ff";
+    expect(app.viewStyle("id:agent-小满")?.backgroundColor).toBe(selected);
+    await app.hover("id:agent-阿青");
+    expect(app.viewStyle("id:agent-小满")?.backgroundColor).toBe(selected);
     await app.clear("id:composer");
     await app.type("id:composer", "保留搜索前的草稿");
     await app.press("收起侧栏");
@@ -18,6 +22,7 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
     expect(app.shows("id:search-agent-小满")).toBe(false);
     await app.keyboard.press("enter");
     await app.waitFor("给阿青发消息");
+    expect(app.viewStyle("id:agent-阿青")?.backgroundColor).toBe(selected);
     expect(app.shows("id:agent-search")).toBe(false);
     await app.keyboard.press("mod+k");
     await app.waitFor("id:agent-search-input");

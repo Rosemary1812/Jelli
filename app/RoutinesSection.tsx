@@ -128,8 +128,8 @@ function RoutineRow(p: { client: typeof Personal; viewport: Size; routine: () =>
         <Switch testID={`routine-switch-${r().id}`} accessibilityLabel={`${r().enabled ? "暂停" : "启用"} ${r().title}`}
           checked={r().enabled} disabled={saving()} onChange={e => { void save("toggle", String(e.checked), r().version); }}
           hitSlop={5} style={{ padding: 2, borderRadius: 12 }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
-          trackStyle={{ width: 32, height: 20, borderRadius: 10, backgroundColor: r().enabled ? "#1285f6" : dark() ? "#63666d" : "#eeeeef" }}
-          thumbStyle={{ position: "absolute", top: 2, left: r().enabled ? 14 : 2, width: 16, height: 16, borderRadius: 8, backgroundColor: "#ffffff" }} />
+          trackStyle={{ width: 32, height: 20, borderRadius: 10, backgroundColor: r().enabled ? c.accent : dark() ? "#63666d" : "#eeeeef" }}
+          thumbStyle={{ position: "absolute", top: 2, left: r().enabled ? 14 : 2, width: 16, height: 16, borderRadius: 8, backgroundColor: r().enabled ? c.onAccent : "#ffffff" }} />
       </If>
     </View>
     <If when={p.open}>

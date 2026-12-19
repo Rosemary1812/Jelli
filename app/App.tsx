@@ -90,9 +90,9 @@ const canStopTask = (status: string) => ["queued", "starting", "running", "appro
 function Action(p: { label: string; onPress: () => void; primary?: boolean; disabled?: boolean; id?: string; icon?: string }) {
   return <Button testID={p.id} accessibilityLabel={p.label} disabled={p.disabled} onPress={p.onPress}
     tooltip={p.icon ? <Tooltip style={{ padding: 7, borderRadius: 7, backgroundColor: c.text }}><Text style={{ fontSize: 12, color: c.paper }}>{p.label}</Text></Tooltip> : undefined}
-    hoverStyle={{ backgroundColor: p.primary ? "#2956d6" : c.bubble }} focusVisibleStyle={{ borderColor: c.accent, borderWidth: 2 }}
+    hoverStyle={{ backgroundColor: p.primary ? c.accentHover : c.bubble }} focusVisibleStyle={{ borderColor: c.accent, borderWidth: 2 }}
     style={{ paddingHorizontal: p.icon ? 0 : 12, paddingVertical: p.icon ? 0 : 7, width: p.icon ? 32 : undefined, height: p.icon ? 32 : undefined, justifyContent: "center", alignItems: "center", borderRadius: 16, backgroundColor: p.primary ? c.accent : "transparent", opacity: p.disabled ? 0.35 : 1 }}>
-    <Text style={{ fontSize: p.icon ? 20 : 13, color: p.primary ? "#ffffff" : c.muted }}>{p.icon ?? p.label}</Text>
+    <Text style={{ fontSize: p.icon ? 20 : 13, color: p.primary ? c.onAccent : c.muted }}>{p.icon ?? p.label}</Text>
   </Button>;
 }
 function Field(p: { id?: string; label: string; value: string; onChange: (v: string) => void; placeholder?: string; focus?: boolean }) {
@@ -416,13 +416,14 @@ function App(Personal: typeof native = native) {
   }
   function AgentEntry(p: { agent: () => Agent; pinned?: boolean; result?: boolean }) {
     const small = () => compact() && !p.result;
+    const selected = () => agentId() === p.agent().id;
     return <Button testID={`${p.result ? "search-agent" : "agent"}-${p.agent().name}`} accessibilityLabel={`打开 ${p.agent().name}`} onPress={() => openAgent(p.agent().id)}
-      hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }}
-      style={{ flexDirection: p.pinned || small() ? "column" : "row", alignItems: "center", gap: 9, padding: small() ? 5 : 10, minHeight: small() ? 52 : 66, borderRadius: small() ? 13 : 16, backgroundColor: agentId() === p.agent().id ? (small() ? (dark() ? "#36373e" : c.card) : c.bubble) : "transparent", alignSelf: p.pinned || small() ? "center" : "stretch", width: small() ? 52 : p.pinned ? 108 : undefined }}>
+      hoverStyle={{ backgroundColor: selected() ? c.rosterSelected : c.rosterHover }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }}
+      style={{ flexDirection: p.pinned || small() ? "column" : "row", alignItems: "center", gap: 9, padding: small() ? 5 : 10, minHeight: small() ? 52 : 66, borderRadius: small() ? 13 : 16, backgroundColor: selected() ? c.rosterSelected : "transparent", alignSelf: p.pinned || small() ? "center" : "stretch", width: small() ? 52 : p.pinned ? 108 : undefined }}>
       <Avatar id={`roster-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={p.pinned && !small() ? 64 : 42} state={rosterState(p.agent())} static={rosterState(p.agent()) === "idle"} />
       <If when={!small()}><View style={{ flex: p.pinned ? undefined : 1, gap: 4 }}>
         <Text style={{ color: c.text, fontSize: p.pinned ? 14 : 15, fontWeight: "500", numberOfLines: 1 }}>{p.agent().name}</Text>
-        <If when={!p.pinned}><Text style={{ color: c.muted, fontSize: 13, numberOfLines: 1 }}>{preview(p.agent())}</Text></If>
+        <If when={!p.pinned}><Text style={{ color: c.rosterMuted, fontSize: 13, numberOfLines: 1 }}>{preview(p.agent())}</Text></If>
       </View></If>
     </Button>;
   }
@@ -567,7 +568,7 @@ function App(Personal: typeof native = native) {
               borderRadius: 99, borderWidth: 1, borderColor: dark() ? "#ffffff24" : "#00000016", backgroundColor: c.card,
               boxShadow: dark() ? "0 3px 12px rgba(0,0,0,0.18)" : "0 4px 14px rgba(0,0,0,0.065)" }}
             hoverStyle={{ backgroundColor: dark() ? "#303034" : "#f9f9f9" }} focusVisibleStyle={{ borderColor: c.accent }}>
-            <Text style={{ fontSize: appSettings.fontSize(), color: dark() ? "#79b8ff" : "#387ed9", numberOfLines: 1 }}>{cardStatus()}</Text>
+            <Text style={{ fontSize: appSettings.fontSize(), color: c.accent, numberOfLines: 1 }}>{cardStatus()}</Text>
             <Text style={{ fontSize: appSettings.fontSize(), color: dark() ? "#aaaaaa" : "#777777" }}>·</Text>
             <View style={{ flexShrink: 1, minWidth: 0 }}>
               <Text style={{ fontSize: appSettings.fontSize(), color: dark() ? "#f5f5f5" : "#111111", numberOfLines: 1 }}>{current().task.title}</Text>
@@ -582,7 +583,7 @@ function App(Personal: typeof native = native) {
         <If when={!p.thread && count() > 0}><Button testID={`thread-${p.message().id}`} accessibilityLabel={`${count()} 条回复`} onPress={() => { void quote(p.message(), anchor); }}
           style={{ minHeight: 28, minWidth: 28, paddingHorizontal: 6, justifyContent: "center", alignItems: "center", borderRadius: 8 }}
           focusVisibleStyle={{ backgroundColor: c.bubble, borderWidth: 1, borderColor: c.accent }} hoverStyle={{ backgroundColor: c.bubble }}>
-          <Text style={{ fontSize: 12, color: dark() ? "#91b2ff" : c.accent }}>{count()} 条回复</Text>
+          <Text style={{ fontSize: 12, color: c.accent }}>{count()} 条回复</Text>
         </Button></If>
         <If when={p.message().status === "paused"}>
           <Action id={`resume-${p.message().id}`} label="继续补充" disabled={busy() || sending()}
@@ -600,7 +601,7 @@ function App(Personal: typeof native = native) {
     const activeMode = () => state()?.effectivePermissionMode || state()?.permissionMode;
     const showPermissionNote = () => busy() || activeMode() !== state()?.permissionMode || Boolean(state()?.permissionDetail);
     const permissionColor = () => activeMode() === "full" ? (dark() ? "#ffad66" : "#af5316") : open() ? c.accent : c.text;
-    const selectedTint = () => dark() ? "#273655" : "#edf2ff";
+    const selectedTint = () => c.selected;
     async function selectPermission(mode: typeof permissionChoices[number]["mode"]) {
       if (savingPermission()) return;
       const id = agentId();

@@ -114,8 +114,8 @@ export function IdentityEditor(p: { client: typeof Personal;
         expand={expanded.set} change={choice => { engine.set(choice); error.set(""); }} /></If>
       <If when={error()}><Text style={{ fontSize: 13, color: "#d45c54", marginBottom: 8 }}>{error()}</Text></If>
       <Button accessibilityLabel={action} disabled={disabled()} onPress={() => { void save(); }}
-        style={{ alignItems: "center", justifyContent: "center", opacity: disabled() ? 0.4 : 1, backgroundColor: creating ? "#3257cf" : c.text, borderRadius: 22, height: 40 }}>
-        <Text style={{ color: creating ? "#ffffff" : c.card, fontSize: 15, fontWeight: "500" }}>{saving() ? "正在保存…" : action}</Text>
+        style={{ alignItems: "center", justifyContent: "center", opacity: disabled() ? 0.4 : 1, backgroundColor: c.accent, borderRadius: 22, height: 40 }}>
+        <Text style={{ color: c.onAccent, fontSize: 15, fontWeight: "500" }}>{saving() ? "正在保存…" : action}</Text>
       </Button>
     </View>
     <Button accessibilityLabel="关闭设置" disabled={saving()} onPress={p.close} hoverStyle={{ backgroundColor: c.bubble }}

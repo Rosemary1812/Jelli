@@ -2,13 +2,23 @@ import { colorScheme, type ViewStyle } from "nsh";
 
 export const dark = () => colorScheme() === "dark";
 export const c = {
-  get paper() { return dark() ? "#19191c" : "#faf9f7"; },
-  get sidebar() { return dark() ? "#202023" : "#f3f3f3"; },
-  get card() { return dark() ? "#242428" : "#ffffff"; },
-  get text() { return dark() ? "#eeeeee" : "#262529"; },
-  get muted() { return dark() ? "#a3a0aa" : "#89838b"; },
-  get line() { return dark() ? "#38363d" : "#e9e6e8"; },
-  get bubble() { return dark() ? "#303034" : "#eeedeb"; },
-  accent: "#3566f0",
+  get paper() { return dark() ? "#1a1a1a" : "#fcfcfc"; },
+  get sidebar() { return dark() ? "#202020" : "#f3f3f3"; },
+  get card() { return dark() ? "#292929" : "#ffffff"; },
+  get text() { return dark() ? "#f7f7f7" : "#252525"; },
+  get muted() { return dark() ? "#bababa" : "#676767"; },
+  get line() { return dark() ? "#414141" : "#e4e4e4"; },
+  get bubble() { return dark() ? "#303030" : "#eeeeee"; },
+  get mine() { return dark() ? "#a4a4a4" : "#494949"; },
+  get mineText() { return dark() ? "#161616" : "#ffffff"; },
+  get accent() { return dark() ? "#efefef" : "#1c1c1c"; },
+  get onAccent() { return dark() ? "#171717" : "#ffffff"; },
+  get accentHover() { return dark() ? "#d6d6d6" : "#393939"; },
+  get well() { return dark() ? "#202020" : "#eeeeee"; },
+  get lift() { return dark() ? "#424242" : "#ffffff"; },
+  get selected() { return dark() ? "#494949" : "#e5e5e5"; },
+  get rosterSelected() { return dark() ? "#303034" : "#eeedeb"; },
+  get rosterHover() { return dark() ? "#272727" : "#f2f2f2"; },
+  get rosterMuted() { return dark() ? "#aaa6ae" : "#89838b"; },
 };
 export const row: ViewStyle = { flexDirection: "row", alignItems: "center", gap: 8 };

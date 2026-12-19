@@ -1,3 +1,4 @@
+import { c } from "./palette";
 import { cleanup, colorScheme, effect, keymap, Scroll, signal, Text, View, type ViewStyle } from "nsh";
 import { Button, Dialog, Select } from "nsh/base";
 import type { Personal } from "personal/native";
@@ -30,8 +31,8 @@ const color = {
   get muted() { return dark() ? "#b0b0b5" : "#616c73"; },
   get line() { return dark() ? "#444449" : "#e4e5e3"; },
   get field() { return dark() ? "#303034" : "#f5f5f2"; },
-  get selected() { return dark() ? "#293653" : "#eaf0ff"; },
-  get link() { return dark() ? "#a6bfff" : "#345fce"; },
+  get selected() { return c.selected; },
+  get link() { return c.accent; },
   get green() { return dark() ? "#a9d8bb" : "#527e69"; },
   get error() { return dark() ? "#f7b5a8" : "#9a4036"; },
 };
@@ -39,10 +40,10 @@ const row: ViewStyle = { flexDirection: "row", alignItems: "center", gap: 10 };
 
 function Command(p: { id: string; label: string; title?: string; disabled?: boolean; primary?: boolean; link?: boolean; press: () => void }) {
   return <Button testID={p.id} accessibilityLabel={p.label} disabled={p.disabled} onPress={p.press}
-    hoverStyle={{ backgroundColor: p.primary ? "#2b51b4" : color.selected }} focusVisibleStyle={{ borderWidth: 2, borderColor: color.link }}
+    hoverStyle={{ backgroundColor: p.primary ? c.accentHover : color.selected }} focusVisibleStyle={{ borderWidth: 2, borderColor: color.link }}
     style={{ alignItems: "center", justifyContent: "center", minHeight: 34, paddingHorizontal: p.link ? 4 : 13,
-      borderRadius: 8, backgroundColor: p.primary ? "#345fce" : p.link ? "transparent" : color.field, opacity: p.disabled ? 0.5 : 1 }}>
-    <Text style={{ fontSize: 13, fontWeight: "500", color: p.primary ? "#ffffff" : p.link ? color.link : color.ink }}>{p.title ?? p.label}</Text>
+      borderRadius: 8, backgroundColor: p.primary ? c.accent : p.link ? "transparent" : color.field, opacity: p.disabled ? 0.5 : 1 }}>
+    <Text style={{ fontSize: 13, fontWeight: "500", color: p.primary ? c.onAccent : p.link ? color.link : color.ink }}>{p.title ?? p.label}</Text>
   </Button>;
 }
 export function Choice(p: { id: string; label: string; items: { value: string; title: string; disabled?: boolean }[]; value: string; change: (v: string) => void; disabled: boolean }) {
