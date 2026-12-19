@@ -34,7 +34,7 @@ impl Workspace {
         }
         let mut seen_files = HashSet::new();
         for m in self.members.values() {
-            for msg in m.chat_messages().rev() {
+            for msg in m.chat_messages().rev().filter(|m| !exchange::private(m)) {
                 if m.owner_id.is_empty()
                     && let Some(context) = excerpt(model::chat_text(msg), &query)
                 {

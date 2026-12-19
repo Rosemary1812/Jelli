@@ -41,6 +41,10 @@ pub struct MessageRevision {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Message {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub exchange_from: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub exchange_to: String,
     // Legacy agent records were generated task notices.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub agent_prose: bool,
@@ -348,7 +352,7 @@ pub struct Endpoint {
     pub address: String,
     pub token: String,
 }
-pub const DAEMON_PROTOCOL: u64 = 12;
+pub const DAEMON_PROTOCOL: u64 = 13;
 
 pub fn compatible_daemon(snapshot: &serde_json::Value) -> bool {
     snapshot["daemon_protocol"].as_u64().is_some_and(|version| version >= DAEMON_PROTOCOL)
