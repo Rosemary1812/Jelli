@@ -5,7 +5,7 @@ test("presentation decoder rejects invalid persisted content", () => {
   expect(() => parseFiles('{"files":null}')).toThrow();
 });
 test("persisted image opens a gallery and supports zoom and dismissal", async () => {
-  const app = await open("./MediaPreview.tsx", { platform: "macos", width: 760, height: 820 });
+  const app = await open("./MediaPreview.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 760, height: 820 });
   await app.waitFor("预览 sample.gif");
   await app.press("预览 sample.gif");
   await app.waitFor("关闭图库");

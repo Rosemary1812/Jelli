@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 
 // tests/recovery-ui.py keeps the first reply streaming until the test stops it.
 test("stop a streaming reply while keeping the main and quoted drafts", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 480, height: 780, reducedMotion: true });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 480, height: 780, reducedMotion: true });
   await app.waitFor("id:stop");
   expect(app.shows("id:send")).toBe(false);
   await app.type("id:composer", "主聊天草稿");

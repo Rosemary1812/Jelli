@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 
 // tests/acp.py --ui prepares the local fixture executable and arguments.
 test("select a custom ACP engine, chat, then deny and allow one tool call", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 580, height: 700 });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 580, height: 700 });
   await app.waitFor("id:agent-小满");
   await app.press("id:avatar");
   await app.press("id:engine-settings");

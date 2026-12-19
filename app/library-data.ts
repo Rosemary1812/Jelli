@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type { Personal } from "personal/native";
 import { readFileGroup, type MediaFile } from "./media-data";
 import { clockTime, timestamp } from "./sidebar-dates";
@@ -43,8 +44,8 @@ export function agentFiles(state: Pick<LibraryState, "messages" | "selectedAgent
 export function fileType(file: MediaFile) {
   const extension = file.name.includes(".") ? file.name.split(".").at(-1)?.toUpperCase() : "";
   if (extension === "MD") return "Markdown";
-  if (extension === "PDF") return "PDF 文档";
-  const kind = extension === "SVG" ? "图像" : { image: "图像", audio: "音频", video: "视频", file: "文件" }[file.kind];
+  if (extension === "PDF") return t("PDF 文档", "PDF document");
+  const kind = extension === "SVG" ? t("图像", "Image") : { image: t("图像", "Image"), audio: t("音频", "Audio"), video: t("视频", "Video"), file: t("文件", "File") }[file.kind];
   return extension ? `${extension} ${kind}` : kind;
 }
 
@@ -55,8 +56,8 @@ export function groupedFiles(files: LibraryItem[], now = new Date()) {
   const groups = new Map<string, LibraryItem[]>();
   for (const item of files) {
     const date = item.time === undefined ? undefined : new Date(item.time);
-    const label = !date ? "时间未知" : date.toDateString() === today.toDateString() ? "今天" :
-      date >= monday && date < today ? "本周早些时候" : `${date.getFullYear()} 年 ${date.getMonth() + 1} 月`;
+    const label = !date ? t("时间未知", "Unknown time") : date.toDateString() === today.toDateString() ? t("今天", "Today") :
+      date >= monday && date < today ? t("本周早些时候", "Earlier this week") : t(`${date.getFullYear()} 年 ${date.getMonth() + 1} 月`, `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`);
     const items = groups.get(label) ?? [];
     items.push(item);
     groups.set(label, items);
@@ -68,5 +69,5 @@ export function fileDate(time: number | undefined, today: boolean) {
   if (time === undefined) return "";
   if (today) return clockTime(time);
   const d = new Date(time);
-  return `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+  return t(`${d.getMonth() + 1} 月 ${d.getDate()} 日`, `${d.getMonth() + 1}/${d.getDate()}`);
 }

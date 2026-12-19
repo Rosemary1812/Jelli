@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
 test("developer tools are opt-in and close when disabled", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, reducedMotion: true });
   await app.waitFor("id:avatar");
   await app.press("设置");
   await app.press("开发者");
