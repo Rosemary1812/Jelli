@@ -220,3 +220,36 @@ fn old_turn_cannot_replace_revised_task_and_superseded_consultation_releases_wai
     assert!(w.tasks[0].result.is_empty());
     assert!(!w.channel.turns.keys().any(|k| k.starts_with("wait:")));
 }
+
+#[test]
+fn pending_decisions_outlive_recent_history_and_target_only_selected_workers() {
+    let (dir, mut w, a, _) = setup();
+    let settings = w.members[&a].settings.clone();
+    let mut workers = Vec::new();
+    let mut actions = Vec::new();
+    for i in 0..100 {
+        let mut worker = Member::new(settings.clone());
+        worker.settings.name = format!("成员{i}");
+        workers.push(worker.id.clone());
+        w.insert_agent(worker).unwrap();
+        let qid = post(&mut w, &workers[i], &format!("问题{i}"));
+        if i % 2 == 0 {
+            actions.push(json!({"kind":"answer","question_id":qid,"text":format!("选择{i}")}));
+        }
+    }
+    speak(&mut w, dir.path());
+    let context = w.channel_context(dir.path()).unwrap();
+    assert_eq!(context["pending"].as_array().unwrap().len(), 100);
+    assert_eq!(context["recent"].as_array().unwrap().len(), 32);
+    w.channel_commit(dir.path(), &json!({"actions":actions})).unwrap();
+    assert_eq!(w.channel_pending(), 50);
+    for (i, agent) in workers.iter().enumerate() {
+        let queue = &w.members[agent].queue;
+        if i % 2 == 0 {
+            assert_eq!(queue.len(), 1);
+            assert!(queue[0].text.contains(&format!("选择{i}")));
+        } else {
+            assert!(queue.is_empty());
+        }
+    }
+}

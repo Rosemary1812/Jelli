@@ -1,6 +1,6 @@
 """Exercise one signed-in coordinator with real model calls and isolated sample questions.
 
-Usage: python3 tests/channel_live.py codex [--multi]  (or claude, pi, ...).
+Usage: python3 tests/channel_live.py codex [--multi | --conversation]  (or claude, pi, ...).
 Only test data is submitted to the model. No project or external actions are requested.
 """
 import json
@@ -14,7 +14,40 @@ import uuid
 from agent_workspace import DAEMON, ROOT, connect_assistant, until
 
 
-def verify(kernel, home, multi):
+def conversation(rpc):
+    worker = rpc("agent_create", name="南星")["id"]
+    rpc("chat", agentId=worker, id=str(uuid.uuid4()),
+        text="你负责明天读书交流会，用户必须本人决定主题「小说」还是「传记」。请在请示频道发起一次提问并等待决定。只做讨论，不创建文件或任务，不发外部消息。")
+
+    def ready():
+        channel = rpc("channel_read")
+        snapshot = rpc("snapshot", agentId=worker)
+        if channel["error"] or snapshot["error"]:
+            raise RuntimeError(channel["error"] or snapshot["error"])
+        if (channel["messages"] and not channel["busy"] and snapshot["main_status"] == "idle"
+                and not snapshot["queued_session_count"]):
+            return channel
+
+    channel = until(ready, "agent question", 150)
+    question = channel["messages"][0]
+    assert question["agent_id"] == worker and question["status"] == "pending", question
+    for text, status in [
+        ("南星，你为什么会考虑传记？先解释一下，主题还没定。", "pending"),
+        ("那读小说吧，主题就这么定了，不用做其他准备。", "answered"),
+    ]:
+        rpc("channel_send", text=text, visible_seq=channel["sequence"], request_id=str(uuid.uuid4()))
+        channel = until(ready, "channel and recipient", 180)
+        messages = channel["messages"]
+        assert messages[0]["status"] == status, messages
+        if status == "pending":
+            assert any(m["role"] == "assistant" and not m["question_id"] and m["text"]
+                       for m in messages[1:]), messages
+        else:
+            assert "小说" in messages[0]["answer"], messages
+    print("PASS agent question, follow-up without approval and final answer")
+
+
+def verify(kernel, home, multi, interactive):
     daemon = Path(os.getenv("TEST_DAEMON", DAEMON)).resolve()
     extension = (daemon.parents[1] / "Resources" if daemon.parent.name == "MacOS" else ROOT) / "extensions/coordinator.mjs"
     env = dict(os.environ, PERSONAL_HOME=str(home), PERSONAL_EXTENSION=str(extension))
@@ -70,6 +103,8 @@ def verify(kernel, home, multi):
         if kernel == "pi":
             cfg.update(provider="openai-codex", model=os.getenv("TEST_PI_MODEL", "gpt-6.1-terra"))
         connect_assistant(rpc, cfg, "海月")
+        if interactive:
+            return conversation(rpc)
         main = rpc("snapshot")["main_agent_id"]
         owners = {q: main for q in picks}
         if multi:
@@ -113,4 +148,4 @@ def verify(kernel, home, multi):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
-        verify(sys.argv[1], Path(tmp), "--multi" in sys.argv[2:])
+        verify(sys.argv[1], Path(tmp), "--multi" in sys.argv[2:], "--conversation" in sys.argv[2:])
