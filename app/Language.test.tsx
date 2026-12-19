@@ -31,6 +31,8 @@ test("switch immediately, reopen with a manual choice and return to system", asy
   await next.press("Close settings");
   await next.waitFor("Search agents");
   await next.waitFor("Attach files");
-  await next.setLocaleSettings({ languages: ["zh-CN"] });
-  await next.waitFor("搜索 Agent");
+  const changed = await open("./App.tsx", {
+    ...options, localeSettings: { languages: ["zh-CN"] }, storage: next.storage(),
+  });
+  await changed.waitFor("搜索 Agent");
 });
