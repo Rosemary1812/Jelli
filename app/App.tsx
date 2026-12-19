@@ -893,7 +893,7 @@ function App(Personal: typeof native = native) {
       <Action id="migrate-agent" label="选择新连接" primary onPress={() => { panel.set("closed"); reply.set(null); migrating.set(true); }} />
     </View></If>
     <If when={state()?.setup === "ready" && (notice() || connectionError() || bannerError() || ["connecting", "stopping"].includes(state()?.mainStatus ?? ""))}><View style={{ ...row, paddingHorizontal: 20, paddingVertical: 8, backgroundColor: dark() ? "#392a28" : "#fbefec" }}><Text style={{ flex: 1, fontSize: 12, color: "#b45147", numberOfLines: 3 }}>{notice() || connectionError() || bannerError() || (state()?.mainStatus === "stopping" ? "正在等待停止确认。无响应时可强制重连，未确认的输入不会重发。" : "正在连接…")}</Text><Action id="reconnect" label={state()?.mainStatus === "stopping" ? "强制重连" : "重连"} onPress={() => { void act(() => connectionError() ? Personal.start() : Personal.reconnect(agentId())); }} /><Action label="设置" onPress={() => { openProfile(); }} /></View></If>
-    <View onLayout={e => transcriptTop.set(e.bounds.origin.y)} style={{ flex: 1, opacity: reply() ? 0.30 : 1,
+    <View onLayout={e => transcriptTop.set(e.bounds.origin.y)} style={{ flex: 1, opacity: reply() ? 0.13 : 1,
       transitionProperty: "opacity", transitionDuration: reduceMotion() ? 0 : 280 }}>
     <If when={messages().length > 0}>
       <Each of={[agentId()]} key={id => id}>{id => <Conversation owner={id()} />}</Each>
@@ -914,6 +914,8 @@ function App(Personal: typeof native = native) {
     </Scroll></If>
     <If when={state()?.setup === "ready"}><Composer /></If>
     </View>
+    <If when={reply()}><View style={{ position: "absolute", top: transcriptTop() - underlap(), bottom: 0, right: 0, left: 0, pointerEvents: "none",
+      backdropFilter: "blur(3px)", maskImage: "linear-gradient(white, white)" }} /></If>
     <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: headerHeight, pointerEvents: "box-none", paddingTop: 8, alignItems: "center", justifyContent: "center" }}>
       <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, pointerEvents: "none",
         backgroundColor: c.paper, maskImage: "linear-gradient(white, #ffffff88 40%, transparent)" }} />
@@ -925,8 +927,6 @@ function App(Personal: typeof native = native) {
         <Action label="切换 Agent" onPress={() => rosterOpen.set(!rosterOpen())} />
       </View></If>
     </View>
-    <If when={reply()}><View style={{ position: "absolute", top: transcriptTop(), bottom: 0, right: 0, left: 0, pointerEvents: "none",
-      backdropFilter: "blur(14px)", maskImage: "linear-gradient(white, white)" }} /></If>
     </View>
     }>{target => <Exchange target={target} me={agentId()} messages={transcript} size={appSettings.fontSize()} client={Personal}
       identity={identity} close={closeExchange} open={id => { if (id === agentId()) closeExchange(); else if (appearance(id)) openAgent(id); }} />}</If>
