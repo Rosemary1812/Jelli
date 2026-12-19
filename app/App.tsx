@@ -476,9 +476,10 @@ function App(Personal: typeof native = native) {
     try { Personal.saveDraft(key, value); } catch (e) { notice.set(String(e)); }
   }
   const savingPermission = signal(false);
+  const importing = signal<string[]>([]);
   async function send(inReply = false) {
     const original = inReply ? replyDraft() : draft(), value = original.trim(), key = inReply ? reply()?.id : agentId();
-    if (!key || !value || savingPermission() || sending() || state()?.setup !== "ready") return;
+    if (!key || !value || importing().includes(key) || savingPermission() || sending() || state()?.setup !== "ready") return;
     sending.set(true); notice.set("");
     try {
       const aid = agentId();
@@ -490,16 +491,25 @@ function App(Personal: typeof native = native) {
       else { list?.scrollToEnd({ animated: !reduceMotion() }); mainInput?.focus(); }
     } catch (e) { notice.set(String(e)); } finally { sending.set(false); }
   }
-  async function attach(inReply: boolean) {
+  async function attach(inReply: boolean, load: () => Promise<string>) {
     const key = inReply ? reply()?.id : agentId();
     if (!key) return;
-    await act(async () => {
-      const files = await Personal.attachFiles();
+    importing.set([...importing(), key]);
+    try {
+      notice.set("");
+      const files = await load();
       if (!files) return;
-      const value = `${Personal.draft(key)}\n\n${files}`.trim();
+      const current = Personal.draft(key);
+      const value = current ? `${current}\n\n${files}` : files;
       Personal.saveDraft(key, value);
       if (!inReply && key === agentId()) draft.set(value); else if (reply()?.id === key) replyDraft.set(value);
-    });
+    } catch (e) {
+      notice.set(String(e));
+    } finally {
+      const pending = importing().slice();
+      pending.splice(pending.indexOf(key), 1);
+      importing.set(pending);
+    }
   }
   const retrying = signal<{ agent: string; id: string } | null>(null);
   const bannerError = computed(() => {
@@ -658,9 +668,21 @@ function App(Personal: typeof native = native) {
         </View>
       </If>
       <View style={{ ...row, gap: 4, padding: 7, borderWidth: 1, borderColor: c.line, borderRadius: 27, backgroundColor: c.card, alignItems: "flex-end" }}>
-        <Action label="添加文件" icon="＋" onPress={() => { void attach(Boolean(p.inReply)); }} />
+        <Action label="添加文件" icon="＋" onPress={() => { void attach(Boolean(p.inReply), () => Personal.attachFiles()); }} />
         <Input ref={ref => { if (p.inReply) replyInput = ref; else mainInput = ref; }} autoFocus accessibilityLabel={p.inReply ? "引用回复内容" : `给${state()?.settings.name ?? ""}发消息`}
           testID={p.inReply ? "reply-input" : "composer"} value={p.inReply ? replyDraft() : draft()} onChange={e => edit(e.value, p.inReply)} placeholder={p.inReply ? "回复这条消息…" : "发消息…"}
+          pasteBehavior="report" onPaste={({ text, files, uris }) => {
+            if (!files.length && !uris.length) {
+              if (text) (p.inReply ? replyInput : mainInput)?.insertText(text);
+              return;
+            }
+            void attach(Boolean(p.inReply), async () => {
+              if (files.length + uris.length > 10) throw new Error("一次最多添加 10 个文件");
+              if (files.some(file => file.size > 20 * 1024 * 1024)) throw new Error("请粘贴不超过 20 MB 的图片");
+              const images = await Promise.all(files.map(async file => new Uint8Array(await file.arrayBuffer())));
+              return Personal.attachPastedFiles(uris, images);
+            });
+          }}
           onCompositionChange={e => composing.set(e.composing)} multiline submitBehavior="submit" onSubmit={() => { void send(p.inReply); }} onContentSizeChange={e => height.set(Math.max(22, Math.min(132, e.size.height)))}
           style={{ flex: 1, height: Math.max(height(), appSettings.fontSize() + 6) + 10, paddingHorizontal: 4, paddingVertical: 5, fontSize: appSettings.fontSize(), lineHeight: appSettings.fontSize() + 6, color: c.text, placeholderColor: c.muted }} />
         <If when={state()?.setup === "ready"}>
@@ -702,7 +724,7 @@ function App(Personal: typeof native = native) {
           </Popover>
         </If>
         <If when={!busy() || hasDraft()}>
-          <Action id={p.inReply ? "reply-send" : "send"} label="发送消息" icon="↑" primary disabled={savingPermission() || sending() || !hasDraft()} onPress={() => { void send(p.inReply); }} />
+          <Action id={p.inReply ? "reply-send" : "send"} label="发送消息" icon="↑" primary disabled={savingPermission() || sending() || importing().includes(p.inReply ? reply()?.id ?? "" : agentId()) || !hasDraft()} onPress={() => { void send(p.inReply); }} />
         </If>
         <If when={busy()}>
           <Action id={p.inReply ? "reply-stop" : "stop"} label={stopping() ? "正在停止回复" : "停止回复"} icon="■" disabled={stopping()} onPress={() => { void act(() => Personal.stop(agentId())); }} />
