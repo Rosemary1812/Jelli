@@ -710,6 +710,31 @@ function App(Personal: typeof native = native) {
       </View>
     </View>;
   }
+  function ProfileContent(p: { current: State }) {
+    const tab = signal<"routines" | "library">("routines");
+    const query = signal("");
+    const tabs = [{ id: "routines", label: "定时任务" }, { id: "library", label: "资料库" }] as const;
+    return <View style={{ flex: 1, minHeight: 0, paddingHorizontal: 24, paddingBottom: 18, gap: 18 }}>
+      <View style={{ ...row, justifyContent: "center", gap: 2 }}>
+        <Each of={tabs}>{item => {
+          const active = () => tab() === item().id;
+          return <Button testID={`profile-${item().id}`} accessibilityLabel={item().label} selected={active()}
+            onPress={() => tab.set(item().id)} hoverStyle={{ backgroundColor: active() ? c.selected : c.bubble }}
+            style={{ paddingHorizontal: 9, height: 27, justifyContent: "center", borderRadius: 14,
+              backgroundColor: active() ? c.selected : "transparent" }}>
+            <Text style={{ fontSize: 13, color: active() ? profile.text : profile.muted }}>{item().label}</Text>
+          </Button>;
+        }}</Each>
+      </View>
+      <If when={tab() === "routines"} else={
+        <AgentLibrary client={Personal} state={p.current} query={query()} onQuery={value => query.set(value)} />
+      }>
+        <Scroll style={{ flex: 1 }}>
+          <RoutinesSection client={Personal} viewport={viewport()} snapshot={state} refresh={refresh} />
+        </Scroll>
+      </If>
+    </View>;
+  }
   function TaskDetail(p: { task: () => Task | undefined }) {
     const trace = signal(false), submitting = signal(false);
     const currentStatus = () => p.task()?.status ?? "";
@@ -831,7 +856,7 @@ function App(Personal: typeof native = native) {
     <If when={panel() === "profile" ? state() : null}>{current =>
       <View testID="task-panel" style={{ ...(viewport().width < 760 ? { position: "absolute", top: 0, right: 0, bottom: 0, width: Math.min(372, viewport().width) } : { width: 372 }),
         borderLeftWidth: 1, borderColor: profile.line, backgroundColor: profile.background }}>
-        <View style={{ alignItems: "center", paddingTop: 24, paddingHorizontal: 24, paddingBottom: 16, borderBottomWidth: 1, borderColor: profile.line }}>
+        <View style={{ alignItems: "center", paddingTop: 24, paddingHorizontal: 24, paddingBottom: 16, borderBottomWidth: selected() ? 1 : 0, borderColor: profile.line }}>
           <View style={{ position: "absolute", top: 44, right: 14 }}><Action label="关闭事项面板" icon="×" onPress={closePanel} /></View>
           <Avatar mascot={agentMascot(agentId())} tint={agentTint(agentId())} size={60} state={avatarActivity()} />
           <Text style={{ fontSize: 21, fontWeight: "600", color: profile.text, numberOfLines: 1, maxWidth: "100%", marginTop: 4 }}>{current().settings.name}</Text>
@@ -839,15 +864,7 @@ function App(Personal: typeof native = native) {
             <EngineSummary value={current().settings} open={() => engineOpen.set(true)} />
           </If>
         </View>
-        <If when={selected()} else={
-          <View style={{ flex: 1, paddingHorizontal: 24, paddingVertical: 18, gap: 12 }}>
-            <Scroll style={{ maxHeight: viewport().height * 0.3 }}>
-              <RoutinesSection client={Personal} viewport={viewport()} snapshot={state} refresh={refresh} />
-            </Scroll>
-            <Text style={{ fontSize: 14, fontWeight: "600", color: profile.text }}>资料库</Text>
-            <AgentLibrary client={Personal} state={current()} />
-          </View>
-        }>
+        <If when={selected()} else={<ProfileContent current={current()} />}>
           <Scroll style={{ flex: 1 }} contentStyle={{ padding: 22 }}><TaskDetail task={task} /></Scroll>
         </If>
       </View>

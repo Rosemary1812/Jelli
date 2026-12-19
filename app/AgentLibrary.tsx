@@ -24,12 +24,11 @@ function category(item: LibraryItem) {
   if (item.file.name.toLowerCase().endsWith(".svg")) return "图像";
   return { image: "图像", video: "视频", audio: "音频", file: "文档" }[item.file.kind];
 }
-export function AgentLibrary(p: { client: typeof Personal; state: LibraryState }) {
-  const query = signal("");
+export function AgentLibrary(p: { client: typeof Personal; state: LibraryState; query: string; onQuery: (value: string) => void }) {
   const error = signal(""), previewing = signal("");
   const library = computed(() => agentFiles(p.state));
   const filtered = computed(() => {
-    const needle = query().trim().toLocaleLowerCase();
+    const needle = p.query.trim().toLocaleLowerCase();
     return groupedFiles(library().files.filter(item =>
       `${item.file.name} ${fileType(item.file)}`.toLocaleLowerCase().includes(needle)));
   });
@@ -42,7 +41,7 @@ export function AgentLibrary(p: { client: typeof Personal; state: LibraryState }
   }
   return <View testID="agent-library" style={{ flex: 1, minHeight: 0, gap: 12 }}>
     <View style={{ flexDirection: "row", alignItems: "center", height: 36, gap: 8, paddingHorizontal: 10, borderRadius: 9, backgroundColor: well() }}>
-      <Icon name="search" /><Input testID="library-search" accessibilityLabel="搜索文件" placeholder={`搜索${p.state.settings.name}的文件`} value={query()} onChange={e => query.set(e.value)} style={{ flex: 1, minWidth: 0, height: 34, fontSize: 13, color: text(), placeholderColor: dark() ? undefined : "#1c1c1c8f" }} />
+      <Icon name="search" /><Input testID="library-search" accessibilityLabel="搜索文件" placeholder={`搜索${p.state.settings.name}的文件`} value={p.query} onChange={e => p.onQuery(e.value)} style={{ flex: 1, minWidth: 0, height: 34, fontSize: 13, color: text(), placeholderColor: dark() ? undefined : "#1c1c1c8f" }} />
     </View>
     <If when={error()}><Text testID="library-error" style={{ color: dark() ? "#efaaa0" : "#a34c40", fontSize: 12 }}>{error()}</Text></If>
     <Scroll testID="library-files" style={{ flex: 1 }} contentStyle={{ gap: 18, paddingBottom: 12 }}>
@@ -60,7 +59,7 @@ export function AgentLibrary(p: { client: typeof Personal; state: LibraryState }
           </View>
         </Button>}</Each>
       </View>}</Each>
-      <If when={!!query().trim() && !filtered().length}><Text style={{ color: muted(), fontSize: 13, paddingVertical: 12 }}>没有找到匹配的文件</Text></If>
+      <If when={!!p.query.trim() && !filtered().length}><Text style={{ color: muted(), fontSize: 13, paddingVertical: 12 }}>没有找到匹配的文件</Text></If>
       <If when={library().damaged}><Text style={{ color: muted(), fontSize: 12 }}>部分文件记录无法读取</Text></If>
     </Scroll>
   </View>;

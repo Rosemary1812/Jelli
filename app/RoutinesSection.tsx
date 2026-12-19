@@ -54,8 +54,7 @@ export function RoutinesSection(p: { client: typeof Personal; viewport: Size; sn
     .sort((a,b) => Number(b.enabled) - Number(a.enabled) || Date.parse(a.nextAt) - Date.parse(b.nextAt)));
   const visible = () => expanded() ? routines() : routines().slice(0, 5);
   function select(id: string) { selected.set(selected() === id ? "" : id); }
-  return <View testID="routines-section" style={{ gap: 12 }}>
-    <Text style={{ fontSize: 14, fontWeight: "600", color: profile.text }}>定时任务</Text>
+  return <View testID="routines-section">
     <If when={routines().length} else={
       <View testID="routines-empty" style={{ paddingVertical: 38 }}>
         <Text style={{ fontSize: 14, lineHeight: 21, textAlign: "center", color: dark() ? "#b5b5b5" : "#777777" }}>
