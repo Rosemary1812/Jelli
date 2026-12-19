@@ -162,3 +162,14 @@ pub fn mcp(address: Option<&Path>) -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn channel_and_regular_roles_have_disjoint_tools() {
+    let channel = schema(true);
+    let names: Vec<_> = items(&channel).map(|t| field(t, "name")).collect();
+    assert_eq!(names, ["channel_context", "channel_commit"]);
+    let regular = schema(false);
+    assert!(!items(&regular).any(|t| names.contains(&field(t, "name"))));
+    let ask = items(&regular).find(|t| t["name"] == "task_ask").unwrap();
+    assert_eq!(ask["inputSchema"]["properties"]["channel"]["type"], "boolean");
+}

@@ -28,6 +28,7 @@ impl Turn {
         peer.deadline = Some(Instant::now() + Duration::from_secs(60));
         peer.send(json!({"id":"init","method":"initialize","params":{"clientInfo":{"name":"personal_workspace","version":"1"},"capabilities":{"experimentalApi":true}}}))?;
         let schema = schema_id();
+        let isolated = tools::is_channel();
         let mut thread = String::new();
         let mut turn = String::new();
         let mut steering = None;
@@ -71,10 +72,15 @@ impl Turn {
                     {
                         opts["model"] = json!(model)
                     }
-                    if tools::is_channel() {
-                        opts["config"] = json!({"features":{"shell_tool":false, "multi_agent":false},"web_search":"disabled"});
+                    if isolated {
+                        // Channel history comes from the daemon. Do not inherit a project,
+                        // agent files, a shell, MCP servers or a previous provider thread.
+                        opts["baseInstructions"] = json!("Coordinate this channel only via the two dynamic tools.");
+                        opts["environments"] = json!([]);
+                        opts["isolatedDynamicTools"] = json!(true);
+                        opts["ephemeral"] = json!(true);
                     }
-                    let method = if self.state["tool_schema"] == schema {
+                    let method = if !isolated && self.state["tool_schema"] == schema {
                         opts["threadId"] = json!(required(&self.state, "session")?);
                         total = self.state["reported_total"].clone();
                         "thread/resume"
@@ -99,7 +105,7 @@ impl Turn {
                     }
                     permission(&self.mode, "");
                     thread = required(&r["thread"], "id")?;
-                    self.save(&thread, json!({"tool_schema":schema,"reported_total":total}))?;
+                    if !isolated { self.save(&thread, json!({"tool_schema":schema,"reported_total":total}))?; }
                     let mut params = json!({"threadId":thread,"input":[{"type":"text","text":message}]});
                     if let Ok(effort) = env::var("PERSONAL_THINKING_EFFORT")
                         && !effort.is_empty()
@@ -172,7 +178,7 @@ impl Turn {
                     if !u["total"].is_null() && u["total"] != total {
                         usage(&u["last"], "turn");
                         total = u["total"].clone();
-                        self.save(&thread, json!({"tool_schema":schema,"reported_total":total}))?;
+                        if !isolated { self.save(&thread, json!({"tool_schema":schema,"reported_total":total}))?; }
                     }
                 }
                 "turn/completed" if !turn.is_empty() && (p["turn"].get("id").is_none() || p["turn"]["id"] == turn) => {
