@@ -1,16 +1,17 @@
 import type { Personal } from "personal/native";
 import { DeveloperSettings, type createDeveloperTools } from "./DeveloperTools";
 import { Scroll, setColorScheme, signal, Storage, Text, View } from "nsh";
-import { Button, Dialog } from "nsh/base";
+import { Button, Dialog, Switch } from "nsh/base";
 import manifest from "./nsh.json";
-import { c, row } from "./palette";
+import { c, dark, row } from "./palette";
 import { Note, selectionShadow, SettingButton, SettingSegment } from "./SettingsControls";
 import { LocalEngines } from "./LocalEngines";
 import { LocalUsage } from "./LocalUsage";
 
 const sections = [
   { id: "general", label: "通用" }, { id: "engines", label: "本机引擎" },
-  { id: "usage", label: "用量" }, { id: "shortcuts", label: "快捷键" }, { id: "about", label: "关于" }, { id: "developer", label: "开发者" },
+  { id: "usage", label: "用量" }, { id: "shortcuts", label: "快捷键" },
+  { id: "experiments", label: "实验性功能" }, { id: "about", label: "关于" }, { id: "developer", label: "开发者" },
 ] as const;
 type Section = typeof sections[number]["id"];
 type Appearance = "system" | "light" | "dark";
@@ -70,8 +71,17 @@ export function createGlobalSettings(simulated = false) {
   };
 }
 
-export function GlobalSettings(p: { client: typeof Personal; developer: ReturnType<typeof createDeveloperTools>; settings: ReturnType<typeof createGlobalSettings>; viewport: { width: number; height: number } }) {
+export function GlobalSettings(p: { channelEnabled: boolean; setChannelEnabled: (enabled: boolean) => Promise<void>; client: typeof Personal; developer: ReturnType<typeof createDeveloperTools>; settings: ReturnType<typeof createGlobalSettings>; viewport: { width: number; height: number } }) {
   const s = p.settings;
+  const savingChannel = signal(false);
+  async function toggleChannel(enabled: boolean) {
+    if (savingChannel()) return;
+    savingChannel.set(true);
+    s.error.set("");
+    try { await p.setChannelEnabled(enabled); }
+    catch (error) { s.error.set(String(error)); }
+    finally { savingChannel.set(false); }
+  }
   const width = () => Math.min(764, p.viewport.width - 24);
   const height = () => Math.min(480, p.viewport.height - 28);
   const segments = () => ({ ...row, alignSelf: "flex-start" as const, backgroundColor: c.well, borderRadius: 11, padding: 3, gap: 0 });
@@ -110,6 +120,19 @@ export function GlobalSettings(p: { client: typeof Personal; developer: ReturnTy
             selected={s.sendMode() === item().value} disabled={s.changingMode()} onPress={() => { void s.chooseMode(item().value); }} />}</Each></View>
         </View>
       </Scroll></If>
+      <If when={s.section() === "experiments"}>
+        <View style={{ ...row, gap: 18, paddingVertical: 8 }}>
+          <View style={{ flex: 1, gap: 6 }}>
+            <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>请示频道</Text>
+            <Note text="在侧栏集中查看和回复多个 Agent 的请示。关闭后保留频道记录。" />
+          </View>
+          <Switch testID="channel-switch" accessibilityLabel={p.channelEnabled ? "关闭请示频道" : "开启请示频道"}
+            checked={p.channelEnabled} disabled={savingChannel()} onChange={e => { void toggleChannel(e.checked); }}
+            hitSlop={5} style={{ padding: 2, borderRadius: 12 }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
+            trackStyle={{ width: 32, height: 20, borderRadius: 10, backgroundColor: p.channelEnabled ? "#187ff8" : dark() ? "#63666d" : "#dedede" }}
+            thumbStyle={{ position: "absolute", top: 2, left: p.channelEnabled ? 14 : 2, width: 16, height: 16, borderRadius: 8, backgroundColor: "#ffffff", boxShadow: "0 0.5px 1.6px rgba(0,0,0,0.12)" }} />
+        </View>
+      </If>
       <If when={s.section() === "shortcuts"}><Scroll style={{ flex: 1 }}><Each of={[
         { action: "搜索 Agent", keys: "⌘ K" }, { action: "打开首个搜索结果", keys: "Return" },
         { action: "发送消息", keys: "Return" }, { action: "关闭搜索、引用回复或事项面板", keys: "Esc" },

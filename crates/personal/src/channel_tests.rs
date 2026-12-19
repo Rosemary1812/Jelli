@@ -3,6 +3,7 @@ use super::*;
 fn setup() -> (tempfile::TempDir, Workspace, String, String) {
     let dir = tempfile::tempdir().unwrap();
     let mut w = Workspace::new(dir.path());
+    w.set_channel_enabled(true).unwrap();
     let first = w.main.clone();
     let m = w.member_mut(&first).unwrap();
     m.settings.kernel = "pi".into();
@@ -62,7 +63,7 @@ fn targeted_decisions_share_single_chat_status_and_survive_restart() {
     restored.recover();
     assert_eq!(restored.channel_pending(), 1);
     assert_eq!(restored.view(&a).unwrap().agents.len(), 2);
-    let feed = restored.channel_read();
+    let feed = restored.channel_read().unwrap();
     assert_eq!(feed["messages"].as_array().unwrap().len(), 4);
     assert_eq!(
         feed["messages"][3]["deliveries"].as_array().unwrap().len(),
@@ -73,7 +74,7 @@ fn targeted_decisions_share_single_chat_status_and_survive_restart() {
         .unwrap();
     assert_eq!(restored.channel_pending(), 0);
     assert_eq!(
-        restored.channel_read()["messages"][2]["answer"],
+        restored.channel_read().unwrap()["messages"][2]["answer"],
         "从故事开始"
     );
 }
@@ -129,7 +130,7 @@ fn ask_is_public_but_consultations_rejoin_privately_once() {
     w.finish(COORDINATOR, &input, "", "review", "");
     let work = begin(&mut w, &a);
     w.finish(&a, &work, "比较结果", "review", "");
-    assert_eq!(w.channel_read()["messages"][2]["text"], "比较结果");
+    assert_eq!(w.channel_read().unwrap()["messages"][2]["text"], "比较结果");
     assert_eq!(w.channel_pending(), 1);
     w.sequence += 1;
     let input = speak(&mut w, dir.path());
@@ -149,7 +150,7 @@ fn ask_is_public_but_consultations_rejoin_privately_once() {
             .len(),
         2
     );
-    assert!(!w.channel_read().to_string().contains("内部资料"));
+    assert!(!w.channel_read().unwrap().to_string().contains("内部资料"));
 }
 
 #[test]
@@ -252,4 +253,23 @@ fn pending_decisions_outlive_recent_history_and_target_only_selected_workers() {
             assert!(queue.is_empty());
         }
     }
+}
+
+#[test]
+fn legacy_channel_history_is_preserved_but_requires_opt_in() {
+    let (dir, mut w, a, _) = setup();
+    let question = post(&mut w, &a, "旧请示");
+    w.channel_send(dir.path(), &json!({"text":"旧消息"})).unwrap();
+    let mut legacy = json!(w);
+    legacy.as_object_mut().unwrap().remove("channel_enabled");
+    let mut restored: Workspace = serde_json::from_value(legacy).unwrap();
+    restored.recover();
+    assert!(!restored.channel_enabled);
+    assert!(restored.channel_read().is_err());
+    assert!(restored.channel_send(dir.path(), &json!({"text":"新消息"})).is_err());
+    restored.set_channel_enabled(true).unwrap();
+    let feed = restored.channel_read().unwrap();
+    assert_eq!(feed["messages"][0]["question_id"], question);
+    assert_eq!(feed["busy"], true);
+    assert!(restored.set_channel_enabled(false).is_err());
 }

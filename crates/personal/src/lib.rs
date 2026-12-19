@@ -320,6 +320,8 @@ pub struct Snapshot {
     #[serde(default)]
     pub channel_pending: u32,
     #[serde(default)]
+    pub channel_enabled: bool,
+    #[serde(default)]
     pub attention: Vec<AttentionItem>,
     #[serde(default)]
     pub running_session_count: u32,

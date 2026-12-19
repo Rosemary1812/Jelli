@@ -373,7 +373,7 @@ impl Workspace {
             ..Default::default()
         });
         owner.last_active_at = ts;
-        let published = !sensitive && args["channel"] == true;
+        let published = self.channel_enabled && !sensitive && args["channel"] == true;
         if published {
             self.publish_question(&source_identity, &question, &aid);
         }
