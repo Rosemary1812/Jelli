@@ -9,13 +9,13 @@ test("main and reply independently accept text, image bytes and local file URLs"
     await app.paste(input, { text: note });
     expect(app.value(input)).toBe(note);
     await app.paste(input, { files: ["app/assets/icon.png"] });
-    await app.waitUntil(() => app.value(input).includes("0-image.png"));
-    const first = app.value(input);
+    await app.waitUntil(() => Boolean(app.value(input)?.includes("0-image.png")));
+    const first = app.value(input) ?? "";
     expect(first.startsWith(note + "\n\n- `")).toBe(true);
     const path = first.split("`")[1];
     await app.paste(input, { text: "Finder fallback", uris: ["file://" + encodeURI(path)] });
-    await app.waitUntil(() => app.value(input).includes("0-0-image.png"));
-    expect(app.value(input).includes("Finder fallback")).toBe(false);
+    await app.waitUntil(() => Boolean(app.value(input)?.includes("0-0-image.png")));
+    expect(app.value(input)?.includes("Finder fallback")).toBe(false);
     return app.value(input);
   };
   const main = await paste("id:composer", "主聊天草稿");
