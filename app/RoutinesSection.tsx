@@ -1,14 +1,14 @@
 import { Canvas, Scroll, computed, Path2D, signal, Text, View } from "nsh";
 import { Button, Dialog, Input, Switch } from "nsh/base";
 import type { Personal } from "personal/native";
-import { c, dark, row } from "./palette";
+import { c, dark, profile, row } from "./palette";
 import { dayLabel, clockTime } from "./sidebar-dates";
 
 type Snapshot = Awaited<ReturnType<typeof Personal.snapshot>>;
 type Routine = Snapshot["routines"][number];
 const clock = new Path2D("M10 3a7 7 0 1 0 .01 0 M10 6.5V10H6.5");
 const weekdays = ["", "一", "二", "三", "四", "五", "六", "日"];
-const muted = () => dark() ? "#b5b2bc" : "#706e76";
+const muted = () => dark() ? "#b5b2bc" : profile.muted;
 const listText = () => ({ fontSize: 13.1, lineHeight: 18, fontFamily: "PingFang SC", fontWeight: "300" as const, color: dark() ? muted() : "#666666" });
 const ended = (r: Routine) => ["completed", "cancelled"].includes(r.state);
 
@@ -19,8 +19,6 @@ function displayTime(time: string) {
 
 function schedule(r: Routine) {
   if (r.state === "queued") return "排队中";
-  if (r.state === "cancelled") return "已取消";
-  if (r.state === "completed") return r.history[0]?.includes("failed") ? "执行失败" : "已触发";
   if (!r.enabled) return "已暂停";
   if (r.frequency === "once") {
     const at = Date.parse(r.nextAt);
@@ -56,20 +54,18 @@ function Link(p: { label: string; press: () => void; danger?: boolean }) {
 type Size = { width: number; height: number };
 
 export function RoutinesSection(p: { client: typeof Personal; viewport: Size; snapshot: () => Snapshot | null; refresh: () => Promise<void> }) {
-  const expanded = signal(false), selected = signal(""), showArchive = signal(false);
+  const expanded = signal(false), selected = signal("");
   const routines = computed(() => (p.snapshot()?.routines ?? [])
     .filter(r => !ended(r))
     .sort((a,b) => Number(b.enabled) - Number(a.enabled) || Date.parse(a.nextAt) - Date.parse(b.nextAt)));
-  const archived = computed(() => (p.snapshot()?.routines ?? []).filter(ended));
   const visible = () => expanded() ? routines() : routines().slice(0, 5);
   function select(id: string) { selected.set(selected() === id ? "" : id); }
-  const populated = () => routines().length > 0 || archived().length > 0;
-  return <View testID="routines-section" style={{ gap: 9, paddingBottom: populated() ? 3 : 0, width: "100%", maxWidth: populated() ? 287 : "100%", alignSelf: "center" }}>
-    <Text style={populated() ? { ...listText(), paddingLeft: 11 } : { fontSize: 14, fontWeight: "600", color: c.text }}>定时任务</Text>
-    <If when={populated()} else={
-      <View testID="routines-empty" style={{ alignItems: "center", paddingVertical: 24, gap: 5 }}>
-        <Text style={{ fontSize: 14, color: muted() }}>试试在聊天里说</Text>
-        <Text style={{ fontSize: 14, color: muted() }}>「每天早上九点提醒我喝水」</Text>
+  return <View testID="routines-section">
+    <If when={routines().length} else={
+      <View testID="routines-empty" style={{ paddingVertical: 38 }}>
+        <Text style={{ fontSize: 14, lineHeight: 21, textAlign: "center", color: dark() ? "#b5b5b5" : "#777777" }}>
+          {"你可以在聊天里安排定时任务，\n然后在这里查看和管理。"}
+        </Text>
       </View>
     }>
       <View style={{ backgroundColor: c.card, borderRadius: 12, borderWidth: 0.5, borderColor: dark() ? c.line : "#ececec", paddingVertical: 4, paddingLeft: 11, paddingRight: 10 }}>
@@ -77,15 +73,6 @@ export function RoutinesSection(p: { client: typeof Personal; viewport: Size; sn
           open={selected() === r().id} select={() => select(r().id)} />}</Each>
         <If when={routines().length > 5}>
           <View style={{ alignItems: "center", paddingTop: 4 }}><Link label={expanded() ? "收起" : "查看更多"} press={() => expanded.set(!expanded())} /></View>
-        </If>
-        <If when={archived().length > 0}>
-          <View style={{ alignItems: "center" }}>
-            <Link label={showArchive() ? "收起已结束的任务" : "查看已结束的任务"} press={() => showArchive.set(!showArchive())} />
-          </View>
-          <If when={showArchive()}>
-            <Each of={archived()} key={r => r.id}>{r => <RoutineRow client={p.client} viewport={p.viewport} routine={r} refresh={p.refresh}
-              open={selected() === r().id} select={() => select(r().id)} />}</Each>
-          </If>
         </If>
       </View>
     </If>
@@ -127,7 +114,7 @@ function RoutineRow(p: { client: typeof Personal; viewport: Size; routine: () =>
           ctx.strokeStyle = dark() ? muted() : "#949494"; ctx.lineWidth = 1.25; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke(clock);
         }} />
         <View style={{ flex: 1 }}>
-          <Text style={{ ...listText(), color: dark() ? c.text : "#1d1d1d", numberOfLines: 1 }}>{r().title}</Text>
+          <Text style={{ ...listText(), color: profile.text, numberOfLines: 1 }}>{r().title}</Text>
           <Text style={{ ...listText(), numberOfLines: 1 }}>{schedule(r())}</Text>
         </View>
       </Button>

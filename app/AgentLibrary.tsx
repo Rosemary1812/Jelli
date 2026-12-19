@@ -1,13 +1,13 @@
-import { Canvas, Path2D, colorScheme, computed, Scroll, signal, Text, View } from "nsh";
+import { Canvas, Path2D, computed, Scroll, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import type { Personal } from "personal/native";
 import { agentFiles, fileDate, fileType, groupedFiles, type LibraryItem, type LibraryState } from "./library-data";
+import { dark, profile } from "./palette";
 
-const dark = () => colorScheme() === "dark";
-const text = () => dark() ? "#eeeeee" : "#232b32";
-const muted = () => dark() ? "#b1b4ba" : "#616c73";
-const well = () => dark() ? "#303034" : "#f3f3ef";
-const line = () => dark() ? "#414247" : "#e4e5e3";
+const text = () => dark() ? "#eeeeee" : profile.text;
+const muted = () => dark() ? "#b1b4ba" : profile.muted;
+const well = () => dark() ? "#303034" : "#1c1c1c0f";
+const line = () => dark() ? "#414247" : profile.line;
 const paths = {
   search: "M14 8a6 6 0 1 1-12 0a6 6 0 1 1 12 0 M12.5 12.5l5.5 5.5",
   document: "M4 2h8l4 4v12H4z M11 2v5h5 M7 11h6 M7 14h4",
@@ -24,12 +24,11 @@ function category(item: LibraryItem) {
   if (item.file.name.toLowerCase().endsWith(".svg")) return "图像";
   return { image: "图像", video: "视频", audio: "音频", file: "文档" }[item.file.kind];
 }
-export function AgentLibrary(p: { client: typeof Personal; state: LibraryState }) {
-  const query = signal("");
+export function AgentLibrary(p: { client: typeof Personal; state: LibraryState; query: string; onQuery: (value: string) => void }) {
   const error = signal(""), previewing = signal("");
   const library = computed(() => agentFiles(p.state));
   const filtered = computed(() => {
-    const needle = query().trim().toLocaleLowerCase();
+    const needle = p.query.trim().toLocaleLowerCase();
     return groupedFiles(library().files.filter(item =>
       `${item.file.name} ${fileType(item.file)}`.toLocaleLowerCase().includes(needle)));
   });
@@ -42,7 +41,7 @@ export function AgentLibrary(p: { client: typeof Personal; state: LibraryState }
   }
   return <View testID="agent-library" style={{ flex: 1, minHeight: 0, gap: 12 }}>
     <View style={{ flexDirection: "row", alignItems: "center", height: 36, gap: 8, paddingHorizontal: 10, borderRadius: 9, backgroundColor: well() }}>
-      <Icon name="search" /><Input testID="library-search" accessibilityLabel="搜索文件" placeholder={`搜索${p.state.settings.name}的文件`} value={query()} onChange={e => query.set(e.value)} style={{ flex: 1, minWidth: 0, height: 34, fontSize: 13, color: text() }} />
+      <Icon name="search" /><Input testID="library-search" accessibilityLabel="搜索文件" placeholder={`搜索${p.state.settings.name}的文件`} value={p.query} onChange={e => p.onQuery(e.value)} style={{ flex: 1, minWidth: 0, height: 34, fontSize: 13, color: text(), placeholderColor: dark() ? undefined : "#1c1c1c8f" }} />
     </View>
     <If when={error()}><Text testID="library-error" style={{ color: dark() ? "#efaaa0" : "#a34c40", fontSize: 12 }}>{error()}</Text></If>
     <Scroll testID="library-files" style={{ flex: 1 }} contentStyle={{ gap: 18, paddingBottom: 12 }}>
@@ -60,7 +59,7 @@ export function AgentLibrary(p: { client: typeof Personal; state: LibraryState }
           </View>
         </Button>}</Each>
       </View>}</Each>
-      <If when={!!query().trim() && !filtered().length}><Text style={{ color: muted(), fontSize: 13, paddingVertical: 12 }}>没有找到匹配的文件</Text></If>
+      <If when={!!p.query.trim() && !filtered().length}><Text style={{ color: muted(), fontSize: 13, paddingVertical: 12 }}>没有找到匹配的文件</Text></If>
       <If when={library().damaged}><Text style={{ color: muted(), fontSize: 12 }}>部分文件记录无法读取</Text></If>
     </Scroll>
   </View>;
