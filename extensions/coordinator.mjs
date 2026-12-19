@@ -7,7 +7,8 @@ async function call(method, args, signal) {
   if (body.error) throw new Error(body.error);
   return body.result;
 }
-const tools=JSON.parse(readFileSync(new URL("./tools.json",import.meta.url),"utf8"));
+const channelPrompt = process.env.PERSONAL_CHANNEL_PROMPT;
+const tools=JSON.parse(channelPrompt ? process.env.PERSONAL_CHANNEL_TOOLS : readFileSync(new URL("./tools.json",import.meta.url),"utf8"));
 export default function coordinator(pi){
   for(const {name,description,inputSchema} of tools){
     pi.registerTool({name,label:name,description,parameters:inputSchema,async execute(_id,args,signal){
@@ -20,6 +21,7 @@ export default function coordinator(pi){
     }});
   }
   pi.on("before_agent_start",async event=>{
+    if (channelPrompt) return {systemPrompt:channelPrompt};
     const context=await call("context",{});
     const prompt=typeof context.system_prompt==="string"&&context.system_prompt
       ? context.system_prompt

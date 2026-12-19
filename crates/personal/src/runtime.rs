@@ -87,6 +87,13 @@ fn start(app: &App, member: &Member, token: &str) -> Result<Process, String> {
             cmd.env("PI_CODING_AGENT_DIR", app.root.join("pi-profile"));
         }
     }
+    cmd.env_remove("PERSONAL_CHANNEL_PROMPT").env_remove("PERSONAL_CHANNEL_TOOLS");
+    if member.id == crate::channel::COORDINATOR {
+        cmd.env("PERSONAL_CHANNEL_PROMPT", include_str!("engine/channel.txt"));
+        if settings.kernel == "pi" {
+            cmd.env("PERSONAL_CHANNEL_TOOLS", include_str!("../../../extensions/channel-tools.json"));
+        }
+    }
     cmd.env("PERSONAL_KERNEL", &settings.kernel)
         .env("PERSONAL_ENDPOINT", format!("http://{}/rpc", app.address))
         .env("PERSONAL_ENGINE_TOKEN", token)
@@ -146,11 +153,11 @@ fn blocked(w: &Workspace, member: &Member) -> Option<String> {
     let mut background = 0;
     for actor in w.members.values().filter(|a| a.sending()) {
         active += 1;
-        if !actor.owner_id.is_empty() && actor.owner_id == member.owner_id {
+        if actor.id != crate::channel::COORDINATOR && !actor.owner_id.is_empty() && actor.owner_id == member.owner_id {
             background += 1;
         }
     }
-    if active >= PROCESS_LIMIT || (!member.owner_id.is_empty() && background >= BACKGROUND_LIMIT) {
+    if active >= PROCESS_LIMIT || (member.id != crate::channel::COORDINATOR && !member.owner_id.is_empty() && background >= BACKGROUND_LIMIT) {
         return Some("等待空闲执行位置".into());
     }
     w.writer_blocked(&member.id)
@@ -190,6 +197,7 @@ fn admit(w: &mut Workspace) -> Result<Vec<(Member, Input)>, String> {
         }
         let mode = q.permission_cap.unwrap_or(owner_permission)
             .min(owner_permission).min(member.permission).min(assigned_cap);
+        let mode = if aid == crate::channel::COORDINATOR { model::Permission::Ask } else { mode };
         // A manual retry must never gain permissions granted after this attempt.
         if q.assignment.is_none() && q.parent.is_empty() && !q.id.starts_with("routine:") {
             q.permission_cap = Some(mode);
@@ -218,7 +226,7 @@ fn admit(w: &mut Workspace) -> Result<Vec<(Member, Input)>, String> {
         member.settings = engine;
         member.session = session;
         member.permission = mode;
-        if let Some(t) = w.tasks.iter_mut().find(|t| Some(&t.id) == q.assignment.as_ref()) {
+        if !w.channel_inquiry(&q.id) && let Some(t) = w.tasks.iter_mut().find(|t| Some(&t.id) == q.assignment.as_ref()) {
             t.status = "running".into();
             t.session = member.session.clone();
             t.turn = q.id.clone();
@@ -282,7 +290,8 @@ pub fn schedule(app: App, jobs: mpsc::Receiver<()>) {
                     std::thread::sleep(Duration::from_secs(2));
                 }
                 app.wake_pending();
-                if outcome.status == "review" && outcome.reason.is_empty() {
+                if member.id != crate::channel::COORDINATOR && outcome.status == "review" && outcome.reason.is_empty()
+                    && !app.db.lock().unwrap().state.channel_inquiry(&input.id) {
                     app.notify_result(&member.id, &input.id, &outcome.body);
                 }
             });

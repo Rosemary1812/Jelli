@@ -318,6 +318,8 @@ pub struct AttentionItem {
 #[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Snapshot {
     #[serde(default)]
+    pub channel_pending: u32,
+    #[serde(default)]
     pub attention: Vec<AttentionItem>,
     #[serde(default)]
     pub running_session_count: u32,

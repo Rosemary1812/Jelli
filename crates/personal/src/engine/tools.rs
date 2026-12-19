@@ -1,9 +1,22 @@
 use super::*;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::LazyLock;
-pub static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../../extensions/tools.json")).unwrap()
-});
+fn schema(channel: bool) -> Value {
+    let raw = if channel {
+        include_str!("../../../../extensions/channel-tools.json")
+    } else {
+        include_str!("../../../../extensions/tools.json")
+    };
+    serde_json::from_str(raw).unwrap()
+}
+pub fn is_channel() -> bool {
+    env::var_os("PERSONAL_CHANNEL_PROMPT").is_some()
+}
+pub static SCHEMA: LazyLock<Value> = LazyLock::new(|| schema(is_channel()));
+// External engines receive only the private socket path, not adapter credentials.
+pub fn socket_name() -> &'static str {
+    if is_channel() { "channel-mcp" } else { "mcp" }
+}
 pub fn call(method: &str, args: Value) -> Result<Value> {
     let url = env::var("PERSONAL_ENDPOINT")?;
     let address = url
@@ -77,7 +90,7 @@ pub fn bridge() -> Result<tempfile::TempDir> {
         .prefix("tidepool-")
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in("/tmp")?;
-    let listener = UnixListener::bind(dir.path().join("mcp"))?;
+    let listener = UnixListener::bind(dir.path().join(socket_name()))?;
     thread::spawn(move || {
         for socket in listener.incoming().map_while(std::result::Result::ok) {
             thread::spawn(move || {
@@ -113,7 +126,13 @@ pub fn mcp(address: Option<&Path>) -> Result<()> {
                 json!({"protocolVersion":p["protocolVersion"],"capabilities":{"tools":{}},"serverInfo":{"name":"personal","version":"1"}})
             }
             "ping" => json!({}),
-            "tools/list" => json!({"tools":*SCHEMA}),
+            "tools/list" => {
+                let tools = match address {
+                    Some(path) => schema(path.ends_with("channel-mcp")),
+                    None => SCHEMA.clone(),
+                };
+                json!({"tools":tools})
+            }
             "tools/call" => {
                 let r = forward(address, p);
                 match r {
@@ -142,4 +161,15 @@ pub fn mcp(address: Option<&Path>) -> Result<()> {
         emit(reply);
     }
     Ok(())
+}
+
+#[test]
+fn channel_and_regular_roles_have_disjoint_tools() {
+    let channel = schema(true);
+    let names: Vec<_> = items(&channel).map(|t| field(t, "name")).collect();
+    assert_eq!(names, ["channel_context", "channel_commit"]);
+    let regular = schema(false);
+    assert!(!items(&regular).any(|t| names.contains(&field(t, "name"))));
+    let ask = items(&regular).find(|t| t["name"] == "task_ask").unwrap();
+    assert_eq!(ask["inputSchema"]["properties"]["channel"]["type"], "boolean");
 }

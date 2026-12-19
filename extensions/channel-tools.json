@@ -1,0 +1,44 @@
+[
+  {
+    "name": "channel_context",
+    "description": "读取本轮用户原话与引用、近期频道记录、可见成员和任务、未决请示、私下咨询结果。使用返回的标识，不能猜测 ID。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "channel_commit",
+    "description": "在了解本轮上下文后一次提交有依据的行动。每条分别选择合适的工作与措辞，不能替用户批准敏感操作。只在提交被拒绝且未执行时修正重试。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["answer", "message", "ask", "consult", "start", "say", "stop"],
+                "description": "answer 按 question_id 答复普通请示。message 给现有工作传达指导。ask 把用户追问转给执行者并将回复带回频道，不结案。consult 私下求证，收齐结果后继续协调。start 给 target_id 派发新任务，提供 title。say 对用户发言。stop 停止明确指定的任务。"
+              },
+              "text": {"type":"string","description":"给本接收者的实际内容。保留条件、否定、范围与例外，不夹带无关工作或隐私。"},
+              "question_id": {"type":"string","description":"原请示编号。"},
+              "task_id": {"type":"string","description":"针对已有任务时指定该任务编号。"},
+              "target_id": {"type":"string","description":"接收 Agent 的编号。"},
+              "mode": {"type":"string","enum":["queue","steer"],"description":"message 可以排队或即时补充。"},
+              "title": {"type":"string","description":"新任务标题。"}
+            },
+            "required": ["kind", "text"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["actions"],
+      "additionalProperties": false
+    }
+  }
+]

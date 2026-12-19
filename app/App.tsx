@@ -1,3 +1,5 @@
+import { Channel } from "./Channel";
+import { createChannel } from "./channel-state";
 import { Exchange, ExchangeLink, peerOf, type ExchangeTarget } from "./Exchange";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
@@ -113,6 +115,7 @@ function EngineSummary(p: { value: Settings; open: () => void }) {
   </View>;
 }
 function App(Personal: typeof native = native) {
+  const channel = createChannel(Personal);
   const simulated = Personal !== native;
   const mainAgentId = signal("");
   const appSettings = createGlobalSettings(simulated);
@@ -161,6 +164,7 @@ function App(Personal: typeof native = native) {
     try {
       const next = await Personal.snapshot(requested);
       if (mounted && version === conversationVersion && requested === agentId() && !(state()?.selectedAgentId === requested && next.sequence < (state()?.sequence ?? 0))) {
+        void channel.refresh(next.sequence);
         updateRoster(next);
         if (next.selectedAgentId !== state()?.selectedAgentId) {
           agentId.set(next.selectedAgentId); draft.set(Personal.draft(next.selectedAgentId));
@@ -312,7 +316,7 @@ function App(Personal: typeof native = native) {
     focusedApproval.set("");
     rosterOpen.set(false); searchOpen.set(false); searchQuery.set("");
     if (agentId() === id) {
-      exchange.set(null);
+      channel.active.set(false); exchange.set(null);
       if (ready && ready.sequence >= (state()?.sequence ?? 0)) { updateRoster(ready); state.set(ready); }
       return;
     }
@@ -342,7 +346,7 @@ function App(Personal: typeof native = native) {
     polling = undefined;
     arrivals.clear();
     batch(() => {
-      exchange.set(null); engineOpen.set(false); migrating.set(false);
+      channel.active.set(false); exchange.set(null); engineOpen.set(false); migrating.set(false);
       updateRoster(next);
       agentId.set(id); state.set(next); draft.set(Personal.draft(id)); reply.set(null);
       panel.set("closed"); selected.set(""); notice.set(""); connectionError.set("");
@@ -477,7 +481,7 @@ function App(Personal: typeof native = native) {
   }
   function AgentEntry(p: { agent: () => Agent; pinned?: boolean; result?: boolean }) {
     const small = () => compact() && !p.result;
-    const selected = () => agentId() === p.agent().id;
+    const selected = () => !channel.active() && agentId() === p.agent().id;
     return <Button testID={`${p.result ? "search-agent" : "agent"}-${p.agent().name}`} accessibilityLabel={`打开 ${p.agent().name}`} onPress={() => openAgent(p.agent().id)}
       tooltip={small() ? <Tooltip placement="right" delay={220} style={{ width: 268, paddingHorizontal: 10, paddingVertical: 9, gap: 4,
         borderRadius: 13, borderWidth: 1, borderColor: c.line, backgroundColor: c.card, boxShadow: "0 4px 14px rgba(0,0,0,0.10)" }}>
@@ -891,6 +895,16 @@ function App(Personal: typeof native = native) {
         <If when={state()?.setup === "ready"}><SidebarIcon kind="add" label="新建 Agent" onPress={startCreating} /></If>
       </View>
       <Each of={roster().filter(a => a.id === mainAgentId())}>{a => <AgentEntry agent={a} pinned />}</Each>
+      <If when={state()?.setup === "ready"}>
+        <Button testID="channel-entry" accessibilityLabel="请示频道" disabled={sending()} onPress={() => {
+          navigation++; focusedApproval.set(""); panel.set("closed"); exchange.set(null); reply.set(null); rosterOpen.set(false); void channel.open();
+        }} hoverStyle={{ backgroundColor: channel.active() ? c.rosterSelected : c.rosterHover }}
+          style={{ ...row, justifyContent: compact() ? "center" : "flex-start", backgroundColor: channel.active() ? c.rosterSelected : "transparent", paddingHorizontal: 10, minHeight: 42, borderRadius: 12 }}>
+          <Text style={{ color: c.muted, fontSize: 18 }}>#</Text>
+          <If when={!compact()}><Text style={{ flex: 1, color: c.text, fontSize: 15, fontWeight: "500" }}>请示频道</Text></If>
+          <If when={state()?.channelPending}><Text style={{ color: c.muted, fontSize: 13 }}>{state()?.channelPending}</Text></If>
+        </Button>
+      </If>
       <If when={state()?.attention.length}><View testID="attention" style={{ gap: 3, maxHeight: viewport().height * 0.24 }}>
         <Text style={{ fontSize: 12, fontWeight: "600", paddingHorizontal: 6, color: c.muted }}>等我处理</Text>
         <Scroll style={{ flexShrink: 1 }}><Each of={state()?.attention ?? []} key={a => a.agentId + "/" + a.id}>{item => <Button
@@ -911,6 +925,9 @@ function App(Personal: typeof native = native) {
         <SidebarIcon kind="github" label="打开 GitHub 仓库" onPress={() => { void openUrl("https://github.com/Rosemary1812/Tidepool").then(result => { if (!result.opened) { appSettings.error.set("无法打开 GitHub，请检查默认浏览器"); appSettings.open(); } }).catch(() => { appSettings.error.set("无法打开 GitHub，请检查默认浏览器"); appSettings.open(); }); }} />
       </View>
     </View></If>
+    <If when={!channel.active()} else={<Channel channel={channel} width={width()} fontSize={appSettings.fontSize()} narrow={viewport().width < 640}
+      name={agentName} mascot={agentMascot} tint={agentTint} participants={roster().map(a => a.id)}
+      toggleRoster={() => rosterOpen.set(!rosterOpen())} composition={value => composing.set(value)} />}>
     <View onLayout={e => chatColumn.set({ x: e.bounds.origin.x, width: e.bounds.size.width })} style={{ flex: 1 }}>
     <If when={exchange()} else={<View style={{ flex: 1 }}>
     <View style={{ height: headerHeight }} />
@@ -957,6 +974,7 @@ function App(Personal: typeof native = native) {
     }>{target => <Exchange target={target} me={agentId()} messages={transcript} size={appSettings.fontSize()} client={Personal}
       identity={identity} close={closeExchange} open={id => { if (id === agentId()) closeExchange(); else if (appearance(id)) openAgent(id); }} />}</If>
     </View>
+    </If>
     <If when={panel() === "profile" ? state() : null}>{current =>
       <View testID="task-panel" style={{ ...(viewport().width < 760 ? { position: "absolute", top: 0, right: 0, bottom: 0, width: Math.min(372, viewport().width) } : { width: 372 }),
         borderLeftWidth: 1, borderColor: profile.line, backgroundColor: profile.background }}>

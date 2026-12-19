@@ -387,7 +387,7 @@ impl Turn {
             "session/resume"
         } else {
             if self.state.is_object() {
-                if !history.is_empty() {
+                if !tools::is_channel() && !history.is_empty() {
                     if let Ok(clean) = tools::call("context", json!({"include_recent_messages": false})) {
                         system = prompt::render(&clean);
                     }
@@ -410,7 +410,7 @@ impl Turn {
             return Err("恢复的会话不匹配，补充尚未发送".into());
         }
         let session = acp.session.clone();
-        let send_system = should_send_system(
+        let send_system = tools::is_channel() || should_send_system(
             method,
             &previous_session,
             &session,
