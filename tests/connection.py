@@ -30,6 +30,7 @@ def fixture():
         elif method == 'initialized':
             continue
         elif method == 'account/read':
+            Path('account-read').touch()
             if mode == 'slow-account':
                 time.sleep(8.5)
             result = {'requiresOpenaiAuth': True, 'account': None if mode == 'no-login' else {'type': 'apiKey'}}
@@ -99,6 +100,18 @@ class ConnectionTest(unittest.TestCase):
         self.settings.update(codex_model='missing')
         self.assertIn('不可用', self.check('codex').stderr)
         self.assertEqual(json.loads(self.check('claude', action='models').stdout), [])
+
+    def test_codex_catalog_skips_account_read_but_probe_requires_login(self):
+        self.settings.update(codex_model='fixture-reasoner')
+        catalog = self.check('codex', 'no-login', action='models')
+        self.assertFalse((self.root / 'account-read').exists())
+        self.assertEqual(catalog.returncode, 0, catalog.stderr)
+        self.assertEqual(json.loads(catalog.stdout)[0]['id'], 'fixture-reasoner')
+
+        probe = self.check('codex', 'no-login')
+        self.assertTrue((self.root / 'account-read').exists())
+        self.assertNotEqual(probe.returncode, 0)
+        self.assertIn('codex login', probe.stderr)
 
     def test_slow_codex_account_lookup(self):
         proc = self.check('codex', 'slow-account')
