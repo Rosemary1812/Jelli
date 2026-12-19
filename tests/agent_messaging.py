@@ -248,6 +248,14 @@ def test():
             assert any(m["id"] == report_id and m["text"] == "我会继续补齐交付内容"
                        for m in snapshot["messages"])
 
+            for viewer in (star_id, mush_id):
+                rows = rpc("snapshot", agentId=viewer, includeExchanges=True)["messages"]
+                private = [(m["exchange_from"], m["exchange_to"], m["text"])
+                           for m in rows if m.get("exchange_from")]
+                assert private == [(star_id, mush_id, "问问你还差什么"),
+                                   (mush_id, star_id, "还差单测与文档")], private
+                assert any(m["id"] == report_id for m in rows) == (viewer == mush_id)
+
             # Check delivery status + reply via agent_message_status
             check = chat_wait(star_id, f"查投递 ACT:CHECK_MSG:Mushroom:{mid} ACT:REPLY:CHECKED", "STAR")
             st = check["tools"]["status"]
