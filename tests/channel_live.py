@@ -52,6 +52,8 @@ def verify(kernel, home):
         "展厅样稿的开场是故事还是直接演示？": None,
         "展厅样稿的标题用宋体还是黑体？": "黑体",
     }
+    if kernel == "pi":
+        subprocess.run([daemon, "use-codex-login"], env=env, check=True)
     proc = start()
     try:
         until(lambda: (home / "endpoint.json").exists(), "daemon startup", 10)
