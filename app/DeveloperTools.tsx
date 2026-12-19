@@ -2,8 +2,8 @@ import { type JSX, cleanup, keymap, Scroll, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Personal } from "personal/native";
 import { c, row } from "./palette";
-import { Note, SettingButton } from "./SettingsControls";
-import { DebugMonitor, type DebugEvent } from "./DebugMonitor";
+import { Note, SettingButton, SettingSwitch } from "./SettingsControls";
+import { DebugMonitor, EventSummary, type DebugEvent } from "./DebugMonitor";
 import { createSimulation, scenes } from "./simulation";
 import { DebugCapture } from "./DebugCapture";
 
@@ -55,12 +55,24 @@ export function createDeveloperTools(snapshot: () => Snapshot | null, render?: R
       minSize: { width: 580, height: 420 }, closeOnPress: true,
     }).focus();
   }
+  const recent = () => events().slice(-5).reverse();
+  function route(event: DebugEvent) {
+    const agents = snapshot()?.agents;
+    return [event.from, event.to].filter(Boolean).map(id => agents?.find(a => a.id === id)?.name ?? id).join(" → ");
+  }
   function toggle() {
     void command(enabled() ? "disable" : "enable");
   }
   if (render) cleanup(keymap.bind("mod+alt+d", open, { when: "always" }));
   if (render) cleanup(() => { revision++; clearInterval(timer); Window.get(id)?.close(); });
-  return { enabled, toggle, open, error, busy };
+  return { enabled, toggle, open, error, busy, recent, route };
+}
+
+function DebugRule(p: { label: string; text: string }) {
+  return <View style={{ ...row, alignItems: "flex-start", borderTopWidth: 1, borderColor: c.line, paddingVertical: 13 }}>
+    <Text style={{ width: 78, fontSize: 13, lineHeight: 19, fontWeight: "500", color: c.text }}>{p.label}</Text>
+    <View style={{ flex: 1 }}><Note text={p.text} /></View>
+  </View>;
 }
 
 export function DeveloperSettings(p: { tools: ReturnType<typeof createDeveloperTools>; close: () => void }) {
@@ -68,15 +80,25 @@ export function DeveloperSettings(p: { tools: ReturnType<typeof createDeveloperT
   return <View style={{ gap: 14 }}>
     <View style={{ ...row, justifyContent: "space-between" }}>
       <Text style={{ fontSize: 15, fontWeight: "600", color: c.text }}>调试模式</Text>
-      <SettingButton label={d.enabled() ? "关闭调试" : "开启调试"} disabled={d.busy()} selected={d.enabled()} onPress={d.toggle} />
+      <SettingSwitch id="debug-switch" label={d.enabled() ? "关闭调试" : "开启调试"}
+        checked={d.enabled()} disabled={d.busy()} change={d.toggle} />
     </View>
-    <Note text="开启后，后台在内存中记录最近 500 条事件，不采集消息正文和工具参数。关闭窗口仍会记录，关闭调试会清空记录。" />
+    <View>
+      <DebugRule label="记录范围" text="开启后，后台在内存中记录最近 500 条事件。" />
+      <DebugRule label="隐私" text="不采集消息正文和工具参数。" />
+      <DebugRule label="清空规则" text="关闭窗口仍会记录，关闭调试会清空记录。" />
+    </View>
     <If when={d.error()}><Note text={d.error()} error /></If>
     <If when={d.enabled()}>
-      <View style={{ ...row, borderTopWidth: 1, borderColor: c.line, paddingTop: 12 }}>
+      <View style={{ ...row, borderTopWidth: 1, borderColor: c.line, paddingTop: 12, flexWrap: "wrap" }}>
+        <Text style={{ flex: 1, fontSize: 14, fontWeight: "600", color: c.text }}>最近事件</Text>
         <SettingButton label="打开开发者工具" onPress={() => { p.close(); d.open(); }} />
         <Note text="⌘ ⌥ D" />
       </View>
+      <If when={!d.recent().length}><Note text="暂无相关事件" /></If>
+      <Each of={d.recent()} key={e => e.id}>{event =>
+        <EventSummary event={event()} route={d.route(event())} />
+      }</Each>
     </If>
   </View>;
 }

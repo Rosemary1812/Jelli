@@ -1,10 +1,10 @@
 import type { Personal } from "personal/native";
 import { DeveloperSettings, type createDeveloperTools } from "./DeveloperTools";
 import { Scroll, setColorScheme, signal, Storage, Text, View } from "nsh";
-import { Button, Dialog, Switch } from "nsh/base";
+import { Button, Dialog } from "nsh/base";
 import manifest from "./nsh.json";
-import { c, dark, row } from "./palette";
-import { Note, selectionShadow, SettingButton, SettingSegment } from "./SettingsControls";
+import { c, row } from "./palette";
+import { Note, selectionShadow, SettingButton, SettingSegment, SettingSwitch } from "./SettingsControls";
 import { LocalEngines } from "./LocalEngines";
 import { LocalUsage } from "./LocalUsage";
 
@@ -83,28 +83,40 @@ export function GlobalSettings(p: { channelEnabled: boolean; setChannelEnabled: 
     finally { savingChannel.set(false); }
   }
   const width = () => Math.min(764, p.viewport.width - 24);
-  const height = () => Math.min(480, p.viewport.height - 28);
+  const navigation = signal(0), header = signal(0), developerBody = signal(0);
+  const height = () => {
+    const available = p.viewport.height - 28;
+    if (s.section() !== "developer" || !developerBody()) return Math.min(480, available);
+    // Include the dialog padding, section padding and gap between the heading and scroll area.
+    const content = header() + 14 + developerBody() + 16;
+    const inner = compact() ? navigation() + 12 + content : Math.max(navigation(), content);
+    return Math.min(available, 600, Math.ceil(inner) + 24);
+  };
   const segments = () => ({ ...row, alignSelf: "flex-start" as const, backgroundColor: c.well, borderRadius: 11, padding: 3, gap: 0 });
   const compact = () => width() < 580;
   return <Dialog testID="app-settings" accessibilityLabel="水母设置" onOpenChange={e => { if (!e.open) s.close(); }}
     backdropStyle={{ backgroundColor: "#00000030" }}
     style={{ position: "absolute", top: (p.viewport.height - height()) / 2, left: (p.viewport.width - width()) / 2,
       width: width(), height: height(), padding: 12, gap: 12, flexDirection: compact() ? "column" : "row", borderRadius: 18, backgroundColor: c.card }}>
-    <View style={{ width: compact() ? "100%" : 166, backgroundColor: c.sidebar, padding: 8, gap: 4, borderRadius: 12 }}>
-      <If when={!compact()}><Text style={{ padding: 10, marginBottom: 8, fontSize: 18, fontWeight: "600", color: c.text }}>水母设置</Text></If>
-      <View style={{ flexDirection: compact() ? "row" : "column", flexWrap: compact() ? "wrap" : "nowrap", gap: 3 }}>
-        <Each of={[...sections]}>{item => <Button accessibilityLabel={item().label} testID={`settings-tab-${item().id}`}
-          onPress={() => s.section.set(item().id)} hoverStyle={{ backgroundColor: s.section() === item().id ? c.lift : c.well }}
-          style={{ paddingHorizontal: 12, paddingVertical: 9, borderRadius: 9, backgroundColor: s.section() === item().id ? c.lift : "transparent",
-            boxShadow: s.section() === item().id ? selectionShadow() : "none" }}>
-          <Text style={{ fontSize: 14, fontWeight: s.section() === item().id ? "500" : "400", color: s.section() === item().id ? c.text : c.muted }}>{item().label}</Text>
-        </Button>}</Each>
+    <View style={{ width: compact() ? "100%" : 166, backgroundColor: c.sidebar, padding: 8, borderRadius: 12 }}>
+      <View style={{ gap: 4 }} onLayout={e => navigation.set(e.bounds.size.height + 16)}>
+        <If when={!compact()}><Text style={{ padding: 10, marginBottom: 8, fontSize: 18, fontWeight: "600", color: c.text }}>水母设置</Text></If>
+        <View style={{ flexDirection: compact() ? "row" : "column", flexWrap: compact() ? "wrap" : "nowrap", gap: 3 }}>
+          <Each of={[...sections]}>{item => <Button accessibilityLabel={item().label} testID={`settings-tab-${item().id}`}
+            onPress={() => s.section.set(item().id)} hoverStyle={{ backgroundColor: s.section() === item().id ? c.lift : c.well }}
+            style={{ paddingHorizontal: 12, paddingVertical: 9, borderRadius: 9, backgroundColor: s.section() === item().id ? c.lift : "transparent",
+              boxShadow: s.section() === item().id ? selectionShadow() : "none" }}>
+            <Text style={{ fontSize: 14, fontWeight: s.section() === item().id ? "500" : "400", color: s.section() === item().id ? c.text : c.muted }}>{item().label}</Text>
+          </Button>}</Each>
+        </View>
       </View>
     </View>
     <View style={{ flex: 1, gap: 14, paddingHorizontal: compact() ? 4 : 12, paddingVertical: 8 }}>
-      <View style={row}><Text style={{ flex: 1, fontSize: 22, fontWeight: "600", color: c.text }}>{sections.find(item => item.id === s.section())?.label}</Text>
+      <View onLayout={e => header.set(e.bounds.size.height)} style={{ gap: 14 }}>
+        <View style={row}><Text style={{ flex: 1, fontSize: 22, fontWeight: "600", color: c.text }}>{sections.find(item => item.id === s.section())?.label}</Text>
         <SettingButton label="关闭应用设置" text="×" onPress={s.close} /></View>
-      <If when={s.error()}><Note error text={s.error()} /></If>
+        <If when={s.error()}><Note error text={s.error()} /></If>
+      </View>
       <If when={s.section() === "engines"}><LocalEngines client={p.client} /></If>
       <If when={s.section() === "usage"}><LocalUsage client={p.client} /></If>
       <If when={s.section() === "general"}><Scroll style={{ flex: 1 }} contentStyle={{ gap: 20 }}>
@@ -126,18 +138,19 @@ export function GlobalSettings(p: { channelEnabled: boolean; setChannelEnabled: 
             <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>请示频道</Text>
             <Note text="在侧栏集中查看和回复多个 Agent 的请示。关闭后保留频道记录。" />
           </View>
-          <Switch testID="channel-switch" accessibilityLabel={p.channelEnabled ? "关闭请示频道" : "开启请示频道"}
-            checked={p.channelEnabled} disabled={savingChannel()} onChange={e => { void toggleChannel(e.checked); }}
-            hitSlop={5} style={{ padding: 2, borderRadius: 12 }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
-            trackStyle={{ width: 32, height: 20, borderRadius: 10, backgroundColor: p.channelEnabled ? "#187ff8" : dark() ? "#63666d" : "#dedede" }}
-            thumbStyle={{ position: "absolute", top: 2, left: p.channelEnabled ? 14 : 2, width: 16, height: 16, borderRadius: 8, backgroundColor: "#ffffff", boxShadow: "0 0.5px 1.6px rgba(0,0,0,0.12)" }} />
+          <SettingSwitch id="channel-switch" label={p.channelEnabled ? "关闭请示频道" : "开启请示频道"}
+            checked={p.channelEnabled} disabled={savingChannel()} change={toggleChannel} />
         </View>
       </If>
       <If when={s.section() === "shortcuts"}><Scroll style={{ flex: 1 }}><Each of={[
         { action: "搜索 Agent", keys: "⌘ K" }, { action: "打开首个搜索结果", keys: "Return" },
         { action: "发送消息", keys: "Return" }, { action: "关闭搜索、引用回复或事项面板", keys: "Esc" },
       ]}>{item => <View style={{ ...row, paddingVertical: 12, borderBottomWidth: 1, borderColor: c.line }}><Text style={{ flex: 1, color: c.text, fontSize: 14 }}>{item().action}</Text><Text style={{ color: c.muted, fontSize: 13 }}>{item().keys}</Text></View>}</Each></Scroll></If>
-      <If when={s.section() === "developer"}><DeveloperSettings tools={p.developer} close={s.close} /></If>
+      <If when={s.section() === "developer"}><Scroll style={{ flex: 1 }}>
+        <View onLayout={e => developerBody.set(e.bounds.size.height)}>
+          <DeveloperSettings tools={p.developer} close={s.close} />
+        </View>
+      </Scroll></If>
       <If when={s.section() === "about"}><View style={{ gap: 8 }}><Text style={{ fontSize: 20, fontWeight: "600", color: c.text }}>Jelli · 水母</Text>
         <Note text={`版本 ${manifest.version}`} /><Note text="与本机 Agent 聊天，管理它们的任务和记忆。" /></View></If>
     </View>

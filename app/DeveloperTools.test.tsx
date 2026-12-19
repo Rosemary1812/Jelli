@@ -6,7 +6,10 @@ test("developer tools are opt-in and close when disabled", async () => {
   await app.press("设置");
   await app.press("开发者");
   expect(app.shows("打开开发者工具")).toBe(false);
-  await app.press("开启调试");
+  await app.waitFor("开启调试");
+  await app.press("id:debug-switch");
+  await app.waitFor("关闭调试");
+  await app.waitFor("暂无相关事件");
   await app.waitFor("打开开发者工具");
   await app.press("打开开发者工具");
   const tools = app.window("developer-tools");
@@ -51,6 +54,7 @@ test("developer tools are opt-in and close when disabled", async () => {
   await app.press("开发者");
   await app.press("关闭调试");
   await app.waitFor("开启调试");
+  expect(app.shows("最近事件")).toBe(false);
   await app.waitUntil(() => !tools.state());
   expect(app.shows("打开开发者工具")).toBe(false);
 }, 90000);
