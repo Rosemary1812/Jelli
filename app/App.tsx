@@ -217,9 +217,10 @@ function App(Personal: typeof native = native) {
     return rows.map(m => ({ m, time: timestamp(m.at) ?? 0 }))
       .sort((a, b) => a.time - b.time).map(entry => entry.m);
   });
-  const messages = computed(() => timeline().filter(m =>
+  const transcript = computed(() => timeline().filter(m =>
     m.text || m.content?.length || (m.role === "user" && ["paused", "unconfirmed", "failed", "interrupted"].includes(m.status)) || cards().has(m.id)
   ));
+  const messages = computed(() => transcript().filter(m => !m.exchangeFrom || m.exchangeFrom !== agentId()));
   const byId = computed(() => new Map(messages().filter(m => !peerOf(m, agentId())).map(m => [m.id, m])));
   // Consecutive replies to one message share the same inline excerpt.
   const excerpts = computed(() => {
@@ -790,7 +791,7 @@ function App(Personal: typeof native = native) {
     <If when={messages().length > 0}>
       <List testID="messages" ref={list} each={messages()} keyExtractor={m => m.id} estimatedItemSize={100} initialScrollAtEnd maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 60 }} style={{ flex: 1, marginTop: -underlap() }} contentStyle={{ paddingTop: underlap() + 10, paddingBottom: 12 }}>{item =>
         <If when={peerOf(item(), agentId())} else={<MessageRow message={item} />}>
-          <ExchangeLink message={item} me={agentId()} identity={identity} open={target => exchange.set(target)} />
+          <ExchangeLink message={item} identity={identity} open={target => exchange.set(target)} />
         </If>
       }</List>
     </If>
@@ -824,7 +825,7 @@ function App(Personal: typeof native = native) {
     <If when={reply()}><View style={{ position: "absolute", top: transcriptTop(), bottom: 0, right: 0, left: 0, pointerEvents: "none",
       backdropFilter: "blur(14px)", maskImage: "linear-gradient(white, white)" }} /></If>
     </View>
-    }>{target => <Exchange target={target} me={agentId()} messages={messages} size={appSettings.fontSize()} client={Personal}
+    }>{target => <Exchange target={target} me={agentId()} messages={transcript} size={appSettings.fontSize()} client={Personal}
       identity={identity} close={closeExchange} open={id => { if (id === agentId()) closeExchange(); else if (appearance(id)) openAgent(id); }} />}</If>
     </View>
     <If when={panel() === "profile" ? state() : null}>{current =>

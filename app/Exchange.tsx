@@ -16,16 +16,15 @@ export function peerOf(m: Message, me: string) {
   return m.exchangeFrom === me ? m.exchangeTo : m.exchangeTo === me ? m.exchangeFrom : "";
 }
 
-export function ExchangeLink(p: { message: () => Message; me: string; identity: (id: string) => Identity; open: (target: ExchangeTarget) => void }) {
-  const peer = () => peerOf(p.message(), p.me);
+export function ExchangeLink(p: { message: () => Message; identity: (id: string) => Identity; open: (target: ExchangeTarget) => void }) {
+  const peer = () => p.message().exchangeFrom;
   const other = () => p.identity(peer());
-  const label = () => p.message().exchangeFrom === p.me ? "已联系" : "消息来自";
   return <View style={{ width: "100%", maxWidth: 640, alignSelf: "center", paddingHorizontal: 24, paddingVertical: 2, alignItems: "flex-start" }}>
-    <Button testID={`exchange-${p.message().id}`} accessibilityLabel={`${label()} ${other().name}`}
+    <Button testID={`exchange-${p.message().id}`} accessibilityLabel={`消息来自 ${other().name}`}
       onPress={() => p.open({ peer: peer(), anchor: p.message().id })}
       style={{ ...row, gap: 5, paddingHorizontal: 9, paddingVertical: 6, borderRadius: 14, maxWidth: "100%" }}
       hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ backgroundColor: c.selected }}>
-      <Text style={{ fontSize: 13, color: c.muted }}>{label()}</Text>
+      <Text style={{ fontSize: 13, color: c.muted }}>消息来自</Text>
       <Avatar size={20} state="idle" static mascot={other().mascot} tint={other().tint} />
       <Text style={{ fontSize: 13, color: c.muted, flexShrink: 1, numberOfLines: 1 }}>{other().name}</Text>
     </Button>
