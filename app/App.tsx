@@ -1021,7 +1021,7 @@ function App(Personal: typeof native = native) {
       </View>
       <If when={state()?.setup === "ready"}><Composer inReply /></If>
     </Dialog></If>
-    <If when={engineOpen() && state()}><AgentEngineEditor client={Personal} manage={resume => appSettings.open("engines", resume)} agentId={agentId()} viewport={viewport()} mascot={agentMascot(agentId())} tint={agentTint(agentId())} value={state()?.settings ?? defaultSettings} close={() => engineOpen.set(false)} /></If>
+    <If when={engineOpen() && state()}><AgentEngineEditor client={Personal} refresh={readSnapshot} manage={resume => appSettings.open("engines", resume)} agentId={agentId()} viewport={viewport()} mascot={agentMascot(agentId())} tint={agentTint(agentId())} value={state()?.settings ?? defaultSettings} close={() => engineOpen.set(false)} /></If>
     <If when={creating()}>{animal => <IdentityEditor client={Personal} viewport={viewport()} mascot={animal()} tint={mascots[animal()].fill} name=""
       mainKernel={appearance(mainAgentId())?.kernel ?? ""}
       save={async (name, mascot, tint, engine) => {

@@ -49,7 +49,7 @@ function Command(p: { id: string; label: string; title?: string; disabled?: bool
   </Button>;
 }
 
-export function AgentEngineEditor(p: { client: typeof Personal; agentId: string; value: Settings; mascot: Mascot; tint: string; viewport: { width: number; height: number }; manage: (resume: () => void) => void; close: () => void }) {
+export function AgentEngineEditor(p: { client: typeof Personal; agentId: string; value: Settings; mascot: Mascot; tint: string; viewport: { width: number; height: number }; manage: (resume: () => void) => void; refresh: () => Promise<void>; close: () => void }) {
   const id = p.agentId, original = p.value;
   const draft = signal<Settings>({ ...original });
   const managing = signal(false);
@@ -138,6 +138,7 @@ export function AgentEngineEditor(p: { client: typeof Personal; agentId: string;
     saving.set(true); error.set("");
     try {
       await p.client.switchEngine(id, draft());
+      if (active) await p.refresh();
       if (active) p.close();
     } catch (e) { if (active) error.set(String(e)); }
     finally { if (active) saving.set(false); }
