@@ -5,7 +5,10 @@ test("live workspace: profile library navigation", async () => {
   await app.waitFor("id:avatar");
   await app.screenshot(".local/verification-evidence/live-before.png");
   await app.press("id:avatar");
+  await app.waitFor("id:routines-section");
+  await app.press("id:profile-library");
   await app.waitFor("id:agent-library");
+  expect(app.shows("id:routines-section")).toBe(false);
   expect(app.shows("活动")).toBe(false);
   await app.screenshot(".local/verification-evidence/live-library.png");
   await app.press("关闭事项面板");

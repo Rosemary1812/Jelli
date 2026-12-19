@@ -22,3 +22,10 @@ export const c = {
   get rosterMuted() { return dark() ? "#aaa6ae" : "#89838b"; },
 };
 export const row: ViewStyle = { flexDirection: "row", alignItems: "center", gap: 8 };
+
+export const profile = {
+  get background() { return dark() ? c.sidebar : "#f5f5f5"; },
+  get text() { return dark() ? c.text : "#1c1c1c"; },
+  get muted() { return dark() ? c.muted : "#1c1c1cad"; },
+  get line() { return dark() ? c.line : "#1c1c1c14"; },
+};

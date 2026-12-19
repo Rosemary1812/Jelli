@@ -30,7 +30,7 @@ test("parallel tasks: direct a running task and stop its sibling", async () => {
   await app.waitFor(running("first"));
   await app.waitFor(running("second"));
   await app.press("id:avatar");
-  await app.waitFor("id:agent-library");
+  await app.waitFor("id:routines-section");
   expect(app.shows(composer)).toBe(false);
   await app.press("关闭事项面板");
   await app.press(running("first"));
