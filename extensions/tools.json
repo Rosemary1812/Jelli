@@ -805,7 +805,7 @@
   },
   {
     "name": "task_ask",
-    "description": "子任务执行中需要上级 Agent 或用户做选择/澄清时发起结构化提问（可附可选项列表）；涉及高危或敏感决策时设 sensitive=true 强制由用户本人确认。",
+    "description": "执行中需要上级 Agent 或用户做选择/澄清时发起结构化提问。自行决定是否需要用户亲自拍板并在频道请示。高危或敏感决策设 sensitive=true，由用户本人直接确认。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -819,6 +819,10 @@
             "type": "string"
           },
           "description": "可选，推荐候选项列表"
+        },
+        "channel": {
+          "type": "boolean",
+          "description": "公开向用户请示时设 true。仅用于需要用户决定、适合公开的普通问题；不发送进度、私密材料或敏感审批。"
         },
         "sensitive": {
           "type": "boolean",

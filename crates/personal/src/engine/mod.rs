@@ -276,13 +276,16 @@ impl Turn {
         Ok(())
     }
     fn run(&mut self, message: &str) -> Result<()> {
-        let context = tools::call("context", json!({}))?;
+        let context = match env::var("PERSONAL_CHANNEL_PROMPT") {
+            Ok(prompt) => json!({"system_prompt":prompt}),
+            Err(_) => tools::call("context", json!({}))?,
+        };
         let system = context["system_prompt"]
             .as_str()
             .map(ToOwned::to_owned)
             .unwrap_or_else(|| prompt::render(&context));
         let bridge = tools::bridge()?;
-        let address = bridge.path().join("mcp");
+        let address = bridge.path().join(tools::socket_name());
         let mut argv = self.argv.clone();
         match self.kernel.as_str() {
             "codex" => argv.push("app-server".into()),

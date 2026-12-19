@@ -71,6 +71,9 @@ impl Turn {
                     {
                         opts["model"] = json!(model)
                     }
+                    if tools::is_channel() {
+                        opts["config"] = json!({"features":{"shell_tool":false, "multi_agent":false},"web_search":"disabled"});
+                    }
                     let method = if self.state["tool_schema"] == schema {
                         opts["threadId"] = json!(required(&self.state, "session")?);
                         total = self.state["reported_total"].clone();
@@ -225,6 +228,9 @@ impl Turn {
         ]
         .map(String::from)
         .to_vec();
+        if tools::is_channel() {
+            args.extend(["--tools".into(), String::new()]);
+        }
         if let Ok(model) = env::var("PERSONAL_CLAUDE_MODEL")
             && !model.is_empty()
         {
