@@ -11,12 +11,8 @@ const weekdays = ["", "一", "二", "三", "四", "五", "六", "日"];
 const muted = () => dark() ? "#b5b2bc" : profile.muted;
 const ended = (r: Routine) => ["completed", "cancelled"].includes(r.state);
 
-function failed(r: Routine) { return r.state === "completed" && r.history[0]?.includes("failed"); }
-
 function schedule(r: Routine) {
   if (r.state === "queued") return "排队中";
-  if (r.state === "cancelled") return "已取消";
-  if (r.state === "completed") return failed(r) ? "执行失败" : "已触发";
   if (!r.enabled) return "已暂停";
   if (r.frequency === "once") {
     const at = Date.parse(r.nextAt);
@@ -52,30 +48,20 @@ function Link(p: { label: string; press: () => void; danger?: boolean }) {
 type Size = { width: number; height: number };
 
 export function RoutinesSection(p: { client: typeof Personal; viewport: Size; snapshot: () => Snapshot | null; refresh: () => Promise<void> }) {
-  const expanded = signal(false), selected = signal(""), showArchive = signal(false);
+  const expanded = signal(false), selected = signal("");
   const routines = computed(() => (p.snapshot()?.routines ?? [])
     .filter(r => !ended(r))
     .sort((a,b) => Number(b.enabled) - Number(a.enabled) || Date.parse(a.nextAt) - Date.parse(b.nextAt)));
-  const archived = computed(() => (p.snapshot()?.routines ?? []).filter(ended));
   const visible = () => expanded() ? routines() : routines().slice(0, 5);
   function select(id: string) { selected.set(selected() === id ? "" : id); }
   return <View testID="routines-section" style={{ gap: 12 }}>
     <Text style={{ fontSize: 14, fontWeight: "600", color: profile.text }}>定时任务</Text>
-    <If when={routines().length || archived().length}>
+    <If when={routines().length}>
       <View style={{ backgroundColor: dark() ? c.card : "transparent", borderRadius: 14, borderWidth: 1, borderColor: dark() ? c.line : "transparent", paddingVertical: 4, paddingHorizontal: 5 }}>
         <Each of={visible()} key={r => r.id}>{r => <RoutineRow client={p.client} viewport={p.viewport} routine={r} refresh={p.refresh}
           open={selected() === r().id} select={() => select(r().id)} />}</Each>
         <If when={routines().length > 5}>
           <View style={{ alignItems: "center", paddingTop: 4 }}><Link label={expanded() ? "收起" : "查看更多"} press={() => expanded.set(!expanded())} /></View>
-        </If>
-        <If when={archived().length > 0}>
-          <View style={{ alignItems: "center" }}>
-            <Link label={showArchive() ? "收起已结束的任务" : "查看已结束的任务"} press={() => showArchive.set(!showArchive())} />
-          </View>
-          <If when={showArchive()}>
-            <Each of={archived()} key={r => r.id}>{r => <RoutineRow client={p.client} viewport={p.viewport} routine={r} refresh={p.refresh}
-              open={selected() === r().id} select={() => select(r().id)} />}</Each>
-          </If>
         </If>
       </View>
     </If>
@@ -118,7 +104,7 @@ function RoutineRow(p: { client: typeof Personal; viewport: Size; routine: () =>
         }} />
         <View style={{ flex: 1, gap: 2 }}>
           <Text style={{ color: profile.text, fontSize: 13, numberOfLines: 1 }}>{r().title}</Text>
-          <Text style={{ color: !dark() && failed(r()) ? "#cd2834" : muted(), fontSize: 13, numberOfLines: 1 }}>{schedule(r())}</Text>
+          <Text style={{ color: muted(), fontSize: 13, numberOfLines: 1 }}>{schedule(r())}</Text>
         </View>
       </Button>
       <If when={!once() && !ended(r())}>
