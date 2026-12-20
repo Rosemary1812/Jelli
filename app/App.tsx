@@ -656,9 +656,6 @@ function App(Personal: typeof native = native) {
       style={{ flexDirection: p.primary || small() ? "column" : "row", alignItems: "center", gap: 9, padding: small() ? 5 : 10, minHeight: small() ? 52 : 66, borderRadius: small() ? 13 : 16, backgroundColor: selected() ? c.rosterSelected : "transparent", alignSelf: p.primary || small() ? "center" : "stretch", width: small() ? 52 : p.primary ? 108 : undefined }}>
       <View>
         <Avatar id={`roster-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={p.primary && !small() ? 64 : 42} state={rosterState(p.agent())} static={rosterState(p.agent()) === "idle"} />
-        <If when={p.agent().id === mainAgentId()}><View testID={"main-badge-" + p.agent().id} style={{ position: "absolute", left: -2, bottom: 0, borderRadius: 8, width: 16, height: 16, alignItems: "center", justifyContent: "center", backgroundColor: c.sidebar }}>
-          <Text style={{ fontSize: 12, color: c.muted }}>★</Text>
-        </View></If>
         <If when={marker() && (small() || p.primary)}><View testID={`corner-${marker()}-${p.agent().id}`} style={{ position: "absolute", right: 1, bottom: 1, width: 12, height: 12, borderRadius: 6, borderWidth: 2, borderColor: selected() ? c.rosterSelected : c.sidebar, backgroundColor: dotColor() }} /></If>
       </View>
       <If when={!small()}><View style={{ flex: p.primary ? undefined : 1, gap: 4 }}>
