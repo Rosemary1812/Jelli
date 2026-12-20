@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 
 // Run with tests/ui_fixture.py in a fresh workspace.
 test("the experimental channel starts hidden and keeps its draft across disable and re-enable", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, reducedMotion: true });
   await app.waitFor("id:agent-小满");
   expect(app.shows("id:channel-entry")).toBe(false);
   async function toggle(enable: boolean) {

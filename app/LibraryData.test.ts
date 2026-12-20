@@ -1,7 +1,9 @@
+import { language } from "./i18n";
 import { expect, test } from "nsh/test";
 import { agentFiles, groupedFiles, type LibraryState } from "./library-data";
 
 test("legacy, mixed and delegated file groups retain only the selected agent's files", () => {
+  language.set("zh-CN");
   const now = new Date(2026, 11, 11, 12);
   const earlier = new Date(2026, 11, 9, 13);
   const file = { name: "0-简报.md", path: "/attachments/group/0-简报.md", kind: "file", id: "1", size: 5 };

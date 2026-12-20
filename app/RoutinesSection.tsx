@@ -1,3 +1,4 @@
+import { t, localizeError } from "./i18n";
 import { Canvas, Scroll, computed, Path2D, signal, Text, View } from "nsh";
 import { Button, Dialog, Input, Switch } from "nsh/base";
 import type { Personal } from "personal/native";
@@ -14,30 +15,33 @@ const ended = (r: Routine) => ["completed", "cancelled"].includes(r.state);
 
 function displayTime(time: string) {
   const hour = Number(time.slice(0, 2));
-  return `${hour < 12 ? "上午" : "下午"} ${hour % 12 || 12}:${time.slice(3, 5)}`;
+  const clock = `${hour % 12 || 12}:${time.slice(3, 5)}`;
+  return t(`${hour < 12 ? "上午" : "下午"} ${clock}`, `${clock} ${hour < 12 ? "AM" : "PM"}`);
 }
 
 function schedule(r: Routine) {
-  if (r.state === "queued") return "排队中";
-  if (!r.enabled) return "已暂停";
+  if (r.state === "queued") return t("排队中", "Queued");
+  if (!r.enabled) return t("已暂停", "Paused");
   if (r.frequency === "once") {
     const at = Date.parse(r.nextAt);
-    const day = dayLabel(at).replace(/ /g, "");
-    return `${day} ${displayTime(clockTime(at))} · 仅一次`;
+    const day = t(dayLabel(at).replace(/ /g, ""), dayLabel(at));
+    return `${day} ${displayTime(clockTime(at))} · ${t("仅一次", "Once")}`;
   }
-  return `${repeatDays(r)} ${displayTime(r.time)} 左右`;
+  const time = displayTime(r.time);
+  return `${repeatDays(r)} ${t(`${time} 左右`, `around ${time}`)}`;
 }
 
 function repeatDays(r: Routine) {
-  return r.frequency === "daily" ? "每天" : r.weekdays.join(",") === "1,2,3,4,5" ? "工作日"
-    : "每周" + r.weekdays.map(d => weekdays[d]).join("、");
+  return r.frequency === "daily" ? t("每天", "Daily") : r.weekdays.join(",") === "1,2,3,4,5" ? t("工作日", "Weekdays")
+    : t("每周" + r.weekdays.map(d => weekdays[d]).join("、"),
+      r.weekdays.map(d => ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][d]).join(", "));
 }
 
 function historyLine(value: string) {
   const [seconds, detail] = value.split(" · ");
   const time = Number(seconds) * 1000;
   const status = detail.trim().split(" ")[0];
-  const labels: Record<string,string> = { queued: "排队中", skipped: "已跳过", sending: "执行中", failed: "失败", interrupted: "已中断", sent: "已送达", cancelled: "已取消" };
+  const labels: Record<string,string> = { queued: t("排队中", "Queued"), skipped: t("已跳过", "Skipped"), sending: t("执行中", "Running"), failed: t("失败", "Failed"), interrupted: t("已中断", "Interrupted"), sent: t("已送达", "Delivered"), cancelled: t("已取消", "Canceled") };
   return `${dayLabel(time)} ${clockTime(time)} · ${detail.replace(status, labels[status] ?? status)}`;
 }
 
@@ -64,7 +68,7 @@ export function RoutinesSection(p: { client: typeof Personal; viewport: Size; sn
     <If when={routines().length} else={
       <View testID="routines-empty" style={{ paddingVertical: 38 }}>
         <Text style={{ fontSize: 14, lineHeight: 21, textAlign: "center", color: dark() ? "#b5b5b5" : "#777777" }}>
-          {"你可以在聊天里安排定时任务，\n然后在这里查看和管理。"}
+          {t("你可以在聊天里安排定时任务，\n然后在这里查看和管理。", "Schedule tasks in chat,\nthen manage them here.")}
         </Text>
       </View>
     }>
@@ -72,7 +76,7 @@ export function RoutinesSection(p: { client: typeof Personal; viewport: Size; sn
         <Each of={visible()} key={r => r.id}>{r => <RoutineRow client={p.client} viewport={p.viewport} routine={r} refresh={p.refresh}
           open={selected() === r().id} select={() => select(r().id)} />}</Each>
         <If when={routines().length > 5}>
-          <View style={{ alignItems: "center", paddingTop: 4 }}><Link label={expanded() ? "收起" : "查看更多"} press={() => expanded.set(!expanded())} /></View>
+          <View style={{ alignItems: "center", paddingTop: 4 }}><Link label={expanded() ? t("收起", "Show less") : t("查看更多", "Show more")} press={() => expanded.set(!expanded())} /></View>
         </If>
       </View>
     </If>
@@ -91,7 +95,7 @@ function RoutineRow(p: { client: typeof Personal; viewport: Size; routine: () =>
       if (operation === "cancel") p.select();
       await p.refresh();
       confirm.set(false); version.set(0); editing.set(false);
-    } catch (e) { error.set("未能更改例行任务：" + String(e)); }
+    } catch (e) { error.set(String(e)); }
     finally { saving.set(false); }
   }
   const more = signal(false);
@@ -108,7 +112,7 @@ function RoutineRow(p: { client: typeof Personal; viewport: Size; routine: () =>
   const value = () => ({ fontSize: 15, lineHeight: 22, color: c.text });
   return <View>
     <View style={{ ...row, gap: 6, minHeight: 48 }}>
-      <Button testID={`schedule-${r().id}`} accessibilityLabel={"查看定时任务 " + r().title} onPress={select}
+      <Button testID={`schedule-${r().id}`} accessibilityLabel={t("查看定时任务 ", "View schedule ") + r().title} onPress={select}
         style={{ ...row, gap: 8, flex: 1, minHeight: 48 }}>
         <Canvas style={{ width: 20, height: 20 }} draw={ctx => {
           ctx.strokeStyle = dark() ? muted() : "#949494"; ctx.lineWidth = 1.25; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke(clock);
@@ -119,7 +123,7 @@ function RoutineRow(p: { client: typeof Personal; viewport: Size; routine: () =>
         </View>
       </Button>
       <If when={!ended(r()) && r().state !== "queued"}>
-        <Switch testID={`routine-switch-${r().id}`} accessibilityLabel={`${r().enabled ? "暂停" : "启用"} ${r().title}`}
+        <Switch testID={`routine-switch-${r().id}`} accessibilityLabel={`${r().enabled ? t("暂停", "Pause") : t("启用", "Enable")} ${r().title}`}
           checked={r().enabled} disabled={saving()} onChange={e => { void save("toggle", String(e.checked), r().version); }}
           hitSlop={5} style={{ padding: 2, borderRadius: 12 }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
           trackStyle={{ width: 32, height: 20, borderRadius: 10, borderWidth: 0.5, borderColor: r().enabled ? "#187ff8" : dark() ? "#63666d" : "#dddddd", backgroundColor: r().enabled ? "#187ff8" : dark() ? "#63666d" : "#ededed" }}
@@ -127,16 +131,16 @@ function RoutineRow(p: { client: typeof Personal; viewport: Size; routine: () =>
       </If>
     </View>
     <If when={p.open}>
-      <Dialog testID="routine-detail" accessibilityLabel="定时任务详情" onOpenChange={e => { if (!e.open) select(); }}
+      <Dialog testID="routine-detail" accessibilityLabel={t("定时任务详情", "Schedule details")} onOpenChange={e => { if (!e.open) select(); }}
         backdropStyle={{ backgroundColor: "#00000080" }}
         style={{ position: "absolute", top: (p.viewport.height - height()) / 2, left: (p.viewport.width - width()) / 2,
           width: width(), height: height(), backgroundColor: c.card, borderRadius: 22, padding: 20, gap: 14 }}>
         <View style={{ ...row, justifyContent: "space-between" }}>
           <View style={{ flex: 1, gap: 4 }}>
             <Text style={{ fontSize: 18, fontWeight: "600", color: c.text, numberOfLines: 2 }}>{r().title}</Text>
-            <Text style={{ fontSize: 13, color: muted() }}>{active() ? "已启用" : schedule(r())}</Text>
+            <Text style={{ fontSize: 13, color: muted() }}>{active() ? t("已启用", "Enabled") : schedule(r())}</Text>
           </View>
-          <Button accessibilityLabel="关闭详情" onPress={select} style={{ width: 26, height: 26, alignItems: "center", justifyContent: "center" }}>
+          <Button accessibilityLabel={t("关闭详情", "Close details")} onPress={select} style={{ width: 26, height: 26, alignItems: "center", justifyContent: "center" }}>
             <Canvas style={{ width: 16, height: 16 }} draw={ctx => {
               ctx.strokeStyle = muted(); ctx.lineWidth = 1.4; ctx.stroke(new Path2D("M3 3L13 13M13 3L3 13"));
             }} />
@@ -144,75 +148,75 @@ function RoutineRow(p: { client: typeof Personal; viewport: Size; routine: () =>
         </View>
         <Scroll style={{ flex: 1 }} contentStyle={{ gap: 14 }}>
           <View style={{ gap: 5 }}>
-            <Text style={label()}>执行计划</Text>
-            <Text style={value()}>{once() ? "仅一次" : repeatDays(r()) + " " + r().time}</Text>
+            <Text style={label()}>{t("执行计划", "Schedule")}</Text>
+            <Text style={value()}>{once() ? t("仅一次", "Once") : repeatDays(r()) + " " + r().time}</Text>
           </View>
           <If when={(active() || (once() && r().state === "paused")) && !!r().nextAt}><View style={{ gap: 5 }}>
-            <Text style={label()}>{active() ? "下次执行" : "原定时间"}</Text>
+            <Text style={label()}>{active() ? t("下次执行", "Next run") : t("原定时间", "Original time")}</Text>
             <Text style={value()}>{r().nextAt.slice(0, 16).replace("T", " ") + " · " + r().timezone}</Text>
           </View></If>
           <View style={{ gap: 5 }}>
-            <Text style={label()}>执行方式</Text>
-            <Text style={value()}>{r().mode === "standalone" ? "独立执行，结果发回本对话" : "在本对话执行，忙时排队"}</Text>
+            <Text style={label()}>{t("执行方式", "Run mode")}</Text>
+            <Text style={value()}>{r().mode === "standalone" ? t("独立执行，结果发回本对话", "Run separately and send results here") : t("在本对话执行，忙时排队", "Run in this chat and queue if busy")}</Text>
           </View>
           <View style={{ gap: 5 }}>
-            <Text style={label()}>原始需求</Text>
+            <Text style={label()}>{t("原始需求", "Original request")}</Text>
             <Text style={value()}>{r().originalRequest}</Text>
           </View>
           <View style={{ gap: 5 }}>
             <View style={{ ...row, justifyContent: "space-between" }}>
-              <Text style={label()}>任务指令</Text>
-              <If when={!ended(r()) && r().state !== "queued" && !version()}><Link label="编辑指令" press={() => {
+              <Text style={label()}>{t("任务指令", "Instructions")}</Text>
+              <If when={!ended(r()) && r().state !== "queued" && !version()}><Link label={t("编辑指令", "Edit")} press={() => {
                 confirm.set(false); draft.set(r().prompt); editing.set(true); version.set(r().version);
               }} /></If>
             </View>
             <If when={editing()} else={<View>
-            <If when={more()} else={<Button accessibilityLabel="查看任务指令" disabled={!long()} onPress={() => more.set(true)}>
+            <If when={more()} else={<Button accessibilityLabel={t("查看任务指令", "View instructions")} disabled={!long()} onPress={() => more.set(true)}>
               <Text onTextLayout={e => long.set(e.lines[0]?.text !== r().prompt)} style={{ ...value(), numberOfLines: 1 }}>{r().prompt}</Text>
             </Button>}>
               <Text testID="routine-full-prompt" style={value()}>{r().prompt}</Text>
             </If>
-            <If when={long()}><Button accessibilityLabel={more() ? "收起指令" : "显示更多"} onPress={() => more.set(!more())} style={{ alignSelf: "flex-start", paddingVertical: 4 }}>
-              <Text style={{ color: muted(), fontSize: 13 }}>{more() ? "收起" : "显示更多"}</Text>
+            <If when={long()}><Button accessibilityLabel={more() ? t("收起指令", "Collapse instructions") : t("显示更多", "Show more")} onPress={() => more.set(!more())} style={{ alignSelf: "flex-start", paddingVertical: 4 }}>
+              <Text style={{ color: muted(), fontSize: 13 }}>{more() ? t("收起", "Show less") : t("显示更多", "Show more")}</Text>
             </Button></If>
             </View>}>
-              <Input multiline testID="schedule-prompt" accessibilityLabel="任务指令内容" value={draft()} onChange={e => draft.set(e.value)}
+              <Input multiline testID="schedule-prompt" accessibilityLabel={t("任务指令内容", "Task instructions")} value={draft()} onChange={e => draft.set(e.value)}
                 style={{ height: 126, backgroundColor: dark() ? "#1c1c20" : "#dcdee2", color: c.text, borderRadius: 8, fontSize: 15, padding: 8 }} />
             </If>
           </View>
           <If when={!!r().lastResult}><View style={{ gap: 5 }}>
-            <Text style={label()}>最近结果</Text>
+            <Text style={label()}>{t("最近结果", "Latest result")}</Text>
             <Text style={value()}>{r().lastResult}</Text>
           </View></If>
-          <If when={r().history.length > 0}><Text style={label()}>执行记录</Text></If>
+          <If when={r().history.length > 0}><Text style={label()}>{t("执行记录", "Run history")}</Text></If>
           <Each of={r().history} key={line => line}>{line => <Text style={value()}>{historyLine(line())}</Text>}</Each>
         </Scroll>
         <If when={!ended(r())}>
-          <If when={version() > 0} else={<View style={{ ...row, justifyContent: "space-between" }}>
-            <Link label={confirm() ? "确认取消" : "取消任务"} danger press={() => confirm() ? void save("cancel", "", r().version) : confirm.set(true)} />
+          <If when={version() > 0} else={<View style={{ ...row, flexWrap: "wrap", justifyContent: "space-between" }}>
+            <Link label={confirm() ? t("确认取消", "Confirm") : t("取消任务", "Cancel task")} danger press={() => confirm() ? void save("cancel", "", r().version) : confirm.set(true)} />
             <View style={row}>
-              <If when={r().state !== "queued"}><Action label={r().enabled ? "暂停" : "恢复"} press={() => void save("toggle", String(!r().enabled), r().version)} /></If>
-              <If when={r().state !== "queued"}><Action label="修改时间" press={() => { confirm.set(false); draft.set(once() ? r().nextAt.slice(0, 16).replace("T", " ") : r().time); version.set(r().version); }} /></If>
+              <If when={r().state !== "queued"}><Action icon={r().enabled ? "pause" : "resume"} label={r().enabled ? t("暂停", "Pause") : t("恢复", "Resume")} press={() => void save("toggle", String(!r().enabled), r().version)} /></If>
+              <If when={r().state !== "queued"}><Action icon="edit" label={t("修改时间", "Edit time")} press={() => { confirm.set(false); draft.set(once() ? r().nextAt.slice(0, 16).replace("T", " ") : r().time); version.set(r().version); }} /></If>
             </View>
           </View>}>
-            <If when={!editing()}><Input testID="schedule-time" accessibilityLabel="任务时间" value={draft()} onChange={e => draft.set(e.value)}
+            <If when={!editing()}><Input testID="schedule-time" accessibilityLabel={t("任务时间", "Time")} value={draft()} onChange={e => draft.set(e.value)}
               style={{ height: 32, backgroundColor: c.bubble, color: c.text, borderRadius: 8, fontSize: 15, paddingHorizontal: 7 }} /></If>
-            <View style={row}><Action label={editing() ? "保存指令" : "保存时间"} press={() => void save(editing() ? "prompt" : once() ? "reschedule" : "edit", draft(), version())} /><Link label="放弃修改" press={() => { editing.set(false); version.set(0); }} /></View>
+            <View style={row}><Action icon="save" label={editing() ? t("保存指令", "Save instructions") : t("保存时间", "Save time")} press={() => void save(editing() ? "prompt" : once() ? "reschedule" : "edit", draft(), version())} /><Link label={t("放弃修改", "Discard")} press={() => { editing.set(false); version.set(0); }} /></View>
           </If>
         </If>
-        <If when={error()}><Text style={{ color: "#ce5145", fontSize: 12 }}>{error()}</Text></If>
+        <If when={error()}><Text style={{ color: "#ce5145", fontSize: 12 }}>{t("未能更改例行任务：", "Could not update schedule: ") + localizeError(error())}</Text></If>
       </Dialog>
     </If>
-    <If when={!p.open && error()}><Text style={{ color: "#ce5145", fontSize: 12, padding: 6 }}>{error()}</Text></If>
+    <If when={!p.open && error()}><Text style={{ color: "#ce5145", fontSize: 12, padding: 6 }}>{t("未能更改例行任务：", "Could not update schedule: ") + localizeError(error())}</Text></If>
   </View>;
 }
 
-function Action(p: { label: string; press: () => void }) {
+function Action(p: { icon: "pause" | "resume" | "edit" | "save"; label: string; press: () => void }) {
   return <Button accessibilityLabel={p.label} onPress={p.press} hoverStyle={{ backgroundColor: c.line }}
     style={{ ...row, gap: 5, backgroundColor: dark() ? c.bubble : "#f2f2f2", borderRadius: 16, paddingHorizontal: 12, height: 32 }}>
     <Canvas style={{ width: 14, height: 14 }} draw={ctx => {
       ctx.strokeStyle = c.text; ctx.lineWidth = 1.25; ctx.lineJoin = "round"; ctx.lineCap = "round";
-      ctx.stroke(new Path2D(p.label === "暂停" ? "M4 2v10M10 2v10" : p.label === "恢复" ? "M3 2l9 5-9 5Z" : p.label === "保存时间" ? "M2 7l3 3 7-7" : "M2 12V8l7-7 4 4-7 7ZM8 2l4 4"));
+      ctx.stroke(new Path2D(p.icon === "pause" ? "M4 2v10M10 2v10" : p.icon === "resume" ? "M3 2l9 5-9 5Z" : p.icon === "save" ? "M2 7l3 3 7-7" : "M2 12V8l7-7 4 4-7 7ZM8 2l4 4"));
     }} />
     <Text style={{ fontSize: 13, color: c.text }}>{p.label}</Text>
   </Button>;

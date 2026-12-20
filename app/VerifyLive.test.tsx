@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
 test("live workspace: profile library navigation", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, reducedMotion: true });
   await app.waitFor("id:avatar");
   await app.screenshot(".local/verification-evidence/live-before.png");
   await app.press("id:avatar");
@@ -17,7 +17,7 @@ test("live workspace: profile library navigation", async () => {
 });
 
 test("live workspace: sidebar and search navigation", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, reducedMotion: true });
   await app.waitFor("id:avatar");
   await app.press("收起侧栏");
   expect(app.shows("展开侧栏")).toBe(true);

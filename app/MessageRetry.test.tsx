@@ -9,7 +9,7 @@ test("retry labels distinguish a writer conflict from a disconnected network", (
 
 // tests/acp.py --retry-ui restores the missing engine before the retry.
 test("retry the original message without submitting the current draft", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 520, height: 680 });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 520, height: 680 });
   await app.waitFor("id:retry-missing");
   expect(app.shows("id:reconnect")).toBe(false);
   await app.type("id:composer", "保留这份草稿");

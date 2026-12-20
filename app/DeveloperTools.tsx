@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { type JSX, cleanup, keymap, Scroll, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Personal } from "personal/native";
@@ -10,6 +11,13 @@ import { DebugCapture } from "./DebugCapture";
 type RenderClient = (client: typeof Personal) => JSX.Element;
 type Snapshot = Awaited<ReturnType<typeof Personal.snapshot>>;
 const id = "developer-tools";
+const englishLabels: Record<string, string> = {
+  场景模拟: "Scenarios", 运行监视: "Monitor", 本机样本: "Local sample",
+  单个审批: "One approval", 三个审批: "Three approvals", 超长命令: "Long command", 审批断线: "Approval offline",
+  会话: "Chat", 正在思考: "Thinking", 正在回复: "Responding", 正在等待: "Waiting",
+  任务委派: "Delegated", 执行中: "Running", 已完成: "Completed", 执行失败: "Failed", 已停止: "Stopped",
+  文件: "Files", 交互页面: "Interactive page",
+};
 
 export function createDeveloperTools(snapshot: () => Snapshot | null, render?: RenderClient) {
   const enabled = signal(false);
@@ -17,7 +25,7 @@ export function createDeveloperTools(snapshot: () => Snapshot | null, render?: R
   let timer: ReturnType<typeof setInterval> | undefined;
   let reading = false, revision = 0;
   async function command(action: "read" | "clear" | "enable" | "disable") {
-    if (!render) { error.set("请在主窗口操作调试模式"); return; }
+    if (!render) { error.set("main"); return; }
     const poll = action === "read";
     if (busy() || (poll && reading)) return;
     const request = ++revision;
@@ -42,16 +50,18 @@ export function createDeveloperTools(snapshot: () => Snapshot | null, render?: R
         }, 1000);
       }
     } catch {
-      error.set("调试服务暂时不可用，请检查后台连接后重试。");
+      error.set("offline");
     } finally {
       if (poll) reading = false;
       else busy.set(false);
     }
   }
+  const errorText = () => error() === "main" ? t("请在主窗口操作调试模式", "Change debug mode in the main window.")
+    : error() ? t("调试服务暂时不可用，请检查后台连接后重试。", "Debug service unavailable. Check the connection and retry.") : "";
   function open() {
     if (!enabled() || !render) return;
-    Window.open(() => <Tools render={render} snapshot={snapshot} events={events} error={error} clear={() => { void command("clear"); }} />, {
-      id, title: "水族馆 · 开发者工具", defaultSize: { width: 800, height: 720 },
+    Window.open(() => <Tools render={render} snapshot={snapshot} events={events} error={errorText} clear={() => { void command("clear"); }} />, {
+      id, title: t("水族馆 · 开发者工具", "Jelli · Developer tools"), defaultSize: { width: 800, height: 720 },
       minSize: { width: 580, height: 420 }, closeOnPress: true,
     }).focus();
   }
@@ -60,7 +70,7 @@ export function createDeveloperTools(snapshot: () => Snapshot | null, render?: R
   }
   if (render) cleanup(keymap.bind("mod+alt+d", open, { when: "always" }));
   if (render) cleanup(() => { revision++; clearInterval(timer); Window.get(id)?.close(); });
-  return { enabled, toggle, open, error, busy };
+  return { enabled, toggle, open, error: errorText, busy };
 }
 
 export function DeveloperSettings(p: { tools: ReturnType<typeof createDeveloperTools>; close: () => void }) {
@@ -68,17 +78,17 @@ export function DeveloperSettings(p: { tools: ReturnType<typeof createDeveloperT
   return <View style={{ gap: 8, borderTopWidth: 1, borderColor: c.line, paddingTop: 18 }}>
     <View style={{ ...row, gap: 18 }}>
       <View style={{ flex: 1, gap: 6 }}>
-        <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>开发者模式</Text>
-        <Note text="开启后，后台在内存中记录最近 500 条事件，不采集消息正文和工具参数。" />
-        <Note text="关闭窗口仍会记录，关闭开发者模式会清空记录。" />
+        <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>{t("开发者模式", "Developer mode")}</Text>
+        <Note text={t("开启后，后台在内存中记录最近 500 条事件，不采集消息正文和工具参数。", "Keep the latest 500 events in memory without message text or tool arguments.")} />
+        <Note text={t("关闭窗口仍会记录，关闭开发者模式会清空记录。", "Recording continues after you close the window. Turning off developer mode clears the log.")} />
       </View>
-      <SettingSwitch id="debug-switch" label={d.enabled() ? "关闭开发者模式" : "开启开发者模式"}
+      <SettingSwitch id="debug-switch" label={d.enabled() ? t("关闭开发者模式", "Disable developer mode") : t("开启开发者模式", "Enable developer mode")}
         checked={d.enabled()} disabled={d.busy()} change={d.toggle} />
     </View>
     <If when={d.error()}><Note text={d.error()} error /></If>
     <If when={d.enabled()}>
       <View style={row}>
-        <SettingButton label="打开开发者工具" onPress={() => { p.close(); d.open(); }} />
+        <SettingButton label={t("打开开发者工具", "Open developer tools")} onPress={() => { p.close(); d.open(); }} />
         <Note text="⌘ ⌥ D" />
       </View>
     </If>
@@ -94,7 +104,7 @@ function Tools(p: { render: RenderClient; snapshot: () => Snapshot | null; event
     Window.open(() => <View style={{ flex: 1 }}>
       <Each of={session()} key={s => s.id}>{s => <Simulation scene={s().scene} render={p.render} />}</Each>
     </View>, {
-      id: windowId, title: "水族馆 · 模拟数据", defaultSize: { width: 1000, height: 780 }, closeOnPress: true,
+      id: windowId, title: t("水族馆 · 模拟数据", "Jelli · Simulated data"), defaultSize: { width: 1000, height: 780 }, closeOnPress: true,
     }).focus();
   }
   cleanup(() => Window.get(windowId)?.close());
@@ -102,16 +112,16 @@ function Tools(p: { render: RenderClient; snapshot: () => Snapshot | null; event
   return <View testID="developer-panel" style={{ flex: 1, backgroundColor: c.paper }}>
     <View style={{ ...row, backgroundColor: c.card, padding: 14, borderBottomWidth: 1, borderColor: c.line }}>
       <Each of={["场景模拟", "运行监视", "本机样本"]}>{item =>
-        <SettingButton label={item()} selected={tab() === item()} onPress={() => tab.set(item())} />
+        <SettingButton label={t(item(), englishLabels[item()])} selected={tab() === item()} onPress={() => tab.set(item())} />
       }</Each>
       <View style={{ flex: 1 }} />
-      <Text style={{ fontSize: 12, color: p.error() ? "#c35643" : c.muted }}>{p.error() ? "连接中断" : "记录中 · " + p.events().length}</Text>
+      <Text style={{ fontSize: 12, color: p.error() ? "#c35643" : c.muted }}>{p.error() ? t("连接中断", "Disconnected") : t("记录中 · ", "Recording · ") + p.events().length}</Text>
     </View>
     <If when={p.error()}><Note error text={p.error()} /></If>
     <If when={tab() === "场景模拟"}><Scroll style={{ flex: 1 }} contentStyle={{ padding: 20 }}><View style={{ gap: 16 }}>
-      <Note text="选择场景，在独立窗口打开水族馆。每次选择都会重置模拟数据，不会向真实助手发送消息或执行审批。" />
+      <Note text={t("选择场景，在独立窗口打开水族馆。每次选择都会重置模拟数据，不会向真实助手发送消息或执行审批。", "Choose a scenario to open Jelli in a separate window. Each selection resets the sample data. Messages and approvals stay in the simulation.")} />
       <View style={{ ...row, flexWrap: "wrap" }}>
-        <Each of={scenes}>{scene => <SettingButton id={"scene-" + scene()} label={scene()} selected={session()[0]?.scene === scene()} onPress={() => simulate(scene())} />}</Each>
+        <Each of={scenes}>{scene => <SettingButton id={"scene-" + scene()} label={t(scene(), englishLabels[scene()])} selected={session()[0]?.scene === scene()} onPress={() => simulate(scene())} />}</Each>
       </View>
     </View></Scroll></If>
     <If when={tab() === "运行监视"}><Scroll style={{ flex: 1 }} contentStyle={{ padding: 20 }}>

@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
 test("switching the global mode affects only new messages", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 740, reducedMotion: true });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 740, reducedMotion: true });
   await app.waitFor("id:stop");
   for (const [choice, mode, text] of [["排队发送", "queue", "B"], ["立即引导", "steer", "C"]]) {
     await app.press("设置");

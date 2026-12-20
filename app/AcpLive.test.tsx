@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 
 // Run against an isolated preview daemon with signed-in Devin and Claude CLIs.
 test("choose Devin, approve a workspace tool and receive a delegated Claude reply", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780 });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780 });
   await app.waitFor("id:agent-小满");
   await app.press("id:avatar");
   await app.press("id:engine-settings");

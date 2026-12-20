@@ -1,0 +1,57 @@
+import { localeSettings, signal } from "nsh";
+
+export type Language = "system" | "zh-CN" | "en";
+export const language = signal<Language>("system");
+
+export function systemLanguage(languages: readonly string[]) {
+  for (const tag of languages) {
+    const base = tag.split(/[-_]/)[0].toLowerCase();
+    if (base === "en") return "en";
+    if (base === "zh") return "zh-CN";
+  }
+  return "zh-CN";
+}
+
+// Only UI strings pass through here. Chat and user-supplied names stay verbatim.
+export function t(zh: string, en?: string) {
+  const choice = language();
+  const current = choice === "system" ? systemLanguage(localeSettings().languages) : choice;
+  return current === "en" && en ? en : zh;
+}
+
+// Preserve unknown diagnostics from the daemon and third-party engines.
+const errors: Record<string, string> = {
+  "这项待办已处理": "This request has already been handled.",
+  "找不到这位助手": "Assistant not found",
+  "无法打开 GitHub，请检查默认浏览器": "Could not open GitHub. Check your default browser.",
+  "一次最多添加 10 个文件": "Attach up to 10 files at a time.",
+  "请选择不超过 20 MB 的普通文件": "Choose a regular file up to 20 MB.",
+  "请粘贴不超过 20 MB 的非空图片": "Paste a nonempty image up to 20 MB.",
+  "展示记录损坏": "This preview is damaged.",
+  "音频无法播放，请尝试打开文件": "Cannot play audio. Try opening the file.",
+  "图片无法读取，可打开文件检查": "Cannot read image. Try opening the file.",
+  "视频无法播放，请尝试打开文件": "Cannot play video. Try opening the file.",
+  "页面加载超时，请收起后重试；聊天摘要仍可使用。": "Page timed out. Collapse and reopen it to retry. The chat summary is still available.",
+  "模拟会话不支持此操作。": "This action is unavailable in a simulation.",
+  "Agent 不存在": "Agent not found",
+  "Agent 名称不能为空": "Enter an agent name",
+  "Agent 未连接": "Agent is offline",
+  "事项不存在": "Task not found",
+  "会话不存在或已切换": "This session is no longer active",
+  "内核连接中断，请检查启动参数和登录状态": "Connection lost. Check the launch options and sign-in status.",
+  "内核未确认所选权限，本轮未发送": "The engine did not confirm permissions. Message not sent.",
+  "后台尚未就绪，请稍后重试启动。": "The service is still starting. Try again shortly.",
+  "找不到本地后台，请使用 scripts/personal run 启动开发版。": "Local service missing. Use scripts/personal run to start the development build.",
+  "Pi 未就绪，请检查本地模型配置": "Pi is not ready. Check your local model settings.",
+  "不支持的内核": "Unsupported engine",
+  "原定时间已过，请先修改时间再启用": "Choose a future time before enabling this schedule.",
+  "仅支持不超过 100 MB 的普通本地文件": "Choose a local file up to 100 MB.",
+  "参数错误": "Invalid parameters",
+};
+
+export function localizeError(raw: string) {
+  const message = raw.replace(/^Error: /, "");
+  if (message.startsWith("页面不可用：")) return t(raw, "Page unavailable: " + message.slice(6));
+  if (message.startsWith("页面脚本错误：")) return t(raw, "Page script error: " + message.slice(7));
+  return Object.prototype.hasOwnProperty.call(errors, message) ? t(raw, errors[message]) : raw;
+}

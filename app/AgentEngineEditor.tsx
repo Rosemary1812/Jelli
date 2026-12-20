@@ -1,3 +1,4 @@
+import { t, localizeError } from "./i18n";
 import { c } from "./palette";
 import { cleanup, colorScheme, effect, keymap, Scroll, signal, Text, View, type ViewStyle } from "nsh";
 import { Button, Dialog, Input } from "nsh/base";
@@ -23,7 +24,7 @@ export function modelId(s: Settings) {
   return s.kernel === "claude" ? "" : s.acpModel;
 }
 export function engineSummary(s: Settings) {
-  return `${engineName(s.kernel, s.acpName)} · ${modelId(s) || "默认模型"}`;
+  return `${engineName(s.kernel, s.acpName)} · ${modelId(s) || t("默认模型", "Default model")}`;
 }
 
 const dark = () => colorScheme() === "dark";
@@ -157,7 +158,7 @@ export function AgentEngineEditor(p: { client: typeof Personal; agentId: string;
   }
   const problem = () => { const c = catalog(); return c.kind === "error" ? c.message : ""; };
   const pad = () => width() < 440 ? 14 : 26;
-  return <If when={!managing()}><Dialog testID="engine-dialog" accessibilityLabel={`${original.name}的运行引擎`}
+  return <If when={!managing()}><Dialog testID="engine-dialog" accessibilityLabel={t(`${original.name}的运行引擎`, `Engine for ${original.name}`)}
     closeOnEscape={false} closeOnBackdropPress={!saving()} onOpenChange={e => { if (!e.open) dismiss(); }}
     backdropStyle={{ backgroundColor: "#181b213c" }} style={{ position: "absolute", left: (p.viewport.width - width()) / 2,
       top: (p.viewport.height - height()) / 2, width: width(), height: height(), paddingHorizontal: pad(), paddingVertical: 22, borderWidth: 1,
@@ -166,48 +167,48 @@ export function AgentEngineEditor(p: { client: typeof Personal; agentId: string;
       <View style={{ width: 38, height: 38, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: dark() ? color.field : "#f7ece6" }}>
         <Avatar name={original.name} size={34} mascot={p.mascot} tint={p.tint} state="idle" static />
       </View>
-      <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 18, fontWeight: "600", color: color.ink, numberOfLines: 1 }}>{`${original.name}的运行引擎`}</Text>
-      <If when={catalog().kind === "loading"}><Text style={{ fontSize: 12, color: color.muted }}>正在检查…</Text></If>
+      <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 18, fontWeight: "600", color: color.ink, numberOfLines: 1 }}>{t(`${original.name}的运行引擎`, `Engine for ${original.name}`)}</Text>
+      <If when={catalog().kind === "loading"}><Text style={{ fontSize: 12, color: color.muted }}>{t("正在检查…", "Checking…")}</Text></If>
       <If when={catalog().kind === "error" || modelUnavailable()}>
-        <Text style={{ fontSize: 12, color: color.error }}>{modelUnavailable() ? "模型不可用" : "连接失败"}</Text>
+        <Text style={{ fontSize: 12, color: color.error }}>{modelUnavailable() ? t("模型不可用", "Model unavailable") : t("连接失败", "Connection failed")}</Text>
       </If>
       <View style={{ flex: 1 }} />
-      <Command id="engine-close" label="关闭引擎编辑器" title="×" link disabled={saving()} press={dismiss} />
+      <Command id="engine-close" label={t("关闭引擎编辑器", "Close engine editor")} title="×" link disabled={saving()} press={dismiss} />
     </View>
     <View style={{ ...row, height: 30, borderBottomWidth: 1, borderColor: color.line }}>
-      <Text style={{ width: "47%", fontSize: 12, color: color.muted }}>引擎</Text>
-      <Text style={{ fontSize: 12, color: color.muted }}>模型</Text>
+      <Text style={{ width: "47%", fontSize: 12, color: color.muted }}>{t("引擎", "Engine")}</Text>
+      <Text style={{ fontSize: 12, color: color.muted }}>{t("模型", "Model")}</Text>
     </View>
     <View style={{ flex: 1, flexDirection: "row", gap: 8 }}>
       <Scroll style={{ width: "47%" }}><Each of={choices()} key={engine => engine.id}>{engineRow}</Each></Scroll>
       <View style={{ flex: 1, minWidth: 0 }}>
         <If when={models().length >= 12}>
-          <Input testID="engine-search" accessibilityLabel="搜索模型" placeholder="搜索模型" value={query()} onChange={e => query.set(e.value)}
+          <Input testID="engine-search" accessibilityLabel={t("搜索模型", "Search models")} placeholder={t("搜索模型", "Search models")} value={query()} onChange={e => query.set(e.value)}
             style={{ height: 30, fontSize: 13, color: c.text, backgroundColor: c.well, borderRadius: 8, paddingHorizontal: 8 }} />
         </If>
         <Scroll testID="engine-model" style={{ flex: 1 }}>
-          <EngineOption id="engine-model-default" label="默认模型" selected={currentKey() === "default"} disabled={saving()} press={() => chooseModel("default")} />
-          <If when={modelUnavailable()}><Text style={{ fontSize: 13, color: color.error }}>{`${modelId(draft())} 已不可用，请重新选择模型。`}</Text></If>
+          <EngineOption id="engine-model-default" label={t("默认模型", "Default model")} selected={currentKey() === "default"} disabled={saving()} press={() => chooseModel("default")} />
+          <If when={modelUnavailable()}><Text style={{ fontSize: 13, color: color.error }}>{t(`${modelId(draft())} 已不可用，请重新选择模型。`, `${modelId(draft())} is unavailable. Choose another model.`)}</Text></If>
           <Each of={filteredModels()} key={m => m.key}>{m =>
             <EngineOption id={`engine-model-${m().index}`} label={m().title} selected={currentKey() === m().key}
               disabled={saving()} press={() => chooseModel(m().key)} />}
           </Each>
-          <If when={query().trim() && !filteredModels().length}><Text style={{ fontSize: 13, color: c.muted }}>没有匹配的模型</Text></If>
-          <If when={problem()}><Text style={{ fontSize: 13, color: color.error }}>{problem()}</Text>
-            <Command id="engine-retry" label="重新验证" link disabled={saving()} press={() => { void probe(); }} /></If>
+          <If when={query().trim() && !filteredModels().length}><Text style={{ fontSize: 13, color: c.muted }}>{t("没有匹配的模型", "No matching models")}</Text></If>
+          <If when={problem()}><Text style={{ fontSize: 13, color: color.error }}>{localizeError(problem())}</Text>
+            <Command id="engine-retry" label={t("重新验证", "Check again")} link disabled={saving()} press={() => { void probe(); }} /></If>
         </Scroll>
       </View>
     </View>
-    <If when={error() || scanError()}><Scroll style={{ maxHeight: 54 }}><Text style={{ fontSize: 13, color: color.error }}>{error() || scanError()}</Text></Scroll></If>
+    <If when={error() || scanError()}><Scroll style={{ maxHeight: 54 }}><Text style={{ fontSize: 13, color: color.error }}>{localizeError(error() || scanError())}</Text></Scroll></If>
     <If when={currentModel()?.efforts.length}>
       <View style={{ borderTopWidth: 1, borderColor: color.line, paddingTop: 4 }}>
         <EffortSlider efforts={currentModel()?.efforts ?? []} value={draft().thinkingEffort} disabled={saving()} change={v => patch({ thinkingEffort: v })} />
       </View>
     </If>
     <View style={{ ...row, flexWrap: "wrap", justifyContent: "flex-end" }}>
-      <View style={{ flex: 1, alignItems: "flex-start" }}><Command id="engine-manage" label="管理本机引擎" title="管理本机引擎 ↗" link disabled={saving()} press={manage} /></View>
-      <Command id="engine-cancel" label="取消" disabled={saving()} press={dismiss} />
-      <Command id="engine-apply" label={saving() ? "正在验证…" : draft().kernel === original.kernel ? "验证并保存" : `切换到 ${name(draft().kernel)}`} primary disabled={saving() || modelUnavailable()} press={() => { void apply(); }} />
+      <View style={{ flex: 1, alignItems: "flex-start" }}><Command id="engine-manage" label={t("管理本机引擎", "Manage engines")} title={t("管理本机引擎 ↗", "Manage engines ↗")} link disabled={saving()} press={manage} /></View>
+      <Command id="engine-cancel" label={t("取消", "Cancel")} disabled={saving()} press={dismiss} />
+      <Command id="engine-apply" label={saving() ? t("正在验证…", "Checking…") : draft().kernel === original.kernel ? t("验证并保存", "Check and save") : t(`切换到 ${name(draft().kernel)}`, `Switch to ${name(draft().kernel)}`)} primary disabled={saving() || modelUnavailable()} press={() => { void apply(); }} />
     </View>
   </Dialog></If>;
 }
