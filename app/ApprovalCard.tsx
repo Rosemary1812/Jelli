@@ -1,4 +1,4 @@
-import { Canvas, computed, Path2D, Scroll, signal, Text, View, type ViewRef } from "nsh";
+import { Canvas, computed, Path2D, Scroll, signal, Text, View } from "nsh";
 import { Button, Popover } from "nsh/base";
 import { t } from "./i18n";
 import { c, row } from "./palette";
@@ -18,8 +18,7 @@ function Icon(p: { menu?: boolean }) {
 
 export type Decision = "deny" | "once" | "session";
 export function ApprovalQueue(p: {
-  queue: { first?: Request; current: number; total: number }; width: number; disabled: boolean; focused?: string; task?: string;
-  register?: (id: string, ref: ViewRef) => void;
+  queue: { first?: Request; current: number; total: number }; width: number; disabled: boolean; task?: string;
   decide: (id: string, choice: Decision) => void;
 }) {
   const narrow = signal(false);
@@ -40,10 +39,10 @@ export function ApprovalQueue(p: {
     const scope = () => command()?.host ? t("本会话允许访问此主机", "Allow this host for this session")
       : t("本会话允许", "Allow for this session");
     const focus = { borderColor: c.muted, borderWidth: 1 };
-    return <View ref={ref => p.register?.(request().id, ref)} focusable testID={`approval-card-${request().id}`}
+    return <View focusable testID={`approval-card-${request().id}`}
       accessibilityLabel={question()} onLayout={e => narrow.set(e.bounds.size.width < 480)}
       style={{ width: "100%", maxWidth: p.width, alignSelf: "center", backgroundColor: c.card,
-        borderColor: p.focused === request().id ? c.muted : c.line, borderWidth: 1, borderRadius: 19,
+        borderColor: c.line, borderWidth: 1, borderRadius: 19,
         paddingHorizontal: 16, paddingVertical: 13, gap: 12,
         flexDirection: narrow() ? "column" : "row", alignItems: narrow() ? "stretch" : "center" }}>
       <View style={{ ...row, gap: 13, flex: narrow() ? undefined : 1 }}>

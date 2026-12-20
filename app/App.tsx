@@ -357,39 +357,11 @@ function App(Personal: typeof native = native) {
   const agentTint = (id: string) => mascotTint(agentMascot(id), appearance(id)?.tint);
   const orderApprovals = createApprovalQueue();
   const approvals = computed(() => orderApprovals(state()?.approvals.filter(a => a.status === "pending") ?? []));
-  const focusedApproval = signal("");
   let navigation = 0;
   const deciding = signal("");
   effect(() => {
     if (deciding() && deciding() !== approvals().first?.id) deciding.set("");
   });
-  const approvalRefs = new Map<string, ViewRef>();
-  async function locateApproval(item: State["attention"][number]) {
-    if (sending()) return;
-    const origin = agentId(), ticket = ++navigation;
-    try {
-      const latest = await Personal.snapshot(item.agentId);
-      if (!mounted || sending() || ticket !== navigation || agentId() !== origin) return;
-      const current = state();
-      const snapshot = current?.selectedAgentId === item.agentId && current.sequence > latest.sequence ? current : latest;
-      const valid = snapshot.approvals.some(a => a.id === item.id && a.status === "pending");
-      if (!valid) { notice.set("这项待办已处理"); await refresh(); return; }
-      openAgent(item.agentId, snapshot);
-      const focusTicket = navigation;
-      reply.set(null);
-      const first = approvals().first;
-      if (!first) return;
-      panel.set("closed"); focusedApproval.set(first.id);
-      if (first.id !== item.id) notice.set(t("请先处理当前审批", "Review the current request first."));
-      setTimeout(() => {
-        if (focusTicket === navigation && agentId() === item.agentId) {
-          const card = approvalRefs.get(first.id);
-          card?.reveal({ vertical: "nearest", animated: false });
-          card?.focus();
-        }
-      }, 0);
-    } catch (e) { if (ticket === navigation) notice.set(String(e)); }
-  }
   async function decide(id: string, choice: Decision) {
     const owner = agentId();
     if (connectionError() || deciding() || approvals().first?.id !== id) return;
@@ -410,7 +382,6 @@ function App(Personal: typeof native = native) {
   function openAgent(id: string, ready?: State) {
     if (sending()) return;
     const ticket = ++navigation;
-    focusedApproval.set("");
     rosterOpen.set(false); searchOpen.set(false); searchQuery.set("");
     if (agentId() === id) {
       acknowledge(id);
@@ -870,7 +841,6 @@ function App(Personal: typeof native = native) {
               <Text style={{ fontSize: appSettings.fontSize(), color: dark() ? "#f5f5f5" : "#111111", numberOfLines: 1 }}>{current().task.title}</Text>
             </View>
           </Button>
-          <Each of={current().approvals} key={a => a.id}>{a => <Action label={t(`查看审批 · ${a().title}`, `Review request · ${a().title}`)} onPress={() => { void locateApproval(a()); }} />}</Each>
           <Each of={current().files} key={f => f.path}>{f => <Action label={t(`预览 ${f().name}`, `Preview ${f().name}`)} disabled={previewingFile()} onPress={() => { void previewFile(f().path); }} />}</Each>
           <If when={previewError()}><Text style={{ color: c.muted, fontSize: 12 }}>{localizeError(previewError())}</Text></If>
         </View>
@@ -1077,7 +1047,7 @@ function App(Personal: typeof native = native) {
       </View></If>
       <If when={state()?.setup === "ready" && state()?.channelEnabled}>
         <Button testID="channel-entry" accessibilityLabel={t("请示频道", "Requests")} disabled={sending()} onPress={() => {
-          navigation++; focusedApproval.set(""); panel.set("closed"); exchange.set(null); reply.set(null); rosterOpen.set(false); void channel.open();
+          navigation++; panel.set("closed"); exchange.set(null); reply.set(null); rosterOpen.set(false); void channel.open();
         }} hoverStyle={{ backgroundColor: channel.active() ? c.rosterSelected : c.rosterHover }}
           style={{ ...row, justifyContent: compact() ? "center" : "flex-start", backgroundColor: channel.active() ? c.rosterSelected : "transparent", paddingHorizontal: 10, minHeight: 42, borderRadius: 12 }}>
           <Text style={{ color: c.muted, fontSize: 18 }}>#</Text>
@@ -1110,9 +1080,8 @@ function App(Personal: typeof native = native) {
     <If when={messages().length > 0}>
       <Each of={[agentId()]} key={id => id}>{id => <Conversation owner={id()} />}</Each>
     </If>
-    <ApprovalQueue queue={approvals()} width={Math.max(0, Math.min(width(), chatColumn().width) - 40)} task={tasks().find(task => task.id === approvals().first?.taskId)?.title} focused={focusedApproval()}
+    <ApprovalQueue queue={approvals()} width={Math.max(0, Math.min(width(), chatColumn().width) - 40)} task={tasks().find(task => task.id === approvals().first?.taskId)?.title}
       disabled={Boolean(connectionError()) || Boolean(deciding())}
-      register={(id, ref) => { approvalRefs.set(id, ref); cleanup(() => approvalRefs.delete(id)); }}
       decide={(id, choice) => { void decide(id, choice); }} />
     <If when={state()?.setup === "ready"}><Composer /></If>
     </View>
