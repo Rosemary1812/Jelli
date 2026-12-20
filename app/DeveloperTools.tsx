@@ -2,7 +2,7 @@ import { type JSX, cleanup, keymap, Scroll, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Personal } from "personal/native";
 import { c, row } from "./palette";
-import { Note, SettingButton } from "./SettingsControls";
+import { Note, SettingButton, SettingSwitch } from "./SettingsControls";
 import { DebugMonitor, type DebugEvent } from "./DebugMonitor";
 import { createSimulation, scenes } from "./simulation";
 import { DebugCapture } from "./DebugCapture";
@@ -65,15 +65,19 @@ export function createDeveloperTools(snapshot: () => Snapshot | null, render?: R
 
 export function DeveloperSettings(p: { tools: ReturnType<typeof createDeveloperTools>; close: () => void }) {
   const d = p.tools;
-  return <View style={{ gap: 14 }}>
-    <View style={{ ...row, justifyContent: "space-between" }}>
-      <Text style={{ fontSize: 15, fontWeight: "600", color: c.text }}>调试模式</Text>
-      <SettingButton label={d.enabled() ? "关闭调试" : "开启调试"} disabled={d.busy()} selected={d.enabled()} onPress={d.toggle} />
+  return <View style={{ gap: 8, borderTopWidth: 1, borderColor: c.line, paddingTop: 18 }}>
+    <View style={{ ...row, gap: 18 }}>
+      <View style={{ flex: 1, gap: 6 }}>
+        <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>开发者模式</Text>
+        <Note text="开启后，后台在内存中记录最近 500 条事件，不采集消息正文和工具参数。" />
+        <Note text="关闭窗口仍会记录，关闭开发者模式会清空记录。" />
+      </View>
+      <SettingSwitch id="debug-switch" label={d.enabled() ? "关闭开发者模式" : "开启开发者模式"}
+        checked={d.enabled()} disabled={d.busy()} change={d.toggle} />
     </View>
-    <Note text="开启后，后台在内存中记录最近 500 条事件，不采集消息正文和工具参数。关闭窗口仍会记录，关闭调试会清空记录。" />
     <If when={d.error()}><Note text={d.error()} error /></If>
     <If when={d.enabled()}>
-      <View style={{ ...row, borderTopWidth: 1, borderColor: c.line, paddingTop: 12 }}>
+      <View style={row}>
         <SettingButton label="打开开发者工具" onPress={() => { p.close(); d.open(); }} />
         <Note text="⌘ ⌥ D" />
       </View>

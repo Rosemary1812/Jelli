@@ -1,16 +1,16 @@
 import type { Personal } from "personal/native";
 import { DeveloperSettings, type createDeveloperTools } from "./DeveloperTools";
 import { Scroll, setColorScheme, signal, Storage, Text, View } from "nsh";
-import { Button, Dialog, Switch } from "nsh/base";
+import { Button, Dialog } from "nsh/base";
 import manifest from "./nsh.json";
-import { c, dark, row } from "./palette";
-import { Note, selectionShadow, SettingButton, SettingSegment } from "./SettingsControls";
+import { c, row } from "./palette";
+import { Note, selectionShadow, SettingButton, SettingSegment, SettingSwitch } from "./SettingsControls";
 import { LocalEngines } from "./LocalEngines";
 
 const sections = [
   { id: "general", label: "通用" }, { id: "engines", label: "本机引擎" },
   { id: "shortcuts", label: "快捷键" },
-  { id: "experiments", label: "实验性功能" }, { id: "about", label: "关于" }, { id: "developer", label: "开发者" },
+  { id: "experiments", label: "实验性功能" }, { id: "about", label: "关于" },
 ] as const;
 type Section = typeof sections[number]["id"];
 type Appearance = "system" | "light" | "dark";
@@ -119,23 +119,22 @@ export function GlobalSettings(p: { channelEnabled: boolean; setChannelEnabled: 
         </View>
       </Scroll></If>
       <If when={s.section() === "experiments"}>
-        <View style={{ ...row, gap: 18, paddingVertical: 8 }}>
-          <View style={{ flex: 1, gap: 6 }}>
-            <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>请示频道</Text>
-            <Note text="在侧栏集中查看和回复多个 Agent 的请示。关闭后保留频道记录。" />
+        <Scroll style={{ flex: 1 }} contentStyle={{ gap: 10 }}>
+          <View style={{ ...row, gap: 18, paddingVertical: 8 }}>
+            <View style={{ flex: 1, gap: 6 }}>
+              <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>请示频道</Text>
+              <Note text="在侧栏集中查看和回复多个 Agent 的请示。关闭后保留频道记录。" />
+            </View>
+            <SettingSwitch id="channel-switch" label={p.channelEnabled ? "关闭请示频道" : "开启请示频道"}
+              checked={p.channelEnabled} disabled={savingChannel()} change={toggleChannel} />
           </View>
-          <Switch testID="channel-switch" accessibilityLabel={p.channelEnabled ? "关闭请示频道" : "开启请示频道"}
-            checked={p.channelEnabled} disabled={savingChannel()} onChange={e => { void toggleChannel(e.checked); }}
-            hitSlop={5} style={{ padding: 2, borderRadius: 12 }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
-            trackStyle={{ width: 32, height: 20, borderRadius: 10, backgroundColor: p.channelEnabled ? "#187ff8" : dark() ? "#63666d" : "#dedede" }}
-            thumbStyle={{ position: "absolute", top: 2, left: p.channelEnabled ? 14 : 2, width: 16, height: 16, borderRadius: 8, backgroundColor: "#ffffff", boxShadow: "0 0.5px 1.6px rgba(0,0,0,0.12)" }} />
-        </View>
+          <DeveloperSettings tools={p.developer} close={s.close} />
+        </Scroll>
       </If>
       <If when={s.section() === "shortcuts"}><Scroll style={{ flex: 1 }}><Each of={[
         { action: "搜索 Agent", keys: "⌘ K" }, { action: "打开首个搜索结果", keys: "Return" },
         { action: "发送消息", keys: "Return" }, { action: "关闭搜索、引用回复或事项面板", keys: "Esc" },
       ]}>{item => <View style={{ ...row, paddingVertical: 12, borderBottomWidth: 1, borderColor: c.line }}><Text style={{ flex: 1, color: c.text, fontSize: 14 }}>{item().action}</Text><Text style={{ color: c.muted, fontSize: 13 }}>{item().keys}</Text></View>}</Each></Scroll></If>
-      <If when={s.section() === "developer"}><DeveloperSettings tools={p.developer} close={s.close} /></If>
       <If when={s.section() === "about"}><View style={{ gap: 8 }}><Text style={{ fontSize: 20, fontWeight: "600", color: c.text }}>Jelli · 水母</Text>
         <Note text={`版本 ${manifest.version}`} /><Note text="与本机 Agent 聊天，管理它们的任务和记忆。" /></View></If>
     </View>
