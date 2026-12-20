@@ -8,7 +8,7 @@ import sys
 import tempfile
 
 from agent_workspace import ROOT, connect_assistant, until
-from local_setup import running
+from local_setup import rejected, running
 
 
 def peer(home):
@@ -42,7 +42,7 @@ def peer(home):
 
 def run(home, args):
     executable = home / "peer"
-    executable.write_text(f"#!{sys.executable}\nimport runpy\n"
+    executable.write_text(f"#!{sys.executable}\n"
                           f"import sys\nsys.path.insert(0, {str(ROOT / 'tests')!r})\n"
                           "from approval_queue import peer, Path\npeer(Path(__file__).parent)\n")
     executable.chmod(0o700)
@@ -55,24 +55,30 @@ def run(home, args):
         view = rpc("snapshot")
         assert view["effective_permission_mode"] == "auto"
         assert all(a["status"] == "pending" for a in view["approvals"])
+        first = "acceptForSession" if args.session else "decline"
+        if not args.before:
+            rejected(rpc, "approval", id=view["approvals"][1]["id"], decision="acceptForSession")
+            assert all(a["status"] == "pending" for a in rpc("snapshot")["approvals"])
         if args.daemon_only:
-            for request, decision in zip(view["approvals"], ("decline", "accept")):
+            for request, decision in zip(view["approvals"], (first, "accept")):
                 rpc("approval", id=request["id"], decision=decision)
         else:
             (ROOT / ".local").mkdir(exist_ok=True)
             nsh = os.environ.get("NSH_BIN", str(ROOT / "toolchain/nsh/target/debug/nsh"))
             subprocess.run([nsh, "test", "app/ApprovalQueue.test.tsx", "--target", "macos",
-                            "--filter", "before" if args.before else "after"],
+                            "--filter", "before" if args.before else "session" if args.session else "after"],
                            env=dict(os.environ, PERSONAL_HOME=str(home)), cwd=ROOT, check=True)
         receipt = home / "replies.json"
         until(receipt.exists, "both decisions forwarded", 5)
-        assert json.loads(receipt.read_text()) == [[51, "decline"], [52, "accept"]], receipt.read_text()
-        print("PASS: rejected first, allowed second, both routed by request ID")
+        assert json.loads(receipt.read_text()) == [[51, first], [52, "accept"]], receipt.read_text()
+        print(f"PASS: {first} then accept, both routed by request ID")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--before", action="store_true", help="capture the original multi-card interface")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--session", action="store_true", help="use the explicitly offered session decision")
+    mode.add_argument("--before", action="store_true", help="capture the original multi-card interface")
     parser.add_argument("--daemon-only", action="store_true", help="check the fixture without launching macOS UI")
     with tempfile.TemporaryDirectory() as folder:
         run(Path(folder), parser.parse_args())
