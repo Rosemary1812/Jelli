@@ -182,7 +182,7 @@ test("workspace, settings and onboarding", async (t) => {
   await press(id(task, "task-card-demo-task"));
   await id(task, "task-panel").getByText("汇总沿岸水温记录").first().waitFor();
   await scene(13);
-  await press(approval.getByLabel("仅批准本次").first());
+  await press(approval.getByRole("button", { name: "允许一次" }));
   await approval.getByText("已批准本次读取。").waitFor();
   await scene(14);
   await files.getByText("水温汇总.pdf").first().waitFor();
