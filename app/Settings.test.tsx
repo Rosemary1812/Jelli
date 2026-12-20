@@ -23,8 +23,7 @@ for (const scheme of ["light", "dark"] satisfies ("light" | "dark")[]) {
     await app.waitFor("Jelli · 水母");
     await app.press("本机引擎");
     await app.waitFor("添加自定义 ACP 引擎");
-    await app.press("用量");
-    await app.waitFor("近 7 天");
+    expect(app.shows("用量")).toBe(false);
     await app.press("关闭应用设置");
     await app.press("收起侧栏");
     await app.press("设置");

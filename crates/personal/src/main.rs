@@ -547,7 +547,7 @@ impl App {
                     Some(Some("queue")) => model::SendMode::Queue,
                     _ => return Err("未知的发送模式".into()),
                 };
-                let attachments = self.attachment_data(&message);
+                let (message, attachments) = presentation::chat_attachments(&self.root, &message);
                 self.mutate(method,args,&aid,engine,|w| {
                     w.chat(
                         &aid,

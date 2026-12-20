@@ -6,11 +6,10 @@ import manifest from "./nsh.json";
 import { c, row } from "./palette";
 import { Note, selectionShadow, SettingButton, SettingSegment, SettingSwitch } from "./SettingsControls";
 import { LocalEngines } from "./LocalEngines";
-import { LocalUsage } from "./LocalUsage";
 
 const sections = [
   { id: "general", label: "通用" }, { id: "engines", label: "本机引擎" },
-  { id: "usage", label: "用量" }, { id: "shortcuts", label: "快捷键" },
+  { id: "shortcuts", label: "快捷键" },
   { id: "experiments", label: "实验性功能" }, { id: "about", label: "关于" },
 ] as const;
 type Section = typeof sections[number]["id"];
@@ -106,7 +105,6 @@ export function GlobalSettings(p: { channelEnabled: boolean; setChannelEnabled: 
         <SettingButton label="关闭应用设置" text="×" onPress={s.close} /></View>
       <If when={s.error()}><Note error text={s.error()} /></If>
       <If when={s.section() === "engines"}><LocalEngines client={p.client} /></If>
-      <If when={s.section() === "usage"}><LocalUsage client={p.client} /></If>
       <If when={s.section() === "general"}><Scroll style={{ flex: 1 }} contentStyle={{ gap: 20 }}>
         <View style={{ gap: 8 }}><Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>外观</Text>
           <View style={segments()}><Each of={[...appearances]}>{item => <SettingSegment label={item().label} selected={s.appearance() === item().value} disabled={s.changingAppearance()} onPress={() => { void s.chooseAppearance(item().value); }} />}</Each></View></View>
