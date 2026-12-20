@@ -640,7 +640,7 @@ function App(Personal: typeof native = native) {
       return item.title && (item.taskId || item.kind === "task") ? reason() + " · " + item.title : reason();
     };
     const selected = () => !channel.active() && agentId() === p.agent().id;
-    return <AgentMenu disabled={!appearance(mainAgentId())} trigger={<Button testID={`${p.result ? "search-agent" : "agent"}-${p.agent().name}`} accessibilityLabel={label()} onPress={() => openAgent(p.agent().id)}
+    return <AgentMenu disabled={!appearance(mainAgentId())} onOpen={() => mainInput?.blur()} trigger={<Button testID={`${p.result ? "search-agent" : "agent"}-${p.agent().name}`} accessibilityLabel={label()} onPress={() => openAgent(p.agent().id)}
       tooltip={small() ? <Tooltip placement="right" delay={220} style={{ width: 268, paddingHorizontal: 10, paddingVertical: 9, gap: 4,
         borderRadius: 13, borderWidth: 1, borderColor: c.line, backgroundColor: c.card, boxShadow: "0 4px 14px rgba(0,0,0,0.10)" }}>
         <View testID={`agent-preview-${p.agent().name}`} style={{ ...row, gap: 5 }}>

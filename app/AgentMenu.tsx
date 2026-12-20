@@ -48,8 +48,8 @@ function Divider() {
   return <MenuSeparator style={{ height: 1, marginVertical: 5, marginHorizontal: 8, backgroundColor: c.line }} />;
 }
 
-export function AgentMenu(p: { trigger: JSX.Element; disabled: boolean; children: JSX.Element }) {
-  return <ContextMenu trigger={p.trigger} disabled={p.disabled} margin={8}
+export function AgentMenu(p: { trigger: JSX.Element; disabled: boolean; onOpen: () => void; children: JSX.Element }) {
+  return <ContextMenu trigger={p.trigger} onOpenChange={e => { if (e.open) p.onOpen(); }} disabled={p.disabled} margin={8}
     popupStyle={{ minWidth: 200, padding: 5, borderRadius: 16, borderWidth: 1, borderColor: c.line,
       backgroundColor: c.card, boxShadow: "0 4px 12px rgba(0,0,0,0.10)" }}>
     {p.children}
