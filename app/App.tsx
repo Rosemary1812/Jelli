@@ -1,3 +1,4 @@
+import { createSidePanels } from "./SidePanels";
 import { AgentConfirmation, showAgentMenu, type AgentChange } from "./AgentMenu";
 import { manualUnread, restorePins, restoreReadState, rosterMarker, updateReadState, type ReadState } from "./roster-read";
 import { createApprovalQueue } from "./approval";
@@ -160,13 +161,16 @@ function App(Personal: typeof native = native) {
   const mainAgentId = signal("");
   const appSettings = createGlobalSettings(simulated);
   const engineOpen = signal(false);
-  const compact = signal(false), searchOpen = signal(false), searchQuery = signal("");
+  const searchOpen = signal(false), searchQuery = signal("");
   const migrating = signal(false);
   const exchange = signal<ExchangeTarget | null>(null);
   const agentId = signal(""), rosterOpen = signal(false), roster = signal<State["agents"]>([]);
   const state = signal<State | null>(null), notice = signal(""), connectionError = signal(""), panel = signal<Panel>("closed"), selected = signal("");
   const draft = signal(""), reply = signal<Message | null>(null), replyDraft = signal(""), sending = signal(false), followup = signal("");
   const viewport = signal({ width: 1000, height: 780 }), composing = signal(false), avatarFocused = signal(false);
+  const { layout, compact, toggleRosterSize, Divider } =
+    createSidePanels(() => viewport().width, () => panel() === "profile", rosterOpen, closePanel);
+
   const avatarActivity = computed(() => avatarState(state(), sending(), Boolean(connectionError())));
   let list: ListRef | undefined, replyList: ScrollRef | undefined, mainInput: InputRef | undefined, replyInput: InputRef | undefined;
   // A virtualized row mounted later while browsing history should appear at rest.
@@ -800,6 +804,7 @@ function App(Personal: typeof native = native) {
     let anchor: ViewRef | undefined;
     const hovered = signal(false);
     const user = () => p.message().role === "user";
+    const narrowTable = () => !user() && chatColumn().width < 500 && /\n[ |:]*-{3,}.*\|/.test(p.message().text);
     const count = () => messages().filter(m => !peerOf(m, agentId()) && m.replyTo === p.message().id).length;
     const source = () => p.thread ? undefined : excerpts().get(p.message().id);
     const card = () => cards().get(p.message().id);
@@ -817,7 +822,7 @@ function App(Personal: typeof native = native) {
     const retryPending = () => retrying()?.agent === agentId() && retrying()?.id === p.message().id;
     const replyCount = () => t(`${count()} 条回复`, count() === 1 ? "1 reply" : `${count()} replies`);
     const showStatus = () => ["failed", "error", "unknown", "interrupted", "cancelled", "unconfirmed", "paused"].includes(p.message().status);
-    return <View testID={`message-${p.message().id}`} style={{ width: "100%", maxWidth: width(), alignSelf: "center", backgroundColor: highlightedMessage() === p.message().id ? c.card : "transparent", paddingHorizontal: 20, paddingVertical: 7, alignItems: user() ? "flex-end" : "flex-start" }}>
+    return <View testID={`message-${p.message().id}`} style={{ width: "100%", maxWidth: width(), alignSelf: "center", backgroundColor: highlightedMessage() === p.message().id ? c.card : "transparent", paddingHorizontal: narrowTable() ? 8 : 20, paddingVertical: 7, alignItems: user() ? "flex-end" : "flex-start" }}>
       <If when={source()}><View style={{ alignSelf: source()?.role === "user" ? "flex-end" : "flex-start", maxWidth: "88%" }}>
         <Button ref={ref => { anchor = ref; }} testID={`quote-${p.message().id}`} accessibilityLabel={t("查看引用对话", "View thread")} onPress={() => { void quote(p.message(), anchor); }}
           style={{ borderWidth: 1, borderColor: c.line, borderRadius: 15, paddingHorizontal: 12, paddingVertical: 5 }} focusVisibleStyle={{ borderColor: c.accent }}>
@@ -827,14 +832,14 @@ function App(Personal: typeof native = native) {
           ...(source()?.role === "user" ? { borderRightWidth: 2, borderBottomRightRadius: 10 } : { borderLeftWidth: 2, borderBottomLeftRadius: 10 }) }} />
       </View></If>
       <If when={!p.message().text && user() && showStatus()}><MessageStatus message={p.message} /></If>
-      <If when={p.message().text}><View onMouseEnter={() => hovered.set(true)} onMouseLeave={() => hovered.set(false)} style={{ ...row, width: "100%", justifyContent: user() ? "flex-end" : "flex-start", gap: 8 }}>
+      <If when={p.message().text}><View onMouseEnter={() => hovered.set(true)} onMouseLeave={() => hovered.set(false)} style={{ ...row, width: "100%", flexWrap: narrowTable() ? "wrap" : "nowrap", justifyContent: user() ? "flex-end" : "flex-start", gap: 8 }}>
       <If when={user() && showStatus()}><MessageStatus message={p.message} /></If>
       <View ref={ref => { if (!source()) anchor = ref; }} onLayout={() => {
         if (!lift || started) return;
         started = true;
         if (reduceMotion()) lift.set(0);
         else lift.timing(0, { duration: 220, easing: Easing.out(Easing.cubic) });
-      }} style={{ transform: lift ? [{ translateY: lift }] : undefined, ...bubbleStyle(user()) }}>
+      }} style={{ transform: lift ? [{ translateY: lift }] : undefined, ...bubbleStyle(user()), ...(narrowTable() ? { maxWidth: "100%", paddingHorizontal: 10 } : {}) }}>
         <BubbleBody user={user()} text={p.message().text} streaming={p.message().status === "streaming"} size={appSettings.fontSize()} />
       </View>
       <If when={!user() && showStatus()}><MessageStatus message={p.message} /></If>
@@ -1065,9 +1070,9 @@ function App(Personal: typeof native = native) {
     <If when={state()} else={<View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12 }}><Text style={{ color: c.muted }}>{localizeError(startupError() || connectionError()) || t("正在打开 Jelli…", "Opening Jelli…")}</Text><If when={startupError()}><Action label={t("重试启动", "Try again")} primary onPress={() => { void start(); }} /></If></View>}>
     <If when={state()?.setup === "new" || (state()?.setup === "migration" && migrating())} else={<>
     <View style={{ flex: 1, flexDirection: "row" }}>
-    <If when={viewport().width >= 640 || rosterOpen()}><View testID="agent-roster" style={{ width: compact() ? 72 : 248, paddingTop: compact() ? 42 : 44, paddingHorizontal: compact() ? 9 : 10, paddingBottom: 14, gap: compact() ? 12 : 18, borderRightWidth: 1, borderColor: c.line, backgroundColor: compact() && !dark() ? "#f5f5f5" : c.sidebar }}>
+    <If when={layout().left > 0}><View testID="agent-roster" style={{ width: layout().left, paddingTop: compact() ? 42 : 44, paddingHorizontal: compact() ? 9 : 10, paddingBottom: 14, gap: compact() ? 12 : 18, borderRightWidth: 1, borderColor: c.line, backgroundColor: compact() && !dark() ? "#f5f5f5" : c.sidebar }}>
       <View style={{ flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "flex-end", gap: compact() ? 5 : 8, marginBottom: compact() ? 6 : 0 }}>
-        <SidebarIcon kind="collapse" label={compact() ? t("展开侧栏", "Expand sidebar") : t("收起侧栏", "Collapse sidebar")} onPress={() => compact.set(!compact())} />
+        <SidebarIcon kind="collapse" label={compact() ? t("展开侧栏", "Expand sidebar") : t("收起侧栏", "Collapse sidebar")} onPress={toggleRosterSize} />
         <SidebarIcon kind="search" label={t("搜索工作区", "Search workspace")} onPress={() => searchOpen.set(true)} />
         <If when={state()?.setup === "ready"}><SidebarIcon kind="add" label={t("新建 Agent", "New agent")} onPress={startCreating} /></If>
       </View>
@@ -1135,7 +1140,7 @@ function App(Personal: typeof native = native) {
     </View>
     </If>
     <If when={panel() === "profile" ? state() : null}>{current =>
-      <View testID="task-panel" style={{ ...(viewport().width < 760 ? { position: "absolute", top: 0, right: 0, bottom: 0, width: Math.min(372, viewport().width) } : { width: 372 }),
+      <View testID="task-panel" style={{ width: layout().right, ...(layout().fullProfile ? { position: "absolute", top: 0, right: 0, bottom: 0 } : {}),
         borderLeftWidth: 1, borderColor: profile.line, backgroundColor: profile.background }}>
         <View style={{ alignItems: "center", paddingTop: 24, paddingHorizontal: 24, paddingBottom: 16, borderBottomWidth: selected() ? 1 : 0, borderColor: profile.line }}>
           <View style={{ position: "absolute", top: 44, right: 14 }}><Action label={t("关闭事项面板", "Close tasks")} icon="×" onPress={closePanel} /></View>
@@ -1150,6 +1155,8 @@ function App(Personal: typeof native = native) {
         </If>
       </View>
     }</If>
+    <If when={layout().resizeLeft}><Divider side="left" /></If>
+    <If when={layout().resizeRight}><Divider side="right" /></If>
     </View>
     <If when={appSettings.section()}><GlobalSettings channelEnabled={state()?.channelEnabled === true} setChannelEnabled={async enabled => {
       await Personal.channelSetEnabled(enabled);

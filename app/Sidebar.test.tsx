@@ -1,3 +1,5 @@
+import { signal } from "nsh";
+import { createSidePanels } from "./SidePanels";
 import { expect, open, test } from "nsh/test";
 
 for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
@@ -89,4 +91,54 @@ test("sidebar icons show a single hint and dismiss it on pointer exit", async ()
     expect(app.texts().some(text => labels.includes(text))).toBe(false);
     await app.press(toggle);
   }
+});
+
+test("dragging either divider can fold the panel and both can reopen", async () => {
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1200, height: 680 });
+  await app.waitFor("id:left-divider");
+  await app.drag("id:left-divider", { x: -120, y: 0 });
+  await app.waitFor("展开侧栏");
+  await app.drag("id:left-divider", { x: 200, y: 0 });
+  await app.waitFor("收起侧栏");
+  await app.press("id:avatar");
+  await app.waitFor("id:right-divider");
+  await app.drag("id:right-divider", { x: 180, y: 0 });
+  await app.waitFor("id:task-panel", { state: "gone" });
+  await app.press("id:avatar");
+  await app.waitFor("id:task-panel");
+  await app.press("关闭事项面板");
+  await app.waitFor("收起侧栏");
+});
+
+test("713pt window temporarily uses the rail while tasks are open", async () => {
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1200, height: 680 });
+  await app.waitFor("id:avatar");
+  await app.press("id:avatar");
+  await app.waitFor("id:task-panel");
+  await app.setViewport(713, 680);
+  await app.waitFor("展开侧栏");
+  expect(app.shows("id:task-panel")).toBe(true);
+  await app.press("关闭事项面板");
+  await app.waitFor("收起侧栏");
+});
+
+test("resizing preserves the chat budget and restores preferred widths", () => {
+  const width = signal(1200), tasks = signal(true);
+  const { layout, toggleRosterSize } = createSidePanels(width, tasks, () => false, () => tasks.set(false));
+  for (const w of [1200, 980, 856, 855, 713, 712, 711, 640]) {
+    width.set(w);
+    const { left, right } = layout();
+    expect(w - left - right >= 400).toBe(true);
+    expect(right >= 240).toBe(true);
+  }
+  width.set(713);
+  expect(layout().left).toBe(72);
+  expect(layout().right).toBe(241);
+  width.set(1200);
+  expect(layout().left).toBe(248);
+  expect(layout().right).toBe(372);
+  toggleRosterSize();
+  width.set(713);
+  width.set(1200);
+  expect(layout().left).toBe(72);
 });
