@@ -79,7 +79,7 @@ export function ApprovalQueue(p: {
             <Popover open={menu() && !p.disabled} onOpenChange={e => menu.set(e.open)}
               placement="top" align="end" offset={8} margin={8}
               trigger={<Button testID="approval-options" disabled={p.disabled} accessibilityLabel={t("更多审批选项", "More approval options")}
-                style={{ padding: 6, borderRadius: 16 }} focusVisibleStyle={focus} hoverStyle={{ backgroundColor: c.accentHover }}>
+                style={{ ...row, gap: 0, padding: 6, borderRadius: 16 }} focusVisibleStyle={focus} hoverStyle={{ backgroundColor: c.accentHover }}>
                   <If when={!once()}><Text style={{ color: c.onAccent, paddingHorizontal: 6, fontSize: 13 }}>{scope()}</Text></If><Icon menu />
                 </Button>}>
               <View style={{ padding: 4, borderRadius: 12, borderWidth: 1, borderColor: c.line, backgroundColor: c.card }}>
