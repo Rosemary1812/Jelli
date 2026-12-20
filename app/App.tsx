@@ -314,7 +314,7 @@ function App(Personal: typeof native = native) {
   let navigation = 0;
   const deciding = signal<string[]>([]);
   const approvalRefs = new Map<string, ViewRef>();
-  async function locateAttention(item: State["attention"][number]) {
+  async function locateApproval(item: State["attention"][number]) {
     if (sending()) return;
     const origin = agentId(), ticket = ++navigation;
     try {
@@ -322,14 +322,11 @@ function App(Personal: typeof native = native) {
       if (!mounted || sending() || ticket !== navigation || agentId() !== origin) return;
       const current = state();
       const snapshot = current?.selectedAgentId === item.agentId && current.sequence > latest.sequence ? current : latest;
-      const valid = item.kind === "approval"
-        ? snapshot.approvals.some(a => a.id === item.id && a.status === "pending")
-        : snapshot.tasks.some(t => t.id === item.id && t.status === "unknown");
+      const valid = snapshot.approvals.some(a => a.id === item.id && a.status === "pending");
       if (!valid) { notice.set("这项待办已处理"); await refresh(); return; }
       openAgent(item.agentId, snapshot);
       const focusTicket = navigation;
       reply.set(null);
-      if (item.kind === "task") { openProfile(item.id); return; }
       panel.set("closed"); focusedApproval.set(item.id);
       setTimeout(() => {
         if (focusTicket === navigation && agentId() === item.agentId) {
@@ -740,7 +737,7 @@ function App(Personal: typeof native = native) {
               <Text style={{ fontSize: appSettings.fontSize(), color: dark() ? "#f5f5f5" : "#111111", numberOfLines: 1 }}>{current().task.title}</Text>
             </View>
           </Button>
-          <Each of={current().approvals} key={a => a.id}>{a => <Action label={t(`查看审批 · ${a().title}`, `Review request · ${a().title}`)} onPress={() => { void locateAttention(a()); }} />}</Each>
+          <Each of={current().approvals} key={a => a.id}>{a => <Action label={t(`查看审批 · ${a().title}`, `Review request · ${a().title}`)} onPress={() => { void locateApproval(a()); }} />}</Each>
           <Each of={current().files} key={f => f.path}>{f => <Action label={t(`预览 ${f().name}`, `Preview ${f().name}`)} disabled={previewingFile()} onPress={() => { void previewFile(f().path); }} />}</Each>
           <If when={previewError()}><Text style={{ color: c.muted, fontSize: 12 }}>{localizeError(previewError())}</Text></If>
         </View>
@@ -952,16 +949,6 @@ function App(Personal: typeof native = native) {
           <If when={state()?.channelPending}><Text style={{ color: c.muted, fontSize: 13 }}>{state()?.channelPending}</Text></If>
         </Button>
       </If>
-      <If when={state()?.attention.length}><View testID="attention" style={{ gap: 3, maxHeight: viewport().height * 0.24 }}>
-        <Text style={{ fontSize: 12, fontWeight: "600", paddingHorizontal: 6, color: c.muted }}>{t("等我处理", compact() ? "To do" : "Needs attention")}</Text>
-        <Scroll style={{ flexShrink: 1 }}><Each of={state()?.attention ?? []} key={a => a.agentId + "/" + a.id}>{item => <Button
-          testID={`attention-${item().id}`} accessibilityLabel={`${agentName(item().agentId)} · ${item().kind === "approval" ? t("待批准", "Pending") : t("需要核查", "Needs review")} · ${attentionTitle(item())}`}
-          onPress={() => { void locateAttention(item()); }} hoverStyle={{ backgroundColor: c.bubble }}
-          style={{ gap: 3, padding: 6, borderRadius: 8 }}>
-          <Text style={{ fontSize: 13, color: c.text, numberOfLines: 1 }}>{compact() ? (item().kind === "approval" ? t("待批准", "Ask") : t("核查", "Check")) : attentionTitle(item())}</Text>
-          <Text style={{ fontSize: 11, color: c.muted, numberOfLines: 1 }}>{agentName(item().agentId)}{compact() ? "" : item().kind === "approval" ? t(" · 待批准", " · Pending") : t(" · 需要核查", " · Needs review")}</Text>
-        </Button>}</Each></Scroll>
-      </View></If>
       <View style={{ height: 1, marginHorizontal: compact() ? 11 : 12, backgroundColor: c.line }} />
       <Scroll style={{ flex: 1 }} contentStyle={{ gap: compact() ? 6 : 5 }}>
         <If when={!compact()}><Text style={{ fontSize: 12, paddingHorizontal: 10, paddingBottom: 6, color: c.muted }}>{t("我的 Agent", "My agents")}</Text></If>

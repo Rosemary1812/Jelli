@@ -21,6 +21,8 @@ test("developer tools are opt-in and close when disabled", async () => {
   await app.waitFor("仅批准本次", { state: "gone" });
   await app.press("id:scene-三个审批");
   await app.waitUntil(() => app.count("仅批准本次") === 3);
+  expect(app.shows("id:attention")).toBe(false);
+  expect(app.shows("等我处理")).toBe(false);
   await app.press("仅批准本次 >> nth=0");
   await app.waitUntil(() => app.count("仅批准本次") === 2);
   await app.press("id:scene-三个审批");
