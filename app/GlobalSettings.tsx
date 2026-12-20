@@ -158,7 +158,7 @@ export function GlobalSettings(p: { channelEnabled: boolean; setChannelEnabled: 
         </Scroll>
       </If>
       <If when={s.section() === "shortcuts"}><Scroll style={{ flex: 1 }}><Each of={[
-        { action: t("搜索 Agent", "Search agents"), keys: "⌘ K" }, { action: t("打开首个搜索结果", "Open first result"), keys: "Return" },
+        { action: t("搜索工作区", "Search workspace"), keys: "⌘ K" }, { action: t("打开首个搜索结果", "Open first result"), keys: "Return" },
         { action: t("发送消息", "Send message"), keys: "Return" }, { action: t("关闭搜索、引用回复或事项面板", "Close search, thread or task panel"), keys: "Esc" },
       ]}>{item => <View style={{ ...row, paddingVertical: 12, borderBottomWidth: 1, borderColor: c.line }}><Text style={{ flex: 1, color: c.text, fontSize: 14 }}>{item().action}</Text><Text style={{ color: c.muted, fontSize: 13 }}>{item().keys}</Text></View>}</Each></Scroll></If>
       <If when={s.section() === "about"}><View style={{ gap: 8 }}><Text style={{ fontSize: 20, fontWeight: "600", color: c.text }}>{t("Jelli · 水母", "Jelli")}</Text>

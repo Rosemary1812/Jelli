@@ -29,10 +29,10 @@ test("switch immediately, reopen with a manual choice and return to system", asy
   await next.waitFor("Close settings");
   await next.waitUntil(() => next.storage().uiLanguage === "system");
   await next.press("Close settings");
-  await next.waitFor("Search agents");
+  await next.waitFor("Search workspace");
   await next.waitFor("Attach files");
   const changed = await open("./App.tsx", {
     ...options, localeSettings: { languages: ["zh-CN"] }, storage: next.storage(),
   });
-  await changed.waitFor("搜索 Agent");
+  await changed.waitFor("搜索工作区");
 });
