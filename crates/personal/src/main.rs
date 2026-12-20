@@ -19,6 +19,7 @@ mod genui;
 mod model;
 mod local_settings;
 mod presentation;
+mod roster;
 mod routines;
 mod runtime;
 mod search;
@@ -588,6 +589,18 @@ impl App {
             "discover_agents" => {
                 let settings = snapshot()?.settings;
                 Ok(json!(connection::discover(&settings)?))
+            }
+            "set_main_agent" | "delete_agent" => {
+                let target = required(args, "agent_id")?;
+                required(args, "request_id")?;
+                self.mutate(method, args, &target, engine, |w| {
+                    if method == "set_main_agent" {
+                        w.set_main_agent(&target)?;
+                    } else {
+                        w.delete_agent(&target)?;
+                    }
+                    Ok(json!(true))
+                })
             }
             "rename_agent" => {
                 let name = required(args, "name")?;

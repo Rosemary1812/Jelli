@@ -387,6 +387,8 @@ pub struct Workspace {
     pub receipts: BTreeMap<String,Value>,
     pub sequence: u32,
     pub main: String,
+    #[serde(default)]
+    pub roster_id: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub local_engines: Vec<crate::local_settings::AcpProfile>,
     pub members: BTreeMap<String, Member>,
@@ -414,6 +416,7 @@ impl Workspace {
             local_engines: vec![],
             sequence: 0,
             main: main.id.clone(),
+            roster_id: main.id.clone(),
             members: BTreeMap::from([(main.id.clone(), main)]),
             tasks: vec![],
             uncertain_dirs: Default::default(),
@@ -586,6 +589,7 @@ impl Workspace {
             permission_detail: a.permission_detail.clone(),
             sequence: self.sequence,
             main_agent_id: self.main.clone(),
+            roster_id: self.roster_id().to_owned(),
             selected_agent_id: aid.into(),
             agents: self.members.values().filter(|m| m.owner_id.is_empty()).map(Member::summary).collect(),
             settings: a.settings.clone(),
