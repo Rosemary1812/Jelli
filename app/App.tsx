@@ -1,3 +1,4 @@
+import { restoreReadState, rosterMarker, updateReadState, type ReadState } from "./roster-read";
 import { createApprovalQueue } from "./approval";
 import { ApprovalQueue, type Decision } from "./ApprovalCard";
 import { t, localizeError } from "./i18n";
@@ -6,7 +7,7 @@ import { createChannel } from "./channel-state";
 import { Exchange, ExchangeLink, peerOf, type ExchangeTarget } from "./Exchange";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
-import { Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
+import { Storage, Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
 import { Button, Dialog, Input, Popover, TextView, Tooltip } from "nsh/base";
 import { currentWindow, Tray } from "nsh/desktop";
 import { Personal as native } from "personal/native";
@@ -179,10 +180,33 @@ function App(Personal: typeof native = native) {
   window.focus();
   if (!simulated) effect(() => { Tray.set({ icon: avatar, tooltip: "Jelli", onClick: () => window.focus(), menu: [{ label: t("打开 Jelli", "Open Jelli"), onSelect: () => window.focus() }, { label: t("停止当前 Agent", "Stop current agent"), onSelect: () => { void act(() => Personal.stop(agentId())); } }, { label: t("退出客户端（后台继续）", "Quit Jelli (keep service running)"), role: "quit" }] }); });
   cleanup(() => { mounted = false; if (!simulated) Tray.set(null); });
+  const read = signal<ReadState | null>(null);
+  let saving = Promise.resolve();
+  effect(() => {
+    const current = state();
+    if (!current?.mainAgentId || current.setup !== "ready") return;
+    const key = "roster.read.v1." + current.mainAgentId;
+    const previous = read();
+    if (!previous) return;
+    const win = window.state();
+    const visible = (simulated || (win?.focused && win.visible && !win.minimized)) && !channel.active() && !exchange() && !reply() &&
+      !appSettings.section() && panel() === "closed" && !searchOpen() ? current.selectedAgentId : "";
+    const next = updateReadState(previous, current.agents, visible);
+    if (next === previous) return;
+    read.set(next);
+    if (!simulated) saving = saving.then(() => Storage.setItem(key, JSON.stringify(next))).catch(() => {});
+  });
   // Only reuse snapshots at the current workspace revision (including permissions).
   const recent = new Map<string, State>();
   const positions = new Map<string, { id: string; offset: number }>();
   function updateRoster(next: State) {
+    if (next.mainAgentId && next.mainAgentId !== mainAgentId()) {
+      const owner = next.mainAgentId;
+      read.set(simulated ? {} : null);
+      if (!simulated) void Storage.getItem("roster.read.v1." + owner).catch(() => null).then(value => {
+        if (mounted && mainAgentId() === owner) read.set(restoreReadState(value));
+      });
+    }
     mainAgentId.set(next.mainAgentId);
     if (next.sequence !== state()?.sequence) {
       roster.set([...next.agents].sort((a, b) => Number(b.id === next.mainAgentId) - Number(a.id === next.mainAgentId)));
@@ -522,23 +546,41 @@ function App(Personal: typeof native = native) {
   }
   function AgentEntry(p: { agent: () => Agent; pinned?: boolean; result?: boolean }) {
     const small = () => compact() && !p.result;
+    const waiting = () => state()?.attention.find(item => item.agentId === p.agent().id);
+    const marker = () => rosterMarker(p.agent(), read(), Boolean(waiting()));
+    const reason = () => waiting()?.kind === "task" ? t("需要核查", "Needs review") : t("需要你确认", "Needs approval");
+    const label = () => {
+      const name = t(`打开 ${p.agent().name}`, `Open ${p.agent().name}`);
+      if (marker() === "pending") return name + " · " + reason();
+      return marker() === "unread" ? name + t(" · 未读", " · Unread") : name;
+    };
+    const dotColor = () => marker() === "pending" ? (dark() ? "#E2C365" : "#B89330") : (dark() ? "#69A9FF" : "#3687E5");
+    const summary = () => {
+      const item = waiting();
+      if (!item) return preview(p.agent());
+      return item.title && (item.taskId || item.kind === "task") ? reason() + " · " + item.title : reason();
+    };
     const selected = () => !channel.active() && agentId() === p.agent().id;
-    return <Button testID={`${p.result ? "search-agent" : "agent"}-${p.agent().name}`} accessibilityLabel={t(`打开 ${p.agent().name}`, `Open ${p.agent().name}`)} onPress={() => openAgent(p.agent().id)}
+    return <Button testID={`${p.result ? "search-agent" : "agent"}-${p.agent().name}`} accessibilityLabel={label()} onPress={() => openAgent(p.agent().id)}
       tooltip={small() ? <Tooltip placement="right" delay={220} style={{ width: 268, paddingHorizontal: 10, paddingVertical: 9, gap: 4,
         borderRadius: 13, borderWidth: 1, borderColor: c.line, backgroundColor: c.card, boxShadow: "0 4px 14px rgba(0,0,0,0.10)" }}>
         <View testID={`agent-preview-${p.agent().name}`} style={{ ...row, gap: 5 }}>
           <Avatar id={`preview-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={18} state={rosterState(p.agent())} static />
           <Text style={{ flexShrink: 1, color: c.text, fontSize: 14, fontWeight: "600", numberOfLines: 1 }}>{p.agent().name}</Text>
         </View>
-        <Text style={{ color: c.muted, fontSize: 14, lineHeight: 19, numberOfLines: 2 }}>{preview(p.agent())}</Text>
+        <Text style={{ color: c.muted, fontSize: 14, lineHeight: 19, numberOfLines: 2 }}>{summary()}</Text>
       </Tooltip> : undefined}
       hoverStyle={{ backgroundColor: selected() ? c.rosterSelected : c.rosterHover }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }}
       style={{ flexDirection: p.pinned || small() ? "column" : "row", alignItems: "center", gap: 9, padding: small() ? 5 : 10, minHeight: small() ? 52 : 66, borderRadius: small() ? 13 : 16, backgroundColor: selected() ? c.rosterSelected : "transparent", alignSelf: p.pinned || small() ? "center" : "stretch", width: small() ? 52 : p.pinned ? 108 : undefined }}>
-      <Avatar id={`roster-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={p.pinned && !small() ? 64 : 42} state={rosterState(p.agent())} static={rosterState(p.agent()) === "idle"} />
+      <View>
+        <Avatar id={`roster-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={p.pinned && !small() ? 64 : 42} state={rosterState(p.agent())} static={rosterState(p.agent()) === "idle"} />
+        <If when={marker() && (small() || p.pinned)}><View testID={`corner-${marker()}-${p.agent().id}`} style={{ position: "absolute", right: 1, bottom: 1, width: 12, height: 12, borderRadius: 6, borderWidth: 2, borderColor: selected() ? c.rosterSelected : c.sidebar, backgroundColor: dotColor() }} /></If>
+      </View>
       <If when={!small()}><View style={{ flex: p.pinned ? undefined : 1, gap: 4 }}>
         <Text style={{ color: c.text, fontSize: p.pinned ? 14 : 15, fontWeight: "500", numberOfLines: 1 }}>{p.agent().name}</Text>
-        <If when={!p.pinned}><Text style={{ color: c.rosterMuted, fontSize: 13, numberOfLines: 1 }}>{preview(p.agent())}</Text></If>
+        <If when={!p.pinned}><Text style={{ color: c.rosterMuted, fontSize: 13, numberOfLines: 1 }}>{summary()}</Text></If>
       </View></If>
+      <If when={marker() && !small() && !p.pinned}><View testID={`trailing-${marker()}-${p.agent().id}`} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dotColor() }} /></If>
     </Button>;
   }
   function agentName(id: string | undefined) {

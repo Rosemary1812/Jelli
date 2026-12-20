@@ -48,8 +48,8 @@ function conversation(scene: string, task: Task | undefined, pending: boolean): 
 // Each window owns its data. The native module is imported only for types.
 export function createSimulation(scene: string): PersonalModule {
   const agents: Agent[] = [
-    { id: main, name: "小满", duty: "个人助手", kernel: "codex", mascot: "octopus", tint: "", status: "idle", activity: "", lastMessage: "" },
-    { id: helper, name: "阿青", duty: "整理观测记录", kernel: "codex", mascot: "ray", tint: "", status: "idle", activity: "", lastMessage: "" },
+    { id: main, name: "小满", duty: "个人助手", kernel: "codex", mascot: "octopus", tint: "", status: "idle", activity: "", lastIncomingId: "", lastMessage: "" },
+    { id: helper, name: "阿青", duty: "整理观测记录", kernel: "codex", mascot: "ray", tint: "", status: "idle", activity: "", lastIncomingId: "", lastMessage: "" },
   ];
   const status = taskStates[scene];
   let task: Task | undefined = status ? {
@@ -82,7 +82,9 @@ export function createSimulation(scene: string): PersonalModule {
     const mode = permissions.get(selected.id) ?? "ask";
     return {
       sequence, channelEnabled: false, channelPending: 0, setup: "ready", mainAgentId: main, selectedAgentId: selected.id, messages,
-      agents: agents.map(a => ({ ...a, lastMessage: chats[a.id].at(-1)?.text ?? "",
+      agents: agents.map(a => ({ ...a,
+        lastIncomingId: chats[a.id].findLast(m => m.role === "assistant" && m.status === "completed")?.id ?? "",
+        lastMessage: chats[a.id].at(-1)?.text ?? "",
         status: a.id === owner && approvals.length ? "approval" : a.id === helper && task?.status === "running" ? "running" : "idle" })),
       mainStatus: messages.some(m => m.status === "streaming") ? "running" : "idle",
       permissionMode: mode, effectivePermissionMode: mode, permissionDetail: "",
