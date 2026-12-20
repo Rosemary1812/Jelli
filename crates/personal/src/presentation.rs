@@ -85,44 +85,100 @@ impl Workspace {
     }
 }
 
-fn attachment_data(root: &std::path::Path, text: &str) -> Value {
+fn managed_file(root: &std::path::Path, path: &std::path::Path) -> Option<Value> {
+    if !path.starts_with(root) || path.components().any(|p| matches!(p, std::path::Component::ParentDir)) { return None; }
+    let size = match path.canonicalize() {
+        Ok(resolved) => {
+            if !resolved.starts_with(root.canonicalize().ok()?) { return None; }
+            let metadata = fs::metadata(resolved).ok()?;
+            if !metadata.is_file() { return None; }
+            metadata.len()
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(_) => return None,
+    };
+    let stored_name = path.file_name()?.to_string_lossy();
+    let name = stored_name.split_once('-').filter(|(index, _)| index.parse::<usize>().is_ok())
+        .map_or(stored_name.as_ref(), |(_, name)| name);
+    Some(json!({"id":path.to_string_lossy(),"name":name,"kind":file_kind(path),"size":size,"path":path}))
+}
+
+fn picker_parts<'a>(root: &std::path::Path, rest: &'a str) -> Option<(&'a str, &'a str)> {
+    let first = rest.split_once('`')?;
+    if !first.1.contains('`') {
+        return Some(first);
+    }
+    // A filename or the caption itself may contain backticks.
+    for (i, _) in rest.match_indices('`') {
+        let path = std::path::Path::new(&rest[..i]);
+        if managed_file(root, path).is_some() && path.is_file() {
+            return Some((&rest[..i], &rest[i + 1..]));
+        }
+    }
+    Some(first)
+}
+
+// Older composers inserted picker lines into editable text. Typing immediately
+// after a paste put the caption on the same line as the closing backtick.
+// Keep validated paths at the end for the engine and chat_text projection.
+pub(crate) fn chat_attachments(root: &std::path::Path, text: &str) -> (String, Value) {
     let root = root.join("attachments");
-    let files: Vec<Value> = text.lines().filter_map(|line| {
-        let path = PathBuf::from(line.strip_prefix("- `")?.strip_suffix('`')?);
-        if !path.starts_with(&root) || path.components().any(|p| matches!(p, std::path::Component::ParentDir)) { return None; }
-        let size = match path.canonicalize() {
-            Ok(resolved) => {
-                if !resolved.starts_with(root.canonicalize().ok()?) { return None; }
-                let metadata = fs::metadata(resolved).ok()?;
-                if !metadata.is_file() { return None; }
-                metadata.len()
+    let mut body = Vec::new();
+    let mut files = Vec::new();
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("- `")
+            && files.len() < 10
+            && let Some((path, caption)) = picker_parts(&root, rest)
+            && let Some(file) = managed_file(&root, std::path::Path::new(path))
+        {
+            files.push(file);
+            lines.push(format!("- `{path}`"));
+            if !caption.is_empty() {
+                body.push(caption);
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
-            Err(_) => return None,
-        };
-        let stored_name = path.file_name()?.to_string_lossy();
-        let name = stored_name.split_once('-').filter(|(index, _)| index.parse::<usize>().is_ok())
-            .map_or(stored_name.as_ref(), |(_, name)| name);
-        Some(json!({"id":path.to_string_lossy(),"name":name,"kind":file_kind(&path),"size":size,"path":path}))
-    }).take(10).collect();
-    json!({"files":files,"caption":"附件"})
+        } else {
+            body.push(line);
+        }
+    }
+    let message = if files.is_empty() {
+        text.to_owned()
+    } else {
+        let caption = body.join("\n");
+        let caption = caption.trim_end();
+        if !caption.is_empty() {
+            lines.insert(0, format!("{caption}\n"));
+        }
+        lines.join("\n")
+    };
+    (message, json!({"files":files,"caption":"附件"}))
 }
 
 pub(crate) fn restore_legacy_attachments(root: &std::path::Path, workspace: &mut Workspace) {
     for member in workspace.members.values_mut() {
         for message in &mut member.messages {
-            if message.role != "user" || !message.content.is_empty() {
+            if message.role != "user" || !message.text.contains("- `") {
                 continue;
             }
-            let Some((_, picker_list)) = message.text.split_once("请让执行助手读取这些附件：\n")
-            else {
+            let (text, data) = chat_attachments(root, &message.text);
+            let Some(files) = data["files"].as_array().filter(|f| !f.is_empty()) else {
                 continue;
             };
-            let data = attachment_data(root, picker_list);
-            if data["files"]
-                .as_array()
-                .is_some_and(|files| !files.is_empty())
-            {
+            if let [group] = message.content.as_mut_slice() {
+                if group.kind != "files" || group.version != 1 {
+                    continue;
+                }
+                let Ok(old) = serde_json::from_str::<Value>(&group.data) else { continue };
+                let Some(previous) = old["files"].as_array() else { continue };
+                if !previous.iter().all(|p| files.iter().any(|f| f["path"] == p["path"])) {
+                    continue;
+                }
+                if previous.len() < files.len() {
+                    group.data = data.to_string();
+                }
+                message.text = text;
+            } else if message.content.is_empty() {
+                message.text = text;
                 message.content.push(Presentation {
                     id: format!("attachments:{}", message.id),
                     kind: "files".into(),
@@ -138,7 +194,7 @@ pub(crate) fn restore_legacy_attachments(root: &std::path::Path, workspace: &mut
 
 impl App {
     pub(crate) fn attachment_data(&self, text: &str) -> Value {
-        attachment_data(&self.root, text)
+        chat_attachments(&self.root, text).1
     }
 
     pub(crate) fn append_presentation(
