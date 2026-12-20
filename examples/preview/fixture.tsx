@@ -64,6 +64,7 @@ if (scene === "retry")
     status: "not_sent",
     statusDetail: "ENETUNREACH",
   });
+let mainAgentId = "0";
 let debug = false;
 const fixture = {
   async debugEvents(action) {
@@ -86,14 +87,15 @@ const fixture = {
     return "";
   },
   async snapshot(id) {
-    id ||= scene === "empty" ? "4" : "0";
+    id ||= scene === "empty" && agents.some(a => a.id === "4") ? "4" : mainAgentId;
     const agent = agents.find((a) => a.id === id);
     return {
       sequence,
       setup,
-      mainAgentId: "0",
+      rosterId: "0",
+      mainAgentId,
       selectedAgentId: id,
-      agents: [...agents],
+      agents: agents.map(a => ({ ...a })),
       mainStatus: "idle",
       runningSessionCount: 0,
       messages: [...histories.get(id)],
@@ -203,7 +205,22 @@ const fixture = {
     settings.set(id, value);
     sequence++;
   },
+  async setMainAgent(id) {
+    if (!agents.some(a => a.id === id)) throw new Error("Agent 不存在");
+    mainAgentId = id;
+    sequence++;
+  },
+  async deleteAgent(id) {
+    if (mainAgentId === id) throw new Error("请先更换主 Agent");
+    const index = agents.findIndex(a => a.id === id);
+    if (index < 0) throw new Error("Agent 不存在");
+    agents.splice(index, 1);
+    sequence++;
+  },
   async renameAgent(id, name, mascot, tint) {
+    name = name.trim();
+    if (!name) throw new Error("请输入名称");
+    if (agents.some(a => a.id !== id && a.name === name)) throw new Error("已有同名 Agent");
     Object.assign(
       agents.find((a) => a.id === id),
       { name, mascot, tint },
@@ -211,7 +228,7 @@ const fixture = {
     sequence++;
   },
   async createAssistant(name, mascot, tint, engine) {
-    const id = String(agents.length);
+    const id = "new-" + ++serial;
     agents.push({
       id,
       name,
