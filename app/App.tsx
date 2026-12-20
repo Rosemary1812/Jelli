@@ -1,4 +1,4 @@
-import { AgentConfirmation, showAgentMenu, type AgentChange } from "./AgentMenu";
+import { AgentConfirmation, AgentMenu, AgentActions, type AgentChange } from "./AgentMenu";
 import { manualUnread, restorePins, restoreReadState, rosterMarker, updateReadState, type ReadState } from "./roster-read";
 import { createApprovalQueue } from "./approval";
 import { ApprovalQueue, type Decision } from "./ApprovalCard";
@@ -8,7 +8,7 @@ import { createChannel } from "./channel-state";
 import { Exchange, ExchangeLink, peerOf, type ExchangeTarget } from "./Exchange";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
-import { Storage, Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type ContextMenuEvent, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
+import { Storage, Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
 import { Button, Dialog, Input, Popover, TextView, Tooltip } from "nsh/base";
 import { currentWindow, Tray } from "nsh/desktop";
 import { Personal as native } from "personal/native";
@@ -577,16 +577,15 @@ function App(Personal: typeof native = native) {
       }} />
     </Button>;
   }
-  function agentMenu(event: ContextMenuEvent, target: Agent) {
-    const main = appearance(mainAgentId());
-    if (!main) return;
+  function agentMenu(target: Agent) {
+    const main = appearance(mainAgentId())!;
     const id = target.id, unread = rosterMarker(target, read(), false) === "unread";
     const valid = (agent: Agent) => {
       if (appearance(agent.id) && mainAgentId() === main.id) return true;
       notice.set(t("Agent 列表已更改，请重新打开菜单", "The agent list changed. Reopen the menu."));
       return false;
     };
-    showAgentMenu(event, target, {
+    return { target,
       main, agents: roster(), pinned: pins().includes(id), unread, ready: !!read(),
       mark: () => {
         if (valid(target)) setRead({ ...read(), [id]: unread ? target.lastIncomingId || "" : manualUnread });
@@ -595,9 +594,8 @@ function App(Personal: typeof native = native) {
         if (valid(target)) setPins(pins().includes(id) ? pins().filter(key => key !== id) : [...pins(), id]);
       },
       edit: () => { if (valid(target)) editing.set(appearance(id)!); },
-      confirm: value => { if (valid(value.target)) change.set(value); },
-      fail: message => notice.set(message),
-    });
+      confirm: (value: AgentChange) => { if (valid(value.target)) change.set(value); },
+    };
   }
   async function applyChange(value: AgentChange) {
     const id = value.target.id;
@@ -642,7 +640,7 @@ function App(Personal: typeof native = native) {
       return item.title && (item.taskId || item.kind === "task") ? reason() + " · " + item.title : reason();
     };
     const selected = () => !channel.active() && agentId() === p.agent().id;
-    return <Button testID={`${p.result ? "search-agent" : "agent"}-${p.agent().name}`} accessibilityLabel={label()} onContextMenu={e => agentMenu(e, p.agent())} onPress={() => openAgent(p.agent().id)}
+    return <AgentMenu disabled={!appearance(mainAgentId())} trigger={<Button testID={`${p.result ? "search-agent" : "agent"}-${p.agent().name}`} accessibilityLabel={label()} onPress={() => openAgent(p.agent().id)}
       tooltip={small() ? <Tooltip placement="right" delay={220} style={{ width: 268, paddingHorizontal: 10, paddingVertical: 9, gap: 4,
         borderRadius: 13, borderWidth: 1, borderColor: c.line, backgroundColor: c.card, boxShadow: "0 4px 14px rgba(0,0,0,0.10)" }}>
         <View testID={`agent-preview-${p.agent().name}`} style={{ ...row, gap: 5 }}>
@@ -665,7 +663,9 @@ function App(Personal: typeof native = native) {
         <If when={!p.pinned}><Text style={{ color: c.rosterMuted, fontSize: 13, numberOfLines: 1 }}>{summary()}</Text></If>
       </View></If>
       <If when={marker() && !small() && !p.pinned}><View testID={`trailing-${marker()}-${p.agent().id}`} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dotColor() }} /></If>
-    </Button>;
+    </Button>}>
+      <AgentActions options={() => agentMenu(p.agent())} />
+    </AgentMenu>;
   }
   function agentName(id: string | undefined) {
     return state()?.agents.find(a => a.id === id)?.name;
