@@ -302,6 +302,10 @@ impl Member {
         Agent {
             mascot: self.mascot.clone(),
             tint: self.tint.clone(),
+            last_incoming_id: self.chat_messages().rev().find(|m| {
+                m.role == "assistant" && m.status == "sent" && !exchange::private(m)
+                    && !m.id.is_empty() && (!m.content.is_empty() || !chat_text(m).trim().is_empty())
+            }).map(|m| m.id.clone()).unwrap_or_default(),
             last_message: self.chat_messages().rev().filter(|m| !exchange::private(m))
                 .map(chat_text).find(|text| !text.trim().is_empty())
                 .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -383,6 +387,8 @@ pub struct Workspace {
     pub receipts: BTreeMap<String,Value>,
     pub sequence: u32,
     pub main: String,
+    #[serde(default)]
+    pub roster_id: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub local_engines: Vec<crate::local_settings::AcpProfile>,
     pub members: BTreeMap<String, Member>,
@@ -410,6 +416,7 @@ impl Workspace {
             local_engines: vec![],
             sequence: 0,
             main: main.id.clone(),
+            roster_id: main.id.clone(),
             members: BTreeMap::from([(main.id.clone(), main)]),
             tasks: vec![],
             uncertain_dirs: Default::default(),
@@ -582,6 +589,7 @@ impl Workspace {
             permission_detail: a.permission_detail.clone(),
             sequence: self.sequence,
             main_agent_id: self.main.clone(),
+            roster_id: self.roster_id().to_owned(),
             selected_agent_id: aid.into(),
             agents: self.members.values().filter(|m| m.owner_id.is_empty()).map(Member::summary).collect(),
             settings: a.settings.clone(),
@@ -1617,6 +1625,7 @@ mod tests {
         assert_eq!(view.messages[3].content.len(), 1);
         assert!(w.search("内部").is_empty());
         assert_eq!(view.agents[0].last_message, "展示了 1 个文件");
+        assert_eq!(view.agents[0].last_incoming_id, "files");
     }
 
     #[test]
@@ -1635,6 +1644,36 @@ mod tests {
         assert!(view.messages[2].text.is_empty());
         assert_eq!(view.agents[0].last_message, "移交结果：已完成核对");
         assert!(restored.search("内部路由信息").is_empty());
+    }
+
+    #[test]
+    fn sidebar_incoming_id_tracks_completed_public_replies_across_reload() {
+        let mut w = configured_workspace();
+        let aid = w.main.clone();
+        let a = w.member_mut(&aid).unwrap();
+        assert!(a.summary().last_incoming_id.is_empty());
+        for (id, role, status, text) in [
+            ("reply:1", "assistant", "sent", "收到"),
+            ("outgoing", "user", "sent", "继续"),
+            ("empty", "assistant", "sent", "  "),
+            ("partial", "assistant", "interrupted", "中断"),
+            ("private", "assistant", "sent", "内部"),
+            ("reply:2", "assistant", "streaming", "收到"),
+        ] {
+            let mut m = Message {
+                id: id.into(), role: role.into(), status: status.into(), text: text.into(),
+                ..Default::default()
+            };
+            if id == "private" {
+                m.exchange_from = aid.clone();
+                m.exchange_to = "other".into();
+            }
+            a.messages.push(m);
+        }
+        assert_eq!(a.summary().last_incoming_id, "reply:1");
+        a.messages.last_mut().unwrap().status = "sent".into();
+        let restored: Workspace = serde_json::from_value(json!(w)).unwrap();
+        assert_eq!(restored.view(&aid).unwrap().agents[0].last_incoming_id, "reply:2");
     }
 
     #[test]

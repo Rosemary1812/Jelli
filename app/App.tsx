@@ -1,3 +1,5 @@
+import { AgentConfirmation, showAgentMenu, type AgentChange } from "./AgentMenu";
+import { manualUnread, restorePins, restoreReadState, rosterMarker, updateReadState, type ReadState } from "./roster-read";
 import { createApprovalQueue } from "./approval";
 import { ApprovalQueue, type Decision } from "./ApprovalCard";
 import { t, localizeError } from "./i18n";
@@ -6,7 +8,7 @@ import { createChannel } from "./channel-state";
 import { Exchange, ExchangeLink, peerOf, type ExchangeTarget } from "./Exchange";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
-import { Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
+import { Storage, Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type ContextMenuEvent, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
 import { Button, Dialog, Input, Popover, TextView, Tooltip } from "nsh/base";
 import { currentWindow, Tray } from "nsh/desktop";
 import { Personal as native } from "personal/native";
@@ -33,7 +35,7 @@ type Agent = State["agents"][number];
 type Message = State["messages"][number];
 type Task = State["tasks"][number];
 type Settings = State["settings"];
-type Panel = "closed" | "profile" | "identity";
+type Panel = "closed" | "profile";
 const defaultSettings: Settings = { thinkingEffort: "", codexModel: "", acpName: "", acpCommand: "", acpArgs: [], acpModel: "", name: "", duty: "", kernel: "", workspace: "", piPath: "pi", codexPath: "codex", provider: "", model: "" };
 const permissionChoices = () => [
   { mode: "ask", label: t("需要确认", "Ask first"), detail: t("操作需要授权时，先询问你", "Ask before actions that need approval") },
@@ -179,13 +181,67 @@ function App(Personal: typeof native = native) {
   window.focus();
   if (!simulated) effect(() => { Tray.set({ icon: avatar, tooltip: "Jelli", onClick: () => window.focus(), menu: [{ label: t("打开 Jelli", "Open Jelli"), onSelect: () => window.focus() }, { label: t("停止当前 Agent", "Stop current agent"), onSelect: () => { void act(() => Personal.stop(agentId())); } }, { label: t("退出客户端（后台继续）", "Quit Jelli (keep service running)"), role: "quit" }] }); });
   cleanup(() => { mounted = false; if (!simulated) Tray.set(null); });
+  const read = signal<ReadState | null>(null);
+  const pins = signal<string[]>([]);
+  const pinned = computed(() => pins().flatMap(id => roster().filter(a => a.id === id)));
+  const unpinned = computed(() => roster().filter(a => !pins().includes(a.id)));
+  const change = signal<AgentChange | null>(null);
+  const editing = signal<Agent | null>(null);
+  let owner = "";
+  let saving = Promise.resolve();
+  function persist(prefix: string, value: ReadState | string[]) {
+    const key = prefix + owner;
+    if (!simulated) saving = saving.then(() => Storage.setItem(key, JSON.stringify(value)))
+      .catch(() => { notice.set(t("侧栏设置未能保存", "Could not save sidebar settings")); });
+  }
+  function setRead(next: ReadState) {
+    read.set(next);
+    persist("roster.read.v1.", next);
+  }
+  function setPins(next: string[]) {
+    pins.set(next);
+    persist("roster.pins.v1.", next);
+  }
+  function acknowledge(id: string) {
+    const target = appearance(id);
+    if (target && read()?.[id] === manualUnread) setRead({ ...read(), [id]: target.lastIncomingId || "" });
+  }
+  effect(() => {
+    const current = state();
+    if (!current?.mainAgentId || current.setup !== "ready") return;
+    if (owner !== (current.rosterId || current.mainAgentId)) return;
+    const previous = read();
+    if (!previous) return;
+    const win = window.state();
+    const visible = (simulated || (win?.focused && win.visible && !win.minimized)) && !channel.active() && !exchange() && !reply() &&
+      !appSettings.section() && !editing() && !change() && panel() === "closed" && !searchOpen() ? current.selectedAgentId : "";
+    const next = updateReadState(previous, current.agents, visible);
+    if (next === previous) return;
+    setRead(next);
+  });
   // Only reuse snapshots at the current workspace revision (including permissions).
   const recent = new Map<string, State>();
   const positions = new Map<string, { id: string; offset: number }>();
   function updateRoster(next: State) {
+    const key = next.rosterId || next.mainAgentId;
+    if (key && key !== owner) {
+      owner = key;
+      read.set(simulated ? {} : null);
+      pins.set([next.mainAgentId]);
+      if (!simulated) void Promise.all([
+        Storage.getItem("roster.read.v1." + key),
+        Storage.getItem("roster.pins.v1." + key),
+      ]).then(([seen, savedPins]) => {
+        if (!mounted || owner !== key) return;
+        const saved = restorePins(savedPins, next.mainAgentId);
+        if (savedPins === JSON.stringify(saved)) pins.set(saved);
+        else setPins(saved);
+        read.set(restoreReadState(seen));
+      }).catch(() => { if (mounted && owner === key) notice.set(t("无法读取侧栏设置", "Could not load sidebar settings")); });
+    }
     mainAgentId.set(next.mainAgentId);
     if (next.sequence !== state()?.sequence) {
-      roster.set([...next.agents].sort((a, b) => Number(b.id === next.mainAgentId) - Number(a.id === next.mainAgentId)));
+      roster.set(next.agents);
     }
   }
   let conversationVersion = 0;
@@ -248,7 +304,7 @@ function App(Personal: typeof native = native) {
   void start();
   const timer = setInterval(() => { void refresh(); }, 350); cleanup(() => clearInterval(timer));
   effect(() => {
-    if (engineOpen() || appSettings.section() || composing() || (!searchOpen() && !exchange() && !reply() && panel() === "closed")) return;
+    if (change() || editing() || engineOpen() || appSettings.section() || composing() || (!searchOpen() && !exchange() && !reply() && panel() === "closed")) return;
     return keymap.bind("escape", () => {
       if (searchOpen()) closeSearch();
       else if (exchange()) closeExchange();
@@ -256,7 +312,7 @@ function App(Personal: typeof native = native) {
       else closePanel();
     }, { when: "always" });
   });
-  cleanup(keymap.bind("mod+k", () => { if (!appSettings.section() && !composing()) { if (searchOpen()) closeSearch(); else searchOpen.set(true); } }, { when: "always" }));
+  cleanup(keymap.bind("mod+k", () => { if (!change() && !editing() && !appSettings.section() && !composing()) { if (searchOpen()) closeSearch(); else searchOpen.set(true); } }, { when: "always" }));
   const threadOffset = createAnimatedValue(0);
   let sourceTop: number | undefined, followThreadEnd = true;
   const headerHeight = 96;
@@ -296,38 +352,11 @@ function App(Personal: typeof native = native) {
   const appearance = (id: string) => roster().find(a => a.id === id);
   function agentMascot(id: string): Mascot {
     const kind = appearance(id)?.mascot;
-    return kind && Object.prototype.hasOwnProperty.call(mascots, kind) ? kind as Mascot : mascotForAgent(id, mainAgentId());
+    return kind && Object.prototype.hasOwnProperty.call(mascots, kind) ? kind as Mascot : mascotForAgent(id, state()?.rosterId || mainAgentId());
   }
   const agentTint = (id: string) => mascotTint(agentMascot(id), appearance(id)?.tint);
-  const duplicateAttention = computed(() => {
-    const seen = new Set<string>(), duplicates = new Set<string>();
-    for (const item of state()?.attention ?? []) {
-      const key = JSON.stringify([item.agentId, item.title]);
-      if (seen.has(key)) duplicates.add(key);
-      seen.add(key);
-    }
-    return duplicates;
-  });
-  function attentionTitle(item: State["attention"][number]) {
-    return duplicateAttention().has(JSON.stringify([item.agentId, item.title]))
-      ? `${item.title} · ${item.id.slice(-6)}` : item.title;
-  }
   const orderApprovals = createApprovalQueue();
   const approvals = computed(() => orderApprovals(state()?.approvals.filter(a => a.status === "pending") ?? []));
-  const sidebarAttention = computed(() => {
-    const seen = new Set<string>();
-    return (state()?.attention ?? []).filter(item => {
-      if (item.kind !== "approval") return true;
-      if (seen.has(item.agentId)) return false;
-      seen.add(item.agentId);
-      return true;
-    });
-  });
-  function sidebarTitle(item: State["attention"][number]) {
-    if (item.kind !== "approval") return attentionTitle(item);
-    const count = state()?.attention.filter(a => a.kind === "approval" && a.agentId === item.agentId).length ?? 0;
-    return t(`${count} 项审批`, `${count} ${count === 1 ? "request" : "requests"}`);
-  }
   const focusedApproval = signal("");
   let navigation = 0;
   const deciding = signal("");
@@ -335,7 +364,7 @@ function App(Personal: typeof native = native) {
     if (deciding() && deciding() !== approvals().first?.id) deciding.set("");
   });
   const approvalRefs = new Map<string, ViewRef>();
-  async function locateAttention(item: State["attention"][number], fromSidebar = false) {
+  async function locateApproval(item: State["attention"][number]) {
     if (sending()) return;
     const origin = agentId(), ticket = ++navigation;
     try {
@@ -343,18 +372,15 @@ function App(Personal: typeof native = native) {
       if (!mounted || sending() || ticket !== navigation || agentId() !== origin) return;
       const current = state();
       const snapshot = current?.selectedAgentId === item.agentId && current.sequence > latest.sequence ? current : latest;
-      const valid = item.kind === "approval"
-        ? snapshot.approvals.some(a => a.id === item.id && a.status === "pending")
-        : snapshot.tasks.some(t => t.id === item.id && t.status === "unknown");
+      const valid = snapshot.approvals.some(a => a.id === item.id && a.status === "pending");
       if (!valid) { notice.set("这项待办已处理"); await refresh(); return; }
       openAgent(item.agentId, snapshot);
       const focusTicket = navigation;
       reply.set(null);
-      if (item.kind === "task") { openProfile(item.id); return; }
       const first = approvals().first;
       if (!first) return;
       panel.set("closed"); focusedApproval.set(first.id);
-      if (!fromSidebar && first.id !== item.id) notice.set(t("请先处理当前审批", "Review the current request first."));
+      if (first.id !== item.id) notice.set(t("请先处理当前审批", "Review the current request first."));
       setTimeout(() => {
         if (focusTicket === navigation && agentId() === item.agentId) {
           const card = approvalRefs.get(first.id);
@@ -387,6 +413,7 @@ function App(Personal: typeof native = native) {
     focusedApproval.set("");
     rosterOpen.set(false); searchOpen.set(false); searchQuery.set("");
     if (agentId() === id) {
+      acknowledge(id);
       channel.active.set(false); exchange.set(null);
       if (ready && ready.sequence >= (state()?.sequence ?? 0)) { updateRoster(ready); state.set(ready); }
       return;
@@ -419,6 +446,7 @@ function App(Personal: typeof native = native) {
     batch(() => {
       channel.active.set(false); exchange.set(null); engineOpen.set(false); migrating.set(false);
       updateRoster(next);
+      acknowledge(id);
       agentId.set(id); state.set(next); draft.set(Personal.draft(id)); reply.set(null);
       panel.set("closed"); selected.set(""); notice.set(""); connectionError.set("");
     });
@@ -549,25 +577,94 @@ function App(Personal: typeof native = native) {
       }} />
     </Button>;
   }
+  function agentMenu(event: ContextMenuEvent, target: Agent) {
+    const main = appearance(mainAgentId());
+    if (!main) return;
+    const id = target.id, unread = rosterMarker(target, read(), false) === "unread";
+    const valid = (agent: Agent) => {
+      if (appearance(agent.id) && mainAgentId() === main.id) return true;
+      notice.set(t("Agent 列表已更改，请重新打开菜单", "The agent list changed. Reopen the menu."));
+      return false;
+    };
+    showAgentMenu(event, target, {
+      main, agents: roster(), pinned: pins().includes(id), unread, ready: !!read(),
+      mark: () => {
+        if (valid(target)) setRead({ ...read(), [id]: unread ? target.lastIncomingId || "" : manualUnread });
+      },
+      pin: () => {
+        if (valid(target)) setPins(pins().includes(id) ? pins().filter(key => key !== id) : [...pins(), id]);
+      },
+      edit: () => { if (valid(target)) editing.set(appearance(id)!); },
+      confirm: value => { if (valid(value.target)) change.set(value); },
+      fail: message => notice.set(message),
+    });
+  }
+  async function applyChange(value: AgentChange) {
+    const id = value.target.id;
+    if (mainAgentId() !== value.main.id || appearance(id)?.name !== value.target.name ||
+        appearance(value.main.id)?.name !== value.main.name) {
+      throw new Error(t("Agent 列表已更改，请重新打开菜单", "The agent list changed. Reopen the menu."));
+    }
+    if (value.kind === "main") await Personal.setMainAgent(id);
+    else {
+      await Personal.deleteAgent(id);
+      navigation++;
+      recent.delete(id);
+      positions.delete(id);
+      setPins(pins().filter(key => key !== id));
+      if (agentId() === id) {
+        switchConversation(await Personal.snapshot(""));
+        recent.delete(id);
+      }
+    }
+    await polling;
+    await refresh();
+    if (value.kind === "delete" && !appearance(id) && read()) {
+      const remaining = { ...read() };
+      delete remaining[id];
+      setRead(remaining);
+    }
+  }
   function AgentEntry(p: { agent: () => Agent; pinned?: boolean; result?: boolean }) {
     const small = () => compact() && !p.result;
+    const waiting = () => state()?.attention.find(item => item.agentId === p.agent().id);
+    const marker = () => rosterMarker(p.agent(), read(), Boolean(waiting()));
+    const reason = () => waiting()?.kind === "task" ? t("需要核查", "Needs review") : t("需要你确认", "Needs approval");
+    const label = () => {
+      const name = t(`打开 ${p.agent().name}`, `Open ${p.agent().name}`);
+      if (marker() === "pending") return name + " · " + reason();
+      return marker() === "unread" ? name + t(" · 未读", " · Unread") : name;
+    };
+    const dotColor = () => marker() === "pending" ? (dark() ? "#E2C365" : "#B89330") : (dark() ? "#69A9FF" : "#3687E5");
+    const summary = () => {
+      const item = waiting();
+      if (!item) return preview(p.agent());
+      return item.title && (item.taskId || item.kind === "task") ? reason() + " · " + item.title : reason();
+    };
     const selected = () => !channel.active() && agentId() === p.agent().id;
-    return <Button testID={`${p.result ? "search-agent" : "agent"}-${p.agent().name}`} accessibilityLabel={t(`打开 ${p.agent().name}`, `Open ${p.agent().name}`)} onPress={() => openAgent(p.agent().id)}
+    return <Button testID={`${p.result ? "search-agent" : "agent"}-${p.agent().name}`} accessibilityLabel={label()} onContextMenu={e => agentMenu(e, p.agent())} onPress={() => openAgent(p.agent().id)}
       tooltip={small() ? <Tooltip placement="right" delay={220} style={{ width: 268, paddingHorizontal: 10, paddingVertical: 9, gap: 4,
         borderRadius: 13, borderWidth: 1, borderColor: c.line, backgroundColor: c.card, boxShadow: "0 4px 14px rgba(0,0,0,0.10)" }}>
         <View testID={`agent-preview-${p.agent().name}`} style={{ ...row, gap: 5 }}>
           <Avatar id={`preview-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={18} state={rosterState(p.agent())} static />
           <Text style={{ flexShrink: 1, color: c.text, fontSize: 14, fontWeight: "600", numberOfLines: 1 }}>{p.agent().name}</Text>
         </View>
-        <Text style={{ color: c.muted, fontSize: 14, lineHeight: 19, numberOfLines: 2 }}>{preview(p.agent())}</Text>
+        <Text style={{ color: c.muted, fontSize: 14, lineHeight: 19, numberOfLines: 2 }}>{summary()}</Text>
       </Tooltip> : undefined}
       hoverStyle={{ backgroundColor: selected() ? c.rosterSelected : c.rosterHover }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }}
       style={{ flexDirection: p.pinned || small() ? "column" : "row", alignItems: "center", gap: 9, padding: small() ? 5 : 10, minHeight: small() ? 52 : 66, borderRadius: small() ? 13 : 16, backgroundColor: selected() ? c.rosterSelected : "transparent", alignSelf: p.pinned || small() ? "center" : "stretch", width: small() ? 52 : p.pinned ? 108 : undefined }}>
-      <Avatar id={`roster-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={p.pinned && !small() ? 64 : 42} state={rosterState(p.agent())} static={rosterState(p.agent()) === "idle"} />
+      <View>
+        <Avatar id={`roster-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={p.pinned && !small() ? 64 : 42} state={rosterState(p.agent())} static={rosterState(p.agent()) === "idle"} />
+        <If when={p.agent().id === mainAgentId()}><View testID={"main-badge-" + p.agent().id} style={{ position: "absolute", left: -2, bottom: 0, borderRadius: 8, width: 16, height: 16, alignItems: "center", justifyContent: "center", backgroundColor: c.sidebar }}>
+          <Text style={{ fontSize: 12, color: c.muted }}>★</Text>
+        </View></If>
+        <If when={marker() && (small() || p.pinned)}><View testID={`corner-${marker()}-${p.agent().id}`} style={{ position: "absolute", right: 1, bottom: 1, width: 12, height: 12, borderRadius: 6, borderWidth: 2, borderColor: selected() ? c.rosterSelected : c.sidebar, backgroundColor: dotColor() }} /></If>
+      </View>
       <If when={!small()}><View style={{ flex: p.pinned ? undefined : 1, gap: 4 }}>
         <Text style={{ color: c.text, fontSize: p.pinned ? 14 : 15, fontWeight: "500", numberOfLines: 1 }}>{p.agent().name}</Text>
-        <If when={!p.pinned}><Text style={{ color: c.rosterMuted, fontSize: 13, numberOfLines: 1 }}>{preview(p.agent())}</Text></If>
+        <If when={!p.pinned}><Text style={{ color: c.rosterMuted, fontSize: 13, numberOfLines: 1 }}>{summary()}</Text></If>
       </View></If>
+      <If when={marker() && !small() && !p.pinned}><View testID={`trailing-${marker()}-${p.agent().id}`} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dotColor() }} /></If>
     </Button>;
   }
   function agentName(id: string | undefined) {
@@ -773,7 +870,7 @@ function App(Personal: typeof native = native) {
               <Text style={{ fontSize: appSettings.fontSize(), color: dark() ? "#f5f5f5" : "#111111", numberOfLines: 1 }}>{current().task.title}</Text>
             </View>
           </Button>
-          <Each of={current().approvals} key={a => a.id}>{a => <Action label={t(`查看审批 · ${a().title}`, `Review request · ${a().title}`)} onPress={() => { void locateAttention(a()); }} />}</Each>
+          <Each of={current().approvals} key={a => a.id}>{a => <Action label={t(`查看审批 · ${a().title}`, `Review request · ${a().title}`)} onPress={() => { void locateApproval(a()); }} />}</Each>
           <Each of={current().files} key={f => f.path}>{f => <Action label={t(`预览 ${f().name}`, `Preview ${f().name}`)} disabled={previewingFile()} onPress={() => { void previewFile(f().path); }} />}</Each>
           <If when={previewError()}><Text style={{ color: c.muted, fontSize: 12 }}>{localizeError(previewError())}</Text></If>
         </View>
@@ -974,7 +1071,10 @@ function App(Personal: typeof native = native) {
         <SidebarIcon kind="search" label={t("搜索工作区", "Search workspace")} onPress={() => searchOpen.set(true)} />
         <If when={state()?.setup === "ready"}><SidebarIcon kind="add" label={t("新建 Agent", "New agent")} onPress={startCreating} /></If>
       </View>
-      <Each of={roster().filter(a => a.id === mainAgentId())}>{a => <AgentEntry agent={a} pinned />}</Each>
+      <Scroll style={{ flex: 1 }} contentStyle={{ gap: compact() ? 6 : 5 }}>
+      <If when={pinned().length}><View style={{ ...row, flexWrap: "wrap", gap: 6, justifyContent: "center", marginBottom: 8 }}>
+        <Each of={pinned()}>{a => <AgentEntry agent={a} pinned />}</Each>
+      </View></If>
       <If when={state()?.setup === "ready" && state()?.channelEnabled}>
         <Button testID="channel-entry" accessibilityLabel={t("请示频道", "Requests")} disabled={sending()} onPress={() => {
           navigation++; focusedApproval.set(""); panel.set("closed"); exchange.set(null); reply.set(null); rosterOpen.set(false); void channel.open();
@@ -985,20 +1085,9 @@ function App(Personal: typeof native = native) {
           <If when={state()?.channelPending}><Text style={{ color: c.muted, fontSize: 13 }}>{state()?.channelPending}</Text></If>
         </Button>
       </If>
-      <If when={state()?.attention.length}><View testID="attention" style={{ gap: 3, maxHeight: viewport().height * 0.24 }}>
-        <Text style={{ fontSize: 12, fontWeight: "600", paddingHorizontal: 6, color: c.muted }}>{t("等我处理", compact() ? "To do" : "Needs attention")}</Text>
-        <Scroll style={{ flexShrink: 1 }}><Each of={sidebarAttention()} key={a => a.agentId + "/" + a.id}>{item => <Button
-          testID={`attention-${item().id}`} accessibilityLabel={`${agentName(item().agentId)} · ${item().kind === "approval" ? t("待批准", "Pending") : t("需要核查", "Needs review")} · ${sidebarTitle(item())}`}
-          onPress={() => { void locateAttention(item(), true); }} hoverStyle={{ backgroundColor: c.bubble }}
-          style={{ gap: 3, padding: 6, borderRadius: 8 }}>
-          <Text style={{ fontSize: 13, color: c.text, numberOfLines: 1 }}>{compact() ? (item().kind === "approval" ? t("待批准", "Ask") : t("核查", "Check")) : sidebarTitle(item())}</Text>
-          <Text style={{ fontSize: 11, color: c.muted, numberOfLines: 1 }}>{agentName(item().agentId)}{compact() ? "" : item().kind === "approval" ? t(" · 待批准", " · Pending") : t(" · 需要核查", " · Needs review")}</Text>
-        </Button>}</Each></Scroll>
-      </View></If>
-      <View style={{ height: 1, marginHorizontal: compact() ? 11 : 12, backgroundColor: c.line }} />
-      <Scroll style={{ flex: 1 }} contentStyle={{ gap: compact() ? 6 : 5 }}>
-        <If when={!compact()}><Text style={{ fontSize: 12, paddingHorizontal: 10, paddingBottom: 6, color: c.muted }}>{t("我的 Agent", "My agents")}</Text></If>
-        <Each of={roster().filter(a => a.id !== mainAgentId())}>{a => <AgentEntry agent={a} />}</Each>
+      <If when={unpinned().length && (pinned().length || state()?.channelEnabled)}><View style={{ height: 1, marginHorizontal: compact() ? 11 : 12, marginBottom: 8, backgroundColor: c.line }} /></If>
+        <If when={!compact() && unpinned().length}><Text style={{ fontSize: 12, paddingHorizontal: 10, paddingBottom: 6, color: c.muted }}>{t("我的 Agent", "My agents")}</Text></If>
+        <Each of={unpinned()}>{a => <AgentEntry agent={a} />}</Each>
       </Scroll>
       <View style={{ flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "space-between", gap: compact() ? 6 : 4, borderTopWidth: compact() ? 0 : 1, borderColor: c.line, paddingTop: 10 }}>
         <SidebarIcon kind="settings" label={t("设置", "Settings")} onPress={() => appSettings.open()} />
@@ -1034,7 +1123,7 @@ function App(Personal: typeof native = native) {
         backgroundColor: c.paper, maskImage: "linear-gradient(white, #ffffff88 40%, transparent)" }} />
       <If when={panel() !== "profile"}><View style={{ alignItems: "center", gap: 3 }}>
         <View onFocusIn={() => avatarFocused.set(true)} onFocusOut={() => avatarFocused.set(false)}><Button testID="avatar" accessibilityLabel={t("打开事项面板", "Open tasks")} onPress={() => { openProfile(); }}><Avatar name={state()?.settings.name} mascot={agentMascot(agentId())} tint={agentTint(agentId())} id="header-avatar" size={56} state={avatarActivity()} engaged={avatarFocused()} /></Button></View>
-        <Button disabled={state()?.setup !== "ready"} accessibilityLabel={t("编辑助手", "Edit agent")} hoverStyle={{ backgroundColor: c.bubble }} onPress={() => panel.set("identity")} style={{ paddingHorizontal: 10, paddingVertical: 2, borderRadius: 12, backgroundColor: c.card }}><Text style={{ fontSize: 12, color: c.text }}>{state()?.settings.name ?? ""}</Text></Button>
+        <Button disabled={state()?.setup !== "ready"} accessibilityLabel={t("编辑助手", "Edit agent")} hoverStyle={{ backgroundColor: c.bubble }} onPress={() => editing.set(appearance(agentId()) ?? null)} style={{ paddingHorizontal: 10, paddingVertical: 2, borderRadius: 12, backgroundColor: c.card }}><Text style={{ fontSize: 12, color: c.text }}>{state()?.settings.name ?? ""}</Text></Button>
       </View></If>
       <If when={viewport().width < 640}><View style={{ position: "absolute", left: 8, top: 46 }}>
         <Action label={t("切换 Agent", "Agents")} onPress={() => rosterOpen.set(!rosterOpen())} />
@@ -1098,12 +1187,14 @@ function App(Personal: typeof native = native) {
         await polling;
         openAgent(id);
       }} close={() => creating.set(null)} />}</If>
-    <If when={panel() === "identity" && state()}><IdentityEditor client={Personal} viewport={viewport()} mascot={agentMascot(agentId())} tint={agentTint(agentId())} name={state()?.settings.name ?? ""}
+    <If when={editing()}>{target => <IdentityEditor client={Personal} viewport={viewport()} mascot={agentMascot(target().id)} tint={agentTint(target().id)} name={target().name}
       save={async (name, mascot, tint) => {
-        await Personal.renameAgent(agentId(), name, mascot, tint);
+        await Personal.renameAgent(target().id, name, mascot, tint);
         await polling;
         await refresh();
-      }} close={closePanel} /></If>
+      }} close={() => editing.set(null)} />}</If>
+    <If when={change()}>{value => <AgentConfirmation change={value()} viewport={viewport()} close={() => change.set(null)}
+      apply={() => applyChange(value())} inspect={() => { const id = value().target.id; change.set(null); openAgent(id); }} />}</If>
     <If when={searchOpen()}><Dialog testID="agent-search" accessibilityLabel={t("搜索工作区", "Search workspace")} closeOnEscape={!composing()} onOpenChange={e => { if (!e.open) closeSearch(); }}
       backdropStyle={{ backgroundColor: "#0000002b" }} style={{ position: "absolute", top: Math.max(16, viewport().height * 0.12), left: Math.max(12, (viewport().width - 560) / 2), width: Math.min(560, viewport().width - 24), padding: 9, borderRadius: 24, backgroundColor: c.card, boxShadow: "0 12px 44px rgba(0,0,0,0.14)" }}>
       <View style={{ ...row, height: 48, paddingHorizontal: 11, gap: 11 }}>

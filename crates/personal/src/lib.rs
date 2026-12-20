@@ -233,6 +233,8 @@ pub struct Agent {
     pub tint: String,
     #[serde(default)]
     pub last_message: String,
+    #[serde(default)]
+    pub last_incoming_id: String,
     pub id: String,
     pub name: String,
     pub duty: String,
@@ -342,6 +344,8 @@ pub struct Snapshot {
     pub setup: String,
     pub agents: Vec<Agent>,
     pub main_agent_id: String,
+    #[serde(default)]
+    pub roster_id: String,
     pub selected_agent_id: String,
     pub sequence: u32,
     pub main_status: String,
