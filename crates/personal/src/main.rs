@@ -918,7 +918,7 @@ impl App {
             "approval" => {
                 let mid = required(args, "id")?;
                 let decision = required(args, "decision")?;
-                if !matches!(decision.as_str(), "accept" | "decline") {
+                if !matches!(decision.as_str(), "accept" | "decline" | "acceptForSession") {
                     return Err("无效选择".into());
                 }
                 let (target, approval) = {
@@ -928,6 +928,11 @@ impl App {
                             .map(|p| (m.id.clone(), p.clone())))
                         .ok_or("请求已过期")?
                 };
+                if decision == "acceptForSession"
+                    && (approval.method != "confirm" || !approval.options.contains(&decision))
+                {
+                    return Err("该请求不支持会话授权".into());
+                }
                 if approval.method == "task_question" {
                     let answer_text = args
                         .get("answer")

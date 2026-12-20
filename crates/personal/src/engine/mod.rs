@@ -81,6 +81,24 @@ enum Event {
     Lost,
     Tool(Value),
 }
+struct ApprovalReplies {
+    once: Value,
+    deny: Value,
+    session: Option<Value>,
+}
+
+impl ApprovalReplies {
+    fn resolve(self, response: &Value) -> Value {
+        if response["confirmed"] != true || response["cancelled"] == true {
+            return self.deny;
+        }
+        if response["forSession"] == true {
+            return self.session.unwrap_or(self.deny);
+        }
+        self.once
+    }
+}
+
 struct Peer {
     child: Child,
     events: mpsc::Receiver<Event>,
@@ -92,7 +110,7 @@ struct Peer {
     body: String,
     last_message: String,
     completed: std::collections::HashSet<String>,
-    approvals: HashMap<String, (Value, Value)>,
+    approvals: HashMap<String, ApprovalReplies>,
 }
 impl Drop for Peer {
     fn drop(&mut self) {
@@ -205,17 +223,12 @@ impl Peer {
                         return Ok(None);
                     }
                     "extension_ui_response" => {
-                        if let Some((yes, no)) = self.approvals.remove(field(&v, "id")) {
-                            self.send(
-                                if v["confirmed"] == true
-                                    && v["cancelled"] != true
-                                    && !self.cancelled
-                                {
-                                    yes
-                                } else {
-                                    no
-                                },
-                            )?;
+                        if let Some(replies) = self.approvals.remove(field(&v, "id")) {
+                            self.send(if self.cancelled {
+                                replies.deny
+                            } else {
+                                replies.resolve(&v)
+                            })?;
                         }
                     }
                     _ => {}
@@ -224,11 +237,23 @@ impl Peer {
         }
     }
     fn approve(&mut self, title: &str, detail: &Value, yes: Value, no: Value) {
-        let key = id();
-        emit(
-            json!({"type":"extension_ui_request","id":key,"method":"confirm","title":title,"message":format!("{title}\n{detail}")}),
+        self.request_approval(
+            title,
+            detail,
+            ApprovalReplies {
+                once: yes,
+                deny: no,
+                session: None,
+            },
         );
-        self.approvals.insert(key, (yes, no));
+    }
+    fn request_approval(&mut self, title: &str, detail: &Value, replies: ApprovalReplies) {
+        let key = id();
+        emit(json!({
+            "type":"extension_ui_request","id":key,"method":"confirm","title":title,
+            "message":format!("{title}\n{detail}"), "allowSession":replies.session.is_some()
+        }));
+        self.approvals.insert(key, replies);
     }
     fn complete(&mut self, key: &str, value: &str) {
         let buffered = std::mem::take(&mut self.body);

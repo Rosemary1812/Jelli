@@ -376,7 +376,13 @@ fn run_turn(
                     }
                     Control::Approval(key, decision) => {
                         if let Some(original) = approval_ids.remove(&key) {
-                            p.send(json!({"type":"extension_ui_response","id":original,"confirmed":decision=="accept","cancelled":decision!="accept"}))?;
+                            let for_session = decision == "acceptForSession";
+                            let confirmed = decision == "accept" || for_session;
+                            let mut response = json!({"type":"extension_ui_response","id":original,"confirmed":confirmed,"cancelled":!confirmed});
+                            if for_session {
+                                response["forSession"] = json!(true);
+                            }
+                            p.send(response)?;
                             app.edit(|w| {
                                 let a = w.member_mut(aid)?;
                                 if let Some(p) = a.approvals.iter_mut().find(|p| p.id == key) {
@@ -582,6 +588,11 @@ fn run_turn(
                             id: key.clone(),
                             task_id: task_id.clone(),
                             method: method_name.clone(),
+                            options: if member.settings.kernel == "codex" && v["allowSession"] == true {
+                                vec!["accept".into(), "decline".into(), "acceptForSession".into()]
+                            } else {
+                                Vec::new()
+                            },
                             detail,
                             status: "pending".into(),
                             event_chain_depth: depth as u32,

@@ -12,6 +12,33 @@ fn schema_id() -> String {
     }
 }
 
+fn codex_replies(method: &str, rid: &Value, params: &Value) -> super::ApprovalReplies {
+    let answer = |decision: &str| json!({"id":rid,"result":{"decision":decision}});
+    let offered = |choice: &str| {
+        params["availableDecisions"]
+            .as_array()
+            .is_some_and(|choices| choices.iter().any(|d| d == choice))
+    };
+    let network = &params["networkApprovalContext"];
+    let has_target = if network.is_null() {
+        !field(params, "command").trim().is_empty()
+    } else {
+        !field(network, "host").trim().is_empty()
+    };
+    // A proposed execpolicy amendment may persist beyond this session. Never
+    // synthesize a session choice from a prefix, or echo an amendment back.
+    let session = method == "item/commandExecution/requestApproval"
+        && (params["kind"].is_null() || params["kind"] == "command")
+        && params["additionalPermissions"].is_null()
+        && has_target
+        && offered("acceptForSession");
+    super::ApprovalReplies {
+        once: answer("accept"),
+        deny: answer("decline"),
+        session: session.then(|| answer("acceptForSession")),
+    }
+}
+
 impl Turn {
     pub(super) fn codex(&mut self, peer: &mut Peer, message: &str, system: &str) -> Result<()> {
         let (policy, reviewer, sandbox, expected) = match self.mode.as_str() {
@@ -123,9 +150,9 @@ impl Turn {
                 }
                 "" => {}
                 "item/tool/call" => tools::dynamic(peer.tx.clone(), rid.clone(), p.clone()),
-                method @ ("item/commandExecution/requestApproval" | "item/fileChange/requestApproval") => {
-                    let answer = |decision: &str| json!({"id":rid,"result":{"decision":decision}});
-                    peer.approve(method, p, answer("accept"), answer("decline"));
+                method @ ("item/commandExecution/requestApproval"
+                | "item/fileChange/requestApproval") => {
+                    peer.request_approval(method, p, codex_replies(method, &rid, p));
                 }
                 "item/permissions/requestApproval" => {
                     let mut permissions = p["permissions"].clone();
@@ -352,4 +379,64 @@ impl Turn {
 }
 fn interrupt(peer: &mut Peer, thread: &str, turn: &str) -> Result<()> {
     peer.send(json!({"id":"interrupt","method":"turn/interrupt","params":{"threadId":thread,"turnId":turn}}))
+}
+
+#[cfg(test)]
+mod approval_tests {
+    use super::*;
+
+    const COMMAND: &str = "item/commandExecution/requestApproval";
+
+    #[test]
+    fn session_reply_is_explicit_and_bound_to_the_request() {
+        let params = json!({
+            "command": "git fetch origin",
+            "networkApprovalContext": {"host":"github.com","protocol":"https"},
+            "availableDecisions": ["accept", "acceptForSession", "decline"],
+            "proposedExecpolicyAmendment": ["git", "fetch"]
+        });
+        let replies = || codex_replies(COMMAND, &json!(42), &params);
+        let answer = |v: Value| replies().resolve(&v);
+        assert_eq!(
+            answer(json!({"confirmed":true,"forSession":true})),
+            json!({"id":42,"result":{"decision":"acceptForSession"}})
+        );
+        assert_eq!(
+            answer(json!({"confirmed":true}))["result"]["decision"],
+            "accept"
+        );
+        assert_eq!(
+            answer(json!({"confirmed":true,"forSession":true,"cancelled":true}))["result"]["decision"],
+            "decline"
+        );
+        assert!(
+            codex_replies("item/fileChange/requestApproval", &json!(43), &params)
+                .session
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn never_infer_session_permission_or_persist_a_prefix() {
+        let params = json!({
+            "command":"git status", "availableDecisions":["accept","acceptForSession","decline"]
+        });
+        assert!(codex_replies(COMMAND, &json!(1), &params).session.is_some());
+        for changes in [
+            json!({"availableDecisions":null,"proposedExecpolicyAmendment":["git"]}),
+            json!({"availableDecisions":["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["git"]}}]}),
+            json!({"additionalPermissions":{"network":{"enabled":true}}}),
+            json!({"networkApprovalContext":{}}),
+            json!({"kind":"writeStdin"}),
+            json!({"command":null}),
+        ] {
+            let mut p = params.clone();
+            p.as_object_mut()
+                .unwrap()
+                .extend(changes.as_object().unwrap().clone());
+            let response = codex_replies(COMMAND, &json!(2), &p)
+                .resolve(&json!({"confirmed":true,"forSession":true}));
+            assert_eq!(response["result"]["decision"], "decline");
+        }
+    }
 }
