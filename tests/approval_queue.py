@@ -11,7 +11,7 @@ from agent_workspace import ROOT, connect_assistant, until
 from local_setup import rejected, running
 
 
-def peer(home):
+def peer(home, restricted=False):
     def send(**packet):
         print(json.dumps(packet), flush=True)
 
@@ -32,6 +32,8 @@ def peer(home):
                 params = {"command": command}
                 if number == 51:
                     params["availableDecisions"] = ["accept", "acceptForSession", "decline"]
+                elif restricted:
+                    params.update(environmentId="demo-production", availableDecisions=["decline", "cancel"])
                 send(id=number, method="item/commandExecution/requestApproval", params=params)
         elif rid in (51, 52):
             replies.append([rid, packet["result"]["decision"]])
@@ -44,7 +46,7 @@ def run(home, args):
     executable = home / "peer"
     executable.write_text(f"#!{sys.executable}\n"
                           f"import sys\nsys.path.insert(0, {str(ROOT / 'tests')!r})\n"
-                          "from approval_queue import peer, Path\npeer(Path(__file__).parent)\n")
+                          f"from approval_queue import peer, Path\npeer(Path(__file__).parent, {args.restricted})\n")
     executable.chmod(0o700)
     with running(home) as rpc:
         settings = dict(rpc("snapshot")["settings"], kernel="codex", codex_path=str(executable))
@@ -56,27 +58,34 @@ def run(home, args):
         assert view["effective_permission_mode"] == "auto"
         assert all(a["status"] == "pending" for a in view["approvals"])
         first = "acceptForSession" if args.session else "decline"
+        second = "decline" if args.restricted else "accept"
+        if args.restricted:
+            request = view["approvals"][1]
+            assert request["options"] == ["decline", "cancel"], request
+            for method in ("approval", "approval_answer"):
+                rejected(rpc, method, id=request["id"], decision="accept")
         if not args.before:
             rejected(rpc, "approval", id=view["approvals"][1]["id"], decision="acceptForSession")
             assert all(a["status"] == "pending" for a in rpc("snapshot")["approvals"])
         if args.daemon_only:
-            for request, decision in zip(view["approvals"], (first, "accept")):
+            for request, decision in zip(view["approvals"], (first, second)):
                 rpc("approval", id=request["id"], decision=decision)
         else:
             (ROOT / ".local").mkdir(exist_ok=True)
             nsh = os.environ.get("NSH_BIN", str(ROOT / "toolchain/nsh/target/debug/nsh"))
             subprocess.run([nsh, "test", "app/ApprovalQueue.test.tsx", "--target", "macos",
-                            "--filter", "before" if args.before else "session" if args.session else "after"],
+                            "--filter", "restricted" if args.restricted else "before" if args.before else "session" if args.session else "after"],
                            env=dict(os.environ, PERSONAL_HOME=str(home)), cwd=ROOT, check=True)
         receipt = home / "replies.json"
         until(receipt.exists, "both decisions forwarded", 5)
-        assert json.loads(receipt.read_text()) == [[51, first], [52, "accept"]], receipt.read_text()
-        print(f"PASS: {first} then accept, both routed by request ID")
+        assert json.loads(receipt.read_text()) == [[51, first], [52, second]], receipt.read_text()
+        print(f"PASS: {first} then {second}, both routed by request ID")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--restricted", action="store_true", help="offer only refusal decisions on request 52")
     mode.add_argument("--session", action="store_true", help="use the explicitly offered session decision")
     mode.add_argument("--before", action="store_true", help="capture the original multi-card interface")
     parser.add_argument("--daemon-only", action="store_true", help="check the fixture without launching macOS UI")

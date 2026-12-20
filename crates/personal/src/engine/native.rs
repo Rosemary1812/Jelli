@@ -32,10 +32,39 @@ fn codex_replies(method: &str, rid: &Value, params: &Value) -> super::ApprovalRe
         && params["additionalPermissions"].is_null()
         && has_target
         && offered("acceptForSession");
+    // Absent or null means the legacy binary prompt. Explicit lists are
+    // authoritative, including empty lists and unfamiliar future variants.
+    let legacy = params["availableDecisions"].is_null();
+    let once = legacy || offered("accept");
+    let mut options = Vec::new();
+    if !legacy {
+        if once {
+            options.push("accept");
+        }
+        if session {
+            options.push("acceptForSession");
+        }
+        if offered("decline") {
+            options.push("decline");
+        }
+        if offered("cancel") || !offered("decline") {
+            options.push("cancel");
+        }
+    }
+    let deny = if legacy || offered("decline") {
+        answer("decline")
+    } else if offered("cancel") {
+        answer("cancel")
+    } else {
+        // There is no supported negative decision. Fail the RPC rather
+        // than grant access or invent a protocol decision.
+        json!({"id":rid,"error":{"code":-32602,"message":"No supported refusal decision"}})
+    };
     super::ApprovalReplies {
-        once: answer("accept"),
-        deny: answer("decline"),
+        once: once.then(|| answer("accept")),
+        deny,
         session: session.then(|| answer("acceptForSession")),
+        options,
     }
 }
 
@@ -417,6 +446,57 @@ mod approval_tests {
     }
 
     #[test]
+    fn codex_once_and_session_permissions_are_independent() {
+        for method in [COMMAND, "item/fileChange/requestApproval"] {
+            let replies = |choices: Value| {
+                codex_replies(
+                    method,
+                    &json!(7),
+                    &json!({
+                        "command":"git status", "availableDecisions":choices
+                    }),
+                )
+            };
+            let confirm = json!({"confirmed":true});
+            let legacy = codex_replies(method, &json!(7), &json!({}));
+            assert!(legacy.options.is_empty());
+            assert_eq!(legacy.resolve(&confirm)["result"]["decision"], "accept");
+            assert_eq!(
+                replies(Value::Null).resolve(&confirm)["result"]["decision"],
+                "accept"
+            );
+            assert_eq!(
+                replies(json!(["accept", "cancel"])).resolve(&confirm)["result"]["decision"],
+                "accept"
+            );
+            let limited = || replies(json!(["acceptForSession", "cancel"]));
+            assert_eq!(
+                limited().options.contains(&"acceptForSession"),
+                method == COMMAND
+            );
+            assert!(!limited().options.contains(&"accept"));
+            assert_eq!(limited().resolve(&confirm)["result"]["decision"], "cancel");
+            assert_eq!(
+                limited().resolve(&json!({"confirmed":true,"forSession":true}))["result"]["decision"],
+                if method == COMMAND {
+                    "acceptForSession"
+                } else {
+                    "cancel"
+                }
+            );
+            for choices in [
+                json!([]),
+                json!([{"acceptWithExecpolicyAmendment":{}}]),
+                json!("invalid"),
+            ] {
+                let restricted = replies(choices);
+                assert_eq!(restricted.options, ["cancel"]);
+                assert!(restricted.resolve(&confirm).get("error").is_some());
+            }
+        }
+    }
+
+    #[test]
     fn never_infer_session_permission_or_persist_a_prefix() {
         let params = json!({
             "command":"git status", "availableDecisions":["accept","acceptForSession","decline"]
@@ -424,7 +504,7 @@ mod approval_tests {
         assert!(codex_replies(COMMAND, &json!(1), &params).session.is_some());
         for changes in [
             json!({"availableDecisions":null,"proposedExecpolicyAmendment":["git"]}),
-            json!({"availableDecisions":["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["git"]}}]}),
+            json!({"availableDecisions":["accept","decline",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["git"]}}]}),
             json!({"additionalPermissions":{"network":{"enabled":true}}}),
             json!({"networkApprovalContext":{}}),
             json!({"kind":"writeStdin"}),

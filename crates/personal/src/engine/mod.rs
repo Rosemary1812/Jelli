@@ -82,7 +82,8 @@ enum Event {
     Tool(Value),
 }
 struct ApprovalReplies {
-    once: Value,
+    once: Option<Value>,
+    options: Vec<&'static str>,
     deny: Value,
     session: Option<Value>,
 }
@@ -95,7 +96,7 @@ impl ApprovalReplies {
         if response["forSession"] == true {
             return self.session.unwrap_or(self.deny);
         }
-        self.once
+        self.once.unwrap_or(self.deny)
     }
 }
 
@@ -241,7 +242,8 @@ impl Peer {
             title,
             detail,
             ApprovalReplies {
-                once: yes,
+                once: Some(yes),
+                options: Vec::new(),
                 deny: no,
                 session: None,
             },
@@ -251,7 +253,7 @@ impl Peer {
         let key = id();
         emit(json!({
             "type":"extension_ui_request","id":key,"method":"confirm","title":title,
-            "message":format!("{title}\n{detail}"), "allowSession":replies.session.is_some()
+            "message":format!("{title}\n{detail}"), "options":replies.options
         }));
         self.approvals.insert(key, replies);
     }

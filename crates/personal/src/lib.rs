@@ -144,6 +144,13 @@ pub struct Approval {
     #[serde(default)]
     pub event_chain_depth: u32,
 }
+impl Approval {
+    pub fn allows_once(&self) -> bool {
+        self.method != "confirm"
+            || self.options.is_empty()
+            || self.options.iter().any(|v| v == "accept")
+    }
+}
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Memory {

@@ -928,6 +928,9 @@ impl App {
                             .map(|p| (m.id.clone(), p.clone())))
                         .ok_or("请求已过期")?
                 };
+                if decision == "accept" && !approval.allows_once() {
+                    return Err("该请求不支持单次授权".into());
+                }
                 if decision == "acceptForSession"
                     && (approval.method != "confirm" || !approval.options.contains(&decision))
                 {

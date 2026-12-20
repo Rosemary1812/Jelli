@@ -588,8 +588,9 @@ fn run_turn(
                             id: key.clone(),
                             task_id: task_id.clone(),
                             method: method_name.clone(),
-                            options: if member.settings.kernel == "codex" && v["allowSession"] == true {
-                                vec!["accept".into(), "decline".into(), "acceptForSession".into()]
+                            options: if member.settings.kernel == "codex" {
+                                serde_json::from_value(v["options"].clone())
+                                    .map_err(|_| "无效的审批选项")?
                             } else {
                                 Vec::new()
                             },
