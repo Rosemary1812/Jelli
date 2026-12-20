@@ -1,7 +1,7 @@
 import { Canvas, Path2D, Scroll, Text, View, cleanup, signal } from "nsh";
 import { Button } from "nsh/base";
 import type { Personal } from "personal/native";
-import { AgentMark } from "./AgentMark";
+import { EngineOption } from "./EngineOption";
 import { modelId } from "./AgentEngineEditor";
 import { kernelLabels } from "./engine-labels";
 import { c, dark, row } from "./palette";
@@ -19,16 +19,6 @@ function providerMark(provider: string) {
     "google-vertex": "gemini", xai: "grok", "github-copilot": "copilot", deepseek: "dsh",
   };
   return brands[provider] ?? provider;
-}
-
-function Option(p: { id: string; label: string; brand?: string; selected: boolean; press: () => void }) {
-  return <Button testID={p.id} accessibilityLabel={p.label} selected={p.selected} onPress={p.press}
-    hoverStyle={{ opacity: 0.75 }} focusVisibleStyle={{ borderBottomWidth: 1, borderColor: c.accent }}
-    style={{ ...row, height: 41, gap: 6 }}>
-    <If when={p.brand}>{brand => <AgentMark engine={brand()} size={16} />}</If>
-    <Text style={{ flex: 1, numberOfLines: 1, fontSize: 13, fontWeight: p.selected ? "700" : "400",
-      color: p.selected ? (dark() ? c.text : "#27262b") : muted() }}>{p.label}</Text>
-  </Button>;
 }
 
 export function AssistantPicker(p: {
@@ -120,23 +110,23 @@ export function AssistantPicker(p: {
       </View>
       <View style={{ ...row, flex: 1, alignItems: "stretch" }}>
         <Scroll style={{ width: "45%" }}>
-          <Option id="create-main" brand={p.kernel} label={chosen().engine ? initial.name : chosen().name}
+          <EngineOption id="create-main" brand={p.kernel} label={chosen().engine ? initial.name : chosen().name}
             selected={!chosen().engine} press={() => switchTo()} />
           <Each of={engines()} key={e => e.id}>{e =>
-            <Option id={"create-kernel-" + e().id} brand={e().kernel} label={e().name}
+            <EngineOption id={"create-kernel-" + e().id} brand={e().kernel} label={e().name}
               selected={chosen().engine === e().id} press={() => switchTo(e())} />}
           </Each>
           <If when={scanFailed()}><Text style={{ fontSize: 12, color: muted() }}>其他内核读取失败</Text></If>
         </Scroll>
         <Scroll style={{ flex: 1 }}>
-          <Option id="create-default" label="默认模型" selected={!chosen().model} press={() => choose()} />
+          <EngineOption id="create-default" label="默认模型" selected={!chosen().model} press={() => choose()} />
           <If when={loading()}><Text style={{ fontSize: 12, color: muted() }}>正在读取模型…</Text></If>
           <If when={problem()}>
             <Text style={{ fontSize: 12, color: muted(), numberOfLines: 3 }}>{problem()}</Text>
             <Button accessibilityLabel="重试" onPress={() => { void load(); }}><Text style={{ color: c.accent, fontSize: 13 }}>重试</Text></Button>
           </If>
           <Each of={models()} key={m => JSON.stringify([m.provider, m.id])}>{m =>
-            <Option id={"create-model-" + m().provider + "-" + m().id} label={m().label}
+            <EngineOption id={"create-model-" + m().provider + "-" + m().id} label={m().label}
               brand={m().provider ? providerMark(m().provider) : undefined} selected={matches(m())} press={() => choose(m())} />}
           </Each>
         </Scroll>
