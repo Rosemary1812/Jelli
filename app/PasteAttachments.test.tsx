@@ -1,21 +1,19 @@
 import { expect, open, test } from "nsh/test";
 
-// Run against tests/ui_fixture.py. Reuse the imported image as a local Finder file.
+// Run against tests/ui_fixture.py. Use a standard macOS file for the Finder URL.
 test("main and reply independently accept text, image bytes and local file URLs", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
   await app.waitFor("id:reply-assistant-17");
   const paste = async (input: string, note: string) => {
     await app.clear(input);
+    await app.paste(input, { files: ["app/assets/icon.png"] });
+    await app.waitFor("预览 image.png");
+    expect(app.value(input)).toBe("");
     await app.paste(input, { text: note });
     expect(app.value(input)).toBe(note);
-    await app.paste(input, { files: ["app/assets/icon.png"] });
-    await app.waitUntil(() => Boolean(app.value(input)?.includes("0-image.png")));
-    const first = app.value(input) ?? "";
-    expect(first.startsWith(note + "\n\n- `")).toBe(true);
-    const path = first.split("`")[1];
-    await app.paste(input, { text: "Finder fallback", uris: ["file://" + encodeURI(path)] });
-    await app.waitUntil(() => Boolean(app.value(input)?.includes("0-0-image.png")));
-    expect(app.value(input)?.includes("Finder fallback")).toBe(false);
+    await app.paste(input, { text: "Finder fallback", uris: ["file:///System/Library/CoreServices/SystemVersion.plist"] });
+    await app.waitFor("SystemVersion.plist");
+    expect(app.value(input)).toBe(note);
     return app.value(input);
   };
   const main = await paste("id:composer", "主聊天草稿");
@@ -27,4 +25,11 @@ test("main and reply independently accept text, image bytes and local file URLs"
   await app.press("id:reply-assistant-17");
   await app.waitFor("id:reply-input");
   expect(app.value("id:reply-input")).toBe(reply);
+  await app.waitFor("SystemVersion.plist");
+  await app.press("id:reply-clear-files");
+  await app.waitUntil(() => !app.shows("id:reply-clear-files"));
+  expect(app.value("id:reply-input")).toBe(reply);
+  await app.press("关闭引用回复");
+  await app.waitFor("预览 image.png");
+  expect(app.value("id:composer")).toBe(main);
 }, 30000);

@@ -90,6 +90,22 @@ function MessageStatus(p: { message: () => Message }) {
 }
 const canStopTask = (status: string) => ["queued", "starting", "running", "approval", "waiting"].includes(status);
 
+// Keep existing plain-text drafts readable. Imported files stay out of the
+// editable input, even when a caption is typed after pasting an image.
+const draftPrefix = "\u0000attachments:";
+function unpackDraft(raw: string) {
+  if (raw.startsWith(draftPrefix)) {
+    try {
+      const { text, files } = JSON.parse(raw.slice(draftPrefix.length));
+      if (typeof text === "string" && typeof files === "string") return { text, files };
+    } catch {}
+  }
+  return { text: raw, files: "" };
+}
+function packDraft(text: string, files: string) {
+  return files ? draftPrefix + JSON.stringify({ text, files }) : text;
+}
+
 function Action(p: { label: string; onPress: () => void; primary?: boolean; disabled?: boolean; id?: string; icon?: string }) {
   return <Button testID={p.id} accessibilityLabel={p.label} disabled={p.disabled} onPress={p.onPress}
     tooltip={p.icon ? <Tooltip style={{ padding: 7, borderRadius: 7, backgroundColor: c.text }}><Text style={{ fontSize: 12, color: c.paper }}>{p.label}</Text></Tooltip> : undefined}
@@ -559,7 +575,8 @@ function App(Personal: typeof native = native) {
     threadOffset.set(0);
     panel.set("closed"); replyDraft.set(Personal.draft(root.id)); reply.set(root);
   }
-  function edit(value: string, inReply = false) {
+  function edit(text: string, inReply = false, clearFiles = false) {
+    const value = packDraft(text, clearFiles ? "" : unpackDraft(inReply ? replyDraft() : draft()).files);
     const key = inReply ? reply()?.id : agentId();
     if (!key) return;
     if (inReply) replyDraft.set(value); else draft.set(value);
@@ -568,7 +585,9 @@ function App(Personal: typeof native = native) {
   const savingPermission = signal(false);
   const importing = signal<string[]>([]);
   async function send(inReply = false) {
-    const original = inReply ? replyDraft() : draft(), value = original.trim(), key = inReply ? reply()?.id : agentId();
+    const original = inReply ? replyDraft() : draft(), key = inReply ? reply()?.id : agentId();
+    const { text, files } = unpackDraft(original);
+    const value = [text.trim(), files].filter(Boolean).join("\n\n");
     if (!key || !value || importing().includes(key) || savingPermission() || sending() || state()?.setup !== "ready") return;
     navigation++;
     sending.set(true); notice.set("");
@@ -590,8 +609,10 @@ function App(Personal: typeof native = native) {
       notice.set("");
       const files = await load();
       if (!files) return;
-      const current = Personal.draft(key);
-      const value = current ? `${current}\n\n${files}` : files;
+      const current = unpackDraft(Personal.draft(key));
+      const all = [current.files, files].filter(Boolean).join("\n");
+      if (all.split("\n").length > 10) throw new Error("一条消息最多添加 10 个文件");
+      const value = packDraft(current.text, all);
       Personal.saveDraft(key, value);
       if (!inReply && key === agentId()) draft.set(value); else if (reply()?.id === key) replyDraft.set(value);
     } catch (e) {
@@ -737,10 +758,14 @@ function App(Personal: typeof native = native) {
         });
       } finally { savingPermission.set(false); }
     }
-    const hasDraft = () => Boolean((p.inReply ? replyDraft() : draft()).trim());
+    const current = computed(() => unpackDraft(p.inReply ? replyDraft() : draft()));
+    const hasDraft = () => Boolean(current().text.trim() || current().files);
     const stopping = () => state()?.mainStatus === "stopping";
     return <View style={{ width: "100%", maxWidth: width(), alignSelf: "center", paddingHorizontal: 20, paddingBottom: 18, paddingTop: 8 }}>
-      <Scroll style={{ maxHeight: 180 }}><AttachmentPreview client={Personal} text={p.inReply ? replyDraft() : draft()} /></Scroll>
+      <Scroll style={{ maxHeight: 180 }}><AttachmentPreview client={Personal} text={current().files} /></Scroll>
+      <If when={current().files}><View style={{ alignSelf: "flex-end" }}>
+        <Action id={p.inReply ? "reply-clear-files" : "clear-files"} label="移除全部附件" onPress={() => edit(current().text, p.inReply, true)} />
+      </View></If>
       <If when={state()?.setup === "ready" && panel() !== "profile" && Boolean(p.inReply) === Boolean(reply()) && runningTasks().length > 0}>
         <View testID="running-tasks" style={{ paddingHorizontal: 8, paddingBottom: 4 }}>
           <Scroll style={{ maxHeight: 140 }}>
@@ -761,7 +786,7 @@ function App(Personal: typeof native = native) {
       <View style={{ ...row, gap: 4, padding: 7, borderWidth: 1, borderColor: c.line, borderRadius: 27, backgroundColor: c.card, alignItems: "flex-end" }}>
         <Action label="添加文件" icon="＋" onPress={() => { void attach(Boolean(p.inReply), () => Personal.attachFiles()); }} />
         <Input ref={ref => { if (p.inReply) replyInput = ref; else mainInput = ref; }} autoFocus accessibilityLabel={p.inReply ? "引用回复内容" : `给${state()?.settings.name ?? ""}发消息`}
-          testID={p.inReply ? "reply-input" : "composer"} value={p.inReply ? replyDraft() : draft()} onChange={e => edit(e.value, p.inReply)} placeholder={p.inReply ? "回复这条消息…" : "发消息…"}
+          testID={p.inReply ? "reply-input" : "composer"} value={current().text} onChange={e => edit(e.value, p.inReply)} placeholder={p.inReply ? "回复这条消息…" : "发消息…"}
           pasteBehavior="report" onPaste={({ text, files, uris }) => {
             if (!files.length && !uris.length) {
               if (text) (p.inReply ? replyInput : mainInput)?.insertText(text);

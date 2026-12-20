@@ -69,6 +69,74 @@ class Presentation(unittest.TestCase):
   self.stop();self.start()
   self.assertEqual(self.rpc('attachment_preview',{'text':text}),preview)
 
+ def test_image_first_and_private_caption_survive_restart(self):
+  self.start()
+  settings=custom(self.rpc('snapshot')['settings'])
+  proof=self.rpc('connect_agent',settings)
+  self.rpc('complete_setup',{**settings,'name':'小满','connection':proof})
+  folder=self.home/'attachments'/'group';folder.mkdir(parents=True)
+  path=folder/'0-image.png';path.write_bytes(b'\x89PNG\r\n\x1a\n')
+  second=folder/'1-other`name.png';second.write_bytes(path.read_bytes())
+  image=f'- `{path}`'
+  cases=[
+   ('only',image,'',[path]),
+   ('inline',image+'看看 `图标`','看看 `图标`',[path]),
+   ('newline',image+'\n看看','看看',[path]),
+   ('both',f'{image}\n- `{second}`比较一下','比较一下',[path,second]),
+   ('ordinary','- `/tmp/example.png`说明','- `/tmp/example.png`说明',[]),
+  ]
+  for mid,raw,caption,paths in cases:
+   self.rpc('chat',{'id':mid,'text':raw})
+  def verify():
+   snapshot=self.rpc('snapshot')
+   hits=self.rpc('workspace_search',{'query':'/attachments/'})
+   self.assertFalse([hit for hit in hits if hit['kind'] in ('agent','message')])
+   messages={m['id']:m for m in snapshot['messages']}
+   for mid,raw,caption,paths in cases:
+    m=messages[mid]
+    self.assertEqual(m['text'],caption)
+    self.assertEqual([f['path'] for c in m['content'] for f in json.loads(c['data'])['files']],list(map(str,paths)))
+  verify()
+  self.stop()
+  with sqlite3.connect(self.home/'personal.sqlite') as db:
+   state=json.loads(db.execute('select body from agents_workspace').fetchone()[0])
+   for member in state['members'].values():
+    for m in member['messages']:
+     if m['id']=='inline':
+      m.update(text=cases[1][1],content=[])
+     if m['id']=='both':
+      group=json.loads(m['content'][0]['data'])
+      group['files'].pop()
+      m['content'][0]['data']=json.dumps(group)
+      m['text']=cases[3][1]
+   db.execute('update agents_workspace set body=?',(json.dumps(state),))
+  self.start()
+  verify()
+
+ def test_attachment_list_and_read_preserve_types_without_picker_text(self):
+  self.start()
+  settings=custom(self.rpc('snapshot')['settings'])
+  proof=self.rpc('connect_agent',settings)
+  self.rpc('complete_setup',{**settings,'name':'小满','connection':proof})
+  folder=self.home/'attachments'/'batch';folder.mkdir(parents=True)
+  types={'pdf':'application/pdf','DOCX':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+         'doc':'application/msword','mp4':'video/mp4','wav':'audio/wav'}
+  paths=[folder/f'{i}-sample.{ext}' for i,ext in enumerate(types)]
+  for path in paths: path.write_bytes(b'fixture')
+  self.rpc('chat',{'id':'batch','text':'查看文件\n'+'\n'.join(f'- `{p}`' for p in paths)})
+  for attempt in range(2):
+   if attempt: self.stop();self.start()
+   items=self.rpc('attachment_list')['attachments']
+   self.assertEqual(len(items),len(types))
+   for item in items:
+    self.assertEqual(item['message_preview'],'查看文件')
+    mime=types[item['name'].split('.')[-1]]
+    self.assertEqual(item['mime_type'],mime)
+    read=self.rpc('attachment_read',{'attachment_id':item['id']})
+    self.assertTrue(read['exists'])
+    self.assertIn(read['path'],list(map(str,paths)))
+    self.assertEqual(read['mime_type'],mime)
+
  def presentation_codex(self):
   fake=self.home/'fake-codex'
   fake.write_text(r'''#!/usr/bin/env python3
