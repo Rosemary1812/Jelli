@@ -37,6 +37,8 @@ test("agent actions target the clicked row without navigating or consuming a dra
   await app.rightClick(a);
   await app.waitFor("id:agent-menu");
   expect(app.shows("删除 Agent…")).toBe(false);
+  expect(app.shows("取消置顶")).toBe(false);
+  expect(app.shows("置顶")).toBe(false);
   await app.press("更换主 Agent");
   await app.waitFor("阿青");
   await app.press("阿青");
@@ -50,7 +52,7 @@ test("agent actions target the clicked row without navigating or consuming a dra
   await app.rightClick(b);
   await app.waitFor("id:agent-menu");
   await app.press("置顶");
-  // Allow the menu to dismiss and the row to move into the pin group.
+  // Allow the menu to dismiss and the row to move to the start of the list.
   await app.wait(350);
   await app.rightClick(b);
   await app.waitFor("id:agent-menu");
@@ -58,7 +60,7 @@ test("agent actions target the clicked row without navigating or consuming a dra
   await app.keyboard.press("escape");
   await app.waitFor("id:agent-menu", { state: "gone" });
   expect(app.value("id:composer")).toBe("留在小满");
-  await app.waitUntil(() => Object.entries(app.storage()).some(([key, value]) => key.startsWith("roster.pins.") && JSON.parse(value).length === 2));
+  await app.waitUntil(() => Object.entries(app.storage()).some(([key, value]) => key.startsWith("roster.pins.") && JSON.parse(value).length === 1));
   const reopened = await open("./App.tsx", { ...options, storage: app.storage() });
   await reopened.waitFor("打开 小满 · 未读");
   await reopened.rightClick(b);

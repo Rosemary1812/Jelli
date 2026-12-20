@@ -1,5 +1,5 @@
 import { AgentConfirmation, AgentMenu, AgentActions, type AgentChange } from "./AgentMenu";
-import { manualUnread, restorePins, restoreReadState, rosterMarker, updateReadState, type ReadState } from "./roster-read";
+import { manualUnread, sidebarAgents, restorePins, restoreReadState, rosterMarker, updateReadState, type ReadState } from "./roster-read";
 import { createApprovalQueue } from "./approval";
 import { ApprovalQueue, type Decision } from "./ApprovalCard";
 import { t, localizeError } from "./i18n";
@@ -183,8 +183,8 @@ function App(Personal: typeof native = native) {
   cleanup(() => { mounted = false; if (!simulated) Tray.set(null); });
   const read = signal<ReadState | null>(null);
   const pins = signal<string[]>([]);
-  const pinned = computed(() => pins().flatMap(id => roster().filter(a => a.id === id)));
-  const unpinned = computed(() => roster().filter(a => !pins().includes(a.id)));
+  const primary = computed(() => roster().find(a => a.id === mainAgentId()));
+  const others = computed(() => sidebarAgents(roster(), mainAgentId(), pins()));
   const change = signal<AgentChange | null>(null);
   const editing = signal<Agent | null>(null);
   let owner = "";
@@ -227,17 +227,20 @@ function App(Personal: typeof native = native) {
     if (key && key !== owner) {
       owner = key;
       read.set(simulated ? {} : null);
-      pins.set([next.mainAgentId]);
+      pins.set([]);
       if (!simulated) void Promise.all([
         Storage.getItem("roster.read.v1." + key),
         Storage.getItem("roster.pins.v1." + key),
       ]).then(([seen, savedPins]) => {
         if (!mounted || owner !== key) return;
-        const saved = restorePins(savedPins, next.mainAgentId);
+        const saved = restorePins(savedPins, mainAgentId());
         if (savedPins === JSON.stringify(saved)) pins.set(saved);
         else setPins(saved);
         read.set(restoreReadState(seen));
       }).catch(() => { if (mounted && owner === key) notice.set(t("无法读取侧栏设置", "Could not load sidebar settings")); });
+    }
+    if (next.mainAgentId !== mainAgentId() && pins().includes(next.mainAgentId)) {
+      setPins(pins().filter(id => id !== next.mainAgentId));
     }
     mainAgentId.set(next.mainAgentId);
     if (next.sequence !== state()?.sequence) {
@@ -623,7 +626,7 @@ function App(Personal: typeof native = native) {
       setRead(remaining);
     }
   }
-  function AgentEntry(p: { agent: () => Agent; pinned?: boolean; result?: boolean }) {
+  function AgentEntry(p: { agent: () => Agent; primary?: boolean; result?: boolean }) {
     const small = () => compact() && !p.result;
     const waiting = () => state()?.attention.find(item => item.agentId === p.agent().id);
     const marker = () => rosterMarker(p.agent(), read(), Boolean(waiting()));
@@ -650,19 +653,19 @@ function App(Personal: typeof native = native) {
         <Text style={{ color: c.muted, fontSize: 14, lineHeight: 19, numberOfLines: 2 }}>{summary()}</Text>
       </Tooltip> : undefined}
       hoverStyle={{ backgroundColor: selected() ? c.rosterSelected : c.rosterHover }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }}
-      style={{ flexDirection: p.pinned || small() ? "column" : "row", alignItems: "center", gap: 9, padding: small() ? 5 : 10, minHeight: small() ? 52 : 66, borderRadius: small() ? 13 : 16, backgroundColor: selected() ? c.rosterSelected : "transparent", alignSelf: p.pinned || small() ? "center" : "stretch", width: small() ? 52 : p.pinned ? 108 : undefined }}>
+      style={{ flexDirection: p.primary || small() ? "column" : "row", alignItems: "center", gap: 9, padding: small() ? 5 : 10, minHeight: small() ? 52 : 66, borderRadius: small() ? 13 : 16, backgroundColor: selected() ? c.rosterSelected : "transparent", alignSelf: p.primary || small() ? "center" : "stretch", width: small() ? 52 : p.primary ? 108 : undefined }}>
       <View>
-        <Avatar id={`roster-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={p.pinned && !small() ? 64 : 42} state={rosterState(p.agent())} static={rosterState(p.agent()) === "idle"} />
+        <Avatar id={`roster-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={p.primary && !small() ? 64 : 42} state={rosterState(p.agent())} static={rosterState(p.agent()) === "idle"} />
         <If when={p.agent().id === mainAgentId()}><View testID={"main-badge-" + p.agent().id} style={{ position: "absolute", left: -2, bottom: 0, borderRadius: 8, width: 16, height: 16, alignItems: "center", justifyContent: "center", backgroundColor: c.sidebar }}>
           <Text style={{ fontSize: 12, color: c.muted }}>★</Text>
         </View></If>
-        <If when={marker() && (small() || p.pinned)}><View testID={`corner-${marker()}-${p.agent().id}`} style={{ position: "absolute", right: 1, bottom: 1, width: 12, height: 12, borderRadius: 6, borderWidth: 2, borderColor: selected() ? c.rosterSelected : c.sidebar, backgroundColor: dotColor() }} /></If>
+        <If when={marker() && (small() || p.primary)}><View testID={`corner-${marker()}-${p.agent().id}`} style={{ position: "absolute", right: 1, bottom: 1, width: 12, height: 12, borderRadius: 6, borderWidth: 2, borderColor: selected() ? c.rosterSelected : c.sidebar, backgroundColor: dotColor() }} /></If>
       </View>
-      <If when={!small()}><View style={{ flex: p.pinned ? undefined : 1, gap: 4 }}>
-        <Text style={{ color: c.text, fontSize: p.pinned ? 14 : 15, fontWeight: "500", numberOfLines: 1 }}>{p.agent().name}</Text>
-        <If when={!p.pinned}><Text style={{ color: c.rosterMuted, fontSize: 13, numberOfLines: 1 }}>{summary()}</Text></If>
+      <If when={!small()}><View style={{ flex: p.primary ? undefined : 1, gap: 4 }}>
+        <Text style={{ color: c.text, fontSize: p.primary ? 14 : 15, fontWeight: "500", numberOfLines: 1 }}>{p.agent().name}</Text>
+        <If when={!p.primary}><Text style={{ color: c.rosterMuted, fontSize: 13, numberOfLines: 1 }}>{summary()}</Text></If>
       </View></If>
-      <If when={marker() && !small() && !p.pinned}><View testID={`trailing-${marker()}-${p.agent().id}`} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dotColor() }} /></If>
+      <If when={marker() && !small() && !p.primary}><View testID={`trailing-${marker()}-${p.agent().id}`} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dotColor() }} /></If>
     </Button>}>
       <AgentActions options={() => agentMenu(p.agent())} />
     </AgentMenu>;
@@ -1072,9 +1075,9 @@ function App(Personal: typeof native = native) {
         <If when={state()?.setup === "ready"}><SidebarIcon kind="add" label={t("新建 Agent", "New agent")} onPress={startCreating} /></If>
       </View>
       <Scroll style={{ flex: 1 }} contentStyle={{ gap: compact() ? 6 : 5 }}>
-      <If when={pinned().length}><View style={{ ...row, flexWrap: "wrap", gap: 6, justifyContent: "center", marginBottom: 8 }}>
-        <Each of={pinned()}>{a => <AgentEntry agent={a} pinned />}</Each>
-      </View></If>
+      <If when={primary()}>{agent => <View testID="main-agent-slot" style={{ alignItems: "center", marginBottom: 8 }}>
+        <AgentEntry agent={agent} primary />
+      </View>}</If>
       <If when={state()?.setup === "ready" && state()?.channelEnabled}>
         <Button testID="channel-entry" accessibilityLabel={t("请示频道", "Requests")} disabled={sending()} onPress={() => {
           navigation++; focusedApproval.set(""); panel.set("closed"); exchange.set(null); reply.set(null); rosterOpen.set(false); void channel.open();
@@ -1085,9 +1088,9 @@ function App(Personal: typeof native = native) {
           <If when={state()?.channelPending}><Text style={{ color: c.muted, fontSize: 13 }}>{state()?.channelPending}</Text></If>
         </Button>
       </If>
-      <If when={unpinned().length && (pinned().length || state()?.channelEnabled)}><View style={{ height: 1, marginHorizontal: compact() ? 11 : 12, marginBottom: 8, backgroundColor: c.line }} /></If>
-        <If when={!compact() && unpinned().length}><Text style={{ fontSize: 12, paddingHorizontal: 10, paddingBottom: 6, color: c.muted }}>{t("我的 Agent", "My agents")}</Text></If>
-        <Each of={unpinned()}>{a => <AgentEntry agent={a} />}</Each>
+      <If when={others().length && (primary() || state()?.channelEnabled)}><View style={{ height: 1, marginHorizontal: compact() ? 11 : 12, marginBottom: 8, backgroundColor: c.line }} /></If>
+        <If when={!compact() && others().length}><Text style={{ fontSize: 12, paddingHorizontal: 10, paddingBottom: 6, color: c.muted }}>{t("我的 Agent", "My agents")}</Text></If>
+        <Each of={others()} key={a => a.id}>{a => <AgentEntry agent={a} />}</Each>
       </Scroll>
       <View style={{ flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "space-between", gap: compact() ? 6 : 4, borderTopWidth: compact() ? 0 : 1, borderColor: c.line, paddingTop: 10 }}>
         <SidebarIcon kind="settings" label={t("设置", "Settings")} onPress={() => appSettings.open()} />

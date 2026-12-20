@@ -38,7 +38,20 @@ export const manualUnread = "manual:unread";
 export function restorePins(value: string | null | undefined, main: string): string[] {
   try {
     const pins = JSON.parse(value || "null");
-    if (Array.isArray(pins) && pins.every(id => typeof id === "string")) return [...new Set<string>(pins)];
-  } catch { /* Keep the original main pin on first use. */ }
-  return [main];
+    if (Array.isArray(pins) && pins.every(id => typeof id === "string")) return [...new Set<string>(pins)].filter(id => id !== main);
+  } catch { /* Ignore malformed storage. */ }
+  return [];
+}
+
+export function sidebarAgents<T extends { id: string }>(agents: T[], main: string, pins: string[]): T[] {
+  const remaining = new Map(agents.filter(a => a.id !== main).map(a => [a.id, a]));
+  const ordered: T[] = [];
+  for (const id of pins) {
+    const agent = remaining.get(id);
+    if (agent) {
+      ordered.push(agent);
+      remaining.delete(id);
+    }
+  }
+  return [...ordered, ...remaining.values()];
 }

@@ -66,7 +66,9 @@ export function AgentActions(p: { options: () => {
   return <>
     <Item testID="agent-menu" icon={unread ? "read" : "unread"} disabled={!ready} select={mark}
       label={unread ? t("标为已读", "Mark as read") : t("标为未读", "Mark as unread")} />
-    <Item icon="pin" disabled={!ready} select={pin} label={pinned ? t("取消置顶", "Unpin") : t("置顶", "Pin")} />
+    <If when={target.id !== main.id}>
+      <Item icon="pin" disabled={!ready} select={pin} label={pinned ? t("取消置顶", "Unpin") : t("置顶", "Pin")} />
+    </If>
     <Divider />
     <Item icon="edit" select={edit} label={t("编辑 Agent…", "Edit agent…")} />
     <If when={target.id === main.id} else={<>
@@ -97,8 +99,8 @@ export function AgentConfirmation(p: {
   const detail = deleting
     ? t("将移除这个 Agent 的聊天、记忆、计划和关联事项记录，应用内无法恢复。磁盘文件、共享项目和其他 Agent 的对话会保留。",
         "This removes the agent’s chats, memory, schedules and related task records. You cannot undo this in Jelli. Files on disk, shared projects and other agents’ chats are kept.")
-    : t(`「${target.name}」将接替「${main.name}」，成为默认助手并负责请示频道的协调。两者的聊天、记忆、任务归属和置顶顺序保持不变。`,
-        `“${target.name}” will replace “${main.name}” as the default assistant and coordinate Requests. Chats, memories, task owners and pins stay the same.`);
+    : t(`「${target.name}」将接替「${main.name}」，成为默认助手并负责请示频道的协调。原主 Agent 将回到列表。聊天、记忆和任务归属保持不变。`,
+        `“${target.name}” will replace “${main.name}” as the default assistant and coordinate Requests. The previous main agent returns to the list. Chats, memories and task owners stay the same.`);
   const width = () => Math.min(390, p.viewport.width - 32);
   async function apply() {
     if (saving()) return;
