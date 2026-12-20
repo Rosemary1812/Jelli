@@ -2,7 +2,7 @@ import { Canvas, computed, Path2D, Scroll, signal, Text, View, type ViewRef } fr
 import { Button, Popover } from "nsh/base";
 import { t } from "./i18n";
 import { c, row } from "./palette";
-import { commandDetails, type Request } from "./approval";
+import { allowsOnce, commandDetails, type Request } from "./approval";
 
 const terminal = new Path2D("M3 4 L9 10 L3 16 M11 16 H18");
 const chevron = new Path2D("M5 8 L10 13 L15 8");
@@ -28,12 +28,14 @@ export function ApprovalQueue(p: {
     const request = () => props.request;
     const command = computed(() => commandDetails(request()));
     const menu = signal(false);
+    const once = () => allowsOnce(request());
     const scoped = () => !!command() && request().method === "confirm" && request().options?.includes("acceptForSession");
     const choose = (choice: Decision) => {
       menu.set(false);
+      if ((choice === "once" && !once()) || (choice === "session" && !scoped())) return;
       if (!p.disabled && request().id === p.queue.first?.id) p.decide(request().id, choice);
     };
-    const question = () => command()?.host ? t("允许访问此主机？", "Allow access to this host?")
+    const question = () => !once() && !scoped() ? t("此请求无法批准", "Approval unavailable") : command()?.host ? t("允许访问此主机？", "Allow access to this host?")
       : command() ? t("允许运行这条命令？", "Allow this command?") : t("需要你确认", "Approval required");
     const scope = () => command()?.host ? t("本会话允许访问此主机", "Allow this host for this session")
       : t("本会话允许", "Allow for this session");
@@ -54,6 +56,7 @@ export function ApprovalQueue(p: {
             </If>
           </View>
           <If when={p.task}><Text style={{ fontSize: 12, color: c.muted, numberOfLines: 1 }}>{p.task}</Text></If>
+          <If when={command()?.environment}><Text style={{ fontSize: 12, color: c.muted }}>{t("执行环境", "Environment")} · {command()?.environment}</Text></If>
           <Scroll style={{ maxHeight: 116 }} contentStyle={{ gap: 4 }}>
             <If when={command()?.host}><Text style={{ fontSize: 14, color: c.text }}>{command()?.host}</Text></If>
             <Text style={{ fontSize: command() ? 15 : 13, lineHeight: 20, color: c.text, fontFamily: command() ? "Menlo" : undefined }}>{command()?.command ?? request().detail}</Text>
@@ -64,19 +67,21 @@ export function ApprovalQueue(p: {
       <View style={{ ...row, justifyContent: "flex-end", gap: 5, opacity: p.disabled ? 0.4 : 1 }}>
         <Button disabled={p.disabled} onPress={() => choose("deny")} focusVisibleStyle={focus} hoverStyle={{ backgroundColor: c.bubble }}
           style={{ borderRadius: 16, paddingHorizontal: 12, paddingVertical: 8 }}>
-          <Text style={{ fontSize: 13, color: c.muted }}>{t("拒绝", "Deny")}</Text>
+          <Text style={{ fontSize: 13, color: c.muted }}>{request().options?.includes("cancel") && !request().options?.includes("decline") ? t("取消", "Cancel") : t("拒绝", "Deny")}</Text>
         </Button>
-        <View style={{ ...row, gap: 0, borderRadius: 17, backgroundColor: c.accent }}>
-          <Button disabled={p.disabled} onPress={() => choose("once")} focusVisibleStyle={focus} hoverStyle={{ backgroundColor: c.accentHover }}
+        <If when={once() || scoped()}><View style={{ ...row, gap: 0, borderRadius: 17, backgroundColor: c.accent }}>
+          <If when={once()}><Button disabled={p.disabled} onPress={() => choose("once")} focusVisibleStyle={focus} hoverStyle={{ backgroundColor: c.accentHover }}
             style={{ borderRadius: 17, paddingHorizontal: 13, paddingVertical: 8 }}>
             <Text style={{ fontSize: 13, color: c.onAccent }}>{t("允许一次", "Allow once")}</Text>
-          </Button>
+          </Button></If>
           <If when={scoped()}>
-            <View style={{ width: 1, height: 15, backgroundColor: c.onAccent, opacity: 0.35 }} />
+            <If when={once()}><View style={{ width: 1, height: 15, backgroundColor: c.onAccent, opacity: 0.35 }} /></If>
             <Popover open={menu() && !p.disabled} onOpenChange={e => menu.set(e.open)}
               placement="top" align="end" offset={8} margin={8}
               trigger={<Button testID="approval-options" disabled={p.disabled} accessibilityLabel={t("更多审批选项", "More approval options")}
-                style={{ padding: 6, borderRadius: 16 }} focusVisibleStyle={focus} hoverStyle={{ backgroundColor: c.accentHover }}><Icon menu /></Button>}>
+                style={{ padding: 6, borderRadius: 16 }} focusVisibleStyle={focus} hoverStyle={{ backgroundColor: c.accentHover }}>
+                  <If when={!once()}><Text style={{ color: c.onAccent, paddingHorizontal: 6, fontSize: 13 }}>{scope()}</Text></If><Icon menu />
+                </Button>}>
               <View style={{ padding: 4, borderRadius: 12, borderWidth: 1, borderColor: c.line, backgroundColor: c.card }}>
                 <Button testID="approval-session" disabled={p.disabled} onPress={() => choose("session")}
                   style={{ padding: 9, borderRadius: 9 }} hoverStyle={{ backgroundColor: c.bubble }}>
@@ -85,7 +90,7 @@ export function ApprovalQueue(p: {
               </View>
             </Popover>
           </If>
-        </View>
+        </View></If>
       </View>
     </View>;
   }
