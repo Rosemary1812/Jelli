@@ -146,6 +146,16 @@ impl Workspace {
             })
     }
 
+    pub fn reset_channel_coordinator(&mut self) -> Result<(), String> {
+        if self.channel_busy() {
+            return Err("请示频道正在协调，请等本轮结束后再更换主 Agent".into());
+        }
+        // The next channel turn starts with the new owner's settings and a fresh session.
+        self.members.remove(COORDINATOR);
+        self.channel.turns.clear();
+        Ok(())
+    }
+
     pub fn set_channel_enabled(&mut self, enabled: bool) -> Result<bool, String> {
         if self.channel_enabled && !enabled && self.channel_busy() {
             return Err("请示频道正在协调，请等本轮结束后再关闭".into());

@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 
 for (const width of [1000, 480]) {
   test(`assistant identity at ${width}px: cancel, save and reopen`, async () => {
-    const app = await open("./App.tsx", { platform: "macos", width, height: 780, colorScheme: width === 480 ? "dark" : "light", reducedMotion: true });
+    const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width, height: 780, colorScheme: width === 480 ? "dark" : "light", reducedMotion: true });
     await app.waitFor("编辑助手");
     await app.press("编辑助手");
     await app.waitFor("id:identity-name");

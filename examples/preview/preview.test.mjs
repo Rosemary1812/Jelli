@@ -1,0 +1,244 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { execFileSync } from "node:child_process";
+
+async function open(t, prepare) {
+  const dir = mkdtempSync(join(tmpdir(), "jelli-preview-"));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  if (prepare) prepare(dir);
+  execFileSync(process.execPath, ["build.mjs", dir, ...(prepare ? [dir] : [])]);
+  const manifest = join(dir, "manifest.json");
+  const { frames } = JSON.parse(readFileSync(manifest, "utf8"));
+  assert.equal(frames.length, 15);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const errors = [];
+  t.after(() => assert.deepEqual(errors, []));
+  async function view(file, viewport) {
+    const page = await browser.newPage({ viewport });
+    page.setDefaultTimeout(5000);
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("request", (r) => {
+      if (/^https?:/.test(r.url())) errors.push(r.url());
+    });
+    await page.goto(pathToFileURL(join(dir, file)).href);
+    return page;
+  }
+  if (process.env.CANVAS_CLI) {
+    execFileSync(process.execPath, [
+      process.env.CANVAS_CLI,
+      manifest,
+      join(dir, "review.html"),
+    ]);
+    const page = await view("review.html", { width: 1440, height: 960 });
+    await page.waitForSelector("#layers button");
+    return { page, scenes: page.frames().slice(1) };
+  }
+  const scenes = [];
+  for (const { file, width, height } of prepare ? frames.slice(0, 1) : frames) {
+    scenes.push(await view(file, { width, height }));
+  }
+  return { scenes };
+}
+
+test("workspace, settings and onboarding", async (t) => {
+  const { page: p, scenes } = await open(t);
+  const [
+    chat,
+    compact,
+    settings,
+    search,
+    profile,
+    identity,
+    empty,
+    setup,
+    missing,
+    fail,
+    create,
+    retry,
+    task,
+    approval,
+    files,
+  ] = scenes;
+  const id = (frame, key) => frame.locator(`[data-id="${key}"]`);
+  const press = async (locator) => locator.evaluate((el) => el.click());
+  const scene = (index) => p?.selectOption("#scenes", { index });
+  await id(chat, "composer").fill("海边散步");
+  await id(chat, "composer").press("Enter");
+  await id(chat, "messages").getByText("海边散步", { exact: true }).waitFor();
+  await press(id(chat, "agent-阿青"));
+  await chat.getByLabel("给阿青发消息").waitFor();
+  await press(chat.getByLabel("收起侧栏"));
+  await press(chat.getByLabel("展开侧栏"));
+  await press(id(chat, "permission"));
+  await press(id(chat, "permission-auto"));
+  await chat.getByLabel("对话权限，自动审批").waitFor();
+  await press(chat.getByLabel("设置", { exact: true }));
+  await id(chat, "app-settings").waitFor();
+  await press(chat.getByLabel("关闭应用设置"));
+  await scene(1);
+  await compact.getByLabel("展开侧栏").waitFor();
+  await scene(2);
+  for (const [key, text] of Object.entries({
+    engines: "Claude Code",
+    shortcuts: "Return",
+    about: "Jelli · 水母",
+    general: "聊天字号",
+  })) {
+    await press(id(settings, "settings-tab-" + key));
+    await settings.getByText(text, { exact: true }).first().waitFor();
+  }
+  await press(id(settings, "language-en"));
+  await settings.getByLabel("Close settings").waitFor();
+  await scene(0);
+  await chat.getByLabel("设置", { exact: true }).waitFor();
+  await scene(2);
+  await press(id(settings, "language-system"));
+  await settings.getByLabel("关闭应用设置").waitFor();
+  await press(settings.getByLabel("深色", { exact: true }));
+
+  assert.match(
+    await id(settings, "app-settings").getAttribute("data-source"),
+    /GlobalSettings\.tsx:/,
+  );
+  await scene(3);
+  await id(search, "agent-search-input").fill("阿青");
+  await press(id(search, "search-agent-阿青"));
+  await search.getByLabel("给阿青发消息").waitFor();
+  await scene(4);
+  await press(profile.getByLabel("资料库", { exact: true }));
+  await id(profile, "library-search").waitFor();
+  await press(id(profile, "engine-settings"));
+  await id(profile, "engine-dialog").waitFor();
+  await press(id(profile, "engine-model-0"));
+  const slider = id(profile, "engine-effort-slider");
+  await slider.press("End");
+  assert.equal(await id(profile, "engine-effort").inputValue(), "high");
+  assert.match(await slider.getAttribute("data-source"), /EffortSlider\.tsx:/);
+  await press(id(profile, "engine-apply"));
+  await press(id(profile, "engine-settings"));
+  await profile.getByLabel("思考强度，高").waitFor();
+  await scene(5);
+  await identity.getByText("自定义助手").waitFor();
+  await scene(6);
+  await id(empty, "composer").waitFor();
+  await scene(7);
+  await press(id(setup, "choose-custom"));
+  await setup.getByLabel("ACP 名称").fill("Example");
+  await setup.getByLabel("可执行文件").fill("example");
+  await press(setup.getByLabel("切换为 JSON"));
+  await setup.getByLabel("启动参数", { exact: true }).fill("123");
+  await press(id(setup, "add-custom"));
+  await setup.getByText("请填写字符串数组").waitFor();
+  if (p) {
+    await p.click("[data-mode=note]");
+    await p
+      .locator("#layers button")
+      .filter({ hasText: "可执行文件" })
+      .last()
+      .click();
+    assert.match(await p.innerText("#meta"), /SettingsControls\.tsx:/);
+    await p.fill("#text", "检查输入框");
+    await p.click("#save");
+    await p.click("[data-mode=run]");
+  }
+  await scene(8);
+  await missing.getByText("未找到本地 Agent").waitFor();
+  await press(id(missing, "choose-pi"));
+  await scene(9);
+  await id(fail, "choose-codex").waitFor();
+  await press(id(fail, "toggle-all"));
+  await press(id(fail, "choose-codex"));
+  await press(id(fail, "connect-agent"));
+  await fail.getByText(/连接超时/).waitFor();
+  await press(id(fail, "retry-codex"));
+  await fail.getByLabel("助手名字").fill("潮声");
+  await press(id(fail, "finish-setup"));
+  await fail.getByLabel("给潮声发消息").waitFor();
+  await scene(10);
+  await press(id(create, "create-engine"));
+  await press(id(create, "create-kernel-claude"));
+  await press(id(create, "create-model-anthropic-demo-1"));
+  await id(create, "identity-name").fill("小浪");
+  await press(create.getByLabel("创建 Agent", { exact: true }));
+  await create.getByLabel("给小浪发消息").waitFor();
+  await scene(11);
+  await id(retry, "composer").fill("草稿");
+  await press(id(retry, "retry-unsent"));
+  await id(retry, "retry-unsent").waitFor({ state: "detached" });
+  assert.equal(await id(retry, "composer").inputValue(), "草稿");
+  await scene(12);
+  await press(id(task, "task-card-demo-task"));
+  await id(task, "task-panel").getByText("汇总沿岸水温记录").first().waitFor();
+  await scene(13);
+  await press(approval.getByRole("button", { name: "允许一次" }));
+  await approval.getByText("已批准本次读取。").waitFor();
+  await scene(14);
+  await files.getByText("水温汇总.pdf").first().waitFor();
+  await scene(2);
+  await press(id(settings, "settings-tab-experiments"));
+  await press(id(settings, "debug-switch"));
+  await press(settings.getByLabel("打开开发者工具"));
+  await id(settings, "developer-panel").waitFor();
+  await press(settings.getByText("× 关闭 水族馆 · 开发者工具"));
+  if (!p) return;
+  await p.click("#compare");
+  assert.equal(await p.locator("article:visible").count(), 15);
+  await p.click("#reset");
+  assert.equal(await p.locator("#notes button").count(), 1);
+  await p.setViewportSize({ width: 375, height: 780 });
+  assert.equal(
+    await p.evaluate(() => document.documentElement.scrollWidth),
+    375,
+  );
+});
+
+test("Tidepool attachment menu selects or dismisses inside the board", async (t) => {
+  const {
+    page,
+    scenes: [frame],
+  } = await open(t, (dir) => {
+    mkdirSync(join(dir, "app"));
+    writeFileSync(
+      join(dir, "app/App.tsx"),
+      `
+      import { mount, View, Text, signal } from "nsh";
+      import { Button } from "nsh/base";
+      import { Menu } from "nsh/desktop";
+      mount(() => {
+        const result = signal("idle");
+        async function show(event) {
+          result.set("pending");
+          await Menu.popup([{label: "Reveal", onSelect: () => result.set("selected")}], event.pagePosition);
+          result.set(result() + ":closed");
+        }
+        return <View onContextMenu={show}>
+          <Button accessibilityLabel="Attachment"><Text>Report.pdf</Text></Button>
+          <Text>{result()}</Text>
+        </View>;
+      });
+    `,
+    );
+  });
+
+  const file = frame.getByLabel("Attachment");
+  await file.click({ button: "right" });
+  await frame.getByRole("menuitem", { name: "Reveal" }).click();
+  await frame.getByText("selected:closed").waitFor();
+  await file.click({ button: "right" });
+  await frame.getByRole("menuitem").waitFor();
+  await (page ?? frame).keyboard.press("Escape");
+  await frame.getByText("pending:closed").waitFor();
+  assert.equal(await frame.getByRole("menu").count(), 0);
+});

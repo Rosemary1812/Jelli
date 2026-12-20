@@ -1,4 +1,7 @@
-import { List, Scroll, signal, Text, View, type InputRef } from "nsh";
+import { createApprovalQueue } from "./approval";
+import { ApprovalQueue } from "./ApprovalCard";
+import { t, localizeError } from "./i18n";
+import { computed, List, signal, Text, View, type InputRef } from "nsh";
 import { Button, Input } from "nsh/base";
 import type { createChannel, Message } from "./channel-state";
 import { Avatar } from "./Avatar";
@@ -11,14 +14,18 @@ type Props = {
   toggleRoster: () => void; name: (id: string) => string | undefined; mascot: (id: string) => Mascot;
   tint: (id: string) => string; participants: string[]; composition: (active: boolean) => void;
 };
-const labels: Record<string, string> = {
-  queued: "排队中", sent: "已发出", delivered: "已送达", guiding: "正在引导", guided: "已引导",
-  deferred: "等待下一轮", sending: "正在发送", accepted: "已接收", failed: "失败", unconfirmed: "待核查",
-  expired: "已失效", cancelled: "已取消", answered: "已答复", superseded: "已替换", completed: "已完成",
+const labels: Record<string, [string, string]> = {
+  queued: ["排队中", "Queued"], sent: ["已发出", "Sent"], delivered: ["已送达", "Delivered"], guiding: ["正在引导", "Guiding"], guided: ["已引导", "Guided"],
+  deferred: ["等待下一轮", "Waiting for next turn"], sending: ["正在发送", "Sending"], accepted: ["已接收", "Received"], failed: ["失败", "Failed"], unconfirmed: ["待核查", "Unconfirmed"],
+  expired: ["已失效", "Expired"], cancelled: ["已取消", "Canceled"], answered: ["已答复", "Answered"], superseded: ["已替换", "Replaced"], completed: ["已完成", "Completed"],
 };
+
+const label = (status: string) => labels[status] ? t(...labels[status]) : status;
 
 export function Channel(p: Props) {
   const ch = p.channel, height = signal(22);
+  const orderApprovals = createApprovalQueue();
+  const approvals = computed(() => orderApprovals(ch.state()?.approvals ?? []));
   let input: InputRef | undefined;
   const name = (id: string) => p.name(id) || "Agent";
   function quote(m: Message, value?: string) {
@@ -37,7 +44,7 @@ export function Channel(p: Props) {
         <If when={source()}>{original => <Text style={{ color: c.muted, fontSize: 13, numberOfLines: 2, paddingHorizontal: 10 }}>↳ {original().text}</Text>}</If>
         <View style={{ ...row, justifyContent: mine() ? "flex-end" : "flex-start", width: "100%", gap: 4 }}>
           <View style={bubbleStyle(mine())}><BubbleBody user={mine()} text={m().text} streaming={false} size={p.fontSize} /></View>
-          <If when={!mine()}><Button testID={`channel-reply-${m().id}`} accessibilityLabel="引用频道消息" onPress={() => quote(m())}
+          <If when={!mine()}><Button testID={`channel-reply-${m().id}`} accessibilityLabel={t("引用频道消息", "Quote channel message")} onPress={() => quote(m())}
             style={{ opacity: hover() ? 1 : 0, padding: 6, borderRadius: 14 }} hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ opacity: 1, backgroundColor: c.bubble }}>
             <Text style={{ fontSize: 16, color: c.muted }}>↩</Text>
           </Button></If>
@@ -49,12 +56,12 @@ export function Channel(p: Props) {
             </Button>}</Each>
           </View>
         </If>
-        <If when={m().question_id && m().status !== "pending"}><Text style={{ paddingLeft: 12, fontSize: 12, color: c.muted, numberOfLines: 2 }}>{m().answer ? "✓ " + m().answer : labels[m().status] || m().status}</Text></If>
+        <If when={m().question_id && m().status !== "pending"}><Text style={{ paddingLeft: 12, fontSize: 12, color: c.muted, numberOfLines: 2 }}>{m().answer ? "✓ " + m().answer : label(m().status)}</Text></If>
         <If when={m().deliveries?.length}>
           <Button testID={`channel-details-${m().id}`} onPress={() => details.set(!details())} style={{ paddingHorizontal: 10 }}>
-            <Text style={{ fontSize: 12, color: c.muted, numberOfLines: 1 }}>{m().deliveries.map(d => name(d.agent_id)).join("、")} {details() ? "⌃" : "⌄"}</Text>
+            <Text style={{ fontSize: 12, color: c.muted, numberOfLines: 1 }}>{m().deliveries.map(d => name(d.agent_id)).join(t("、", ", "))} {details() ? "⌃" : "⌄"}</Text>
           </Button>
-          <If when={details()}><Each of={m().deliveries}>{d => <Text style={{ fontSize: 13, lineHeight: 19, color: c.muted }}>{name(d().agent_id)} · {labels[d().status] || d().status}　{d().text}</Text>}</Each></If>
+          <If when={details()}><Each of={m().deliveries}>{d => <Text style={{ fontSize: 13, lineHeight: 19, color: c.muted }}>{name(d().agent_id)} · {label(d().status)}　{d().text}</Text>}</Each></If>
         </If>
       </View>
     </View>;
@@ -65,38 +72,32 @@ export function Channel(p: Props) {
       <View style={{ ...row, gap: 0 }}>
         <Each of={p.participants.slice(0, 3)}>{id => <View style={{ marginHorizontal: -4 }}><Avatar name={name(id())} mascot={p.mascot(id())} tint={p.tint(id())} state="idle" size={42} static /></View>}</Each>
       </View>
-      <Text style={{ fontSize: 12, color: c.text, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 2, backgroundColor: c.card }}>请示频道</Text>
-      <If when={p.narrow}><Button onPress={p.toggleRoster} style={{ position: "absolute", left: 12, top: 48 }}><Text style={{ fontSize: 13, color: c.muted }}>切换 Agent</Text></Button></If>
+      <Text style={{ fontSize: 12, color: c.text, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 2, backgroundColor: c.card }}>{t("请示频道", "Requests")}</Text>
+      <If when={p.narrow}><Button onPress={p.toggleRoster} style={{ position: "absolute", left: 12, top: 48 }}><Text style={{ fontSize: 13, color: c.muted }}>{t("切换 Agent", "Switch agent")}</Text></Button></If>
     </View>
     <If when={ch.state()?.messages.length} else={<View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
-      <Text style={{ color: c.muted, fontSize: 14 }}>{ch.state() ? "需要你决定时，Agent 会来这里问你。" : "正在打开频道…"}</Text>
+      <Text style={{ color: c.muted, fontSize: 14 }}>{ch.state() ? t("需要你决定时，Agent 会来这里问你。", "Agents will ask for your input here.") : t("正在打开频道…", "Opening channel…")}</Text>
     </View>}>
       <List testID="channel-messages" each={ch.state()?.messages ?? []} keyExtractor={m => m.id} estimatedItemSize={92} initialScrollAtEnd maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 60 }}
         style={{ flex: 1 }} contentStyle={{ paddingBottom: 12 }}>{item => <Entry item={item} />}</List>
     </If>
     <View style={{ alignSelf: "center", width: "100%", maxWidth: p.width, paddingHorizontal: 20, paddingBottom: 18, gap: 6 }}>
-      <Each of={ch.state()?.approvals ?? []} key={a => a.id}>{approval => <View style={{ gap: 6, paddingHorizontal: 10 }}>
-        <Scroll style={{ maxHeight: 140 }}><Text style={{ fontSize: 14, lineHeight: 20, color: c.text }}>{approval().detail}</Text></Scroll>
-        <View style={row}>
-          <Button disabled={ch.deciding()} onPress={() => { void ch.decide(approval(), false); }} style={{ padding: 8 }}>
-            <Text style={{ fontSize: 14, color: c.muted }}>拒绝</Text>
-          </Button>
-          <Button disabled={ch.deciding()} onPress={() => { void ch.decide(approval(), true); }} style={{ paddingHorizontal: 14, paddingVertical: 8, backgroundColor: c.accent, borderRadius: 18 }}>
-            <Text style={{ fontSize: 14, color: c.onAccent }}>仅批准本次</Text>
-          </Button>
-        </View>
-      </View>}</Each>
-      <If when={ch.error() || (ch.state()?.busy && !ch.state()?.approvals?.length)}><Text style={{ fontSize: 13, color: c.muted, paddingHorizontal: 12, numberOfLines: 3 }}>{ch.error() || "正在协调…"}</Text></If>
+      <ApprovalQueue queue={approvals()} width={p.width} disabled={ch.deciding()}
+        decide={(id, choice) => {
+          const first = approvals().first;
+          if (first?.id === id && choice !== "session") void ch.decide(first, choice === "once");
+        }} />
+      <If when={ch.error() || (ch.state()?.busy && !ch.state()?.approvals?.length)}><Text style={{ fontSize: 13, color: c.muted, paddingHorizontal: 12, numberOfLines: 3 }}>{localizeError(ch.error()) || t("正在协调…", "Coordinating…")}</Text></If>
       <If when={ch.draft().quote}><View style={{ ...row, paddingHorizontal: 12 }}>
-        <Text style={{ flex: 1, color: c.muted, fontSize: 13, numberOfLines: 2 }}>↳ {ch.byId().get(ch.draft().quote)?.text ?? "原消息不可用"}</Text>
-        <Button accessibilityLabel="取消引用" onPress={() => ch.edit(ch.draft().text, "")}><Text style={{ color: c.muted, fontSize: 18 }}>×</Text></Button>
+        <Text style={{ flex: 1, color: c.muted, fontSize: 13, numberOfLines: 2 }}>↳ {ch.byId().get(ch.draft().quote)?.text ?? t("原消息不可用", "Original message unavailable")}</Text>
+        <Button accessibilityLabel={t("取消引用", "Remove quote")} onPress={() => ch.edit(ch.draft().text, "")}><Text style={{ color: c.muted, fontSize: 18 }}>×</Text></Button>
       </View></If>
       <View style={{ ...row, gap: 4, padding: 7, paddingLeft: 16, borderWidth: 1, borderColor: c.line, borderRadius: 27, backgroundColor: c.card, alignItems: "flex-end" }}>
-        <Input ref={ref => { input = ref; }} autoFocus accessibilityLabel="在请示频道发消息" testID="channel-composer"
-          value={ch.draft().text} onChange={e => ch.edit(e.value)} placeholder="发消息…" onCompositionChange={e => p.composition(e.composing)}
+        <Input ref={ref => { input = ref; }} autoFocus accessibilityLabel={t("在请示频道发消息", "Message the requests channel")} testID="channel-composer"
+          value={ch.draft().text} onChange={e => ch.edit(e.value)} placeholder={t("发消息…", "Message…")} onCompositionChange={e => p.composition(e.composing)}
           multiline submitBehavior="submit" onSubmit={() => { void ch.send(); }} onContentSizeChange={e => height.set(Math.max(22, Math.min(132, e.size.height)))}
           style={{ flex: 1, height: Math.max(height(), p.fontSize + 6) + 10, paddingHorizontal: 4, paddingVertical: 5, fontSize: p.fontSize, lineHeight: p.fontSize + 6, color: c.text, placeholderColor: c.muted }} />
-        <Button testID="channel-send" accessibilityLabel="发送到请示频道" disabled={!ch.state() || ch.sending() || !ch.draft().text.trim()} onPress={() => { void ch.send(); }}
+        <Button testID="channel-send" accessibilityLabel={t("发送到请示频道", "Send to requests channel")} disabled={!ch.state() || ch.sending() || !ch.draft().text.trim()} onPress={() => { void ch.send(); }}
           style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: c.accent, opacity: !ch.state() || ch.sending() || !ch.draft().text.trim() ? 0.35 : 1, justifyContent: "center", alignItems: "center" }}>
           <Text style={{ fontSize: 20, color: c.onAccent }}>↑</Text>
         </Button>

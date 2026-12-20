@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 
 // Seed with tests/ui_fixture.py --exchange in an isolated PERSONAL_HOME.
 test("both directions open a read-only history without copying private text to chat", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, reducedMotion: true });
   await app.waitFor("id:exchange-msg-5");
   expect(app.shows("id:exchange-msg-6")).toBe(false);
   expect(app.shows("已联系 阿青")).toBe(false);

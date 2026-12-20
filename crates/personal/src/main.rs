@@ -19,6 +19,7 @@ mod genui;
 mod model;
 mod local_settings;
 mod presentation;
+mod roster;
 mod routines;
 mod runtime;
 mod search;
@@ -589,6 +590,18 @@ impl App {
                 let settings = snapshot()?.settings;
                 Ok(json!(connection::discover(&settings)?))
             }
+            "set_main_agent" | "delete_agent" => {
+                let target = required(args, "agent_id")?;
+                required(args, "request_id")?;
+                self.mutate(method, args, &target, engine, |w| {
+                    if method == "set_main_agent" {
+                        w.set_main_agent(&target)?;
+                    } else {
+                        w.delete_agent(&target)?;
+                    }
+                    Ok(json!(true))
+                })
+            }
             "rename_agent" => {
                 let name = required(args, "name")?;
                 self.mutate(method,args,&aid,engine,|w| {
@@ -918,7 +931,7 @@ impl App {
             "approval" => {
                 let mid = required(args, "id")?;
                 let decision = required(args, "decision")?;
-                if !matches!(decision.as_str(), "accept" | "decline") {
+                if !matches!(decision.as_str(), "accept" | "decline" | "acceptForSession") {
                     return Err("无效选择".into());
                 }
                 let (target, approval) = {
@@ -928,6 +941,14 @@ impl App {
                             .map(|p| (m.id.clone(), p.clone())))
                         .ok_or("请求已过期")?
                 };
+                if decision == "accept" && !approval.allows_once() {
+                    return Err("该请求不支持单次授权".into());
+                }
+                if decision == "acceptForSession"
+                    && (approval.method != "confirm" || !approval.options.contains(&decision))
+                {
+                    return Err("该请求不支持会话授权".into());
+                }
                 if approval.method == "task_question" {
                     let answer_text = args
                         .get("answer")

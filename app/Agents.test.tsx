@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
 test("agents keep their own composer and selected identity", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, reducedMotion: true });
   await app.waitFor("id:agent-小满");
   await app.waitFor("id:agent-阿青");
   await app.clear("id:composer");
@@ -20,7 +20,7 @@ test("agents keep their own composer and selected identity", async () => {
 
 
 test("open the delegated task from its conversation", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, reducedMotion: true });
   await app.waitFor("id:task-card-task-6");
   expect(app.shows("id:task-card-task-6 >> 已完成")).toBe(true);
   await app.press("id:task-card-task-6");
@@ -32,7 +32,7 @@ test("open the delegated task from its conversation", async () => {
 });
 
 test("permission selection follows the active conversation", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, reducedMotion: true });
   await app.waitFor("id:permission");
   expect(app.shows("text:需要确认")).toBe(false);
   await app.hover("id:permission");
@@ -65,7 +65,7 @@ test("permission selection follows the active conversation", async () => {
 });
 
 test("a permission chosen from a reply is reflected in the main composer", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 480, height: 780, colorScheme: "dark", reducedMotion: true });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 480, height: 780, colorScheme: "dark", reducedMotion: true });
   await app.waitFor("id:reply-assistant-17");
   await app.press("id:reply-assistant-17");
   await app.press("id:reply-permission");
@@ -79,7 +79,7 @@ test("a permission chosen from a reply is reflected in the main composer", async
 });
 
 test("returning to an agent restores the part of history being read", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, reducedMotion: true });
   await app.waitFor("id:reply-assistant-17");
   const visible = () => app.texts().filter(text => /^第 \d+ 件事/.test(text));
   await app.scroll("id:messages", -1150);

@@ -5,7 +5,7 @@ test("presentation decoder rejects invalid persisted content", () => {
   expect(() => parseFiles('{"files":null}')).toThrow();
 });
 test("persisted image opens a gallery and supports zoom and dismissal", async () => {
-  const app = await open("./MediaPreview.tsx", { platform: "macos", width: 760, height: 820 });
+  const app = await open("./MediaPreview.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 760, height: 820 });
   await app.waitFor("预览 sample.gif");
   await app.press("预览 sample.gif");
   await app.waitFor("关闭图库");
@@ -15,5 +15,9 @@ test("persisted image opens a gallery and supports zoom and dismissal", async ()
   await app.press("上一张");
   await app.press("关闭图库");
   await app.waitUntil(() => !app.shows("关闭图库"));
-  expect(app.shows("sample.gif")).toBe(true);
+  expect(app.shows("预览 sample.gif")).toBe(true);
+  expect(app.texts().includes("sample.gif")).toBe(false);
+  await app.rightClick("预览 sample.gif");
+  expect(app.menu()?.map(item => item.label)).toEqual(["打开文件", "在访达中显示"]);
+  await app.closeMenu();
 });

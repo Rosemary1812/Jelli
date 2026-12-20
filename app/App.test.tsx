@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 
 for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
   test(`${appearance}: quote drafts, dismissal, profile and settings`, async () => {
-    const app = await open("./App.tsx", { platform: "macos", width: appearance === "light" ? 1000 : 480, height: 780, colorScheme: appearance, reducedMotion: true });
+    const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: appearance === "light" ? 1000 : 480, height: 780, colorScheme: appearance, reducedMotion: true });
     await app.waitFor("id:reply-assistant-17");
     expect(app.shows("id:reply-user-17")).toBe(false);
     await app.clear("id:composer");

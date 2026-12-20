@@ -4,15 +4,15 @@ Find and open an assistant from the sidebar without losing the conversation cont
 
 ## Sub-features
 
-- Open an existing assistant; collapse and expand the sidebar; search by name, role, activity or recent message.
+- Open an existing assistant; collapse and expand the sidebar; search by name, activity or recent message.
 
 ## How to get to it (user POV)
 
-Use the sidebar's assistant entry, `收起侧栏` / `展开侧栏`, `搜索 Agent`, or Command-K.
+Use the sidebar's assistant entry, `收起侧栏` / `展开侧栏`, `搜索工作区`, or Command-K.
 
 ## Driving it with native computer use
 
-Preconditions: an assistant exists and the window is wide enough for the sidebar. Inspect the accessibility tree. Click `收起侧栏` and confirm the collapsed control says `展开侧栏`; expand it again. Open `搜索 Agent`, enter an existing assistant name, and confirm its matching `打开 <name>` result. Close with `关闭搜索` or Escape. Record the before and after states. Exercise Command-K separately if it is in scope.
+Preconditions: an assistant exists and the window is wide enough for the sidebar. Inspect the accessibility tree. Click `收起侧栏` and confirm the collapsed control says `展开侧栏`; expand it again. Open `搜索工作区`, enter an existing assistant name, and confirm its matching name and avatar. Close by clicking the backdrop or pressing Escape. Record the before and after states. Exercise Command-K separately if it is in scope.
 
 ## Gotchas
 

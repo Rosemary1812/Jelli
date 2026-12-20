@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
 test("saved guidance follows its chat and can be continued after stopping", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 960, height: 680, reducedMotion: true });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 960, height: 680, reducedMotion: true });
   await app.waitFor("id:stop");
   for (const text of ["改成三天", "只保留室内活动"]) {
     await app.type("id:composer", text);

@@ -1,3 +1,4 @@
+import { t, localizeError } from "./i18n";
 import { Canvas, effect, Path2D, reduceMotion, signal, Text, View } from "nsh";
 import { Button, Tooltip } from "nsh/base";
 import { c, dark, row } from "./palette";
@@ -5,14 +6,14 @@ import { c, dark, row } from "./palette";
 export function failureLabel(reason: string) {
   const detail = reason.trim();
   if (/already has (?:an active|a live local) writer/i.test(detail))
-    return "对话已在别处打开，请先在那里关闭";
+    return t("对话已在别处打开，请先在那里关闭", "Close this chat in the other window first");
   if (/网络连接已断开|network is unreachable|ENETUNREACH|ENETDOWN/i.test(detail))
-    return "网络中断，消息未发出";
-  if (/^找不到 .+ 程序 /.test(detail)) return "找不到本地引擎，消息未发出";
-  if (/timed out|timeout|超时/i.test(detail)) return "连接超时，消息未发出";
-  if (/ECONNREFUSED|connection refused/i.test(detail)) return "连接被拒绝，消息未发出";
+    return t("网络中断，消息未发出", "Offline. Message not sent.");
+  if (/^找不到 .+ 程序 /.test(detail)) return t("找不到本地引擎，消息未发出", "Local engine missing. Message not sent.");
+  if (/timed out|timeout|超时/i.test(detail)) return t("连接超时，消息未发出", "Connection timed out. Message not sent.");
+  if (/ECONNREFUSED|connection refused/i.test(detail)) return t("连接被拒绝，消息未发出", "Connection refused. Message not sent.");
   return detail && detail.length <= 42 && /[\u4e00-\u9fff]/.test(detail) && !/[\r\n]/.test(detail)
-    ? detail : "消息未发出";
+    ? localizeError(detail) : t("消息未发出", "Message not sent");
 }
 
 const arrow = new Path2D("M14 8a6 6 0 1 1-2.5-4.87 M9 1l3 2.3-2.5 2.6");
@@ -33,11 +34,11 @@ export function MessageRetry(p: {
       <Tooltip placement="top" style={{ maxWidth: 340, padding: 8, borderRadius: 8, backgroundColor: c.text }}>
         <Text style={{ fontSize: 12, color: c.paper }}>{p.reason}</Text>
       </Tooltip> : undefined}>
-      <Text style={{ fontSize: 12, color: dark() ? "#bbb7c0" : "#706c74" }}>{p.pending ? "正在重新发送…" : failureLabel(p.reason)}</Text>
+      <Text style={{ fontSize: 12, color: dark() ? "#bbb7c0" : "#706c74" }}>{p.pending ? t("正在重新发送…", "Resending…") : failureLabel(p.reason)}</Text>
     </View>
-    <Button testID={`retry-${p.id}`} accessibilityLabel="重新发送" onPress={p.retry} disabled={p.disabled || p.pending}
+    <Button testID={`retry-${p.id}`} accessibilityLabel={t("重新发送", "Resend")} onPress={p.retry} disabled={p.disabled || p.pending}
       tooltip={<Tooltip placement="bottom" style={{ padding: 7, borderRadius: 7, backgroundColor: c.text }}>
-        <Text style={{ fontSize: 12, color: c.paper }}>{p.pending ? "正在重新发送…" : "重新发送"}</Text>
+        <Text style={{ fontSize: 12, color: c.paper }}>{p.pending ? t("正在重新发送…", "Resending…") : t("重新发送", "Resend")}</Text>
       </Tooltip>}
       style={{ width: 28, height: 28, borderRadius: 8, alignItems: "center", justifyContent: "center", opacity: p.disabled && !p.pending ? 0.45 : 1 }}
       hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}>

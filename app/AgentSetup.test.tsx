@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 
 // Run via tests/onboarding_ui.py to use a fresh or pre-upgrade database and local ACP fixture.
 test("new assistant connects before naming and starts with an empty composer", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 640, height: 780 });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 640, height: 780 });
   await app.waitFor("连接本地 Agent");
   expect(app.shows("id:composer")).toBe(false);
   expect(app.shows("助手名字")).toBe(false);
@@ -44,7 +44,7 @@ test("new assistant connects before naming and starts with an empty composer", a
 }, 90000);
 
 test("migration keeps chat accessible and reconnects without renaming", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 920, height: 720 });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 920, height: 720 });
   await app.waitFor("之前的对话");
   expect(app.shows("id:composer")).toBe(false);
   await app.press("id:migrate-agent");
@@ -61,7 +61,7 @@ test("migration keeps chat accessible and reconnects without renaming", async ()
 }, 90000);
 
 test("large inventory scrolls without hiding the connection count", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780 });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780 });
   await app.waitFor("连接 10 个 Agent");
   await app.scroll("id:detected-grid", 200);
   await app.press("id:choose-grok");
@@ -71,7 +71,7 @@ test("large inventory scrolls without hiding the connection count", async () => 
 }, 90000);
 
 test("empty detection offers setup help and a reversible custom form", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 640, height: 800 });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 640, height: 800 });
   await app.waitFor("未找到本地 Agent");
   expect(app.shows("查看 Codex 安装说明 ↗")).toBe(true);
   expect(app.enabled("id:connect-agent")).toBe(false);
@@ -83,7 +83,7 @@ test("empty detection offers setup help and a reversible custom form", async () 
 }, 90000);
 
 test("verified custom ACP stays available when another engine is chosen", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780 });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780 });
   await app.waitFor("连接 Devin");
   await app.press("id:choose-custom");
   await app.type("ACP 名称", "本机测试");

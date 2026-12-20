@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 
 // tests/acp.py --ui prepares the local fixture executable and arguments.
 test("select a custom ACP engine, chat, then deny and allow one tool call", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 580, height: 700 });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 580, height: 700 });
   await app.waitFor("id:agent-小满");
   await app.press("id:avatar");
   await app.press("id:engine-settings");
@@ -24,7 +24,7 @@ test("select a custom ACP engine, chat, then deny and allow one tool call", asyn
   await app.press("id:engine-apply");
   await app.waitUntil(() => !app.shows("id:engine-dialog"));
   await app.press("关闭事项面板");
-  for (const [decision, result] of [["拒绝", "False:reject_once"], ["仅批准本次", "True:allow_once"]]) {
+  for (const [decision, result] of [["拒绝", "False:reject_once"], ["允许一次", "True:allow_once"]]) {
     await app.type("id:composer", "请执行测试");
     await app.press("id:send");
     await app.waitFor(decision, { timeout: 20000 });

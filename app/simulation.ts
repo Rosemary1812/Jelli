@@ -48,9 +48,15 @@ function conversation(scene: string, task: Task | undefined, pending: boolean): 
 // Each window owns its data. The native module is imported only for types.
 export function createSimulation(scene: string): PersonalModule {
   const agents: Agent[] = [
-    { id: main, name: "小满", duty: "个人助手", kernel: "codex", mascot: "octopus", tint: "", status: "idle", activity: "", lastMessage: "" },
-    { id: helper, name: "阿青", duty: "整理观测记录", kernel: "codex", mascot: "ray", tint: "", status: "idle", activity: "", lastMessage: "" },
+    { id: main, name: "小满", duty: "个人助手", kernel: "codex", mascot: "octopus", tint: "", status: "idle", activity: "", lastIncomingId: "", lastMessage: "" },
+    { id: helper, name: "阿青", duty: "整理观测记录", kernel: "codex", mascot: "ray", tint: "", status: "idle", activity: "", lastIncomingId: "", lastMessage: "" },
   ];
+  let mainAgentId = main;
+  function agent(id: string) {
+    const target = agents.find(a => a.id === id);
+    if (!target) throw new Error("Agent 不存在");
+    return target;
+  }
   const status = taskStates[scene];
   let task: Task | undefined = status ? {
     id: "demo-task", requesterId: main, assigneeId: helper, parentId: "", revision: 1, permissionCeiling: "ask",
@@ -77,12 +83,14 @@ export function createSimulation(scene: string): PersonalModule {
   let sequence = 1, serial = 0, offline = false;
   const newId = () => "demo-" + (++serial);
   function snapshot(agentId: string): Snapshot {
-    const selected = agents.find(a => a.id === agentId) ?? agents[0];
+    const selected = agent(agentId || mainAgentId);
     const messages = chats[selected.id];
     const mode = permissions.get(selected.id) ?? "ask";
     return {
-      sequence, channelEnabled: false, channelPending: 0, setup: "ready", mainAgentId: main, selectedAgentId: selected.id, messages,
-      agents: agents.map(a => ({ ...a, lastMessage: chats[a.id].at(-1)?.text ?? "",
+      sequence, channelEnabled: false, channelPending: 0, setup: "ready", rosterId: main, mainAgentId, selectedAgentId: selected.id, messages,
+      agents: agents.map(a => ({ ...a,
+        lastIncomingId: chats[a.id].findLast(m => m.role === "assistant" && m.status === "completed")?.id ?? "",
+        lastMessage: chats[a.id].at(-1)?.text ?? "",
         status: a.id === owner && approvals.length ? "approval" : a.id === helper && task?.status === "running" ? "running" : "idle" })),
       mainStatus: messages.some(m => m.status === "streaming") ? "running" : "idle",
       permissionMode: mode, effectivePermissionMode: mode, permissionDetail: "",
@@ -115,6 +123,7 @@ export function createSimulation(scene: string): PersonalModule {
     draft: key => drafts.get(key) ?? "",
     saveDraft(key, text) { drafts.set(key, text); },
     async setPermission(id, mode) { permissions.set(id, mode); sequence++; },
+    approveForSession: unsupported,
     async approve(id, request, accept) {
       if (offline || id !== owner || !approvals.some(a => a.id === request)) throw new Error("无法处理这项审批。");
       approvals = approvals.filter(a => a.id !== request);
@@ -161,7 +170,30 @@ export function createSimulation(scene: string): PersonalModule {
     debugEvents: unsupported, diagnoseLocalEngine: unsupported, saveLocalEngine: unsupported,
     switchEngine: unsupported, connectAgent: unsupported, completeSetup: unsupported,
     resumeGuidance: unsupported, changeSchedule: unsupported, createAssistant: unsupported,
-    renameAgent: unsupported, saveSettings: unsupported, removeMemory: unsupported,
+    async renameAgent(id, name, mascot, tint) {
+      const target = agent(id);
+      name = name.trim();
+      if (!name) throw new Error("请输入名称");
+      if (agents.some(a => a.id !== id && a.name === name)) throw new Error("已有同名 Agent");
+      Object.assign(target, { name, mascot, tint });
+      sequence++;
+    },
+    async setMainAgent(id) {
+      mainAgentId = agent(id).id;
+      sequence++;
+    },
+    async deleteAgent(id) {
+      const target = agent(id);
+      if (id === mainAgentId) throw new Error("请先更换主 Agent");
+      if (id === owner && approvals.length) throw new Error("请先处理待审批事项");
+      if (chats[id].some(m => ["queued", "streaming"].includes(m.status))
+        || (task && !["completed", "failed", "cancelled"].includes(task.status))) {
+        throw new Error("请先处理未完成的工作");
+      }
+      agents.splice(agents.indexOf(target), 1);
+      sequence++;
+    },
+    saveSettings: unsupported, removeMemory: unsupported,
     chooseWorkspace: unsupported, chooseExecutable: unsupported, attachFiles: unsupported, attachPastedFiles: unsupported,
     openMedia: unsupported, previewMedia: unsupported,
   };

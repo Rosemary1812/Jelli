@@ -1,3 +1,4 @@
+import { t, localizeError } from "./i18n";
 import type { Personal } from "personal/native";
 import { AssistantPicker, type AssistantChoice } from "./AssistantPicker";
 import { marineColors, marinePaint } from "./marine-paint";
@@ -7,9 +8,10 @@ import { Avatar } from "./Avatar";
 import type { Mascot } from "./sea-mascots";
 import { c, row } from "./palette";
 
-const animals = [
-  ["octopus", "章鱼"], ["ray", "鳐鱼"], ["star", "海星"],
-  ["moon", "海月水母"], ["bell", "钟形水母"], ["ribbon", "丝带水母"],
+const colorNames: Record<string, string> = { 樱粉: "Blush", 珊瑚: "Coral", 蜜糖: "Honey", 薄荷: "Mint", 海蓝: "Ocean", 香芋: "Lilac" };
+const animals = () => [
+  ["octopus", t("章鱼", "Octopus")], ["ray", t("鳐鱼", "Ray")], ["star", t("海星", "Starfish")],
+  ["moon", t("海月水母", "Moon jelly")], ["bell", t("钟形水母", "Bell jelly")], ["ribbon", t("丝带水母", "Ribbon jelly")],
 ] as const;
 
 export function IdentityEditor(p: { client: typeof Personal;
@@ -22,8 +24,8 @@ export function IdentityEditor(p: { client: typeof Personal;
   const name = signal(p.name), animal = signal<Mascot>(p.mascot), tint = signal(p.tint);
   const saving = signal(false), error = signal("");
   const creating = p.mainKernel !== undefined;
-  const title = creating ? "新建 Agent" : "自定义助手";
-  const action = creating ? "创建 Agent" : "保存";
+  const title = () => creating ? t("新建 Agent", "New agent") : t("自定义助手", "Customize assistant");
+  const action = () => creating ? t("创建 Agent", "Create agent") : t("保存", "Save");
   const expanded = signal(false);
   const engine = signal<AssistantChoice>({ engine: "", kernel: p.mainKernel ?? "", model: "", provider: "", overrideModel: false });
   if (creating) cleanup(keymap.bind("escape", () => {
@@ -40,23 +42,24 @@ export function IdentityEditor(p: { client: typeof Personal;
     saving.set(true);
     error.set("");
     try {
-      await p.save(name().trim() || p.name, animal(), tint(), engine());
+      if (!name().trim()) throw new Error(t("请输入名字", "Enter a name"));
+      await p.save(name().trim(), animal(), tint(), engine());
       p.close();
     } catch (e) { error.set(e instanceof Error ? e.message : String(e)); }
     finally { saving.set(false); }
   }
-  return <Dialog closeOnEscape={!creating} testID="settings-panel" accessibilityLabel={title} onOpenChange={e => { if (!e.open && !saving()) p.close(); }}
+  return <Dialog closeOnEscape={!creating} testID="settings-panel" accessibilityLabel={title()} onOpenChange={e => { if (!e.open && !saving()) p.close(); }}
     backdropStyle={{ backgroundColor: "#00000028" }}
     style={{ position: "absolute", left: (p.viewport.width - width()) / 2, top: (p.viewport.height - height()) / 2,
       width: width(), height: height(), flexDirection: compact() ? "column" : "row", borderRadius: 20, overflow: "hidden", backgroundColor: c.card }}>
     <View style={{ width: compact() ? "100%" : 386, padding: compact() ? 16 : 26, gap: compact() ? 10 : 20, alignItems: "stretch", justifyContent: "center" }}>
-      <Text style={{ fontSize: 19, fontWeight: "600", color: c.text }}>{title}</Text>
+      <Text style={{ fontSize: 19, fontWeight: "600", color: c.text }}>{title()}</Text>
       <View style={{ gap: 10 }}>
-        <Text style={{ fontSize: 13, color: c.muted }}>颜色</Text>
+        <Text style={{ fontSize: 13, color: c.muted }}>{t("颜色", "Color")}</Text>
         <View style={{ ...row, justifyContent: "space-between", gap: 2 }}>
           <Each of={marineColors}>{color =>
             <Button testID={tint() === color().tint ? "selected-" + color().label : undefined} selected={tint() === color().tint}
-              accessibilityLabel={color().label} disabled={saving()} onPress={() => tint.set(color().tint)}
+              accessibilityLabel={t(color().label, colorNames[color().label])} disabled={saving()} onPress={() => tint.set(color().tint)}
               focusVisibleStyle={{ borderColor: c.accent }}
               style={{ padding: 3, borderWidth: 2, borderRadius: 24, borderColor: "transparent" }}>
               <Canvas style={{ width: compact() ? 28 : 36, height: compact() ? 28 : 36 }} draw={(cx, size) => {
@@ -84,8 +87,8 @@ export function IdentityEditor(p: { client: typeof Personal;
         </View>
       </View>
       <View style={{ gap: 10 }}>
-        <Text style={{ fontSize: 13, color: c.muted }}>形象</Text>
-        <Each of={[animals.slice(0, 3), animals.slice(3)]}>{group =>
+        <Text style={{ fontSize: 13, color: c.muted }}>{t("形象", "Avatar")}</Text>
+        <Each of={[animals().slice(0, 3), animals().slice(3)]}>{group =>
           <View style={{ ...row, justifyContent: "space-between" }}>
             <Each of={group()}>{item =>
               <Button testID={animal() === item()[0] ? "selected-" + item()[1] : undefined} selected={animal() === item()[0]}
@@ -103,7 +106,7 @@ export function IdentityEditor(p: { client: typeof Personal;
       </View>
     </View>
     <View style={{ flex: 1, backgroundColor: c.sidebar, padding: compact() ? 16 : 28, paddingTop: compact() ? 16 : 50 }}>
-      <Input testID="identity-name" accessibilityLabel="名字" value={name()} onChange={e => { name.set(e.value); error.set(""); }} autoFocus placeholder={creating ? "输入名字" : p.name}
+      <Input testID="identity-name" accessibilityLabel={t("名字", "Name")} value={name()} onChange={e => { name.set(e.value); error.set(""); }} autoFocus placeholder={creating ? t("输入名字", "Enter a name") : p.name}
         onSubmit={() => { if (creating) void save(); }}
         style={{ height: compact() ? 44 : 62, paddingHorizontal: 10, textAlign: "center", fontSize: compact() ? 24 : 32,
           fontWeight: "600", color: c.text, backgroundColor: c.bubble, borderRadius: 10 }} />
@@ -112,13 +115,13 @@ export function IdentityEditor(p: { client: typeof Personal;
       </View></If>
       <If when={creating}><AssistantPicker client={p.client} kernel={p.mainKernel ?? ""} expanded={expanded()} saving={saving()}
         expand={expanded.set} change={choice => { engine.set(choice); error.set(""); }} /></If>
-      <If when={error()}><Text style={{ fontSize: 13, color: "#d45c54", marginBottom: 8 }}>{error()}</Text></If>
-      <Button accessibilityLabel={action} disabled={disabled()} onPress={() => { void save(); }}
+      <If when={error()}><Text style={{ fontSize: 13, color: "#d45c54", marginBottom: 8 }}>{localizeError(error())}</Text></If>
+      <Button accessibilityLabel={action()} disabled={disabled()} onPress={() => { void save(); }}
         style={{ alignItems: "center", justifyContent: "center", opacity: disabled() ? 0.4 : 1, backgroundColor: c.accent, borderRadius: 22, height: 40 }}>
-        <Text style={{ color: c.onAccent, fontSize: 15, fontWeight: "500" }}>{saving() ? "正在保存…" : action}</Text>
+        <Text style={{ color: c.onAccent, fontSize: 15, fontWeight: "500" }}>{saving() ? t("正在保存…", "Saving…") : action()}</Text>
       </Button>
     </View>
-    <Button accessibilityLabel="关闭设置" disabled={saving()} onPress={p.close} hoverStyle={{ backgroundColor: c.bubble }}
+    <Button accessibilityLabel={t("关闭设置", "Close settings")} disabled={saving()} onPress={p.close} hoverStyle={{ backgroundColor: c.bubble }}
       style={{ position: "absolute", right: 10, top: 10, width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center" }}>
       <Text style={{ fontSize: 20, color: c.text }}>×</Text>
     </Button>

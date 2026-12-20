@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
 test("create an assistant from either sidebar and preserve the original draft", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, colorScheme: "light", reducedMotion: true });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, colorScheme: "light", reducedMotion: true });
   await app.waitFor("新建 Agent");
   await app.press("收起侧栏");
   await app.waitFor("展开侧栏");
@@ -32,7 +32,7 @@ test("create an assistant from either sidebar and preserve the original draft", 
 });
 
 test("create with Return on a narrow dark window", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 480, height: 780, colorScheme: "dark", reducedMotion: true });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 480, height: 780, colorScheme: "dark", reducedMotion: true });
   await app.waitFor("编辑助手");
   await app.setViewport(480, 780);
   if (app.shows("切换 Agent")) await app.press("切换 Agent");
@@ -45,7 +45,7 @@ test("create with Return on a narrow dark window", async () => {
 
 // Run against the isolated Codex and Pi CLIs in tests/creation_ui.py.
 test("select a model after switching kernels and preserve the main assistant", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, colorScheme: "light", reducedMotion: true });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, colorScheme: "light", reducedMotion: true });
   await app.waitFor("新建 Agent");
   await app.press("新建 Agent");
   await app.waitFor("id:identity-name");

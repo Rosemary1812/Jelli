@@ -1,3 +1,4 @@
+import { t, localizeError } from "./i18n";
 import { Canvas, Path2D, Scroll, Text, View, cleanup, signal } from "nsh";
 import { Button } from "nsh/base";
 import type { Personal } from "personal/native";
@@ -60,7 +61,7 @@ export function AssistantPicker(p: {
     try {
       const original = await main;
       if (!active || request !== generation) return;
-      if (!original) throw new Error("无法读取主 Agent 配置");
+      if (!original) throw new Error(t("无法读取主 Agent 配置", "Could not load the main agent settings"));
       const pick = chosen();
       const e = engines().find(item => item.id === pick.engine);
       const settings: Settings = e ? { ...original, kernel: e.kernel, thinkingEffort: "", acpModel: e.model,
@@ -88,7 +89,7 @@ export function AssistantPicker(p: {
     select({ ...chosen(), overrideModel: true, model: m?.id ?? "", label: m?.label ?? "", provider: m?.provider ?? "" });
     p.expand(false);
   }
-  const summary = () => chosen().label || chosen().model || "默认模型";
+  const summary = () => chosen().label || chosen().model || t("默认模型", "Default model");
   return <If when={p.expanded} else={
     <Button testID="create-engine" accessibilityLabel={chosen().name + " · " + summary()} disabled={p.saving}
       onPress={() => { p.expand(true); void load(); }}
@@ -102,9 +103,9 @@ export function AssistantPicker(p: {
     </Button>}>
     <View style={{ flex: 1, minHeight: 0, marginTop: 12, marginBottom: 12, pointerEvents: p.saving ? "none" : "auto" }}>
       <View style={{ ...row, height: 40, borderBottomWidth: 1, borderColor: dark() ? c.line : "#dcdcdf" }}>
-        <Text style={{ width: "45%", fontSize: 12, color: muted() }}>内核</Text>
-        <Text style={{ flex: 1, fontSize: 12, color: muted() }}>模型</Text>
-        <Button accessibilityLabel="收起模型选择" onPress={() => p.expand(false)} style={{ width: 28, height: 32, justifyContent: "center", alignItems: "center" }}>
+        <Text style={{ width: "45%", fontSize: 12, color: muted() }}>{t("内核", "Engine")}</Text>
+        <Text style={{ flex: 1, fontSize: 12, color: muted() }}>{t("模型", "Model")}</Text>
+        <Button accessibilityLabel={t("收起模型选择", "Close model picker")} onPress={() => p.expand(false)} style={{ width: 28, height: 32, justifyContent: "center", alignItems: "center" }}>
           <Text style={{ fontSize: 18, color: muted() }}>×</Text>
         </Button>
       </View>
@@ -116,14 +117,14 @@ export function AssistantPicker(p: {
             <EngineOption id={"create-kernel-" + e().id} brand={e().kernel} label={e().name}
               selected={chosen().engine === e().id} press={() => switchTo(e())} />}
           </Each>
-          <If when={scanFailed()}><Text style={{ fontSize: 12, color: muted() }}>其他内核读取失败</Text></If>
+          <If when={scanFailed()}><Text style={{ fontSize: 12, color: muted() }}>{t("其他内核读取失败", "Could not load other engines")}</Text></If>
         </Scroll>
         <Scroll style={{ flex: 1 }}>
-          <EngineOption id="create-default" label="默认模型" selected={!chosen().model} press={() => choose()} />
-          <If when={loading()}><Text style={{ fontSize: 12, color: muted() }}>正在读取模型…</Text></If>
+          <EngineOption id="create-default" label={t("默认模型", "Default model")} selected={!chosen().model} press={() => choose()} />
+          <If when={loading()}><Text style={{ fontSize: 12, color: muted() }}>{t("正在读取模型…", "Loading models…")}</Text></If>
           <If when={problem()}>
-            <Text style={{ fontSize: 12, color: muted(), numberOfLines: 3 }}>{problem()}</Text>
-            <Button accessibilityLabel="重试" onPress={() => { void load(); }}><Text style={{ color: c.accent, fontSize: 13 }}>重试</Text></Button>
+            <Text style={{ fontSize: 12, color: muted(), numberOfLines: 3 }}>{localizeError(problem())}</Text>
+            <Button accessibilityLabel={t("重试", "Retry")} onPress={() => { void load(); }}><Text style={{ color: c.accent, fontSize: 13 }}>{t("重试", "Retry")}</Text></Button>
           </If>
           <Each of={models()} key={m => JSON.stringify([m.provider, m.id])}>{m =>
             <EngineOption id={"create-model-" + m().provider + "-" + m().id} label={m().label}
