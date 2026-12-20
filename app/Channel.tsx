@@ -1,5 +1,7 @@
+import { createApprovalQueue } from "./approval";
+import { ApprovalQueue } from "./ApprovalCard";
 import { t, localizeError } from "./i18n";
-import { List, Scroll, signal, Text, View, type InputRef } from "nsh";
+import { computed, List, signal, Text, View, type InputRef } from "nsh";
 import { Button, Input } from "nsh/base";
 import type { createChannel, Message } from "./channel-state";
 import { Avatar } from "./Avatar";
@@ -22,6 +24,8 @@ const label = (status: string) => labels[status] ? t(...labels[status]) : status
 
 export function Channel(p: Props) {
   const ch = p.channel, height = signal(22);
+  const orderApprovals = createApprovalQueue();
+  const approvals = computed(() => orderApprovals(ch.state()?.approvals ?? []));
   let input: InputRef | undefined;
   const name = (id: string) => p.name(id) || "Agent";
   function quote(m: Message, value?: string) {
@@ -78,17 +82,11 @@ export function Channel(p: Props) {
         style={{ flex: 1 }} contentStyle={{ paddingBottom: 12 }}>{item => <Entry item={item} />}</List>
     </If>
     <View style={{ alignSelf: "center", width: "100%", maxWidth: p.width, paddingHorizontal: 20, paddingBottom: 18, gap: 6 }}>
-      <Each of={ch.state()?.approvals ?? []} key={a => a.id}>{approval => <View style={{ gap: 6, paddingHorizontal: 10 }}>
-        <Scroll style={{ maxHeight: 140 }}><Text style={{ fontSize: 14, lineHeight: 20, color: c.text }}>{approval().detail}</Text></Scroll>
-        <View style={row}>
-          <Button disabled={ch.deciding()} onPress={() => { void ch.decide(approval(), false); }} style={{ padding: 8 }}>
-            <Text style={{ fontSize: 14, color: c.muted }}>{t("拒绝", "Decline")}</Text>
-          </Button>
-          <Button disabled={ch.deciding()} onPress={() => { void ch.decide(approval(), true); }} style={{ paddingHorizontal: 14, paddingVertical: 8, backgroundColor: c.accent, borderRadius: 18 }}>
-            <Text style={{ fontSize: 14, color: c.onAccent }}>{t("仅批准本次", "Allow once")}</Text>
-          </Button>
-        </View>
-      </View>}</Each>
+      <ApprovalQueue queue={approvals()} width={p.width} disabled={ch.deciding()}
+        decide={(id, choice) => {
+          const first = approvals().first;
+          if (first?.id === id && choice !== "session") void ch.decide(first, choice === "once");
+        }} />
       <If when={ch.error() || (ch.state()?.busy && !ch.state()?.approvals?.length)}><Text style={{ fontSize: 13, color: c.muted, paddingHorizontal: 12, numberOfLines: 3 }}>{localizeError(ch.error()) || t("正在协调…", "Coordinating…")}</Text></If>
       <If when={ch.draft().quote}><View style={{ ...row, paddingHorizontal: 12 }}>
         <Text style={{ flex: 1, color: c.muted, fontSize: 13, numberOfLines: 2 }}>↳ {ch.byId().get(ch.draft().quote)?.text ?? t("原消息不可用", "Original message unavailable")}</Text>

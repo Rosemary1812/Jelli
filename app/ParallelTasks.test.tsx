@@ -55,12 +55,12 @@ test("parallel tasks: direct a running task and stop its sibling", async () => {
 
 test("parallel tasks: approve while a sibling waits for the directory", async () => {
   const app = await openChat();
-  await app.waitFor("仅批准本次");
+  await app.waitFor("允许一次");
   expect(app.shows(composer)).toBe(false);
   await findTask(app, "blocked");
   await app.waitFor("等待发送 · 第 1 轮");
   await app.press("关闭事项面板");
-  await app.press("仅批准本次");
+  await app.press("允许一次");
   await app.waitFor(running("blocked"));
   await app.press(running("blocked"));
   await app.waitFor("正在处理 · 第 1 轮");
@@ -80,8 +80,8 @@ test("parallel tasks: inspect the interrupted task after restarting", async () =
 
 test("parallel tasks: stop a parent while its child keeps running", async () => {
   const app = await openChat();
-  await app.waitFor("仅批准本次");
-  await app.press("仅批准本次");
+  await app.waitFor("允许一次");
+  await app.press("允许一次");
   await app.waitFor(running("child"));
   await findTask(app, "parent");
   await app.waitFor("等待协作结果 · 第 1 轮");

@@ -115,6 +115,7 @@ export function createSimulation(scene: string): PersonalModule {
     draft: key => drafts.get(key) ?? "",
     saveDraft(key, text) { drafts.set(key, text); },
     async setPermission(id, mode) { permissions.set(id, mode); sequence++; },
+    approveForSession: unsupported,
     async approve(id, request, accept) {
       if (offline || id !== owner || !approvals.some(a => a.id === request)) throw new Error("无法处理这项审批。");
       approvals = approvals.filter(a => a.id !== request);

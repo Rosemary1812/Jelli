@@ -1,0 +1,267 @@
+// Each frame owns its data. No native calls, workspace reads or persisted settings.
+import { createSimulation } from "tidepool-simulation";
+const scene = window.board.id;
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let sequence = 1,
+  serial = 0,
+  fail = scene === "setup-2";
+let setup = scene.startsWith("setup-") ? "new" : "ready";
+const agents = ["Mushroom", "阿青", "小满", "星河", "墨鱼"].map((name, i) => ({
+  id: String(i),
+  name,
+  status: "idle",
+  kernel: "codex",
+  mascot: ["octopus", "ray", "bell", "star", "moon"][i],
+  lastMessage: [
+    "",
+    "两篇文章已经整理好。",
+    "晚上的安排留了半小时空档。",
+    "先从传输层复习吧。",
+    "",
+  ][i],
+}));
+const drafts = new Map(),
+  settings = new Map();
+function message(text, role = "assistant", replyTo = "") {
+  return {
+    text,
+    role,
+    id: String(++serial),
+    replyTo,
+    status: "completed",
+    content: [],
+    at: new Date().toISOString(),
+  };
+}
+const histories = new Map(
+  agents.map((a) => [a.id, a.lastMessage ? [message(a.lastMessage)] : []]),
+);
+histories.set("0", [
+  message("周六想去海边散步，帮我排个轻松点的下午。", "user"),
+  message(
+    "可以从旧码头出发，沿海边走到灯塔。全程大约两公里，路上有两家可以坐下来歇脚的咖啡馆。",
+  ),
+  message("想赶上日落，几点出门合适？", "user"),
+  message(
+    "按傍晚五点半日落来安排，三点半到码头就很宽裕。\n\n15:30　在旧码头下车，沿木栈道往东走\n16:10　在海边喝杯咖啡\n17:00　到灯塔，留半小时看晚霞",
+  ),
+  message("如果下雨呢？", "user"),
+  message("码头旁边有座海洋博物馆。下雨就先逛展，雨停了再沿岸走一段。"),
+]);
+const engines = ["codex", "claude", "pi"].map((kernel, i) => ({
+  kernel,
+  id: kernel,
+  name: ["Codex", "Claude Code", "Pi"][i],
+  detected: i < 2,
+  command: kernel,
+  args: [],
+  model: "",
+}));
+if (scene === "retry")
+  histories.get("0").push({
+    ...message("还有别的备选路线吗？", "user"),
+    id: "unsent",
+    status: "not_sent",
+    statusDetail: "ENETUNREACH",
+  });
+let debug = false;
+const fixture = {
+  async debugEvents(action) {
+    if (action === "enable" || action === "disable")
+      debug = action === "enable";
+    return JSON.stringify({ enabled: debug, events: [] });
+  },
+  async resumeGuidance(id, key) {
+    const messages = histories.get(id);
+    histories.set(
+      id,
+      messages.map((m) =>
+        m.id === key ? { ...m, status: "sent", statusDetail: "" } : m,
+      ),
+    );
+    sequence++;
+  },
+  async start() {},
+  async notificationRoute() {
+    return "";
+  },
+  async snapshot(id) {
+    id ||= scene === "empty" ? "4" : "0";
+    const agent = agents.find((a) => a.id === id);
+    return {
+      sequence,
+      setup,
+      mainAgentId: "0",
+      selectedAgentId: id,
+      agents: [...agents],
+      mainStatus: "idle",
+      runningSessionCount: 0,
+      messages: [...histories.get(id)],
+      tasks: [],
+      attention: [],
+      approvals: [],
+      routines: [],
+      receivedFiles: [],
+      permissionMode: agent.permission || "ask",
+      effectivePermissionMode: agent.permission || "ask",
+      settings: {
+        kernel: "codex",
+        codexPath: "codex",
+        piPath: "pi",
+        acpArgs: [],
+        acpCommand: "",
+        acpName: "",
+        acpModel: "",
+        provider: "",
+        model: "",
+        codexModel: "",
+        thinkingEffort: "",
+        workspace: "",
+        duty: "",
+        ...settings.get(id),
+        name: setup === "new" ? "" : agent.name,
+      },
+    };
+  },
+  draft: (key) => drafts.get(key) || "",
+  saveDraft: (k, v) => drafts.set(k, v),
+  newId: () => String(++serial),
+  async send(id, _, text, replyTo) {
+    histories.get(id).push(message(text, "user", replyTo));
+    agents.find((a) => a.id === id).lastMessage = text;
+    sequence++;
+  },
+  async workspaceSearch(q) {
+    return [
+      ...agents.map((a) => ({
+        kind: "agent",
+        agentId: a.id,
+        id: a.id,
+        title: a.name,
+        context: a.lastMessage,
+      })),
+      ...agents.flatMap((a) =>
+        histories.get(a.id).map((m) => ({
+          kind: "message",
+          agentId: a.id,
+          id: m.id,
+          title: m.text,
+          context: m.at,
+        })),
+      ),
+    ].filter((h) => h.title.toLowerCase().includes(q.trim().toLowerCase()));
+  },
+  async setPermission(id, permission) {
+    agents.find((a) => a.id === id).permission = permission;
+    sequence++;
+  },
+  async localEngines() {
+    return [...engines];
+  },
+  async diagnoseLocalEngine() {
+    await delay(350);
+  },
+  async saveLocalEngine(id, name, command, args, model) {
+    id ||= "custom-" + ++serial;
+    const item = {
+      id,
+      name,
+      command,
+      args,
+      model,
+      detected: true,
+      kernel: "custom",
+    };
+    const old = engines.find((e) => e.id === id);
+    if (old) Object.assign(old, item);
+    else engines.push(item);
+    return id;
+  },
+  async localUsage() {
+    return [
+      {
+        at: new Date().toISOString(),
+        engine: "codex",
+        scope: "turn",
+        input: "1250",
+        output: "386",
+        total: "1636",
+        agentName: "Mushroom",
+      },
+    ];
+  },
+  async engineModels(_, { kernel }) {
+    const provider = kernel === "claude" ? "anthropic" : "openai";
+    return ["标准", "快速"].map((label, i) => ({
+      id: "demo-" + i,
+      provider,
+      label: label + "（示例）",
+      efforts: ["low", "medium", "high"],
+    }));
+  },
+  async switchEngine(id, value) {
+    settings.set(id, value);
+    sequence++;
+  },
+  async renameAgent(id, name, mascot, tint) {
+    Object.assign(
+      agents.find((a) => a.id === id),
+      { name, mascot, tint },
+    );
+    sequence++;
+  },
+  async createAssistant(name, mascot, tint, engine) {
+    const id = String(agents.length);
+    agents.push({
+      id,
+      name,
+      mascot,
+      tint,
+      kernel: engine.kernel,
+      status: "idle",
+      lastMessage: "",
+    });
+    histories.set(id, []);
+    settings.set(id, {
+      kernel: engine.kernel,
+      provider: engine.provider,
+      codexModel: engine.kernel === "codex" ? engine.model : "",
+      acpModel: engine.kernel === "claude" ? engine.model : "",
+      model: engine.kernel === "pi" ? engine.model : "",
+    });
+    sequence++;
+    return id;
+  },
+  async attachFiles() {
+    return "";
+  },
+  async chooseExecutable() {
+    return "";
+  },
+  async discoverAgents() {
+    await delay(150);
+    return scene === "setup-1"
+      ? []
+      : ["codex", "claude", "devin", "grok", "qoder"];
+  },
+  async connectAgent() {
+    await delay(450);
+    if (fail) {
+      fail = false;
+      throw Error("连接超时，请重试");
+    }
+    return "preview";
+  },
+  async completeSetup(id, value) {
+    setup = "ready";
+    settings.set(id, value);
+    agents[0].name = value.name;
+    histories.set(id, []);
+    sequence++;
+  },
+};
+
+const simulation = { task: "已完成", approval: "三个审批", files: "文件" }[
+  scene
+];
+export const Personal = simulation ? createSimulation(simulation) : fixture;

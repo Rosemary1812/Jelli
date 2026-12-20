@@ -1,3 +1,5 @@
+import { createApprovalQueue } from "./approval";
+import { ApprovalQueue, type Decision } from "./ApprovalCard";
 import { t, localizeError } from "./i18n";
 import { Channel } from "./Channel";
 import { createChannel } from "./channel-state";
@@ -297,22 +299,14 @@ function App(Personal: typeof native = native) {
     return kind && Object.prototype.hasOwnProperty.call(mascots, kind) ? kind as Mascot : mascotForAgent(id, mainAgentId());
   }
   const agentTint = (id: string) => mascotTint(agentMascot(id), appearance(id)?.tint);
-  const duplicateAttention = computed(() => {
-    const seen = new Set<string>(), duplicates = new Set<string>();
-    for (const item of state()?.attention ?? []) {
-      const key = JSON.stringify([item.agentId, item.title]);
-      if (seen.has(key)) duplicates.add(key);
-      seen.add(key);
-    }
-    return duplicates;
-  });
-  function attentionTitle(item: State["attention"][number]) {
-    return duplicateAttention().has(JSON.stringify([item.agentId, item.title]))
-      ? `${item.title} · ${item.id.slice(-6)}` : item.title;
-  }
+  const orderApprovals = createApprovalQueue();
+  const approvals = computed(() => orderApprovals(state()?.approvals.filter(a => a.status === "pending") ?? []));
   const focusedApproval = signal("");
   let navigation = 0;
-  const deciding = signal<string[]>([]);
+  const deciding = signal("");
+  effect(() => {
+    if (deciding() && deciding() !== approvals().first?.id) deciding.set("");
+  });
   const approvalRefs = new Map<string, ViewRef>();
   async function locateApproval(item: State["attention"][number]) {
     if (sending()) return;
@@ -327,22 +321,35 @@ function App(Personal: typeof native = native) {
       openAgent(item.agentId, snapshot);
       const focusTicket = navigation;
       reply.set(null);
-      panel.set("closed"); focusedApproval.set(item.id);
+      const first = approvals().first;
+      if (!first) return;
+      panel.set("closed"); focusedApproval.set(first.id);
+      if (first.id !== item.id) notice.set(t("请先处理当前审批", "Review the current request first."));
       setTimeout(() => {
         if (focusTicket === navigation && agentId() === item.agentId) {
-          const card = approvalRefs.get(item.id);
+          const card = approvalRefs.get(first.id);
           card?.reveal({ vertical: "nearest", animated: false });
           card?.focus();
         }
       }, 0);
     } catch (e) { if (ticket === navigation) notice.set(String(e)); }
   }
-  async function decide(id: string, accept: boolean) {
+  async function decide(id: string, choice: Decision) {
     const owner = agentId();
-    if (connectionError() || deciding().includes(id)) return;
-    deciding.set([...deciding(), id]);
-    try { await act(() => Personal.approve(owner, id, accept)); }
-    finally { deciding.set(deciding().filter(key => key !== id)); }
+    if (connectionError() || deciding() || approvals().first?.id !== id) return;
+    deciding.set(id);
+    notice.set("");
+    try {
+      if (choice === "session") await Personal.approveForSession(owner, id);
+      else await Personal.approve(owner, id, choice === "once");
+      // The daemon queues the reply. Keep this card disabled until the snapshot advances.
+      await refresh();
+    } catch (error) {
+      if (deciding() === id) {
+        deciding.set("");
+        notice.set(String(error));
+      }
+    }
   }
   function openAgent(id: string, ready?: State) {
     if (sending()) return;
@@ -715,7 +722,7 @@ function App(Personal: typeof native = native) {
         <MessageRetry id={p.message().id} reason={p.message().statusDetail ?? ""} pending={retryPending()}
           disabled={Boolean(retrying() || connectionError()) || busy() || sending()} retry={() => { void retryMessage(p.message()); }} />
       </If>
-      <Each of={p.message().content ?? []}>{content => <If when={content().kind === "ui"} else={<Media client={Personal} content={content()} />}><GenUI client={Personal} content={content} /></If>}</Each>
+      <Each of={p.message().content ?? []}>{content => <If when={content().kind === "ui"} else={<Media outgoing={user()} caption={Boolean(p.message().text)} client={Personal} content={content()} />}><GenUI client={Personal} content={content} /></If>}</Each>
       <If when={!p.message().text && !user() && !p.thread && p.message().content?.length}>
         <Action id={`reply-${p.message().id}`} label={t("引用回复", "Reply in thread")} icon="↩" onPress={() => { void quote(p.message(), anchor); }} />
       </If>
@@ -975,20 +982,10 @@ function App(Personal: typeof native = native) {
     <If when={messages().length > 0}>
       <Each of={[agentId()]} key={id => id}>{id => <Conversation owner={id()} />}</Each>
     </If>
-    <If when={state()?.approvals.some(a => a.status === "pending")}><Scroll style={{ maxHeight: viewport().height * 0.32, flexShrink: 1 }} contentStyle={{ gap: 6 }}>
-      <Each of={state()?.approvals.filter(a => a.status === "pending") ?? []} key={a => a.id}>{a => <View
-        ref={ref => { approvalRefs.set(a().id, ref); cleanup(() => approvalRefs.delete(a().id)); }}
-        focusable testID={`approval-card-${a().id}`} accessibilityLabel={t(`审批请求 · ${a().method}`, `Approval request · ${a().method}`)}
-        style={{ width: "92%", maxWidth: width(), alignSelf: "center", padding: 15, gap: 8, borderRadius: 16, borderWidth: focusedApproval() === a().id ? 2 : 1, borderColor: focusedApproval() === a().id ? c.accent : "#bda580", backgroundColor: c.card }}>
-        <Text style={{ fontSize: 14, color: c.text }}>{t("需要你确认", "Approval required")}</Text>
-        <If when={state()?.attention.find(item => item.kind === "approval" && item.id === a().id)}>{item =>
-          <Text style={{ fontSize: 12, color: c.muted, numberOfLines: 1 }}>{attentionTitle(item())}</Text>
-        }</If>
-        <Scroll style={{ maxHeight: 120 }}><Text style={{ fontSize: 11, color: c.muted }}>{a().detail}</Text></Scroll>
-        <View style={row}><Action label={t("拒绝", "Deny")} disabled={Boolean(connectionError()) || deciding().includes(a().id)} onPress={() => { void decide(a().id, false); }} />
-          <Action label={t("仅批准本次", "Allow once")} primary disabled={Boolean(connectionError()) || deciding().includes(a().id)} onPress={() => { void decide(a().id, true); }} /></View>
-      </View>}</Each>
-    </Scroll></If>
+    <ApprovalQueue queue={approvals()} width={Math.max(0, Math.min(width(), chatColumn().width) - 40)} task={tasks().find(task => task.id === approvals().first?.taskId)?.title} focused={focusedApproval()}
+      disabled={Boolean(connectionError()) || Boolean(deciding())}
+      register={(id, ref) => { approvalRefs.set(id, ref); cleanup(() => approvalRefs.delete(id)); }}
+      decide={(id, choice) => { void decide(id, choice); }} />
     <If when={state()?.setup === "ready"}><Composer /></If>
     </View>
     <If when={reply()}><View style={{ position: "absolute", top: transcriptTop() - underlap(), bottom: 0, right: 0, left: 0, pointerEvents: "none",

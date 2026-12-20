@@ -12,18 +12,18 @@ test("choose Devin, approve a workspace tool and receive a delegated Claude repl
   await app.press("关闭事项面板");
   await app.type("id:composer", "请调用 tidepool 的 agent_list 工具列出工作空间成员，最后单独回复 SPORE_OK。");
   await app.press("id:send");
-  await app.waitFor("仅批准本次", { timeout: 150000 });
+  await app.waitFor("允许一次", { timeout: 150000 });
   expect(app.texts().some(t => t.includes("mcp__tidepool__agent_list"))).toBe(true);
-  await app.press("仅批准本次");
+  await app.press("允许一次");
   await app.waitUntil(() => app.texts().some(t => t.trim().endsWith("SPORE_OK")), { timeout: 150000 });
 
   await app.type("id:composer", "创建一个 Claude 内核的 Agent，名字是松露，职责是核验。委派它只回复 SPORE_WORKER_OK。收到报告后用审阅工具接受事项，然后单独回复 WORKER_REVIEWED。");
   await app.press("id:send");
   let received = false;
   for (let attempt = 0; attempt < 240 && !received; attempt++) {
-    if (app.shows("仅批准本次")) {
+    if (app.shows("允许一次")) {
       const allowed = app.texts().some(t => t.startsWith("ACP 工具授权") && /mcp__tidepool__(agent_list|agent_create|task_start|task_read|task_review)"/.test(t));
-      await app.press(allowed ? "仅批准本次" : "拒绝");
+      await app.press(allowed ? "允许一次" : "拒绝");
     }
     received = app.texts().some(t => t.trim() === "WORKER_REVIEWED");
     if (!received) await new Promise(resolve => setTimeout(resolve, 1000));

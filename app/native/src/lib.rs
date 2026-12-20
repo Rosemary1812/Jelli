@@ -232,6 +232,14 @@ impl Personal {
         )
         .await
     }
+    /// Accept a Codex approval for this session only when offered by the engine.
+    pub async fn approve_for_session(agent_id: String, id: String) -> Result<(), String> {
+        call(
+            "approval",
+            json!({"agentId":agent_id,"id":id,"decision":"acceptForSession"}),
+        )
+        .await
+    }
     /// Remove an explicitly saved preference.
     pub async fn remove_memory(agent_id: String, id: String) -> Result<(), String> {
         call("memory_delete", json!({"agentId":agent_id,"id":id})).await

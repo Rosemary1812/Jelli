@@ -460,7 +460,7 @@ impl Workspace {
             .map(str::trim)
             .unwrap_or("accept")
             .to_lowercase();
-        let accept = !matches!(decision.as_str(), "decline" | "reject" | "deny" | "no");
+        let accept = !matches!(decision.as_str(), "decline" | "reject" | "deny" | "no" | "cancel");
 
         // Locate target member + approval
         let (target_member_id, approval_idx) = self
@@ -495,6 +495,12 @@ impl Workspace {
             }
         }
 
+        if approval_snap.method == "confirm" && accept && decision != "accept" {
+            return Err("无效选择".into());
+        }
+        if accept && !approval_snap.allows_once() {
+            return Err("该请求不支持单次授权".into());
+        }
         let caller_name = if user {
             "用户".to_owned()
         } else {
