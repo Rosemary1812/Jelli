@@ -151,7 +151,7 @@ impl<'a> Acp<'a> {
             json!({"jsonrpc":"2.0","id":id,"result":{"outcome":outcome}})
         };
         let no = reply(items(&p["options"]).find(|o| o["kind"] == "reject_once"));
-        if self.peer.cancelled || once.len() != 1 {
+        if self.peer.cancelled || once.len() != 1 || field(once[0], "optionId").trim().is_empty() {
             return self.peer.send(no);
         }
         let yes = reply(Some(once[0]));
