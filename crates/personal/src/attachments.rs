@@ -22,6 +22,8 @@ pub fn mime_type_for(path: &Path) -> &'static str {
         "heic" => "image/heic",
         "svg" => "image/svg+xml",
         "pdf" => "application/pdf",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "json" => "application/json",
         "txt" | "md" | "log" | "rs" | "ts" | "tsx" | "js" | "mjs" | "py" | "toml" | "yaml"
         | "yml" | "css" | "html" | "xml" | "csv" => "text/plain",
@@ -146,6 +148,10 @@ impl Workspace {
                 {
                     continue;
                 }
+                if msg.content.is_empty() {
+                    continue;
+                }
+                let preview = if msg.role == "user" { model::chat_text(msg) } else { &msg.text };
                 for group in &msg.content {
                     if group.kind != "files" {
                         continue;
@@ -198,7 +204,7 @@ impl Workspace {
                             path,
                             message_id: msg.id.clone(),
                             message_at: msg.at.clone(),
-                            message_text: msg.text.clone(),
+                            message_text: preview.to_owned(),
                             agent_id: owner_id.to_owned(),
                             agent_name: owner_name.clone(),
                             session_id: att_session_id,

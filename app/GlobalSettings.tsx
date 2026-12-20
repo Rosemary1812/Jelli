@@ -7,11 +7,10 @@ import manifest from "./nsh.json";
 import { c, dark, row } from "./palette";
 import { Note, selectionShadow, SettingButton, SettingSegment } from "./SettingsControls";
 import { LocalEngines } from "./LocalEngines";
-import { LocalUsage } from "./LocalUsage";
 
 const sections = [
   { id: "general", label: () => t("通用", "General") }, { id: "engines", label: () => t("本机引擎", "Local engines") },
-  { id: "usage", label: () => t("用量", "Usage") }, { id: "shortcuts", label: () => t("快捷键", "Shortcuts") },
+  { id: "shortcuts", label: () => t("快捷键", "Shortcuts") },
   { id: "experiments", label: () => t("实验性功能", "Experiments") }, { id: "about", label: () => t("关于", "About") }, { id: "developer", label: () => t("开发者", "Developer") },
 ] as const;
 type Section = typeof sections[number]["id"];
@@ -124,7 +123,6 @@ export function GlobalSettings(p: { channelEnabled: boolean; setChannelEnabled: 
         <SettingButton label={t("关闭应用设置", "Close settings")} text="×" onPress={s.close} /></View>
       <If when={s.error()}><Note error text={localizeError(s.error())} /></If>
       <If when={s.section() === "engines"}><LocalEngines client={p.client} /></If>
-      <If when={s.section() === "usage"}><LocalUsage client={p.client} /></If>
       <If when={s.section() === "general"}><Scroll style={{ flex: 1 }} contentStyle={{ gap: 14 }}>
         <View style={{ gap: 8 }}>
           <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>{t("界面语言", "Language")}</Text>
