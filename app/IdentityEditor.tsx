@@ -42,7 +42,8 @@ export function IdentityEditor(p: { client: typeof Personal;
     saving.set(true);
     error.set("");
     try {
-      await p.save(name().trim() || p.name, animal(), tint(), engine());
+      if (!name().trim()) throw new Error(t("请输入名字", "Enter a name"));
+      await p.save(name().trim(), animal(), tint(), engine());
       p.close();
     } catch (e) { error.set(e instanceof Error ? e.message : String(e)); }
     finally { saving.set(false); }
