@@ -78,6 +78,8 @@ Pi 使用自己的 RPC、提供方配置与扩展。Claude Code 使用 stream-js
 
 ## 验证
 
+浏览器里的 15 个交互场景见[水族馆预览工程](examples/preview/README.md)。它直接编译当前工作树的前端，用示例数据运行，无需启动原生后台或连接模型。
+
 ```sh
 ./scripts/personal check
 ./scripts/personal test
