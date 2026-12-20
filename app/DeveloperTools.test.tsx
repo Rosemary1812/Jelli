@@ -17,10 +17,14 @@ test("developer tools are opt-in and close when disabled", async () => {
   await app.press("id:scene-单个审批");
   const simulation = app.window("developer-simulation");
   await app.waitFor("允许一次");
+  await app.waitFor("id:corner-pending-demo-main");
   await app.press("拒绝");
+  await app.waitFor("id:corner-pending-demo-main", { state: "gone" });
   await app.waitFor("允许一次", { state: "gone" });
   await app.press("id:scene-三个审批");
   await app.waitFor("id:approval-card-approval-1");
+  expect(app.shows("id:attention")).toBe(false);
+  expect(app.shows("等我处理")).toBe(false);
   expect(app.count("允许一次")).toBe(1);
   await app.press("允许一次");
   await app.waitFor("id:approval-card-approval-2");
