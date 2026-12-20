@@ -141,30 +141,36 @@ export function GlobalSettings(p: { channelEnabled: boolean; setChannelEnabled: 
   </Dialog>;
 }
 
-const shortcuts = [
-  { action: "打开或关闭工作区搜索", keys: "⌘ K" },
-  { action: "选择上一个搜索结果", keys: "↑" },
-  { action: "选择下一个搜索结果", keys: "↓" },
-  { action: "打开选中的搜索结果", keys: "Return" },
-  { action: "发送消息", keys: "Return" },
-  { action: "关闭搜索、交流详情、引用回复或侧面板", keys: "Esc" },
+const shortcutGroups = [
+  {
+    title: "搜索",
+    shortcuts: [
+      { action: "打开或关闭工作区搜索", keys: "⌘K" },
+      { action: "选择上一个结果", keys: "↑" },
+      { action: "选择下一个结果", keys: "↓" },
+      { action: "打开选中结果", keys: "↩" },
+    ],
+  },
+  {
+    title: "对话与面板",
+    shortcuts: [
+      { action: "发送消息", keys: "↩" },
+      { action: "关闭当前浮层或面板", keys: "Esc" },
+    ],
+  },
 ];
 
 function ShortcutList() {
-  const line = { ...row, paddingHorizontal: 16 };
-  return <Scroll style={{ flex: 1 }}>
-    <View style={{ borderWidth: 1, borderColor: c.line, borderRadius: 12, overflow: "hidden", backgroundColor: c.paper }}>
-      <View style={{ ...line, paddingVertical: 10 }}>
-        <Text style={{ flex: 1, fontSize: 13, color: c.muted }}>操作</Text>
-        <Text style={{ width: 96, fontSize: 13, color: c.muted }}>按键</Text>
-      </View>
-      <Each of={shortcuts}>{item => <View style={{ ...line, paddingVertical: 12, borderTopWidth: 1, borderColor: c.line }}>
+  return <Scroll style={{ flex: 1 }} contentStyle={{ paddingTop: 3, gap: 20 }}>
+    <Each of={shortcutGroups}>{group => <View>
+      <Text style={{ fontSize: 13, fontWeight: "500", color: c.muted, marginBottom: 6 }}>{group().title}</Text>
+      <Each of={group().shortcuts}>{item => <View style={{ ...row, minHeight: 44 }}>
         <Text style={{ flex: 1, fontSize: 14, color: c.text }}>{item().action}</Text>
-        <View style={{ width: 96, alignItems: "flex-start" }}>
-          <Text style={{ fontSize: 13, fontWeight: "500", color: c.text, backgroundColor: c.bubble,
-            borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 }}>{item().keys}</Text>
+        <View style={{ minWidth: 24, height: 24, justifyContent: "center", alignItems: "center",
+          backgroundColor: c.sidebar, paddingHorizontal: 7, borderRadius: 6 }}>
+          <Text style={{ fontSize: item().keys === "Esc" ? 13 : 15, color: c.muted }}>{item().keys}</Text>
         </View>
       </View>}</Each>
-    </View>
+    </View>}</Each>
   </Scroll>;
 }
