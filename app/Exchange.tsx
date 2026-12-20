@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { computed, List, Text, View, type ListRef } from "nsh";
 import { Button } from "nsh/base";
 import type { Personal } from "personal/native";
@@ -20,11 +21,11 @@ export function ExchangeLink(p: { message: () => Message; identity: (id: string)
   const peer = () => p.message().exchangeFrom;
   const other = () => p.identity(peer());
   return <View style={{ width: "100%", maxWidth: 640, alignSelf: "center", paddingHorizontal: 24, paddingVertical: 4, alignItems: "center" }}>
-    <Button testID={`exchange-${p.message().id}`} accessibilityLabel={`消息来自 ${other().name}`}
+    <Button testID={`exchange-${p.message().id}`} accessibilityLabel={t(`消息来自 ${other().name}`, `Message from ${other().name}`)}
       onPress={() => p.open({ peer: peer(), anchor: p.message().id })}
       style={{ ...row, gap: 4, paddingHorizontal: 9, paddingVertical: 7, borderRadius: 14, maxWidth: "100%" }}
       hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ backgroundColor: c.selected }}>
-      <Text style={{ fontSize: 12, color: c.muted }}>消息来自</Text>
+      <Text style={{ fontSize: 12, color: c.muted }}>{t("消息来自", "Message from")}</Text>
       <Avatar size={18} state="idle" static mascot={other().mascot} tint={other().tint} />
       <Text style={{ fontSize: 12, color: c.muted, flexShrink: 1, numberOfLines: 1 }}>{other().name}</Text>
     </Button>
@@ -47,7 +48,7 @@ export function Exchange(p: {
   }
   function Person(props: { id: string }) {
     const person = () => p.identity(props.id);
-    return <Button accessibilityLabel={`前往 ${person().name} 的聊天`} onPress={() => p.open(props.id)}
+    return <Button accessibilityLabel={t(`前往 ${person().name} 的聊天`, `Go to chat with ${person().name}`)} onPress={() => p.open(props.id)}
       style={{ ...row, gap: 6, paddingHorizontal: 8, paddingVertical: 5, borderRadius: 18, flexShrink: 1 }} hoverStyle={{ backgroundColor: c.bubble }}>
       <Avatar state="idle" size={24} static mascot={person().mascot} tint={person().tint} />
       <Text style={{ fontSize: 15, color: c.text, numberOfLines: 1, flexShrink: 1 }}>{person().name}</Text>
@@ -67,7 +68,7 @@ export function Exchange(p: {
     return <View style={{ width: "100%", maxWidth: 800, alignSelf: "center", paddingHorizontal: 20 }}>
       <If when={heading()}><Text testID={`exchange-time-${m().id}`} style={{ alignSelf: "center", fontSize: 12, color: c.muted, paddingVertical: 14 }}>{heading()}</Text></If>
       <View style={{ ...row, alignItems: "flex-end", gap: 8, paddingVertical: 8 }}>
-        <Button accessibilityLabel={`打开 ${sender().name} 的聊天`} onPress={() => p.open(m().exchangeFrom)} style={{ marginBottom: 5 }}>
+        <Button accessibilityLabel={t(`打开 ${sender().name} 的聊天`, `Open chat with ${sender().name}`)} onPress={() => p.open(m().exchangeFrom)} style={{ marginBottom: 5 }}>
           <Avatar state="idle" static size={24} mascot={sender().mascot} tint={sender().tint} />
         </Button>
         <View style={{ flex: 1, alignItems: "flex-start", gap: 5 }}>
@@ -88,8 +89,8 @@ export function Exchange(p: {
       <List ref={list} each={history()} keyExtractor={m => m.id} estimatedItemSize={96} style={{ flex: 1 }}
         maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 60 }} contentStyle={{ paddingVertical: 16 }}>{(item, index) => <Entry item={item} index={index} />}</List>
     </View>
-    <Button testID="close-exchange" accessibilityLabel="关闭对话" onPress={p.close} style={{ paddingHorizontal: 16, paddingVertical: 9, borderRadius: 20, backgroundColor: c.bubble }} hoverStyle={{ backgroundColor: c.selected }}>
-      <Text style={{ fontSize: 14, color: c.text }}>关闭对话</Text>
+    <Button testID="close-exchange" accessibilityLabel={t("关闭对话", "Close conversation")} onPress={p.close} style={{ paddingHorizontal: 16, paddingVertical: 9, borderRadius: 20, backgroundColor: c.bubble }} hoverStyle={{ backgroundColor: c.selected }}>
+      <Text style={{ fontSize: 14, color: c.text }}>{t("关闭对话", "Close conversation")}</Text>
     </Button>
   </View>;
 }

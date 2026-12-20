@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 
 for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
   test(`${appearance}: page retains title and stays open after submission status update`, async () => {
-    const app = await open("./GenUIPreview.tsx", { platform: "macos", width: 390, height: 800, colorScheme: appearance });
+    const app = await open("./GenUIPreview.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 390, height: 800, colorScheme: appearance });
     await app.press("切换窄宽");
     await app.press("id:ui-open-visual-preview");
     await app.waitFor("id:ui-web-visual-preview");

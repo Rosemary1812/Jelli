@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { signal, Storage, View } from "nsh";
 import type { Personal } from "personal/native";
 import { avatarLabels, avatarState } from "./avatar-state";
@@ -22,10 +23,10 @@ export function captureLayout(state: Snapshot) {
 
 export function DebugCapture(p: { snapshot: () => Snapshot | null }) {
   const saved = signal<ReturnType<typeof captureLayout> | null>(null);
-  const busy = signal(true), error = signal("");
+  const busy = signal(true), failed = signal(false);
   async function update(action: "load" | "save" | "delete") {
     busy.set(true);
-    error.set("");
+    failed.set(false);
     try {
       if (action === "load") {
         const raw = await Storage.getItem(key);
@@ -37,21 +38,21 @@ export function DebugCapture(p: { snapshot: () => Snapshot | null }) {
         await Storage.setItem(key, value ? JSON.stringify(value) : "");
         saved.set(value);
       }
-    } catch { error.set("无法读写本机样本"); }
+    } catch { failed.set(true); }
     finally { busy.set(false); }
   }
   void update("load");
   return <View style={{ gap: 12 }}>
-    <Note text="仅保留最近 12 条消息的布局信息和最近 12 项任务的状态。仅统计正文长度，最多 240 字。样本保存在本机，关闭调试后仍保留。" />
+    <Note text={t("仅保留最近 12 条消息的布局信息和最近 12 项任务的状态。仅统计正文长度，最多 240 字。样本保存在本机，关闭调试后仍保留。", "Save layout details for the last 12 messages and the status of the last 12 tasks. Only text length is recorded, up to 240 characters. The sample stays on this device after debugging is turned off.")} />
     <View style={row}>
-      <SettingButton label={saved() ? "用当前会话覆盖" : "保存当前会话布局"} disabled={busy() || !p.snapshot()} onPress={() => { void update("save"); }} />
-      <SettingButton label="删除样本" disabled={busy() || !saved()} onPress={() => { void update("delete"); }} />
+      <SettingButton label={saved() ? t("用当前会话覆盖", "Replace with current chat") : t("保存当前会话布局", "Save chat layout")} disabled={busy() || !p.snapshot()} onPress={() => { void update("save"); }} />
+      <SettingButton label={t("删除样本", "Delete sample")} disabled={busy() || !saved()} onPress={() => { void update("delete"); }} />
     </View>
-    <If when={error()}><Note error text={error()} /></If>
+    <If when={failed()}><Note error text={t("无法读写本机样本", "Could not read or write the local sample.")} /></If>
     <If when={saved()}>
-      <Note text={`助手状态 · ${avatarLabels[saved()?.avatar ?? "idle"]}    消息 ${saved()?.messages.length} 条    任务 ${saved()?.tasks.length} 项`} />
-      <Note text={saved()?.tasks.join(" · ") || "无任务"} />
-      <Each of={saved()?.messages ?? []}>{m => <Note text={`${m().user ? "用户" : "助手"} · ${m().status} · ${m().length} 字 · ${m().files} 组附件`} />}</Each>
+      <Note text={t(`助手状态 · ${avatarLabels[saved()?.avatar ?? "idle"]}    消息 ${saved()?.messages.length} 条    任务 ${saved()?.tasks.length} 项`, `Agent · ${saved()?.avatar}    Messages · ${saved()?.messages.length}    Tasks · ${saved()?.tasks.length}`)} />
+      <Note text={saved()?.tasks.join(" · ") || t("无任务", "No tasks")} />
+      <Each of={saved()?.messages ?? []}>{m => <Note text={t(`${m().user ? "用户" : "助手"} · ${m().status} · ${m().length} 字 · ${m().files} 组附件`, `${m().user ? "User" : "Agent"} · ${m().status} · ${m().length} chars · Attachment groups: ${m().files}`)} />}</Each>
     </If>
   </View>;
 }

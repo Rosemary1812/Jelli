@@ -1,7 +1,7 @@
 import { open, test } from "nsh/test";
 
 test("reconnect an offline daemon and retry the routine switch", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780 });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780 });
   await app.waitFor("id:avatar");
   await app.press("id:avatar");
   await app.waitFor("暂停 每周提醒");

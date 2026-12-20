@@ -1,9 +1,9 @@
 import { expect, open, test } from "nsh/test";
 test("native gallery and local playback", async () => {
-  const timeline = await open("./App.tsx", { platform: "macos", width: 1000, height: 820 });
+  const timeline = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 820 });
   await timeline.waitFor("媒体展示验收");
   await timeline.screenshot(".local/media-timeline.png");
-  const app = await open("./MediaPreview.tsx", { platform: "macos", width: 800, height: 920 });
+  const app = await open("./MediaPreview.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 800, height: 920 });
   await app.waitFor("预览 sample.gif");
   await app.screenshot(".local/media-gallery.png");
   await app.press("预览 sample.gif");

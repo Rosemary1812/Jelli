@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 
 // Run against tests/ui_fixture.py. Use a standard macOS file for the Finder URL.
 test("main and reply independently accept text, image bytes and local file URLs", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, reducedMotion: true });
   await app.waitFor("id:reply-assistant-17");
   const paste = async (input: string, note: string) => {
     await app.clear(input);

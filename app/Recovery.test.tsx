@@ -3,7 +3,7 @@ import { Personal } from "personal/native";
 
 // tests/recovery-ui.py supplies an isolated daemon with a deliberately unresponsive Pi.
 test("a stalled stop exposes a working reconnect button", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, reducedMotion: true });
   await app.waitFor("id:reconnect");
   await Personal.stop("");
   await app.waitFor("强制重连");

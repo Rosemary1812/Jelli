@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 
 for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
   test(`${appearance}: compact sidebar, search and draft preservation`, async () => {
-    const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, colorScheme: appearance, reducedMotion: true });
+    const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, colorScheme: appearance, reducedMotion: true });
     await app.waitFor("id:agent-阿青");
     const selected = appearance === "light" ? "#eeedebff" : "#303034ff";
     expect(app.viewStyle("id:agent-小满")?.backgroundColor).toBe(selected);
@@ -57,7 +57,7 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
 }
 
 test("workspace search restores the quoted reply editor on Escape", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, reducedMotion: true });
   await app.waitFor("id:reply-assistant-17");
   await app.press("id:reply-assistant-17");
   await app.waitFor("id:reply-input");
@@ -74,7 +74,7 @@ test("workspace search restores the quoted reply editor on Escape", async () => 
 });
 
 test("sidebar icons show a single hint and dismiss it on pointer exit", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, reducedMotion: true });
   await app.waitFor("id:agent-roster");
   for (const toggle of ["收起侧栏", "展开侧栏"]) {
     const labels = [toggle, "搜索 Agent", "新建 Agent", "设置", "打开 GitHub 仓库"];

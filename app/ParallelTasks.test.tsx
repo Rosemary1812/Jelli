@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
 // tests/parallel_ui.py runs each case against an isolated daemon and controlled ACP processes.
-const openChat = () => open("./App.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion: true });
+const openChat = () => open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, reducedMotion: true });
 const composer = "id:running-tasks";
 const running = (title: string) => "label:查看进行中的事项 · " + title;
 

@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 
 for (const scheme of ["light", "dark"] satisfies ("light" | "dark")[]) {
   test(`${scheme}: settings and appearance survive reopening`, async () => {
-    const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, colorScheme: scheme, reducedMotion: true });
+    const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, colorScheme: scheme, reducedMotion: true });
     await app.waitFor("id:agent-roster");
     expect(app.shows("打开 GitHub 仓库")).toBe(true);
     await app.press("设置");
@@ -34,7 +34,7 @@ for (const scheme of ["light", "dark"] satisfies ("light" | "dark")[]) {
     await app.waitFor("id:task-panel");
     await app.press("id:engine-settings");
     await app.waitFor("id:engine-dialog");
-    const next = await open("./App.tsx", { platform: "macos", width: 1000, height: 780, colorScheme: "light", storage: app.storage(), reducedMotion: true });
+    const next = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, colorScheme: "light", storage: app.storage(), reducedMotion: true });
     await next.waitFor("id:agent-roster");
     await next.waitUntil(() => next.viewStyle("id:agent-roster")?.backgroundColor === "#202020ff");
     await next.press("设置");

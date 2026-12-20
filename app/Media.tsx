@@ -1,3 +1,4 @@
+import { t, localizeError } from "./i18n";
 import { c } from "./palette";
 import { AudioPlayer, cleanup, effect, colorScheme, Image, signal, Text, Video, View, type VideoRef } from "nsh";
 import { Button, Dialog, Tooltip } from "nsh/base";
@@ -37,9 +38,9 @@ function Audio(p: { file: MediaFile }) {
     } catch (e) { error.set(String(e)); }
   }
   return <View style={{ gap: 4 }}><View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-    <Control label={playing() ? "暂停音频" : "播放音频"} press={toggle} />
-    <Text style={{ color: muted(), fontSize: 12 }}>{time().toFixed(1)} / {duration().toFixed(1)} 秒</Text>
-  </View><If when={error()}><Text style={{ color: "#b45147", fontSize: 12 }}>{error()}</Text></If></View>;
+    <Control label={playing() ? t("暂停音频", "Pause audio") : t("播放音频", "Play audio")} press={toggle} />
+    <Text style={{ color: muted(), fontSize: 12 }}>{time().toFixed(1)} / {duration().toFixed(1)} {t("秒", "s")}</Text>
+  </View><If when={error()}><Text style={{ color: "#b45147", fontSize: 12 }}>{localizeError(error())}</Text></If></View>;
 }
 function FileCard(p: { client: typeof Personal; file: MediaFile; width: number; grouped: boolean; compact?: boolean; zoom: () => void }) {
   const error = signal(""), imageState = signal<"loading" | "ready" | "failed">("loading"), ratio = signal(1.6);
@@ -53,10 +54,10 @@ function FileCard(p: { client: typeof Personal; file: MediaFile; width: number; 
   function imageError() { imageState.set("failed"); error.set("图片无法读取，可打开文件检查"); }
   return <View testID={`media-${p.file.id}`} style={{ width: p.width, maxWidth: "100%", borderWidth: 1, borderColor: line(), borderRadius: 12, backgroundColor: paper(), overflow: "hidden" }}>
     <If when={p.file.kind === "image"}>
-      <Button accessibilityLabel={`预览 ${p.file.name}`} disabled={imageState() === "failed"} onPress={p.zoom} style={{ width: "100%", height: imageHeight(), backgroundColor: well(), justifyContent: "center", alignItems: "center" }}>
-        <If when={imageState() !== "failed"} else={<Text style={{ color: muted(), fontSize: 13 }}>无法预览</Text>}>
+      <Button accessibilityLabel={t(`预览 ${p.file.name}`, `Preview ${p.file.name}`)} disabled={imageState() === "failed"} onPress={p.zoom} style={{ width: "100%", height: imageHeight(), backgroundColor: well(), justifyContent: "center", alignItems: "center" }}>
+        <If when={imageState() !== "failed"} else={<Text style={{ color: muted(), fontSize: 13 }}>{t("无法预览", "Preview unavailable")}</Text>}>
           <Image src={p.file.path} onLoad={e => { if (e.size.width > 0 && e.size.height > 0) ratio.set(e.size.width / e.size.height); imageState.set("ready"); }} onError={imageError} style={{ width: "100%", height: "100%", objectFit: "contain" }} />
-          <If when={imageState() === "loading"}><Text style={{ position: "absolute", color: muted(), fontSize: 12 }}>正在载入…</Text></If>
+          <If when={imageState() === "loading"}><Text style={{ position: "absolute", color: muted(), fontSize: 12 }}>{t("正在载入…", "Loading…")}</Text></If>
         </If>
         <If when={extension() === "GIF"}><Text style={{ position: "absolute", top: 8, left: 8, paddingHorizontal: 5, paddingVertical: 2, backgroundColor: "#00000099", color: "#ffffff", fontSize: 10, borderRadius: 4 }}>GIF</Text></If>
       </Button>
@@ -68,11 +69,11 @@ function FileCard(p: { client: typeof Personal; file: MediaFile; width: number; 
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <If when={p.file.kind === "file" || p.file.kind === "audio"}><View style={{ width: 38, height: 38, borderRadius: 8, backgroundColor: well(), alignItems: "center", justifyContent: "center" }}><Text style={{ fontSize: 10, color: muted() }}>{extension()}</Text></View></If>
         <View tooltip={<Tooltip style={{ maxWidth: 320, padding: 8, backgroundColor: ink(), borderRadius: 7 }}><Text style={{ color: paper(), fontSize: 12 }}>{p.file.name}</Text></Tooltip>} style={{ flex: 1, minWidth: 0, gap: 3 }}><Text style={{ color: ink(), fontSize: 13, numberOfLines: 1 }}>{p.file.name}</Text><Text style={{ color: muted(), fontSize: 11 }}>{extension()} · {fileSize(p.file.size)}</Text></View>
-        <View style={{ flexDirection: "row", gap: 2 }}><Control label="打开文件" short="打开" press={() => { void open(false); }} /><Control label="在访达中显示" short="定位" press={() => { void open(true); }} /></View>
+        <View style={{ flexDirection: "row", gap: 2 }}><Control label={t("打开文件", "Open file")} short={t("打开", "Open")} press={() => { void open(false); }} /><Control label={t("在访达中显示", "Show in Finder")} short={t("定位", "Reveal")} press={() => { void open(true); }} /></View>
       </View>
-      <If when={p.file.kind === "video"}><View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><Control label={paused() ? "播放视频" : "暂停视频"} press={() => paused.set(!paused())} /><Text testID="video-time" style={{ color: muted(), fontSize: 12 }}>{videoTime().toFixed(1)} 秒</Text></View></If>
+      <If when={p.file.kind === "video"}><View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><Control label={paused() ? t("播放视频", "Play video") : t("暂停视频", "Pause video")} press={() => paused.set(!paused())} /><Text testID="video-time" style={{ color: muted(), fontSize: 12 }}>{videoTime().toFixed(1)} {t("秒", "s")}</Text></View></If>
       <If when={p.file.kind === "audio"}><Audio file={p.file} /></If>
-      <If when={error()}><Text style={{ color: "#b45147", fontSize: 12, lineHeight: 17 }}>{error()}</Text></If>
+      <If when={error()}><Text style={{ color: "#b45147", fontSize: 12, lineHeight: 17 }}>{localizeError(error())}</Text></If>
     </View>
   </View>;
 }
@@ -87,20 +88,20 @@ export function Files(p: { client: typeof Personal; files: MediaFile[]; compact?
   }
   return <View testID="media-group" onLayout={e => { if (e.bounds.size.width > 0) width.set(e.bounds.size.width); }} style={{ width: "100%", maxWidth: 560, gap: 10 }}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, alignItems: "flex-start" }}><Each of={p.files}>{file => <FileCard compact={p.compact} client={p.client} file={file()} width={cardWidth(file())} grouped={columns() > 1} zoom={() => { selected.set(file()); scale.set(1); zoomError.set(false); }} />}</Each></View>
-    <If when={selected()}>{file => <Dialog testID="media-gallery" accessibilityLabel="图片图库" onOpenChange={e => { if (!e.open) selected.set(null); }} backdropStyle={{ backgroundColor: "#000000bb" }} style={{ position: "absolute", left: "6%", right: "6%", top: 60, bottom: 60, padding: 16, gap: 12, backgroundColor: paper(), borderRadius: 18 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}><View style={{ flex: 1, minWidth: 0, gap: 4 }}><Text style={{ color: ink(), fontSize: 14, numberOfLines: 2 }}>{file().name}</Text><Text style={{ color: muted(), fontSize: 12 }}>{images().findIndex(f => f.id === file().id) + 1} / {images().length} · {Math.round(scale() * 100)}%</Text></View><Control label="关闭图库" short="关闭" press={() => selected.set(null)} /></View>
+    <If when={selected()}>{file => <Dialog testID="media-gallery" accessibilityLabel={t("图片图库", "Gallery")} onOpenChange={e => { if (!e.open) selected.set(null); }} backdropStyle={{ backgroundColor: "#000000bb" }} style={{ position: "absolute", left: "6%", right: "6%", top: 60, bottom: 60, padding: 16, gap: 12, backgroundColor: paper(), borderRadius: 18 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}><View style={{ flex: 1, minWidth: 0, gap: 4 }}><Text style={{ color: ink(), fontSize: 14, numberOfLines: 2 }}>{file().name}</Text><Text style={{ color: muted(), fontSize: 12 }}>{images().findIndex(f => f.id === file().id) + 1} / {images().length} · {Math.round(scale() * 100)}%</Text></View><Control label={t("关闭图库", "Close gallery")} short={t("关闭", "Close")} press={() => selected.set(null)} /></View>
       <View style={{ flex: 1, overflow: "hidden", alignItems: "center", justifyContent: "center", backgroundColor: well(), borderRadius: 8 }}>
-        <If when={!zoomError()} else={<Text style={{ color: muted() }}>图片无法读取</Text>}><Image src={file().path} onError={() => zoomError.set(true)} style={{ width: "100%", height: "100%", objectFit: "contain", transform: [{ scale: scale() }] }} /></If>
+        <If when={!zoomError()} else={<Text style={{ color: muted() }}>{t("图片无法读取", "Cannot read image")}</Text>}><Image src={file().path} onError={() => zoomError.set(true)} style={{ width: "100%", height: "100%", objectFit: "contain", transform: [{ scale: scale() }] }} /></If>
       </View>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8 }}><Control label="上一张" disabled={images().length < 2} press={() => step(-1)} /><Control label="下一张" disabled={images().length < 2} press={() => step(1)} /><Control label="放大" disabled={scale() >= 4} press={() => scale.set(Math.min(4, scale() + 0.5))} /><Control label="缩小" disabled={scale() <= 1} press={() => scale.set(Math.max(1, scale() - 0.5))} /></View>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8 }}><Control label={t("上一张", "Previous")} disabled={images().length < 2} press={() => step(-1)} /><Control label={t("下一张", "Next")} disabled={images().length < 2} press={() => step(1)} /><Control label={t("放大", "Zoom in")} disabled={scale() >= 4} press={() => scale.set(Math.min(4, scale() + 0.5))} /><Control label={t("缩小", "Zoom out")} disabled={scale() <= 1} press={() => scale.set(Math.max(1, scale() - 0.5))} /></View>
     </Dialog>}</If>
   </View>;
 }
 export function Media(p: { client: typeof Personal; content: Presentation }) {
-  if (p.content.kind !== "files") return <Text style={{ color: ink() }}>此版本暂不支持该展示内容</Text>;
-  if (p.content.version !== 1) return <Text style={{ color: ink() }}>请更新客户端以查看此展示</Text>;
+  if (p.content.kind !== "files") return <Text style={{ color: ink() }}>{t("此版本暂不支持该展示内容", "This version cannot display this content")}</Text>;
+  if (p.content.version !== 1) return <Text style={{ color: ink() }}>{t("请更新客户端以查看此展示", "Update Jelli to view this content")}</Text>;
   try { return <Files client={p.client} files={parseFiles(p.content.data)} />; }
-  catch { return <Text style={{ color: "#b45147" }}>展示记录损坏，文字历史仍可查看</Text>; }
+  catch { return <Text style={{ color: "#b45147" }}>{t("展示记录损坏，文字历史仍可查看", "Content damaged. Text history is still available.")}</Text>; }
 }
 export function AttachmentPreview(p: { client: typeof Personal; text: string }) {
   const files = signal<MediaFile[]>([]), error = signal("");
@@ -111,5 +112,5 @@ export function AttachmentPreview(p: { client: typeof Personal; text: string }) 
     void p.client.attachmentPreview(text).then(data => { if (current) { files.set(parseFiles(data)); error.set(""); } }).catch(e => { if (current) error.set(String(e)); });
     cleanup(() => { current = false; });
   });
-  return <View><If when={files().length}><Files compact client={p.client} files={files()} /></If><If when={error()}><Text style={{ color: "#b45147" }}>{error()}</Text></If></View>;
+  return <View><If when={files().length}><Files compact client={p.client} files={files()} /></If><If when={error()}><Text style={{ color: "#b45147" }}>{localizeError(error())}</Text></If></View>;
 }
