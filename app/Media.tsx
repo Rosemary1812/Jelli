@@ -62,8 +62,8 @@ function FileCard(p: { client: typeof Personal; file: MediaFile; width: number; 
     ], e.pagePosition).catch(reason => error.set(String(reason)));
   }
   if (p.file.kind === "image" || p.file.kind === "file") {
-    return <View style={{ maxWidth: "100%", gap: 4, alignItems: p.outgoing ? "flex-end" : "flex-start" }}>
-      <Button testID={`media-${p.file.id}`} onContextMenu={showMenu}
+    return <View onContextMenu={showMenu} style={{ maxWidth: "100%", gap: 4, alignItems: p.outgoing ? "flex-end" : "flex-start" }}>
+      <Button testID={`media-${p.file.id}`}
         accessibilityLabel={p.file.kind === "image" ? t(`预览 ${p.file.name}`, `Preview ${p.file.name}`) : t(`打开 ${p.file.name}`, `Open ${p.file.name}`)}
         tooltip={<Tooltip style={{ maxWidth: 320, padding: 8, backgroundColor: ink(), borderRadius: 7 }}><Text style={{ color: paper(), fontSize: 12 }}>{p.file.name} · {fileSize(p.file.size)}</Text></Tooltip>}
         disabled={imageState() === "failed"} onPress={() => p.file.kind === "image" ? p.zoom() : void open(false)}
@@ -110,13 +110,20 @@ export function Files(p: { client: typeof Personal; files: MediaFile[]; outgoing
   const selected = signal<MediaFile | null>(null), scale = signal(1), width = signal(280), zoomError = signal(false);
   const images = () => p.files.filter(f => f.kind === "image");
   const columns = () => images().length > 1 && width() >= 330 ? 2 : 1;
+  const wrap = () => p.compact || columns() > 1;
   const cardWidth = (file: MediaFile) => file.kind === "image" ? Math.floor((width() - (columns() - 1) * 10) / columns()) : width();
   function step(delta: number) {
     const all = images(), index = all.findIndex(f => f.id === selected()?.id);
     selected.set(all[(index + delta + all.length) % all.length] ?? null); scale.set(1); zoomError.set(false);
   }
   return <View testID="media-group" onLayout={e => { if (e.bounds.size.width > 0) width.set(e.bounds.size.width); }} style={{ width: "100%", maxWidth: 560, marginTop: p.caption ? 10 : 0, gap: 10 }}>
-    <View style={{ flexDirection: p.compact || columns() > 1 ? "row" : "column", flexWrap: "wrap", gap: 10, alignItems: p.outgoing && columns() === 1 ? "flex-end" : "flex-start", justifyContent: p.outgoing && columns() > 1 ? "flex-end" : "flex-start" }}><Each of={p.files} key={file => file.id}>{file => <FileCard outgoing={p.outgoing} compact={p.compact} client={p.client} file={file()} width={cardWidth(file())} grouped={columns() > 1} zoom={() => { selected.set(file()); scale.set(1); zoomError.set(false); }} />}</Each></View>
+    <View style={{ width: "100%", gap: 10, flexDirection: wrap() ? "row" : "column", flexWrap: wrap() ? "wrap" : "nowrap",
+      alignItems: p.outgoing && !wrap() ? "flex-end" : "flex-start", justifyContent: p.outgoing && wrap() ? "flex-end" : "flex-start" }}>
+      <Each of={p.files} key={file => file.id}>{file =>
+        <FileCard outgoing={p.outgoing} compact={p.compact} client={p.client} file={file()} width={cardWidth(file())} grouped={columns() > 1}
+          zoom={() => { selected.set(file()); scale.set(1); zoomError.set(false); }} />}
+      </Each>
+    </View>
     <If when={selected()}>{file => <Dialog testID="media-gallery" accessibilityLabel={t("图片图库", "Gallery")} onOpenChange={e => { if (!e.open) selected.set(null); }} backdropStyle={{ backgroundColor: "#000000bb" }} style={{ position: "absolute", left: "6%", right: "6%", top: 60, bottom: 60, padding: 16, gap: 12, backgroundColor: paper(), borderRadius: 18 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}><View style={{ flex: 1, minWidth: 0, gap: 4 }}><Text style={{ color: ink(), fontSize: 14, numberOfLines: 2 }}>{file().name}</Text><Text style={{ color: muted(), fontSize: 12 }}>{images().findIndex(f => f.id === file().id) + 1} / {images().length} · {Math.round(scale() * 100)}%</Text></View><Control label={t("关闭图库", "Close gallery")} short={t("关闭", "Close")} press={() => selected.set(null)} /></View>
       <View style={{ flex: 1, overflow: "hidden", alignItems: "center", justifyContent: "center", backgroundColor: well(), borderRadius: 8 }}>

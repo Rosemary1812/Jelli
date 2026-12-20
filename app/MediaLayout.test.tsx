@@ -21,3 +21,25 @@ for (const colorScheme of ["light", "dark"] as const) {
     await app.press("关闭图库");
   });
 }
+
+test("document press opens the file and the image menu reveals its own path", async () => {
+  const opened: [string, boolean][] = [];
+  const files = [
+    { id: "photo", kind: "image", name: "photo.png", path: "/example/photo.png", size: 1024 },
+    { id: "doc", kind: "file", name: "report.pdf", path: "/example/report.pdf", size: 2048 },
+  ];
+  const app = await open("./MediaPreview.tsx", {
+    platform: "macos", localeSettings: { languages: ["en"] }, width: 480, height: 780,
+    modules: { "personal/native": {
+      "Personal.snapshot": () => ({ messages: [{ content: [{ kind: "files", data: JSON.stringify({ files }) }] }] }),
+      "Personal.openMedia": (path: string, reveal: boolean) => { opened.push([path, reveal]); },
+    } },
+  });
+  await app.waitFor("Open report.pdf");
+  await app.press("Open report.pdf");
+  await app.waitFor("Preview unavailable");
+  await app.rightClick("id:media-photo");
+  await app.chooseMenuItem("Show in Finder");
+  await app.waitUntil(() => opened.length === 2);
+  expect(opened).toEqual([["/example/report.pdf", false], ["/example/photo.png", true]]);
+});
