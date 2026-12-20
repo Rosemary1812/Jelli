@@ -118,7 +118,12 @@ export function DebugMonitor(p: {
           <Button testID={`debug-event-${event().id}`} accessibilityLabel={`事件 ${event().id} · ${event().kind} · ${event().status}`}
             onPress={() => selected.set(selected() === event().id ? null : event().id)}
             hoverStyle={{ backgroundColor: c.bubble }} style={{ gap: 5, paddingVertical: 10, paddingHorizontal: 6 }}>
-            <EventSummary event={event()} route={route(event().from, event().to)} />
+            <View style={row}>
+              <Text style={{ fontFamily: "Menlo", fontSize: 11, color: c.muted }}>{eventTime(event().at)}</Text>
+              <Text style={{ fontSize: 12, color: c.muted }}>{kinds[event().kind] ?? event().kind}</Text>
+              <Text style={{ flex: 1, minWidth: 0, fontSize: 13, color: c.text, numberOfLines: 1 }}>{route(event().from, event().to)}</Text>
+              <Text style={{ fontSize: 12, color: isError(event()) ? (dark() ? "#ff998b" : "#af4338") : c.text }}>{label(event().status)}</Text>
+            </View>
             <If when={!!event().detail}><Text style={{ fontSize: 12, color: c.muted, numberOfLines: 1 }}>{event().detail}</Text></If>
           </Button>
           <If when={selected() === event().id}>
@@ -130,14 +135,5 @@ export function DebugMonitor(p: {
       </View>
       <If when={events().length > limit()}><SettingButton label="显示更多事件" onPress={() => limit.set(limit() + 60)} /></If>
     </If>
-  </View>;
-}
-
-export function EventSummary(p: { event: DebugEvent; route: string }) {
-  return <View style={row}>
-    <Text style={{ fontFamily: "Menlo", fontSize: 11, color: c.muted }}>{eventTime(p.event.at)}</Text>
-    <Text style={{ fontSize: 12, color: c.muted }}>{kinds[p.event.kind] ?? p.event.kind}</Text>
-    <Text style={{ flex: 1, minWidth: 0, fontSize: 13, color: c.text, numberOfLines: 1 }}>{p.route}</Text>
-    <Text style={{ fontSize: 12, color: isError(p.event) ? (dark() ? "#ff998b" : "#af4338") : c.text }}>{label(p.event.status)}</Text>
   </View>;
 }
