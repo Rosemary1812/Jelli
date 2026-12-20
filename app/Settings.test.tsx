@@ -18,7 +18,13 @@ for (const scheme of ["light", "dark"] satisfies ("light" | "dark")[]) {
     await app.press("排队发送");
     await app.waitUntil(() => app.storage().chatSendMode === "queue");
     await app.press("快捷键");
-    await app.waitFor("打开首个搜索结果");
+    await app.waitFor("打开选中结果");
+    expect(app.shows("对话与面板")).toBe(true);
+    expect(app.shows("⌘K")).toBe(true);
+    expect(app.shows("↩")).toBe(true);
+    expect(app.shows("打开或关闭工作区搜索")).toBe(true);
+    expect(app.shows("↑")).toBe(true);
+    expect(app.shows("↓")).toBe(true);
     await app.press("关于");
     await app.waitFor("Jelli · 水母");
     await app.press("本机引擎");

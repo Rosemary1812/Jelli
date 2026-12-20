@@ -28,6 +28,9 @@ test("switch immediately, reopen with a manual choice and return to system", asy
   await next.press("id:language-system");
   await next.waitFor("Close settings");
   await next.waitUntil(() => next.storage().uiLanguage === "system");
+  await next.press("Shortcuts");
+  expect(next.shows("打开选中结果")).toBe(false);
+  await next.waitFor("Open selected result");
   await next.press("Close settings");
   await next.waitFor("Search workspace");
   await next.waitFor("Attach files");

@@ -157,12 +157,43 @@ export function GlobalSettings(p: { channelEnabled: boolean; setChannelEnabled: 
           <DeveloperSettings tools={p.developer} close={s.close} />
         </Scroll>
       </If>
-      <If when={s.section() === "shortcuts"}><Scroll style={{ flex: 1 }}><Each of={[
-        { action: t("搜索工作区", "Search workspace"), keys: "⌘ K" }, { action: t("打开首个搜索结果", "Open first result"), keys: "Return" },
-        { action: t("发送消息", "Send message"), keys: "Return" }, { action: t("关闭搜索、引用回复或事项面板", "Close search, thread or task panel"), keys: "Esc" },
-      ]}>{item => <View style={{ ...row, paddingVertical: 12, borderBottomWidth: 1, borderColor: c.line }}><Text style={{ flex: 1, color: c.text, fontSize: 14 }}>{item().action}</Text><Text style={{ color: c.muted, fontSize: 13 }}>{item().keys}</Text></View>}</Each></Scroll></If>
       <If when={s.section() === "about"}><View style={{ gap: 8 }}><Text style={{ fontSize: 20, fontWeight: "600", color: c.text }}>{t("Jelli · 水母", "Jelli")}</Text>
         <Note text={t(`版本 ${manifest.version}`, `Version ${manifest.version}`)} /><Note text={t("与本机 Agent 聊天，管理它们的任务和记忆。", "Chat with local agents and manage their tasks and memories.")} /></View></If>
+      <If when={s.section() === "shortcuts"}><ShortcutList /></If>
     </View>
   </Dialog>;
+}
+
+const shortcutGroups = [
+  {
+    title: () => t("搜索", "Search"),
+    shortcuts: [
+      { action: () => t("打开或关闭工作区搜索", "Toggle workspace search"), keys: "⌘K" },
+      { action: () => t("选择上一个结果", "Select previous result"), keys: "↑" },
+      { action: () => t("选择下一个结果", "Select next result"), keys: "↓" },
+      { action: () => t("打开选中结果", "Open selected result"), keys: "↩" },
+    ],
+  },
+  {
+    title: () => t("对话与面板", "Chat and panels"),
+    shortcuts: [
+      { action: () => t("发送消息", "Send message"), keys: "↩" },
+      { action: () => t("关闭当前浮层或面板", "Close current overlay or panel"), keys: "Esc" },
+    ],
+  },
+];
+
+function ShortcutList() {
+  return <Scroll style={{ flex: 1 }} contentStyle={{ paddingTop: 3, gap: 20 }}>
+    <Each of={shortcutGroups}>{group => <View>
+      <Text style={{ fontSize: 13, fontWeight: "500", color: c.muted, marginBottom: 6 }}>{group().title()}</Text>
+      <Each of={group().shortcuts}>{item => <View style={{ ...row, minHeight: 44 }}>
+        <Text style={{ flex: 1, fontSize: 14, color: c.text }}>{item().action()}</Text>
+        <View style={{ minWidth: 24, height: 24, justifyContent: "center", alignItems: "center",
+          backgroundColor: c.sidebar, paddingHorizontal: 7, borderRadius: 6 }}>
+          <Text style={{ fontSize: item().keys === "Esc" ? 13 : 15, color: c.muted }}>{item().keys}</Text>
+        </View>
+      </View>}</Each>
+    </View>}</Each>
+  </Scroll>;
 }
