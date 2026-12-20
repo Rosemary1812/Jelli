@@ -233,6 +233,8 @@ pub struct Agent {
     pub tint: String,
     #[serde(default)]
     pub last_message: String,
+    #[serde(default)]
+    pub last_incoming_id: String,
     pub id: String,
     pub name: String,
     pub duty: String,
