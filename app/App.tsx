@@ -752,7 +752,7 @@ function App(Personal: typeof native = native) {
         <MessageRetry id={p.message().id} reason={p.message().statusDetail ?? ""} pending={retryPending()}
           disabled={Boolean(retrying() || connectionError()) || busy() || sending()} retry={() => { void retryMessage(p.message()); }} />
       </If>
-      <Each of={p.message().content ?? []}>{content => <If when={content().kind === "ui"} else={<Media client={Personal} content={content()} />}><GenUI client={Personal} content={content} /></If>}</Each>
+      <Each of={p.message().content ?? []}>{content => <If when={content().kind === "ui"} else={<Media outgoing={user()} caption={Boolean(p.message().text)} client={Personal} content={content()} />}><GenUI client={Personal} content={content} /></If>}</Each>
       <If when={!p.message().text && !user() && !p.thread && p.message().content?.length}>
         <Action id={`reply-${p.message().id}`} label={t("引用回复", "Reply in thread")} icon="↩" onPress={() => { void quote(p.message(), anchor); }} />
       </If>

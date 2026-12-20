@@ -1,0 +1,542 @@
+import { render } from "solid-js/web";
+import {
+  createSignal,
+  createMemo,
+  createEffect,
+  onCleanup,
+  Show,
+  Index,
+  onMount,
+} from "solid-js";
+export { batch } from "solid-js";
+// Preset actions and fixture content use Chinese, regardless of the host locale.
+export const localeSettings = () => ({ languages: ["zh-CN"] });
+export const computed = createMemo,
+  cleanup = onCleanup,
+  Path2D = window.Path2D;
+export const [colorScheme, setColorScheme] = createSignal("light");
+export const reduceMotion = () => true,
+  currentWindow = () => ({
+    set() {},
+    on() {},
+    focus() {},
+    state: () => ({ visible: true }),
+  });
+export function signal(value) {
+  const [read, set] = createSignal(value);
+  return Object.assign(read, { set, update: set });
+}
+export function If(p) {
+  return (
+    <Show when={p.when} fallback={p.else}>
+      {p.children}
+    </Show>
+  );
+}
+export function Each(p) {
+  return <Index each={p.of}>{p.children}</Index>;
+}
+function style(s = {}, flex = true) {
+  const out = flex
+    ? { display: "flex", "flex-direction": "column", "flex-shrink": 0 }
+    : {};
+  if (flex) out.position = "relative";
+  if (Object.keys(s).some((k) => /^border.*Width$/.test(k))) {
+    out["border-style"] = "solid";
+    out["border-width"] = "0";
+  }
+  if (s.numberOfLines === 1)
+    Object.assign(out, {
+      overflow: "hidden",
+      "text-overflow": "ellipsis",
+      "white-space": "nowrap",
+    });
+  for (let [key, v] of Object.entries(s)) {
+    if (v === undefined) continue;
+    if (key === "transform" || v === "box-none") continue;
+    if (key === "marginHorizontal") key = "marginInline";
+    if (key === "marginVertical") key = "marginBlock";
+    if (key === "paddingHorizontal") key = "paddingInline";
+    if (key === "paddingVertical") key = "paddingBlock";
+    out[key.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase())] =
+      typeof v === "number" &&
+      ![
+        "opacity",
+        "flex",
+        "flexShrink",
+        "flexGrow",
+        "zIndex",
+        "fontWeight",
+      ].includes(key)
+        ? v + "px"
+        : v;
+  }
+  return out;
+}
+// Chromium can send contextmenu before pointerup. Use manual dismissal
+// so releasing the right button doesn't immediately close the popover.
+export const Menu = {
+  popup(items, at = { x: 0, y: 0 }) {
+    return new Promise((resolve) => {
+      const menu = document.createElement("div");
+      menu.popover = "manual";
+      const listeners = new AbortController();
+      const options = { capture: true, signal: listeners.signal };
+      document.addEventListener(
+        "pointerdown",
+        (event) => {
+          if (!menu.contains(event.target)) menu.hidePopover();
+        },
+        options,
+      );
+      document.addEventListener(
+        "keydown",
+        (event) => {
+          if (event.key === "Escape") {
+            event.stopPropagation();
+            menu.hidePopover();
+          }
+        },
+        options,
+      );
+      window.addEventListener("blur", () => menu.hidePopover(), {
+        signal: listeners.signal,
+      });
+      menu.setAttribute("role", "menu");
+      menu.style.cssText =
+        "inset:auto;margin:0;padding:4px;background:Canvas;color:CanvasText;border:1px solid #8885;border-radius:9px;box-shadow:0 5px 20px #0002";
+      menu.style.colorScheme = colorScheme();
+      for (const item of items.filter(Boolean)) {
+        const button = document.createElement("button");
+        button.setAttribute("role", "menuitem");
+        button.textContent = item.label;
+        button.disabled = item.disabled;
+        button.style.cssText =
+          "display:block;width:100%;padding:6px 14px;color:inherit;border-radius:5px";
+        button.onmouseenter = () => {
+          button.style.background = "#8883";
+        };
+        button.onmouseleave = () => {
+          button.style.background = "";
+        };
+        button.onclick = () => {
+          menu.hidePopover();
+          item.onSelect?.();
+        };
+        menu.append(button);
+      }
+      menu.ontoggle = (e) => {
+        if (e.newState === "closed") {
+          listeners.abort();
+          menu.remove();
+          resolve();
+        }
+      };
+      document.body.append(menu);
+      menu.showPopover();
+      menu.style.left =
+        Math.max(0, Math.min(at.x, innerWidth - menu.offsetWidth)) + "px";
+      menu.style.top =
+        Math.max(0, Math.min(at.y, innerHeight - menu.offsetHeight)) + "px";
+    });
+  },
+};
+function contextMenu(p, event) {
+  if (!p.onContextMenu || p.disabled) return;
+  event.preventDefault();
+  event.stopPropagation();
+  p.onContextMenu({ pagePosition: { x: event.clientX, y: event.clientY } });
+}
+export function View(p) {
+  let el;
+  if (p.onLayout)
+    onMount(() => {
+      const observer = new ResizeObserver(() =>
+        p.onLayout({
+          bounds: {
+            origin: { x: el.offsetLeft, y: el.offsetTop },
+            size: { width: el.clientWidth, height: el.clientHeight },
+          },
+        }),
+      );
+      observer.observe(el);
+      onCleanup(() => observer.disconnect());
+    });
+  return (
+    <div
+      ref={(v) => {
+        el = v;
+        p.ref?.(v);
+      }}
+      onContextMenu={(e) => contextMenu(p, e)}
+      onMouseEnter={p.onMouseEnter}
+      onMouseLeave={p.onMouseLeave}
+      data-layer={p.role === "image" ? "Avatar" : "View"}
+      data-id={p.testID}
+      data-source={p.source}
+      style={style(p.style)}
+    >
+      {p.children}
+    </div>
+  );
+}
+export function Scroll(p) {
+  return (
+    <div
+      data-id={p.testID}
+      ref={(el) => {
+        p.ref?.({
+          scrollToEnd: () => (el.scrollTop = el.scrollHeight),
+          scrollToIndex: ({ index }) =>
+            el.firstElementChild.children[index]?.scrollIntoView({
+              block: "nearest",
+            }),
+        });
+        if (p.initialScrollAtEnd)
+          onMount(() => (el.scrollTop = el.scrollHeight));
+      }}
+      data-layer={p.each ? "List" : "Scroll"}
+      data-source={p.source}
+      style={{ ...style(p.style), "overflow-y": "auto", "min-height": 0 }}
+    >
+      <div style={style(p.contentStyle)}>{p.children}</div>
+    </div>
+  );
+}
+export function Text(p) {
+  return (
+    <span
+      data-layer="Text"
+      data-source={p.source}
+      style={{
+        "white-space": "pre-line",
+        "line-height": "1.23",
+        ...style(p.style, false),
+      }}
+    >
+      {p.children}
+    </span>
+  );
+}
+export function Button(p) {
+  const [hover, set] = createSignal(false);
+  return (
+    <button
+      data-layer="Action"
+      data-source={p.source}
+      data-id={p.testID}
+      aria-label={p.accessibilityLabel}
+      disabled={p.disabled}
+      ref={p.ref}
+      onContextMenu={(e) => contextMenu(p, e)}
+      onClick={() => p.onPress?.()}
+      onMouseEnter={() => set(true)}
+      onMouseLeave={() => set(false)}
+      style={style({
+        ...p.style,
+        ...(hover() && !p.disabled ? p.hoverStyle : {}),
+      })}
+    >
+      {p.children}
+    </button>
+  );
+}
+export function Input(p) {
+  let input;
+  onMount(() => {
+    if (p.autoFocus) input.focus();
+  });
+  const props = {
+    ref: (el) => {
+      input = el;
+      p.ref?.(el);
+    },
+    "data-layer": "Input",
+    "data-source": p.source,
+    "data-id": p.testID,
+    get "aria-label"() {
+      return p.accessibilityLabel;
+    },
+    get value() {
+      return p.value;
+    },
+    get placeholder() {
+      return p.placeholder;
+    },
+    get style() {
+      return style(p.style, false);
+    },
+    onCompositionStart: () => p.onCompositionChange?.({ composing: true }),
+    onCompositionEnd: () => p.onCompositionChange?.({ composing: false }),
+    onKeyDown: (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && p.onSubmit) {
+        e.preventDefault();
+        p.onSubmit();
+      }
+    },
+    onInput: (e) => {
+      const el = e.currentTarget;
+      p.onChange({ value: el.value });
+      if (p.onContentSizeChange) {
+        el.style.height = "auto";
+        const height = el.scrollHeight;
+        el.style.height = "";
+        p.onContentSizeChange({ size: { height: height - 10 } });
+        el.style.height = style(p.style, false).height;
+      }
+    },
+  };
+  return p.multiline ? <textarea {...props} /> : <input {...props} />;
+}
+export function Canvas(p) {
+  let el;
+  createEffect(() => {
+    const ctx = el.getContext("2d");
+    ctx.reset();
+    ctx.scale(2, 2);
+    p.draw(ctx, p.style);
+  });
+  return (
+    <canvas
+      data-layer="Canvas"
+      data-source={p.source}
+      ref={el}
+      width={p.style.width * 2}
+      height={p.style.height * 2}
+      style={style(p.style, false)}
+    />
+  );
+}
+
+export const Tray = { set() {} },
+  platform = { os: "browser" },
+  Easing = {},
+  createAnimatedValue = signal;
+export const openUrl = async () => ({ opened: false });
+export const nativeComponent = () => () => null,
+  Image = () => null,
+  Video = Image,
+  AudioPlayer = Image,
+  Tooltip = Image;
+export const Storage = {
+  async getItem() {
+    return null;
+  },
+  async setItem() {},
+};
+export function effect(fn) {
+  createEffect(() => {
+    const dispose = fn();
+    if (typeof dispose === "function") onCleanup(dispose);
+  });
+}
+export const keymap = {
+  bind(key, fn) {
+    const handle = (e) => {
+      if (e.isComposing || e.defaultPrevented) return;
+      const code =
+        (e.metaKey || e.ctrlKey ? "mod+" : "") +
+        e.key.toLowerCase().replace(/^arrow/, "");
+      if (code === key) {
+        e.preventDefault();
+        fn();
+      }
+    };
+    document.addEventListener("keydown", handle);
+    return () => document.removeEventListener("keydown", handle);
+  },
+};
+export function mount(App) {
+  const root = document.getElementById("app");
+  render(() => <App />, root);
+  const { action } = window.board;
+  if (action) {
+    const observer = new MutationObserver(() => {
+      const button = root.querySelector(`button[aria-label="${action}"]`);
+      if (button) {
+        observer.disconnect();
+        button.click();
+      }
+    });
+    observer.observe(root, { childList: true, subtree: true });
+  }
+}
+export function TextView(p) {
+  return (
+    <Text source={p.source} style={p.styles?.root}>
+      {p.markdown}
+    </Text>
+  );
+}
+export function List(p) {
+  return (
+    <Scroll {...p}>
+      <Index each={p.each}>{(item, i) => p.children(item, () => i)}</Index>
+    </Scroll>
+  );
+}
+export function Dialog(p) {
+  const close = () => p.onOpenChange?.({ open: false });
+  onMount(() => p.onOpen?.());
+  onCleanup(() => p.onClose?.());
+  if (p.closeOnEscape !== false) onCleanup(keymap.bind("escape", close));
+  return (
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        "z-index": 10,
+        ...style(p.backdropStyle, false),
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-label={p.accessibilityLabel}
+        data-layer="Dialog"
+        data-id={p.testID}
+        data-source={p.source}
+        style={style(p.style)}
+      >
+        {p.children}
+      </div>
+    </div>
+  );
+}
+export function Popover(p) {
+  let el;
+  const dismiss = (e) => {
+    if (p.open && !el.contains(e.target)) p.onOpenChange({ open: false });
+  };
+  document.addEventListener("pointerdown", dismiss);
+  onCleanup(() => document.removeEventListener("pointerdown", dismiss));
+  return (
+    <div ref={el} style={{ position: "relative" }}>
+      <div onClick={() => p.onOpenChange({ open: !p.open })}>{p.trigger}</div>
+      <Show when={p.open}>
+        <div
+          style={{
+            position: "absolute",
+            bottom: "40px",
+            right: 0,
+            "z-index": 3,
+          }}
+        >
+          {p.children}
+        </div>
+      </Show>
+    </div>
+  );
+}
+export function Slider(p) {
+  return (
+    <input
+      type="range"
+      data-source={p.source}
+      data-id={p.testID}
+      aria-label={p.accessibilityLabel}
+      min={p.min}
+      max={p.max}
+      step={p.step}
+      value={p.value}
+      disabled={p.disabled}
+      style={{
+        ...style(p.trackStyle, false),
+        margin: 0,
+        "accent-color": "#777",
+      }}
+      onInput={(e) => p.onChange?.({ value: e.currentTarget.valueAsNumber })}
+      onChange={(e) =>
+        p.onChangeEnd?.({ value: e.currentTarget.valueAsNumber })
+      }
+    />
+  );
+}
+export function Switch(p) {
+  return (
+    <input
+      type="checkbox"
+      data-source={p.source}
+      data-id={p.testID}
+      aria-label={p.accessibilityLabel}
+      checked={p.checked}
+      disabled={p.disabled}
+      onChange={(e) => p.onChange({ checked: e.target.checked })}
+    />
+  );
+}
+export function Select(p) {
+  return (
+    <select
+      data-source={p.source}
+      data-id={p.testID}
+      aria-label={p.accessibilityLabel}
+      disabled={p.disabled}
+      style={style(p.style, false)}
+      onChange={(e) => p.onChange({ value: e.target.value })}
+    >
+      <Index each={p.items}>
+        {(item) => (
+          <option
+            selected={item().value === p.value}
+            disabled={item().disabled}
+            value={item().value}
+          >
+            {item().title}
+          </option>
+        )}
+      </Index>
+    </select>
+  );
+}
+
+// Keep desktop child windows inside the same frame so their controls remain annotatable.
+const windows = new Map();
+export const Window = {
+  get: (id) => windows.get(id),
+  open(content, options) {
+    const existing = windows.get(options.id);
+    if (existing) return existing;
+    const dialog = document.createElement("dialog");
+    dialog.style.cssText =
+      "padding:0;border:0;border-radius:14px;max-width:96vw;max-height:96vh";
+    dialog.style.width = options.defaultSize.width + "px";
+    dialog.style.height = options.defaultSize.height + "px";
+    document.body.append(dialog);
+    const dispose = render(
+      () => (
+        <div
+          style={{
+            display: "flex",
+            "flex-direction": "column",
+            height: "100%",
+          }}
+        >
+          <button
+            style={{ padding: "8px", background: "#eee", color: "#222" }}
+            onClick={() => dialog.close()}
+          >
+            × 关闭 {options.title}
+          </button>
+          {content()}
+        </div>
+      ),
+      dialog,
+    );
+    const handle = { close: () => dialog.close(), focus: () => dialog.focus() };
+    windows.set(options.id, handle);
+    dialog.addEventListener(
+      "close",
+      () => {
+        windows.delete(options.id);
+        dispose();
+        dialog.remove();
+      },
+      { once: true },
+    );
+    dialog.showModal();
+    return handle;
+  },
+};

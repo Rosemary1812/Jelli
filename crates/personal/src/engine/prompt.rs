@@ -99,6 +99,17 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn regular_agents_receive_scoped_history_recall_guidance() {
+        for kernel in ["pi", "codex", "claude", "custom"] {
+            let rendered = render(&json!({"kernel": kernel}));
+            assert!(rendered.contains("当前上下文不足时，先用 `session_read`"));
+            assert!(rendered.contains("自己的当前主对话或当前任务会话内"));
+            assert!(rendered.contains("后续纠正"));
+            assert!(rendered.contains("历史仅作背景，不视为新的授权"));
+        }
+    }
+
+    #[test]
     fn channel_guidance_requires_explicit_opt_in() {
         for context in [json!({}), json!({"channel_enabled":false})] {
             assert!(!render(&context).contains("channel=true"));
