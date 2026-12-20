@@ -210,9 +210,11 @@ impl Personal {
     pub async fn rename_agent(agent_id: String, name: String, mascot: String, tint: String) -> Result<(), String> {
         call("rename_agent", json!({"agentId":agent_id, "name":name, "mascot":mascot, "tint":tint})).await
     }
+    /// Transfer the workspace main role without changing the selected conversation.
     pub async fn set_main_agent(agent_id: String) -> Result<(), String> {
         call("set_main_agent", json!({"agent_id":agent_id, "request_id":Self::new_id()})).await
     }
+    /// Remove an idle non-main agent while leaving workspace files on disk.
     pub async fn delete_agent(agent_id: String) -> Result<(), String> {
         call("delete_agent", json!({"agent_id":agent_id, "request_id":Self::new_id()})).await
     }

@@ -233,13 +233,15 @@ function App(Personal: typeof native = native) {
         Storage.getItem("roster.pins.v1." + key),
       ]).then(([seen, savedPins]) => {
         if (!mounted || owner !== key) return;
-        setPins(restorePins(savedPins, next.mainAgentId));
+        const saved = restorePins(savedPins, next.mainAgentId);
+        if (savedPins === JSON.stringify(saved)) pins.set(saved);
+        else setPins(saved);
         read.set(restoreReadState(seen));
       }).catch(() => { if (mounted && owner === key) notice.set(t("无法读取侧栏设置", "Could not load sidebar settings")); });
     }
     mainAgentId.set(next.mainAgentId);
     if (next.sequence !== state()?.sequence) {
-      roster.set([...next.agents].sort((a, b) => Number(b.id === next.mainAgentId) - Number(a.id === next.mainAgentId)));
+      roster.set(next.agents);
     }
   }
   let conversationVersion = 0;
@@ -350,7 +352,7 @@ function App(Personal: typeof native = native) {
   const appearance = (id: string) => roster().find(a => a.id === id);
   function agentMascot(id: string): Mascot {
     const kind = appearance(id)?.mascot;
-    return kind && Object.prototype.hasOwnProperty.call(mascots, kind) ? kind as Mascot : mascotForAgent(id, mainAgentId());
+    return kind && Object.prototype.hasOwnProperty.call(mascots, kind) ? kind as Mascot : mascotForAgent(id, state()?.rosterId || mainAgentId());
   }
   const agentTint = (id: string) => mascotTint(agentMascot(id), appearance(id)?.tint);
   const orderApprovals = createApprovalQueue();
@@ -618,6 +620,11 @@ function App(Personal: typeof native = native) {
     }
     await polling;
     await refresh();
+    if (value.kind === "delete" && !appearance(id) && read()) {
+      const remaining = { ...read() };
+      delete remaining[id];
+      setRead(remaining);
+    }
   }
   function AgentEntry(p: { agent: () => Agent; pinned?: boolean; result?: boolean }) {
     const small = () => compact() && !p.result;

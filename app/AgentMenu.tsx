@@ -1,4 +1,4 @@
-import { signal, Text, View, type ContextMenuEvent } from "nsh";
+import { signal, Scroll, Text, View, type ContextMenuEvent } from "nsh";
 import { Button, Dialog } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import type { Agent } from "personal/native";
@@ -62,9 +62,9 @@ export function AgentConfirmation(p: {
       top: Math.max(12, (p.viewport.height - (error() ? 264 : 194)) / 2), padding: 20, gap: 14, borderRadius: 18, backgroundColor: c.card }}>
     <Text style={{ fontSize: 17, fontWeight: "600", color: c.text, numberOfLines: 2 }}>{title}</Text>
     <Text style={{ fontSize: 14, lineHeight: 20, color: c.muted }}>{detail}</Text>
-    <If when={error()}><Text style={{ fontSize: 13, color: "#c3554c" }}>{error()}</Text></If>
+    <If when={error()}><Scroll style={{ maxHeight: 90 }}><Text style={{ fontSize: 13, color: "#c3554c" }}>{error()}</Text></Scroll></If>
     <View style={{ ...row, gap: 8, justifyContent: "flex-end" }}>
-      <Button disabled={saving()} onPress={p.close} focusVisibleStyle={{ borderColor: c.accent }}
+      <Button ref={ref => ref.focus()} accessibilityLabel={t("取消", "Cancel")} disabled={saving()} onPress={p.close} focusVisibleStyle={{ borderColor: c.accent }}
         style={{ paddingHorizontal: 12, paddingVertical: 7, borderWidth: 1, borderColor: "transparent", borderRadius: 16, backgroundColor: c.bubble }}>
         <Text style={{ color: c.text, fontSize: 13 }}>{t("取消", "Cancel")}</Text>
       </Button>
