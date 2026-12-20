@@ -35,7 +35,6 @@ const color = {
   get field() { return dark() ? "#303034" : "#f5f5f2"; },
   get selected() { return c.selected; },
   get link() { return c.accent; },
-  get green() { return dark() ? "#a9d8bb" : "#527e69"; },
   get error() { return dark() ? "#f7b5a8" : "#9a4036"; },
 };
 const row: ViewStyle = { flexDirection: "row", alignItems: "center", gap: 10 };
@@ -156,15 +155,6 @@ export function AgentEngineEditor(p: { client: typeof Personal; agentId: string;
     return <EngineOption id={`engine-choice-${engine().id}`} label={engine().name} brand={engine().kernel}
       selected={selected()} current={matches(engine(), original)} disabled={saving()} press={() => chooseEngine(engine())} />;
   }
-  function statusText() {
-    const state = catalog();
-    if (state.kind === "loading") return "正在验证…";
-    if (state.kind === "error") return "连接失败";
-    if (modelUnavailable()) return "模型不可用";
-    // Pi can list a second profile even when its CLI default cannot connect.
-    if (draft().kernel === "pi" && !draft().model && state.models.length) return "已读取模型";
-    return "连接可用";
-  }
   const problem = () => { const c = catalog(); return c.kind === "error" ? c.message : ""; };
   const pad = () => width() < 440 ? 14 : 26;
   return <If when={!managing()}><Dialog testID="engine-dialog" accessibilityLabel={`${original.name}的运行引擎`}
@@ -177,7 +167,10 @@ export function AgentEngineEditor(p: { client: typeof Personal; agentId: string;
         <Avatar name={original.name} size={34} mascot={p.mascot} tint={p.tint} state="idle" static />
       </View>
       <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 18, fontWeight: "600", color: color.ink, numberOfLines: 1 }}>{`${original.name}的运行引擎`}</Text>
-      <Text style={{ fontSize: 12, color: modelUnavailable() || catalog().kind === "error" ? color.error : catalog().kind === "ready" ? color.green : color.muted }}>{`● ${statusText()}`}</Text>
+      <If when={catalog().kind === "loading"}><Text style={{ fontSize: 12, color: color.muted }}>正在检查…</Text></If>
+      <If when={catalog().kind === "error" || modelUnavailable()}>
+        <Text style={{ fontSize: 12, color: color.error }}>{modelUnavailable() ? "模型不可用" : "连接失败"}</Text>
+      </If>
       <View style={{ flex: 1 }} />
       <Command id="engine-close" label="关闭引擎编辑器" title="×" link disabled={saving()} press={dismiss} />
     </View>
