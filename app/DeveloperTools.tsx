@@ -3,7 +3,7 @@ import { type JSX, cleanup, keymap, Scroll, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Personal } from "personal/native";
 import { c, row } from "./palette";
-import { Note, SettingButton } from "./SettingsControls";
+import { Note, SettingButton, SettingSwitch } from "./SettingsControls";
 import { DebugMonitor, type DebugEvent } from "./DebugMonitor";
 import { createSimulation, scenes } from "./simulation";
 import { DebugCapture } from "./DebugCapture";
@@ -75,15 +75,19 @@ export function createDeveloperTools(snapshot: () => Snapshot | null, render?: R
 
 export function DeveloperSettings(p: { tools: ReturnType<typeof createDeveloperTools>; close: () => void }) {
   const d = p.tools;
-  return <View style={{ gap: 14 }}>
-    <View style={{ ...row, justifyContent: "space-between" }}>
-      <Text style={{ fontSize: 15, fontWeight: "600", color: c.text }}>{t("调试模式", "Debug mode")}</Text>
-      <SettingButton label={d.enabled() ? t("关闭调试", "Disable") : t("开启调试", "Enable")} disabled={d.busy()} selected={d.enabled()} onPress={d.toggle} />
+  return <View style={{ gap: 8, borderTopWidth: 1, borderColor: c.line, paddingTop: 18 }}>
+    <View style={{ ...row, gap: 18 }}>
+      <View style={{ flex: 1, gap: 6 }}>
+        <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>{t("开发者模式", "Developer mode")}</Text>
+        <Note text={t("开启后，后台在内存中记录最近 500 条事件，不采集消息正文和工具参数。", "Keep the latest 500 events in memory without message text or tool arguments.")} />
+        <Note text={t("关闭窗口仍会记录，关闭开发者模式会清空记录。", "Recording continues after you close the window. Turning off developer mode clears the log.")} />
+      </View>
+      <SettingSwitch id="debug-switch" label={d.enabled() ? t("关闭开发者模式", "Disable developer mode") : t("开启开发者模式", "Enable developer mode")}
+        checked={d.enabled()} disabled={d.busy()} change={d.toggle} />
     </View>
-    <Note text={t("开启后，后台在内存中记录最近 500 条事件，不采集消息正文和工具参数。关闭窗口仍会记录，关闭调试会清空记录。", "Keep the latest 500 events in memory without message text or tool arguments. Recording continues after you close this window. Turning off debugging clears the log.")} />
     <If when={d.error()}><Note text={d.error()} error /></If>
     <If when={d.enabled()}>
-      <View style={{ ...row, borderTopWidth: 1, borderColor: c.line, paddingTop: 12 }}>
+      <View style={row}>
         <SettingButton label={t("打开开发者工具", "Open developer tools")} onPress={() => { p.close(); d.open(); }} />
         <Note text="⌘ ⌥ D" />
       </View>

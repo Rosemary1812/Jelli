@@ -1,5 +1,5 @@
 import { Text, View } from "nsh";
-import { Button, Input } from "nsh/base";
+import { Button, Input, Switch } from "nsh/base";
 import { c, dark } from "./palette";
 
 export const selectionShadow = () => dark()
@@ -34,4 +34,12 @@ export function SettingField(p: { label: string; value: string; change: (value: 
 
 export function Note(p: { text: string; error?: boolean }) {
   return <View selectable><Text style={{ fontSize: 13, lineHeight: 19, color: p.error ? "#bc5749" : c.muted }}>{p.text}</Text></View>;
+}
+
+export function SettingSwitch(p: { id: string; label: string; checked: boolean; disabled: boolean; change: (checked: boolean) => void }) {
+  return <Switch testID={p.id} accessibilityLabel={p.label}
+    checked={p.checked} disabled={p.disabled} onChange={e => p.change(e.checked)}
+    hitSlop={5} style={{ padding: 2, borderRadius: 12 }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
+    trackStyle={{ width: 32, height: 20, borderRadius: 10, backgroundColor: p.checked ? "#187ff8" : dark() ? "#63666d" : "#dedede" }}
+    thumbStyle={{ position: "absolute", top: 2, left: p.checked ? 14 : 2, width: 16, height: 16, borderRadius: 8, backgroundColor: "#ffffff", boxShadow: "0 0.5px 1.6px rgba(0,0,0,0.12)" }} />;
 }

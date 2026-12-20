@@ -4,9 +4,12 @@ test("developer tools are opt-in and close when disabled", async () => {
   const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, reducedMotion: true });
   await app.waitFor("id:avatar");
   await app.press("设置");
-  await app.press("开发者");
+  await app.press("实验性功能");
   expect(app.shows("打开开发者工具")).toBe(false);
-  await app.press("开启调试");
+  await app.waitFor("开启开发者模式");
+  await app.press("id:debug-switch");
+  await app.waitFor("关闭开发者模式");
+  expect(app.shows("id:settings-tab-developer")).toBe(false);
   await app.waitFor("打开开发者工具");
   await app.press("打开开发者工具");
   const tools = app.window("developer-tools");
@@ -48,9 +51,10 @@ test("developer tools are opt-in and close when disabled", async () => {
   await app.keyboard.press("mod+alt+d");
   await app.waitUntil(() => !!tools.state());
   await app.press("设置");
-  await app.press("开发者");
-  await app.press("关闭调试");
-  await app.waitFor("开启调试");
+  await app.press("实验性功能");
+  await app.press("关闭开发者模式");
+  await app.waitFor("开启开发者模式");
+  await app.waitFor("开发者模式");
   await app.waitUntil(() => !tools.state());
   expect(app.shows("打开开发者工具")).toBe(false);
 }, 90000);
