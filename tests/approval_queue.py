@@ -1,0 +1,78 @@
+"""Run the macOS approval queue against two synthetic Codex requests in one turn."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from agent_workspace import ROOT, connect_assistant, until
+from local_setup import running
+
+
+def peer(home):
+    def send(**packet):
+        print(json.dumps(packet), flush=True)
+
+    replies = []
+    for line in sys.stdin:
+        packet = json.loads(line)
+        method, rid = packet.get("method"), packet.get("id")
+        if method == "initialize":
+            send(id=rid, result={})
+        elif method == "account/read":
+            send(id=rid, result={"account": {"type": "apiKey"}})
+        elif method in ("thread/start", "thread/resume"):
+            send(id=rid, result={"thread": {"id": "pair"}, "sandbox": {"type": "workspaceWrite"},
+                                 "approvalsReviewer": "auto_review", "approvalPolicy": "on-request"})
+        elif method == "turn/start":
+            send(id=rid, result={"turn": {"id": "turn"}})
+            for number, command in enumerate(("git status", "git diff --stat"), 51):
+                params = {"command": command}
+                if number == 51:
+                    params["availableDecisions"] = ["accept", "acceptForSession", "decline"]
+                send(id=number, method="item/commandExecution/requestApproval", params=params)
+        elif rid in (51, 52):
+            replies.append([rid, packet["result"]["decision"]])
+            if len(replies) == 2:
+                (home / "replies.json").write_text(json.dumps(replies))
+                send(method="turn/completed", params={"turn": {"id": "turn", "status": "completed"}})
+
+
+def run(home, args):
+    executable = home / "peer"
+    executable.write_text(f"#!{sys.executable}\nimport runpy\n"
+                          f"import sys\nsys.path.insert(0, {str(ROOT / 'tests')!r})\n"
+                          "from approval_queue import peer, Path\npeer(Path(__file__).parent)\n")
+    executable.chmod(0o700)
+    with running(home) as rpc:
+        settings = dict(rpc("snapshot")["settings"], kernel="codex", codex_path=str(executable))
+        connect_assistant(rpc, settings, "小满")
+        rpc("set_permission", mode="auto")
+        rpc("chat", id="check", text="检查仓库状态和改动统计")
+        until(lambda: len(rpc("snapshot")["approvals"]) == 2, "two simultaneous requests", 10)
+        view = rpc("snapshot")
+        assert view["effective_permission_mode"] == "auto"
+        assert all(a["status"] == "pending" for a in view["approvals"])
+        if args.daemon_only:
+            for request, decision in zip(view["approvals"], ("decline", "accept")):
+                rpc("approval", id=request["id"], decision=decision)
+        else:
+            (ROOT / ".local").mkdir(exist_ok=True)
+            nsh = os.environ.get("NSH_BIN", str(ROOT / "toolchain/nsh/target/debug/nsh"))
+            subprocess.run([nsh, "test", "app/ApprovalQueue.test.tsx", "--target", "macos",
+                            "--filter", "before" if args.before else "after"],
+                           env=dict(os.environ, PERSONAL_HOME=str(home)), cwd=ROOT, check=True)
+        receipt = home / "replies.json"
+        until(receipt.exists, "both decisions forwarded", 5)
+        assert json.loads(receipt.read_text()) == [[51, "decline"], [52, "accept"]], receipt.read_text()
+        print("PASS: rejected first, allowed second, both routed by request ID")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--before", action="store_true", help="capture the original multi-card interface")
+    parser.add_argument("--daemon-only", action="store_true", help="check the fixture without launching macOS UI")
+    with tempfile.TemporaryDirectory() as folder:
+        run(Path(folder), parser.parse_args())
