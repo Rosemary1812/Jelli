@@ -86,7 +86,7 @@ export function IdentityEditor(p: { client: typeof Personal;
     backdropStyle={{ backgroundColor: "#00000028" }}
     style={{ position: "absolute", left: (p.viewport.width - width()) / 2, top: (p.viewport.height - height()) / 2,
       width: width(), height: height(), flexDirection: compact() ? "column" : "row", borderRadius: 20, overflow: "hidden", backgroundColor: c.card }}>
-    <View style={{ display: source() ? "none" : "flex", width: compact() ? "100%" : 386, padding: compact() ? 16 : 26, gap: compact() ? 10 : 20, alignItems: "stretch", justifyContent: "center" }}>
+    <View style={{ display: source() ? "none" : undefined, width: compact() ? "100%" : 386, padding: compact() ? 16 : 26, gap: compact() ? 10 : 20, alignItems: "stretch", justifyContent: "center" }}>
       <Text style={{ fontSize: 19, fontWeight: "600", color: c.text }}>{title()}</Text>
       <View style={{ gap: 10 }}>
         <Text style={{ fontSize: 13, color: c.muted }}>{t("颜色", "Color")}</Text>
@@ -146,7 +146,7 @@ export function IdentityEditor(p: { client: typeof Personal;
         </Each>
       </View>
     </View>
-    <View style={{ display: source() ? "none" : "flex", flex: 1, backgroundColor: c.sidebar, padding: compact() ? 16 : 28, paddingTop: compact() ? 16 : 50 }}>
+    <View style={{ display: source() ? "none" : undefined, flex: 1, backgroundColor: c.sidebar, padding: compact() ? 16 : 28, paddingTop: compact() ? 16 : 50 }}>
       <Input testID="identity-name" accessibilityLabel={t("名字", "Name")} value={name()} onChange={e => { name.set(e.value); error.set(""); }} autoFocus placeholder={creating ? t("输入名字", "Enter a name") : p.name}
         onSubmit={() => { if (creating) void save(); }}
         style={{ height: compact() ? 44 : 62, paddingHorizontal: 10, textAlign: "center", fontSize: compact() ? 24 : 32,
@@ -163,7 +163,7 @@ export function IdentityEditor(p: { client: typeof Personal;
       </Button>
     </View>
     <Button tooltip={<ActionTip label={t("关闭设置", "Close settings")} shortcut={keys.close} onEscape={dismiss} />} accessibilityLabel={t("关闭设置", "Close settings")} disabled={saving()} onPress={p.close} hoverStyle={{ backgroundColor: c.bubble }}
-      style={{ display: source() ? "none" : "flex", position: "absolute", right: 10, top: 10, width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center" }}>
+      style={{ display: source() ? "none" : undefined, position: "absolute", right: 10, top: 10, width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center" }}>
       <Text style={{ fontSize: 20, color: c.text }}>×</Text>
     </Button>
     <If when={source()}>{path => <AvatarCropper path={path()} busy={saving()} error={localizeError(error())}
