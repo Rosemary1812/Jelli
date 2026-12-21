@@ -172,7 +172,10 @@ def test_manual_creation():
         avatar_file = home / 'avatars' / (avatar + '.png')
         main_file = home / 'avatars' / (main_avatar + '.png')
         avatar_file.parent.mkdir()
-        avatar_file.touch()
+        pending = avatar_file.parent / 'pending'
+        pending.mkdir()
+        crop = pending / avatar_file.name
+        crop.touch()
         main_file.touch()
         with running(home) as rpc:
             cfg = custom(rpc('snapshot')['settings'])
@@ -185,7 +188,11 @@ def test_manual_creation():
             rejected(rpc, 'create_assistant', name='小星', engine='missing', **look)
             assert len(rpc('snapshot')['agents']) == 1
             rejected(rpc, 'create_assistant', name='小星', avatarId='../file', **look)
+            rejected(rpc, 'create_assistant', name='小满', avatarId=avatar, **look)
+            assert crop.exists() and not avatar_file.exists()
             aid = rpc('create_assistant', name=' 小星 ', avatarId=avatar, **look)
+            crop.unlink()
+            assert avatar_file.exists()
             rpc('rename_agent', name='小满', avatarId=main_avatar)
             rpc('rename_agent', name='小星', agentId=aid, **look)
             for invalid in (avatar.upper(), avatar.replace('-', ''), None, 1):

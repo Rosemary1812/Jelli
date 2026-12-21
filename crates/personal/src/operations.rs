@@ -15,6 +15,15 @@ impl App {
         let id = value.as_str().ok_or("无效的头像编号")?;
         if !id.is_empty() {
             let path = self.avatar_path(id).ok_or("无效的头像编号")?;
+            // Keep the editor's staging link alive for retries until it closes.
+            if !path.exists() {
+                let dir = self.root.join("avatars/pending");
+                let crop = dir.join(format!("{id}.png"));
+                if dir.is_symlink() || crop.is_symlink() || !crop.is_file() {
+                    return Err("头像文件不可用，请重新选择图片".into());
+                }
+                fs::hard_link(crop, &path).map_err(|e| e.to_string())?;
+            }
             if path.is_symlink() || !path.is_file() {
                 return Err("头像文件不可用，请重新选择图片".into());
             }
@@ -78,11 +87,17 @@ impl App {
             w.receipts
                 .insert(key, json!({"method":method,"input":input,"result":result}));
             Ok(result)
-        })?;
-        if let Some(id) = old_avatar {
-            self.remove_unused_avatar(&id);
+        });
+        if result.is_ok() {
+            if let Some(id) = old_avatar {
+                self.remove_unused_avatar(&id);
+            }
+        } else if matches!(method, "create_assistant" | "rename_agent") {
+            if let Some(id) = args["avatarId"].as_str() {
+                self.remove_unused_avatar(id);
+            }
         }
-        Ok(result)
+        result
     }
 
     pub fn sessions(&self, args: &Value) -> Result<Value, String> {

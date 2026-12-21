@@ -11,7 +11,7 @@ import type { Mascot } from "./sea-mascots";
 import { clockTime, dayLabel, timestamp } from "./sidebar-dates";
 
 type Message = Awaited<ReturnType<typeof Personal.snapshot>>["messages"][number];
-type Identity = { name: string; mascot: Mascot; tint: string };
+type Identity = { photo?: string; name: string; mascot: Mascot; tint: string };
 export type ExchangeTarget = { peer: string; anchor: string };
 
 export function peerOf(m: Message, me: string) {
@@ -27,7 +27,7 @@ export function ExchangeLink(p: { message: () => Message; identity: (id: string)
       style={{ ...row, gap: 4, paddingHorizontal: 9, paddingVertical: 7, borderRadius: 14, maxWidth: "100%" }}
       hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ backgroundColor: c.selected }}>
       <Text style={{ fontSize: 12, color: c.muted }}>{t("消息来自", "Message from")}</Text>
-      <Avatar size={18} state="idle" static mascot={other().mascot} tint={other().tint} />
+      <Avatar size={18} state="idle" static photo={other().photo} mascot={other().mascot} tint={other().tint} />
       <Text style={{ fontSize: 12, color: c.muted, flexShrink: 1, numberOfLines: 1 }}>{other().name}</Text>
     </Button>
   </View>;
@@ -51,7 +51,7 @@ export function Exchange(p: {
     const person = () => p.identity(props.id);
     return <Button accessibilityLabel={t(`前往 ${person().name} 的聊天`, `Go to chat with ${person().name}`)} onPress={() => p.open(props.id)}
       style={{ ...row, gap: 6, paddingHorizontal: 8, paddingVertical: 5, borderRadius: 18, flexShrink: 1 }} hoverStyle={{ backgroundColor: c.bubble }}>
-      <Avatar state="idle" size={24} static mascot={person().mascot} tint={person().tint} />
+      <Avatar state="idle" size={24} static photo={person().photo} mascot={person().mascot} tint={person().tint} />
       <Text style={{ fontSize: 15, color: c.text, numberOfLines: 1, flexShrink: 1 }}>{person().name}</Text>
     </Button>;
   }
@@ -70,7 +70,7 @@ export function Exchange(p: {
       <If when={heading()}><Text testID={`exchange-time-${m().id}`} style={{ alignSelf: "center", fontSize: 12, color: c.muted, paddingVertical: 14 }}>{heading()}</Text></If>
       <View style={{ ...row, alignItems: "flex-end", gap: 8, paddingVertical: 8 }}>
         <Button accessibilityLabel={t(`打开 ${sender().name} 的聊天`, `Open chat with ${sender().name}`)} onPress={() => p.open(m().exchangeFrom)} style={{ marginBottom: 5 }}>
-          <Avatar state="idle" static size={24} mascot={sender().mascot} tint={sender().tint} />
+          <Avatar state="idle" static size={24} photo={sender().photo} mascot={sender().mascot} tint={sender().tint} />
         </Button>
         <View style={{ flex: 1, alignItems: "flex-start", gap: 5 }}>
           <Text style={{ fontSize: 12, color: c.muted, marginLeft: 12, numberOfLines: 1, maxWidth: "90%" }}>{sender().name}</Text>
