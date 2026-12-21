@@ -428,7 +428,7 @@ pub fn call(
 ) -> Result<serde_json::Value, String> {
     // Codex probes can take 25 seconds, including while validating a new assistant.
     let seconds = match method {
-        "create_assistant" | "diagnose_local_engine" | "connect_agent" | "engine_models" | "switch_engine" => 30,
+        "create_assistant" | "diagnose_local_engine" | "connect_agent" | "engine_models" | "switch_engine" | "recover_session" => 30,
         _ => 10,
     };
     call_with_timeout(endpoint, method, args, Duration::from_secs(seconds))

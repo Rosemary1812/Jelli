@@ -102,6 +102,7 @@ def codex(home, mode):
                  "approvalsReviewer": "user", "approvalPolicy": "on-request",
                  "thread": {"id": "fixture-thread"}})
         elif method == "turn/start":
+            (home / "last-prompt").write_text(params["input"][0]["text"])
             if "事项编号" in params["input"][0]["text"]:
                 with (home / "effects").open("a") as f:
                     f.write("effect\n")
@@ -212,6 +213,50 @@ class ProtocolFaults(unittest.TestCase):
         until(lambda: any(m["id"] == "reply:blocked" for m in self.rpc("snapshot")["messages"]), "retry", 8)
         messages = self.rpc("snapshot")["messages"]
         self.assertEqual([m["text"] for m in messages], ["first", "OK", "retry me", "OK"])
+
+    def blocked_thread(self):
+        self.start("complete")
+        self.rpc("chat", id="first", text="history")
+        until(lambda: self.rpc("snapshot")["main_status"] == "idle", "first reply", 8)
+        self.mode.write_text("active-writer")
+        self.rpc("chat", id="blocked", text="retry me")
+        until(lambda: self.rpc("snapshot")["main_status"] == "error", "writer conflict", 8)
+        (self.home / "resumed").unlink()
+        return self.rpc("snapshot")
+
+    def test_reconnect_checks_original_thread_without_replay(self):
+        before = self.blocked_thread()
+        session = before["pi_session"]
+        with self.assertRaisesRegex(ValueError, "active writer"):
+            self.rpc("recover_session", session=session, fresh=False)
+        self.assertTrue((self.home / "resumed").exists())
+        self.assertEqual(self.rpc("snapshot")["error"], before["error"])
+        self.mode.write_text("complete")
+        self.rpc("recover_session", session=session, fresh=False)
+        after = self.rpc("snapshot")
+        self.assertEqual(after["pi_session"], session)
+        self.assertEqual(after["main_status"], "idle")
+        self.assertEqual(after["messages"], before["messages"])
+
+    def test_new_session_preserves_history_and_waits_for_resend(self):
+        before = self.blocked_thread()
+        session = before["pi_session"]
+        self.rpc("recover_session", session=session, fresh=True)
+        with self.assertRaises(ValueError):
+            self.rpc("recover_session", session=session, fresh=True)
+        self.stop()
+        self.start("active-writer")
+        after = self.rpc("snapshot")
+        self.assertNotEqual(after["pi_session"], session)
+        self.assertEqual(after["messages"], before["messages"])
+        self.assertEqual(after["main_agent_id"], before["main_agent_id"])
+        self.rpc("resume_guidance", id="blocked")
+        until(lambda: any(m["id"] == "reply:blocked" for m in self.rpc("snapshot")["messages"]), "retry", 8)
+        self.assertFalse((self.home / "resumed").exists())
+        self.assertEqual([m["text"] for m in self.rpc("snapshot")["messages"]], ["history", "OK", "retry me", "OK"])
+        prompt = (self.home / "last-prompt").read_text()
+        self.assertIn("history", prompt)
+        self.assertEqual(prompt.count("retry me"), 1)
 
     def dispatch(self):
         return self.rpc("task_start", title="Fault fixture", goal="Write marker")["id"]

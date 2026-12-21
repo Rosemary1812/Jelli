@@ -911,6 +911,53 @@ impl App {
                 self.wake_pending();
                 Ok(json!(true))
             }
+            "recover_session" => {
+                let session = required(args, "session")?;
+                let fresh = args["fresh"].as_bool().ok_or("缺少恢复方式")?;
+                let check = |a: &model::Member| {
+                    if a.session != session || a.status != "error" || a.sending() || !a.owner_id.is_empty() {
+                        return Err("会话状态已变化，请刷新后重试".to_string());
+                    }
+                    Ok(())
+                };
+                let (settings, error) = {
+                    let db = self.db.lock().unwrap();
+                    let a = db.state.member(&aid)?;
+                    check(a)?;
+                    (a.settings.clone(), a.error.clone())
+                };
+                // Never hold the workspace lock during a provider handshake.
+                if !fresh {
+                    connection::reconnect(&settings, &self.root.join("agents").join(&aid), &session)?;
+                }
+                self.edit(|w| {
+                    let outstanding = w.outstanding(&aid);
+                    let a = w.member_mut(&aid)?;
+                    check(a)?;
+                    if a.settings != settings || a.error != error {
+                        return Err("会话状态已变化，请刷新后重试".into());
+                    }
+                    if fresh {
+                        a.start_session(outstanding);
+                        a.effective_permission = None;
+                        a.permission_detail.clear();
+                        for q in &mut a.queue {
+                            if q.assignment.is_none() && matches!(q.status.as_str(), "paused" | "not_sent")
+                                && a.messages.iter().any(|m| m.id == q.id && m.role == "user")
+                                && q.engine.as_ref().is_none_or(|e| e.session == session)
+                            {
+                                q.engine = None;
+                                q.require_resume = false;
+                            }
+                        }
+                    }
+                    a.status = "idle".into();
+                    a.activity.clear();
+                    a.error.clear();
+                    Ok(())
+                })?;
+                Ok(json!(true))
+            }
             "main_restart" => {
                 self.edit(|w| {
                     let a = w.member_mut(&aid)?;
