@@ -448,14 +448,12 @@ function App(Personal: typeof native = native) {
     }
     return index;
   });
-  const earlier = createThreadHistory(Personal.threadPage, () => { void refresh(); }, error => notice.set(error));
-  effect(() => {
+  const earlier = createThreadHistory(() => {
     const root = reply(), h = state()?.history;
-    const target = root && h?.start && h.context.some(m => m.id === root.id)
-      ? { agent: agentId(), root: root.id, epoch: h.epoch, boundary: h.start }
-      : undefined;
-    earlier.select(target);
-  });
+    if (!root || !h?.start || !h.context.some(m => m.id === root.id)) return;
+    return { agent: agentId(), root: root.id, epoch: h.epoch, boundary: h.start,
+      lazy: (repliesByRoot().get(root.id)?.length ?? 0) > 24 };
+  }, Personal.threadPage, () => { void refresh(); }, error => notice.set(error));
   const threadRows = computed(() => {
     const root = reply();
     if (!root) return [];
@@ -464,7 +462,8 @@ function App(Personal: typeof native = native) {
       (m.role === "user" && ["paused", "unconfirmed", "failed", "interrupted"].includes(m.status))) ?? [];
     const replies = repliesByRoot().get(root.id) ?? [];
     const first = byId().get(root.id) ?? root;
-    return page?.start ? [...prior, ...replies] : [first, ...prior, ...replies];
+    const more = page ? page.start > 0 : earlier.current()?.lazy;
+    return more ? [...prior, ...replies] : [first, ...prior, ...replies];
   });
   // Short threads shrink to fit between the dismissal targets. Lists need a bounded viewport.
   const longThread = computed(() => threadRows().length > 24);
