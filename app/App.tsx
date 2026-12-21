@@ -17,7 +17,7 @@ import { Exchange, ExchangeLink, type ExchangeTarget } from "./Exchange";
 import { sessionProblem } from "./session-problem";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
-import { Storage, Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
+import { Storage, Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, lifecycle, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
 import { Button, Dialog, Input, Popover, Scrollbar, Tooltip } from "nsh/base";
 import { Application, currentWindow, Tray } from "nsh/desktop";
 import { Personal as native } from "personal/native";
@@ -183,6 +183,9 @@ function App(Personal: typeof native = native) {
   const { layout, compact, toggleRosterSize, Divider } =
     createSidePanels(() => viewport().width, () => panel() === "profile", rosterOpen, closePanel);
 
+  // Only ambient motion rests when the user switches apps. A working
+  // agent still shows its progress in a visible, inactive window.
+  const pauseIdleAvatar = computed(() => lifecycle() !== "active");
   const avatarActivity = computed(() => avatarState(state(), sending(), Boolean(connectionError())));
   let list: ListRef | undefined, replyList: ScrollRef | ListRef | undefined, mainInput: InputRef | undefined, replyInput: InputRef | undefined;
   // A virtualized row mounted later while browsing history should appear at rest.
@@ -1373,7 +1376,7 @@ function App(Personal: typeof native = native) {
       <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, pointerEvents: "none",
         backgroundColor: c.paper, maskImage: "linear-gradient(white, #ffffff88 40%, transparent)" }} />
       <If when={panel() !== "profile"}><View style={{ alignItems: "center", gap: 3 }}>
-        <View onFocusIn={() => avatarFocused.set(true)} onFocusOut={() => avatarFocused.set(false)}><Button testID="avatar" accessibilityLabel={t("打开助手面板", "Open agent panel")} onPress={() => { openProfile(); }}><Avatar name={state()?.settings.name} photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} id="header-avatar" size={56} state={avatarActivity()} engaged={avatarFocused()} /></Button></View>
+        <View onFocusIn={() => avatarFocused.set(true)} onFocusOut={() => avatarFocused.set(false)}><Button testID="avatar" accessibilityLabel={t("打开助手面板", "Open agent panel")} onPress={() => { openProfile(); }}><Avatar name={state()?.settings.name} photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} id="header-avatar" size={56} state={avatarActivity()} pauseIdle={pauseIdleAvatar()} engaged={avatarFocused()} /></Button></View>
         <Button disabled={state()?.setup !== "ready"} accessibilityLabel={t("编辑助手", "Edit agent")} hoverStyle={{ backgroundColor: c.bubble }} onPress={() => editing.set(appearance(agentId()) ?? null)} style={{ paddingHorizontal: 10, paddingVertical: 2, borderRadius: 12, backgroundColor: c.card }}><Text style={{ fontSize: 12, color: c.text }}>{state()?.settings.name ?? ""}</Text></Button>
       </View></If>
       <If when={viewport().width < 640}><View style={{ position: "absolute", left: 8, top: 46 }}>
@@ -1390,7 +1393,7 @@ function App(Personal: typeof native = native) {
         borderLeftWidth: 1, borderColor: profile.line, backgroundColor: dark() ? profile.background : "#fbfbfb" }}>
         <View style={{ alignItems: "center", paddingTop: 24, paddingHorizontal: 24, paddingBottom: 16 }}>
           <View style={{ position: "absolute", top: 44, right: 14 }}><Action label={t("关闭助手面板", "Close agent panel")} icon="×" shortcut="close" onPress={closePanel} /></View>
-          <Avatar photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} size={60} state={avatarActivity()} />
+          <Avatar photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} size={60} state={avatarActivity()} pauseIdle={pauseIdleAvatar()} />
           <Text style={{ fontSize: 21, fontWeight: "600", color: profile.text, numberOfLines: 1, maxWidth: "100%", marginTop: 4 }}>{current().settings.name}</Text>
           <If when={current().setup === "ready"} else={<Action label={t("选择新连接", "Change connection")} onPress={() => { closePanel(); migrating.set(true); }} />}>
             <EngineSummary value={current().settings} open={() => engineOpen.set(true)} />
