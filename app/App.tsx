@@ -6,6 +6,7 @@ import { createApprovalQueue } from "./approval";
 import { ApprovalQueue, type Decision } from "./ApprovalCard";
 import { t, localizeError } from "./i18n";
 import { Channel } from "./Channel";
+import { scheduleSearch } from "./search-refresh";
 import { visitDestination } from "./navigation";
 import { createThreadHistory } from "./thread-history";
 import { createDraftWriter } from "./draft-writer";
@@ -551,7 +552,7 @@ function App(Personal: typeof native = native) {
       panel.set("closed"); selected.set(""); notice.set(""); connectionError.set("");
     });
   }
-  function openSearch() { navigation++; searchOpen.set(true); }
+  function openSearch() { navigation++; prepareSearch(searchQuery()); searchOpen.set(true); }
   function closeSearch() { searchNavigation++; searchOpen.set(false); }
   function rosterState(a: Agent): AvatarState {
     if (a.id === agentId()) return avatarActivity();
@@ -580,23 +581,29 @@ function App(Personal: typeof native = native) {
   const searchRevision = computed(() => state()?.sequence);
   let searchList: ListRef | undefined, searchNavigation = 0;
   let lastQuery: string | undefined;
+  function prepareSearch(query: string) {
+    if (searchOpen() && query === searchQuery()) return;
+    if (lastQuery !== query) { results.set([]); selectedHit.set(""); searchNavigation++; }
+    lastQuery = query;
+    loadingSearch.set(true); searchError.set("");
+    searchQuery.set(query);
+  }
+  let refreshSearch: (() => void) | undefined;
   effect(() => {
     if (!searchOpen()) return;
     const query = searchQuery();
-    searchRevision();
-    let live = true;
-    if (lastQuery !== query) { results.set([]); selectedHit.set(""); }
-    lastQuery = query;
-    loadingSearch.set(true); searchError.set("");
-    const timer = setTimeout(async () => {
-      try {
-        const found = await Personal.workspaceSearch(query);
-        if (live) results.set(searchGroups().flatMap(([kind]) => found.filter(h => h.kind === kind)));
-      } catch (e) { if (live) { results.set([]); searchError.set(String(e)); } }
-      finally { if (live) loadingSearch.set(false); }
-    }, 60);
-    return () => { live = false; clearTimeout(timer); };
+    const search = scheduleSearch(
+      () => Personal.workspaceSearch(query),
+      found => {
+        results.set(searchGroups().flatMap(([kind]) => found.filter(h => h.kind === kind)));
+        searchError.set(""); loadingSearch.set(false);
+      },
+      error => { results.set([]); searchError.set(String(error)); loadingSearch.set(false); },
+    );
+    refreshSearch = search.refresh;
+    return () => { search.stop(); refreshSearch = undefined; };
   });
+  effect(() => { if (searchOpen()) { searchRevision(); refreshSearch?.(); } });
   function restoreSearchList(ref: ListRef) {
     searchList = ref;
     const index = hitIndex();
@@ -1349,7 +1356,7 @@ function App(Personal: typeof native = native) {
           cx.stroke(new Path2D("M16 9.5a6.5 6.5 0 1 1-13 0a6.5 6.5 0 1 1 13 0M14 14L19 19"));
         }} />
         <Input testID="agent-search-input" accessibilityLabel={t("搜索工作区", "Search workspace")} autoFocus value={searchQuery()}
-          onChange={e => searchQuery.set(e.value)} onCompositionChange={e => composing.set(e.composing)}
+          onChange={e => prepareSearch(e.value)} onCompositionChange={e => composing.set(e.composing)}
           placeholder={viewport().width < 575 ? t("搜索工作区…", "Search workspace…") : t("搜索 Agent、消息、事项或文件名…", "Search agents, messages, tasks or filenames…")} onSubmit={() => { void openHit(results()[hitIndex()]); }}
           style={{ flex: 1, height: 42, fontSize: 17, color: c.text }} />
         <If when={results().length && !composing()}><View style={{ ...row, gap: 3 }}>
