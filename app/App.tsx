@@ -11,7 +11,7 @@ import { createNavigation } from "./navigation";
 import { createThreadHistory } from "./thread-history";
 import { createDraftWriter } from "./draft-writer";
 import { createChannel } from "./channel-state";
-import { groupExchanges, peerOf } from "./exchange-groups";
+import { exchangeTimeline, groupExchanges, peerOf } from "./exchange-groups";
 import { Exchange, ExchangeLink, type ExchangeTarget } from "./Exchange";
 import { sessionProblem } from "./session-problem";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
@@ -433,22 +433,20 @@ function App(Personal: typeof native = native) {
   const indexed = computed(() => withContext(state()));
   const cards = computed(() => taskCards(indexed()));
   const localMessages = computed(() => state()?.messages ?? []);
-  const timeline = computed(() => {
-    const rows = localMessages();
-    if (!rows.some(m => m.exchangeFrom)) return rows;
-    // Remote rows arrive after the local transcript. Keep insertion order for ties.
-    return rows.map(m => ({ m, time: timestamp(m.at) ?? 0 }))
-      .sort((a, b) => a.time - b.time).map(entry => entry.m);
+  const localWindow = computed(() => {
+    const h = state()?.history;
+    return h?.start ? h.localCount : 0;
   });
-  const transcript = computed(() => timeline().filter(m =>
-    m.text || m.content?.length || (m.role === "user" && ["paused", "unconfirmed", "failed", "interrupted"].includes(m.status)) || cards().has(m.id)
-  ));
+  const timeline = computed(() => exchangeTimeline(localMessages(), localWindow(), m => timestamp(m.at) ?? 0));
+  const visibleMessage = (m: Message) =>
+    m.text || m.content?.length || (m.role === "user" && ["paused", "unconfirmed", "failed", "interrupted"].includes(m.status)) || cards().has(m.id);
   const exchangeMessages = computed(() => {
     const older = state()?.history?.context.filter(m => peerOf(m, agentId())) ?? [];
-    if (!older.length) return transcript();
-    return [...older, ...transcript()].sort((a, b) => (timestamp(a.at) ?? 0) - (timestamp(b.at) ?? 0));
+    const rows = timeline().all.filter(visibleMessage);
+    if (!older.length) return rows;
+    return [...older, ...rows].sort((a, b) => (timestamp(a.at) ?? 0) - (timestamp(b.at) ?? 0));
   });
-  const grouped = computed(() => groupExchanges(transcript(), agentId()));
+  const grouped = computed(() => groupExchanges(timeline().page.filter(visibleMessage), agentId()));
   const messages = () => grouped().rows;
   const threadMessages = computed(() => {
     const prior = state()?.history?.context ?? [];
@@ -674,7 +672,7 @@ function App(Personal: typeof native = native) {
     // Switching agents or leaving the requests channel mounts a new list.
     await new Promise<void>(resolve => setTimeout(resolve, 0));
     if (!mounted || ticket !== navigation || agentId() !== owner || !list) return false;
-    const index = messages().findIndex(m => m.id === id);
+    const index = grouped().indexOf(id);
     if (index < 0) return false;
     list.scrollToIndex({ index, viewPosition: 0.5, animated: false });
     highlightedMessage.set(id);
@@ -881,7 +879,7 @@ function App(Personal: typeof native = native) {
   }
   function Conversation(p: { owner: string }) {
     const owner = p.owner, anchor = positions.get(owner);
-    const index = anchor ? messages().findIndex(m => m.id === anchor.id) : -1;
+    const index = anchor ? grouped().indexOf(anchor.id) : -1;
     let measurement = 0;
     return (
       <List testID="messages" ref={ref => {
@@ -911,8 +909,12 @@ function App(Personal: typeof native = native) {
     const anchor = exchange()?.anchor;
     exchange.set(null);
     if (anchor) {
-      const index = messages().findIndex(m => m.id === anchor);
-      setTimeout(() => { if (index >= 0) list?.scrollToIndex({ index, viewPosition: 0.5, animated: false }); }, 0);
+      const ticket = navigation, owner = agentId();
+      setTimeout(() => {
+        if (!mounted || ticket !== navigation || owner !== agentId() || exchange()) return;
+        const index = grouped().indexOf(anchor);
+        if (index >= 0) list?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+      }, 0);
     }
   }
   function openProfile() { panel.set("profile"); }
