@@ -63,7 +63,7 @@ def running(binary, home, *, poll_seconds=.05):
                 proc.terminate()
 
 
-def seed(binary, home, count, *, thread=False, agents=1, exchanges=False):
+def seed(binary, home, count, *, thread=False, agents=1, exchanges=False, receipts=0):
     with running(binary, home) as rpc:
         agent = rpc("snapshot")[0]["main_agent_id"]
     with sqlite3.connect(home / "personal.sqlite") as db:
@@ -82,6 +82,14 @@ def seed(binary, home, count, *, thread=False, agents=1, exchanges=False):
                 for row in peer["messages"][::5]:
                     row.update(exchange_from=peer["id"], exchange_to=agent)
             data["members"][peer["id"]] = peer
+        # Ordinary desktop chat does not generate these. CLI / agent callers
+        # can accumulate one per request with an explicit idempotency key.
+        data["receipts"] = {
+            f"false:{agent}:prior-{i}": dict(
+                method="chat", result=None,
+                input=dict(agentId=agent, text="x" * 1024, request_id=f"prior-{i}"))
+            for i in range(receipts)
+        }
         write_legacy_workspace(db, data)
     return agent
 
@@ -93,12 +101,14 @@ def summary(samples):
                 median_bytes=statistics.median(size for _, size in samples))
 
 
-def measure(binary, count, repeats, *, thread=False, agents=1, exchanges=False, raw=False):
+def measure(binary, count, repeats, *, thread=False, agents=1, exchanges=False, receipts=0, raw=False):
     with tempfile.TemporaryDirectory() as folder:
         home = Path(folder)
-        agent = seed(binary, home, count, thread=thread, agents=agents, exchanges=exchanges)
+        agent = seed(binary, home, count, thread=thread, agents=agents, exchanges=exchanges, receipts=receipts)
         with running(binary, home) as rpc:
             samples = {name: [] for name in ("open", "unchanged", "rename", "refresh")}
+            if receipts:
+                samples.update(new_request=[], replay=[])
             for i in range(repeats + 1):
                 def sample(label, method, **args):
                     value, ms, size = rpc(method, agentId=agent, **args)
@@ -124,6 +134,10 @@ def measure(binary, count, repeats, *, thread=False, agents=1, exchanges=False, 
                 assert changed.get("snapshot", changed)["settings"]["name"] == name
                 if "snapshot" in page:
                     assert not changed["snapshot"]["messages"] and changed["reuse_exchanges"]
+                if receipts:
+                    args = dict(name=f"Unique {i}", request_id=f"new-{i}")
+                    assert sample("new_request", "rename_agent", **args) is True
+                    assert sample("replay", "rename_agent", **args) is True
             if raw:
                 return samples
             return {name: summary(values) for name, values in samples.items()}
@@ -162,6 +176,7 @@ if __name__ == "__main__":
     parser.add_argument("--thread", action="store_true", help="All replies refer to the first message")
     parser.add_argument("--agents", type=int, default=1, help="Independent histories of the same size")
     parser.add_argument("--exchanges", action="store_true", help="Every fifth peer row is a private exchange")
+    parser.add_argument("--receipts", type=int, default=0, help="Add historical request IDs and time write and replay")
     parser.add_argument("--startup", action="store_true", help="Time startup and restart instead of warm RPCs")
     parser.add_argument("--raw", action="store_true", help="Emit each [ms, bytes] pair instead of summaries")
     options = parser.parse_args()
@@ -169,12 +184,14 @@ if __name__ == "__main__":
         parser.error("counts, repeats and agents must be positive")
     if options.exchanges and options.agents < 2:
         parser.error("--exchanges requires --agents of at least 2")
-    if options.startup and (options.thread or options.agents != 1):
+    if options.receipts < 0:
+        parser.error("--receipts cannot be negative")
+    if options.startup and (options.thread or options.agents != 1 or options.receipts):
         parser.error("--startup uses one ordinary conversation")
     for n in options.counts:
         binary = options.daemon.resolve()
         result = (startup(binary, n, options.repeats, raw=options.raw) if options.startup else
                   measure(binary, n, options.repeats, thread=options.thread, agents=options.agents,
-                          exchanges=options.exchanges, raw=options.raw))
+                          exchanges=options.exchanges, receipts=options.receipts, raw=options.raw))
         print(json.dumps(dict(messages=n, runs=options.repeats, agents=options.agents,
-                              thread=options.thread, exchanges=options.exchanges, **result)), flush=True)
+                              thread=options.thread, exchanges=options.exchanges, receipts=options.receipts, **result)), flush=True)
