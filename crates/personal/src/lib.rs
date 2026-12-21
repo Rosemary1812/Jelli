@@ -246,6 +246,8 @@ pub struct Agent {
     #[serde(default)]
     pub mascot: String,
     #[serde(default)]
+    pub avatar_id: String,
+    #[serde(default)]
     pub tint: String,
     #[serde(default)]
     pub last_message: String,
@@ -383,7 +385,7 @@ pub struct Endpoint {
     pub address: String,
     pub token: String,
 }
-pub const DAEMON_PROTOCOL: u64 = 16;
+pub const DAEMON_PROTOCOL: u64 = 17;
 
 pub fn compatible_daemon(snapshot: &serde_json::Value) -> bool {
     snapshot["daemon_protocol"].as_u64().is_some_and(|version| version >= DAEMON_PROTOCOL)

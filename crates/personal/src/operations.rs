@@ -1,6 +1,55 @@
 use super::*;
 
 impl App {
+    fn avatar_path(&self, id: &str) -> Option<PathBuf> {
+        let dir = self.root.join("avatars");
+        if Uuid::parse_str(id).ok()?.to_string() != id || dir.is_symlink() {
+            return None;
+        }
+        Some(dir.join(format!("{id}.png")))
+    }
+
+    // Older clients omit avatarId. Only an explicit empty string restores the mascot.
+    pub fn update_avatar(&self, member: &mut Member, args: &Value) -> Result<(), String> {
+        let Some(value) = args.get("avatarId") else { return Ok(()) };
+        let id = value.as_str().ok_or("无效的头像编号")?;
+        if !id.is_empty() {
+            let path = self.avatar_path(id).ok_or("无效的头像编号")?;
+            // Keep the editor's staging link alive for retries until it closes.
+            if !path.exists() {
+                let dir = self.root.join("avatars/pending");
+                let crop = dir.join(format!("{id}.png"));
+                if dir.is_symlink() || crop.is_symlink() || !crop.is_file() {
+                    return Err("头像文件不可用，请重新选择图片".into());
+                }
+                fs::hard_link(crop, &path).map_err(|e| e.to_string())?;
+            }
+            if path.is_symlink() || !path.is_file() {
+                return Err("头像文件不可用，请重新选择图片".into());
+            }
+        }
+        id.clone_into(&mut member.avatar_id);
+        Ok(())
+    }
+
+    // The caller holds the database lock so another member cannot claim the file mid-cleanup.
+    fn remove_unused_avatar(&self, state: &Workspace, id: &str) {
+        if let Some(path) = self.avatar_path(id) {
+            if !state.members.values().any(|m| m.avatar_id == id) {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+
+    pub(super) fn cleanup_replaced_avatars(&self, before: &Workspace, after: &Workspace) {
+        for (key, member) in &before.members {
+            let id = &member.avatar_id;
+            if !id.is_empty() && after.members.get(key).is_none_or(|m| m.avatar_id != *id) {
+                self.remove_unused_avatar(after, id);
+            }
+        }
+    }
+
     pub fn mutate<T: Serialize + serde::de::DeserializeOwned>(
         &self,
         method: &str,
@@ -9,7 +58,7 @@ impl App {
         engine: Option<&str>,
         f: impl FnOnce(&mut Workspace) -> Result<T, String>,
     ) -> Result<T, String> {
-        self.edit(|w| {
+        let result = self.edit(|w| {
             if let Some(session) = args.get("session_id") {
                 let a = w.member(aid)?;
                 if *session != a.session || !a.owner_id.is_empty() {
@@ -42,7 +91,14 @@ impl App {
             w.receipts
                 .insert(key, json!({"method":method,"input":input,"result":result}));
             Ok(result)
-        })
+        });
+        if result.is_err() && matches!(method, "create_assistant" | "rename_agent") {
+            if let Some(id) = args["avatarId"].as_str() {
+                let db = self.db.lock().unwrap();
+                self.remove_unused_avatar(&db.state, id);
+            }
+        }
+        result
     }
 
     pub fn sessions(&self, args: &Value) -> Result<Value, String> {
