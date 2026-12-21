@@ -16,15 +16,15 @@
         <ellipse cx="28" cy="-12" rx="11" ry="21"/>
       </g>
     </g>
-    <g transform="translate(579 91) rotate(-5 145 75) scale(.99 1)" fill="#191719">
-      <path d="M-4 66 C-28 16 103 -1 116 20 Q121 30 98 58 C67 100 53 164 10 145 C-24 130 34 81 98 69 L96 73 C38 86 -4 136 16 140 C37 144 48 93 81 52 L105 24 C110 12 5 24 7 53 Q9 64 32 55 Q9 84 -4 66Z"/>
-      <path fill-rule="evenodd" d="M140 103 Q92 151 83 120 C73 88 137 49 131 82 Q127 99 101 106 Q96 133 142 97Z M102 101 Q124 88 124 78 Q119 73 102 101Z"/>
-      <path fill-rule="evenodd" d="M137 106 C151 43 212 -19 213 13 Q213 43 158 95 Q143 147 199 97 L197 104 C166 142 126 141 137 106Z M160 86 C192 52 212 17 206 12 Q198 8 160 86Z"/>
-      <path fill-rule="evenodd" transform="translate(49)" d="M137 106 C151 43 212 -19 213 13 Q213 43 158 95 Q143 147 199 97 L197 104 C166 142 126 141 137 106Z M160 86 C192 52 212 17 206 12 Q198 8 160 86Z"/>
-      <path d="M235 113 Q239 94 258 71 Q265 66 274 74 Q236 133 271 118 L311 97 Q222 163 235 113Z"/>
-      <ellipse cx="277" cy="53" rx="8" ry="12" transform="rotate(38 277 53)"/>
+    <g transform="translate(565 83)" fill="#191719">
+      <path d="M5 40 Q-4 12 55 12 Q99 12 99 38 L99 92 C99 169 -13 155 -3 103 C0 78 40 84 36 108 C30 144 57 142 56 111 L54 32 C53 6 17 74 5 40Z"/>
+      <path fill-rule="evenodd" d="M180 109 C187 144 104 161 104 97 C104 30 195 45 179 93 Q176 101 139 102 Q153 123 180 109Z M137 92 Q159 89 151 69 Q138 57 137 92Z"/>
+      <path d="M185 33 Q186 8 212 8 Q227 8 222 47 Q216 98 225 126 Q226 140 201 139 Q183 140 185 108Z"/>
+      <path transform="translate(45)" d="M185 33 Q186 8 212 8 Q227 8 222 47 Q216 98 225 126 Q226 140 201 139 Q183 140 185 108Z"/>
+      <path d="M276 80 C276 58 312 49 312 74 L316 124 Q319 139 296 139 Q274 139 276 119Z"/>
+      <circle cx="295" cy="32" r="21"/>
     </g>
-    <text x="600" y="288" font-size="22" fill="#191719" font-family="Helvetica,Arial,sans-serif" text-anchor="middle" letter-spacing=".6">A personal workspace for agents on macOS</text>
+    <text x="600" y="286" font-size="20" fill="#504943" font-family="Georgia,serif" text-anchor="middle" letter-spacing="2.9" font-style="normal">Agent Workspace  &#xB7;  macOS</text>
     <use href="#star" fill="#c24830" transform="translate(337 111) scale(0.78)"/>
     <use href="#star" fill="#c24830" transform="translate(354 88) scale(0.4)"/>
   </g>
