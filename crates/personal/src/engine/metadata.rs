@@ -1,5 +1,5 @@
 use super::*;
-use personal::EngineMetadata;
+use jelli::EngineMetadata;
 use std::io::Read;
 
 // Only accept a numeric version, never return arbitrary stdout or error messages.
@@ -20,11 +20,7 @@ fn version(binary: &str, kernel: &str) -> Option<String> {
     if kernel == "grok" {
         cmd.arg("--no-auto-update");
     }
-    for (key, _) in env::vars_os() {
-        if key.as_encoded_bytes().starts_with(b"PERSONAL_") {
-            cmd.env_remove(key);
-        }
-    }
+    clear_adapter_env(&mut cmd);
     let mut child = cmd
         .arg("--version")
         .process_group(0)

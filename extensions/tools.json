@@ -709,7 +709,7 @@
   },
   {
     "name": "present_ui",
-    "description": "展示自包含 HTML/CSS/JS 交互页面（源码放在 html 中）。无网络、外部资源、文件、弹窗或宿主权限；CSS/JS 内联，图片可用 data URI。页面通过 window.tidepool.submit(action, data) 提交（action 为字母开头的短标识，data 为最多 24 KB 的 JSON），用户确认后结果会回到原会话；window.tidepool.state 为初始或上次提交的状态。ui_id 留空创建，传入已有 ui_id 更新同一页面；每版仅提交一次，title 需提供可读摘要。",
+    "description": "展示自包含 HTML/CSS/JS 交互页面（源码放在 html 中）。无网络、外部资源、文件、弹窗或宿主权限；CSS/JS 内联，图片可用 data URI。页面通过 window.jelli.submit(action, data) 提交（action 为字母开头的短标识，data 为最多 24 KB 的 JSON），用户确认后结果会回到原会话；window.jelli.state 为初始或上次提交的状态。ui_id 留空创建，传入已有 ui_id 更新同一页面；每版仅提交一次，title 需提供可读摘要。",
     "inputSchema": {
       "type": "object",
       "properties": {

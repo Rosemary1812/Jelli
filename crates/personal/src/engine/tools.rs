@@ -10,7 +10,7 @@ fn schema(channel: bool) -> Value {
     serde_json::from_str(raw).unwrap()
 }
 pub fn is_channel() -> bool {
-    env::var_os("PERSONAL_CHANNEL_PROMPT").is_some()
+    jelli::env_os("JELLI_CHANNEL_PROMPT").is_some()
 }
 pub static SCHEMA: LazyLock<Value> = LazyLock::new(|| schema(is_channel()));
 // External engines receive only the private socket path, not adapter credentials.
@@ -18,31 +18,54 @@ pub fn socket_name() -> &'static str {
     if is_channel() { "channel-mcp" } else { "mcp" }
 }
 pub fn call(method: &str, args: Value) -> Result<Value> {
-    let url = env::var("PERSONAL_ENDPOINT")?;
+    let url = jelli::env_var("JELLI_ENDPOINT")?;
     let address = url
         .strip_prefix("http://")
         .and_then(|s| s.strip_suffix("/rpc"))
         .ok_or("无效的工作区地址")?;
-    let endpoint = personal::Endpoint {
+    let endpoint = jelli::Endpoint {
         address: address.into(),
-        token: env::var("PERSONAL_ENGINE_TOKEN")?,
+        token: jelli::env_var("JELLI_ENGINE_TOKEN")?,
     };
-    Ok(personal::call_with_timeout(
+    Ok(jelli::call_with_timeout(
         &endpoint,
         method,
         args,
         Duration::from_secs(300),
     )?)
 }
+fn tool_name(name: &str) -> &str {
+    for prefix in ["mcp__jelli__", "mcp__personal__", "mcp__tidepool__"] {
+        if let Some(tool) = name.strip_prefix(prefix) {
+            return tool;
+        }
+    }
+    name
+}
+
+#[test]
+fn accepts_only_known_mcp_namespaces() {
+    for name in [
+        "agent_list",
+        "mcp__jelli__agent_list",
+        "mcp__personal__agent_list",
+        "mcp__tidepool__agent_list",
+    ] {
+        assert_eq!(tool_name(name), "agent_list");
+    }
+    assert_eq!(tool_name("mcp__other__agent_list"), "mcp__other__agent_list");
+}
+
 fn invoke(params: &Value, report: bool) -> Result<String> {
     let name = required(params, "name")?;
+    let name = tool_name(&name);
     if !items(&SCHEMA).any(|t| t["name"] == name) {
         return Err("未知的 Jelli 工具".into());
     }
     if report {
         emit(json!({"type":"tool_execution_start","toolName":name}));
     }
-    Ok(call(&name, params.get("arguments").cloned().unwrap_or(json!({})))?.to_string())
+    Ok(call(name, params.get("arguments").cloned().unwrap_or(json!({})))?.to_string())
 }
 pub(super) fn dynamic(tx: mpsc::Sender<Event>, rid: Value, p: Value) {
     thread::spawn(move || {
@@ -87,7 +110,7 @@ fn handle(mut socket: UnixStream) -> Result<()> {
 pub fn bridge() -> Result<tempfile::TempDir> {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::Builder::new()
-        .prefix("tidepool-")
+        .prefix("jelli-")
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in("/tmp")?;
     let listener = UnixListener::bind(dir.path().join(socket_name()))?;
@@ -123,7 +146,7 @@ pub fn mcp(address: Option<&Path>) -> Result<()> {
         let mut reply = json!({"jsonrpc":"2.0","id":v["id"]});
         reply["result"] = match field(&v, "method") {
             "initialize" => {
-                json!({"protocolVersion":p["protocolVersion"],"capabilities":{"tools":{}},"serverInfo":{"name":"personal","version":"1"}})
+                json!({"protocolVersion":p["protocolVersion"],"capabilities":{"tools":{}},"serverInfo":{"name":"jelli","version":"1"}})
             }
             "ping" => json!({}),
             "tools/list" => {

@@ -82,7 +82,7 @@ impl Turn {
             _ => unreachable!(),
         };
         peer.deadline = Some(Instant::now() + Duration::from_secs(60));
-        peer.send(json!({"id":"init","method":"initialize","params":{"clientInfo":{"name":"personal_workspace","version":"1"},"capabilities":{"experimentalApi":true}}}))?;
+        peer.send(json!({"id":"init","method":"initialize","params":{"clientInfo":{"name":"jelli","version":"1"},"capabilities":{"experimentalApi":true}}}))?;
         let schema = schema_id();
         let isolated = tools::is_channel();
         let mut thread = String::new();
@@ -123,7 +123,7 @@ impl Turn {
                 "" if rid == "init" && thread.is_empty() => {
                     peer.send(json!({"method":"initialized","params":{}}))?;
                     let mut opts = json!({"cwd":env::current_dir()?,"approvalPolicy":policy,"approvalsReviewer":reviewer,"sandbox":sandbox,"developerInstructions":system});
-                    if let Ok(model) = env::var("PERSONAL_CODEX_MODEL")
+                    if let Ok(model) = jelli::env_var("JELLI_CODEX_MODEL")
                         && !model.is_empty()
                     {
                         opts["model"] = json!(model)
@@ -163,7 +163,7 @@ impl Turn {
                     thread = required(&r["thread"], "id")?;
                     if !isolated { self.save(&thread, json!({"tool_schema":schema,"reported_total":total}))?; }
                     let mut params = json!({"threadId":thread,"input":[{"type":"text","text":message}]});
-                    if let Ok(effort) = env::var("PERSONAL_THINKING_EFFORT")
+                    if let Ok(effort) = jelli::env_var("JELLI_THINKING_EFFORT")
                         && !effort.is_empty()
                     {
                         params["effort"] = json!(effort)
@@ -253,11 +253,11 @@ impl Turn {
         }
     }
     pub(super) fn claude_args(&self, address: &Path, system: &str) -> Result<Vec<String>> {
-        let mcp = json!({"mcpServers":{"personal":tools::server(address)?}});
+        let mcp = json!({"mcpServers":{"jelli":tools::server(address)?}});
         let path = address.with_file_name("system-prompt.txt");
         fs::write(&path, system)?;
         let allowed = items(&tools::SCHEMA)
-            .map(|t| format!("mcp__personal__{}", field(t, "name")))
+            .map(|t| format!("mcp__jelli__{}", field(t, "name")))
             .collect::<Vec<_>>()
             .join(",");
         let mut args = [
@@ -293,7 +293,7 @@ impl Turn {
         if tools::is_channel() {
             args.extend(["--tools".into(), String::new()]);
         }
-        if let Ok(model) = env::var("PERSONAL_CLAUDE_MODEL")
+        if let Ok(model) = jelli::env_var("JELLI_CLAUDE_MODEL")
             && !model.is_empty()
         {
             args.push("--model".into());

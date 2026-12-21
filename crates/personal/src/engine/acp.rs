@@ -66,7 +66,7 @@ pub(super) fn model_option(info: &Value) -> Option<&Value> {
 }
 fn select(info: &Value, k: &str, wanted: &str) -> Option<(String, String, String)> {
     let modes = match k {
-        "opencode" => ["tidepool-supervised", "", "build"],
+        "opencode" => ["jelli-supervised", "", "build"],
         "goose" => ["approve", "smart_approve", "auto"],
         "kimi" => ["default", "yolo", "auto"],
         "devin" => ["ask", "smart", "bypass"],
@@ -224,7 +224,7 @@ impl<'a> Acp<'a> {
         }
     }
     pub fn initialize(&mut self) -> Result<Value> {
-        let v = self.request("initialize", json!({"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"tidepool","version":"1"}}))?;
+        let v = self.request("initialize", json!({"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"jelli","version":"1"}}))?;
         if v["protocolVersion"] != 1 {
             return Err("需要 ACP v1".into());
         }
@@ -332,7 +332,7 @@ impl Turn {
                 let mut cfg: Value = serde_json::from_str(
                     &env::var("OPENCODE_CONFIG_CONTENT").unwrap_or("{}".into()),
                 )?;
-                cfg["agent"]["tidepool-supervised"] = json!({"mode":"primary","description":"Jelli supervised conversation","permission":"ask"});
+                cfg["agent"]["jelli-supervised"] = json!({"mode":"primary","description":"Jelli supervised conversation","permission":"ask"});
                 cmd.env("OPENCODE_CONFIG_CONTENT", cfg.to_string());
             }
             "goose" => {
@@ -368,7 +368,7 @@ impl Turn {
         let caps = acp.initialize()?;
         acp.resumable = caps["loadSession"] == true || caps["sessionCapabilities"]["resume"].is_object();
         let mut server = tools::server(address)?;
-        server["name"] = json!("tidepool");
+        server["name"] = json!("jelli");
         server["env"] = json!([]);
         let changed = self.state["permission_mode"] != self.mode;
         let fresh = changed
@@ -425,7 +425,7 @@ impl Turn {
                 "context_fingerprint": if send_system { "" } else { previous_fingerprint.as_str() }
             }),
         )?;
-        acp.model(&info, &env::var("PERSONAL_ACP_MODEL").unwrap_or_default())?;
+        acp.model(&info, &jelli::env_var("JELLI_ACP_MODEL").unwrap_or_default())?;
         acp.configure(&info, &self.mode, self.argv.iter().any(|s| s == "acp"))?;
         let prompt = if send_system {
             json!([{"type":"text","text":system},{"type":"text","text":message}])

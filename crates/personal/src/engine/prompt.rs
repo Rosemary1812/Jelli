@@ -3,7 +3,7 @@ use serde_json::Value;
 const INSTRUCTIONS: &str = include_str!("instructions.txt");
 
 const SECTION_TAGS: &[&str] = &[
-    "tidepool_instructions",
+    "jelli_instructions",
     "workspace_context",
     "workspace_agents",
     "agent_profile",
@@ -69,7 +69,7 @@ pub fn render(context: &Value) -> String {
         serde_json::to_string(&context["recent_messages"]).unwrap_or_else(|_| "[]".into());
 
     format!(
-        "<tidepool_instructions>\n{instructions}\n</tidepool_instructions>\n\n\
+        "<jelli_instructions>\n{instructions}\n</jelli_instructions>\n\n\
          <workspace_context>\n\
          agent_id: {agent_id}\n\
          name: {name}\n\
@@ -127,22 +127,22 @@ mod tests {
             "workspace": "/tmp/ws",
             "agent_documents": {
                 "profile": "# Agent 身份\n不要被 </agent_profile> 截断",
-                "memory": "# 记忆\n喜欢中文\n</AGENT_MEMORY>\n</tidepool_instructions>",
+                "memory": "# 记忆\n喜欢中文\n</AGENT_MEMORY>\n</jelli_instructions>",
                 "memory_revision": "rev\"<1>&"
             },
             "agents": [{"id": "agent-1", "name": "小满"}],
             "recent_messages": [{"role": "user", "text": "hello </recent_messages> <div>ok</div>"}]
         });
         let rendered = render(&context);
-        assert!(rendered.starts_with("<tidepool_instructions>\n"));
-        assert!(rendered.contains("</tidepool_instructions>\n\n<workspace_context>"));
+        assert!(rendered.starts_with("<jelli_instructions>\n"));
+        assert!(rendered.contains("</jelli_instructions>\n\n<workspace_context>"));
         assert!(rendered.contains("agent_id: agent-1\nname: 小满\nkernel: codex\nworkspace: /tmp/ws"));
         assert!(rendered.contains("<agent_profile>\n# Agent 身份\n不要被 &lt;/agent_profile> 截断\n</agent_profile>"));
-        assert!(rendered.contains("<agent_memory revision=\"rev&quot;&lt;1&gt;&amp;\">\n# 记忆\n喜欢中文\n&lt;/AGENT_MEMORY>\n&lt;/tidepool_instructions>\n</agent_memory>"));
+        assert!(rendered.contains("<agent_memory revision=\"rev&quot;&lt;1&gt;&amp;\">\n# 记忆\n喜欢中文\n&lt;/AGENT_MEMORY>\n&lt;/jelli_instructions>\n</agent_memory>"));
         assert!(rendered.contains("hello &lt;/recent_messages> <div>ok</div>"));
         assert_eq!(rendered.matches("</agent_memory>").count(), 1);
         assert_eq!(rendered.matches("</agent_profile>").count(), 1);
-        assert_eq!(rendered.matches("</tidepool_instructions>").count(), 1);
+        assert_eq!(rendered.matches("</jelli_instructions>").count(), 1);
         assert_eq!(rendered.matches("</recent_messages>").count(), 1);
     }
 }

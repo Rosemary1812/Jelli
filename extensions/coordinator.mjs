@@ -1,14 +1,14 @@
 import { readFileSync } from "node:fs";
-const endpoint = process.env.PERSONAL_ENDPOINT;
-const token = process.env.PERSONAL_ENGINE_TOKEN;
+const endpoint = (process.env.JELLI_ENDPOINT ?? process.env.PERSONAL_ENDPOINT);
+const token = (process.env.JELLI_ENGINE_TOKEN ?? process.env.PERSONAL_ENGINE_TOKEN);
 async function call(method, args, signal) {
   const response = await fetch(endpoint, {method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},body:JSON.stringify({method,args}),signal});
   const body = await response.json();
   if (body.error) throw new Error(body.error);
   return body.result;
 }
-const channelPrompt = process.env.PERSONAL_CHANNEL_PROMPT;
-const tools=JSON.parse(channelPrompt ? process.env.PERSONAL_CHANNEL_TOOLS : readFileSync(new URL("./tools.json",import.meta.url),"utf8"));
+const channelPrompt = (process.env.JELLI_CHANNEL_PROMPT ?? process.env.PERSONAL_CHANNEL_PROMPT);
+const tools=JSON.parse(channelPrompt ? (process.env.JELLI_CHANNEL_TOOLS ?? process.env.PERSONAL_CHANNEL_TOOLS) : readFileSync(new URL("./tools.json",import.meta.url),"utf8"));
 export default function coordinator(pi){
   for(const {name,description,inputSchema} of tools){
     pi.registerTool({name,label:name,description,parameters:inputSchema,async execute(_id,args,signal){

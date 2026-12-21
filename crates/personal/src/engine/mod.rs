@@ -57,7 +57,7 @@ fn command(k: &str, s: &Value) -> Result<Vec<String>> {
     let all = presets();
     let row = items(&all).find(|p| p["kernel"] == k).ok_or("未知的内核")?;
     let mut argv: Vec<String> = serde_json::from_value(row["argv"].clone())?;
-    if let Ok(path) = env::var(format!("PERSONAL_{}", k.to_uppercase()))
+    if let Ok(path) = jelli::env_var(&format!("JELLI_{}", k.to_uppercase()))
         && !path.is_empty()
     {
         argv[0] = path
@@ -74,6 +74,19 @@ fn command(k: &str, s: &Value) -> Result<Vec<String>> {
         }
     }
     Ok(argv)
+}
+
+// Only the bridge receives RPC credentials. Strip legacy names too.
+fn clear_adapter_env(cmd: &mut Command) {
+    for (key, _) in env::vars_os() {
+        let bytes = key.as_encoded_bytes();
+        if bytes.starts_with(b"JELLI_")
+            || bytes.starts_with(b"PERSONAL_")
+            || bytes.starts_with(b"TIDEPOOL_")
+        {
+            cmd.env_remove(key);
+        }
+    }
 }
 
 enum Event {
@@ -133,12 +146,8 @@ impl Peer {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .process_group(0);
-        for (key, _) in env::vars_os() {
-            if key.as_encoded_bytes().starts_with(b"PERSONAL_") {
-                cmd.env_remove(key);
-            }
-        }
-        cmd.env("TIDEPOOL_ENGINE", "1");
+        clear_adapter_env(&mut cmd);
+        cmd.env("JELLI_ENGINE", "1").env("TIDEPOOL_ENGINE", "1");
         if probe.is_some() {
             cmd.stderr(Stdio::null());
         }
@@ -304,7 +313,7 @@ impl Turn {
         Ok(())
     }
     fn run(&mut self, message: &str) -> Result<()> {
-        let context = match env::var("PERSONAL_CHANNEL_PROMPT") {
+        let context = match jelli::env_var("JELLI_CHANNEL_PROMPT") {
             Ok(prompt) => json!({"system_prompt":prompt}),
             Err(_) => tools::call("context", json!({}))?,
         };
@@ -370,17 +379,17 @@ impl Turn {
     }
 }
 pub fn run() -> Result<()> {
-    let kernel = env::var("PERSONAL_KERNEL")?;
-    let mode = env::var("PERSONAL_PERMISSION_MODE")?;
+    let kernel = jelli::env_var("JELLI_KERNEL")?;
+    let mode = jelli::env_var("JELLI_PERMISSION_MODE")?;
     if !matches!(mode.as_str(), "ask" | "auto" | "full") {
         return Err("未知的对话权限".into());
     }
     let argv = command(
         &kernel,
-        &json!({"codex_path":env::var("PERSONAL_CODEX").ok(),"acp_command":env::var("PERSONAL_ACP_COMMAND").ok(),"acp_args":serde_json::from_str::<Value>(&env::var("PERSONAL_ACP_ARGS")?)?}),
+        &json!({"codex_path":jelli::env_var("JELLI_CODEX").ok(),"acp_command":jelli::env_var("JELLI_ACP_COMMAND").ok(),"acp_args":serde_json::from_str::<Value>(&jelli::env_var("JELLI_ACP_ARGS")?)?}),
     )?;
-    let binding = uuid::Uuid::parse_str(&env::var("PERSONAL_AGENT_SESSION")?)?.to_string();
-    let path = PathBuf::from(env::var_os("PERSONAL_AGENT_DIR").ok_or("缺少内核目录")?)
+    let binding = uuid::Uuid::parse_str(&jelli::env_var("JELLI_AGENT_SESSION")?)?.to_string();
+    let path = PathBuf::from(jelli::env_os("JELLI_AGENT_DIR").ok_or("缺少内核目录")?)
         .join(format!("{kernel}-{binding}.json"));
     let state = if path.exists() {
         serde_json::from_slice(&fs::read(&path)?)?

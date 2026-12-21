@@ -46,7 +46,7 @@ impl Peer {
         Ok(v.get("result").ok_or("连接请求失败")?.clone())
     }
     pub(super) fn codex_init(&mut self) -> Result<()> {
-        self.result(json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"tidepool","version":"1"}}}))?;
+        self.result(json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"jelli","version":"1"}}}))?;
         self.send(json!({"method":"initialized","params":{}}))?;
         Ok(())
     }
