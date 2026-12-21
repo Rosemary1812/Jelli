@@ -50,6 +50,14 @@ pub fn open(conn: &Connection, root: &Path) -> Result<Workspace> {
         member.history_epoch = state.sequence;
     }
     save(&tx, previous.as_ref(), &mut state)?;
+    // Older clients keyed channel receipts by the then-current main agent.
+    // Keep those IDs intact, including receipts for agents since removed.
+    // Index the JSON string so request IDs containing NUL remain distinct.
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS workspace_channel_requests
+         ON workspace_receipts(body -> '$.input.request_id')
+         WHERE json_extract(body,'$.method')='channel_send'",
+    )?;
     tx.commit()?;
     Ok(state)
 }
@@ -97,6 +105,20 @@ fn load(conn: &Connection) -> Result<Workspace> {
     }
     state.member(&state.main)?;
     Ok(state)
+}
+
+pub fn channel_receipt_id(
+    conn: &Connection,
+    request: &str,
+) -> std::result::Result<Option<String>, String> {
+    conn.query_row(
+        "SELECT id FROM workspace_receipts
+         WHERE json_extract(body,'$.method')='channel_send' AND body -> '$.input.request_id'=?",
+        [json!(request).to_string()],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(|e| e.to_string())
 }
 
 pub fn receipt(conn: &Connection, key: &str) -> std::result::Result<Option<Value>, String> {
@@ -303,6 +325,35 @@ mod tests {
             controls: Default::default(),
             connections: Default::default(),
         }
+    }
+
+    #[test]
+    fn channel_retries_follow_the_workspace_even_after_the_previous_main_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = fixture(dir.path(), 1);
+        let request = "old:\0channel";
+        let args = json!({"request_id":request,"text":"hello"});
+        {
+            let db = app.db.lock().unwrap();
+            let receipt = json!({"method":"channel_send","input":args,"result":"original"});
+            db.conn
+                .execute(
+                    "INSERT INTO workspace_receipts VALUES(?,?)",
+                    (format!("false:former:{request}"), receipt.to_string()),
+                )
+                .unwrap();
+        }
+        let send = |agent: &str, input: &Value| {
+            app.mutate("channel_send", input, agent, None, |_| Ok("new".to_owned()))
+        };
+        let before = app.db.lock().unwrap().state.sequence;
+        assert_eq!(send("current", &args).unwrap(), "original");
+        assert!(send("current", &json!({"request_id":request,"text":"changed"})).is_err());
+        assert_eq!(app.db.lock().unwrap().state.sequence, before);
+        let second = json!({"request_id":"old:\0other","text":"hello"});
+        assert_eq!(send("current", &second).unwrap(), "new");
+        assert_eq!(send("next", &second).unwrap(), "new");
+        assert_eq!(app.db.lock().unwrap().state.sequence, before + 1);
     }
 
     #[test]

@@ -75,7 +75,11 @@ impl App {
                 .as_str()
                 .filter(|s| !s.trim().is_empty() && s.len() <= 160)
                 .ok_or("无效请求编号")?;
-            let key = format!("{}:{aid}:{key}", engine.is_some());
+            let key = if method == "channel_send" {
+                storage::channel_receipt_id(&db.conn, key)?.unwrap_or_else(|| format!("channel:{key}"))
+            } else {
+                format!("{}:{aid}:{key}", engine.is_some())
+            };
             let mut input = args.clone();
             if method.starts_with("routine_") && input["implicit_version"] == true {
                 input.as_object_mut().unwrap().remove("version");
