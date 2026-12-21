@@ -34,7 +34,7 @@
 
 ```sh
 git clone --filter=blob:none --no-checkout https://github.com/longbridge/nsh.git toolchain/nsh
-git -C toolchain/nsh checkout --detach 0848aa0990c132c5c81b75613d60603fa1ef10b0
+git -C toolchain/nsh checkout --detach 176d9d716c55a496c949b7ee0dac5c322fdeab71
 (cd toolchain/nsh && RUSTUP_TOOLCHAIN=stable cargo build --locked -p nsh-cli)
 ./scripts/personal run
 ```
