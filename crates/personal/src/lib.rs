@@ -246,6 +246,8 @@ pub struct Agent {
     #[serde(default)]
     pub mascot: String,
     #[serde(default)]
+    pub avatar_id: String,
+    #[serde(default)]
     pub tint: String,
     #[serde(default)]
     pub last_message: String,
@@ -383,8 +385,8 @@ pub struct Endpoint {
     pub address: String,
     pub token: String,
 }
-// Protocol 16 supports session recovery but has no desktop pages or change waits.
-pub const DAEMON_PROTOCOL: u64 = 17;
+// Protocol 17 supports custom avatars but has no desktop pages or change waits.
+pub const DAEMON_PROTOCOL: u64 = 18;
 
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]

@@ -8,6 +8,7 @@ nsh-core = { version = "=0.10.1", path = "../../toolchain/nsh/crates/nsh-core" }
 personal = { path = "../../crates/personal", features = ["native"] }
 serde_json = "1"
 uuid = { version = "1", features = ["v4"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 nsh-platform-macos = { version = "=0.10.1", path = "../../toolchain/nsh/crates/nsh-platform-macos", default-features = false }

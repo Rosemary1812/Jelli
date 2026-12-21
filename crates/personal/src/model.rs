@@ -111,6 +111,8 @@ pub struct Member {
     #[serde(default)]
     pub mascot: String,
     #[serde(default)]
+    pub avatar_id: String,
+    #[serde(default)]
     pub tint: String,
     pub id: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -170,6 +172,7 @@ impl Member {
         Self {
             id: id(),
             mascot: String::new(),
+            avatar_id: String::new(),
             tint: String::new(),
             owner_id: String::new(),
             worktree: None,
@@ -306,6 +309,7 @@ impl Member {
         Agent {
             error: self.error.clone(),
             mascot: self.mascot.clone(),
+            avatar_id: self.avatar_id.clone(),
             tint: self.tint.clone(),
             last_incoming_id: self.chat_messages().rev().find(|m| {
                 m.role == "assistant" && m.status == "sent" && !exchange::private(m)

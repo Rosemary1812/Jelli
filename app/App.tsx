@@ -500,6 +500,10 @@ function App(Personal: typeof native = native) {
     const kind = appearance(id)?.mascot;
     return kind && Object.prototype.hasOwnProperty.call(mascots, kind) ? kind as Mascot : mascotForAgent(id, state()?.rosterId || mainAgentId());
   }
+  function agentPhoto(id: string) {
+    const avatarId = appearance(id)?.avatarId;
+    return avatarId ? Personal.avatarPath(avatarId) : undefined;
+  }
   const agentTint = (id: string) => mascotTint(agentMascot(id), appearance(id)?.tint);
   const orderApprovals = createApprovalQueue();
   const approvals = computed(() => orderApprovals(state()?.approvals.filter(a => a.status === "pending") ?? []));
@@ -849,7 +853,7 @@ function App(Personal: typeof native = native) {
       tooltip={small() ? <Tooltip placement="right" delay={220} style={{ width: 268, paddingHorizontal: 10, paddingVertical: 9, gap: 4,
         borderRadius: 13, borderWidth: 1, borderColor: c.line, backgroundColor: c.card, boxShadow: "0 4px 14px rgba(0,0,0,0.10)" }}>
         <View testID={`agent-preview-${p.agent().name}`} style={{ ...row, gap: 5 }}>
-          <Avatar id={`preview-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={18} state={rosterState(p.agent())} static />
+          <Avatar id={`preview-avatar-${p.agent().id}`} name={p.agent().name} photo={agentPhoto(p.agent().id)} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={18} state={rosterState(p.agent())} static />
           <Text style={{ flexShrink: 1, color: c.text, fontSize: 14, fontWeight: "600", numberOfLines: 1 }}>{p.agent().name}</Text>
         </View>
         <Text style={{ color: c.muted, fontSize: 14, lineHeight: 19, numberOfLines: 2 }}>{summary()}</Text>
@@ -858,7 +862,7 @@ function App(Personal: typeof native = native) {
       style={{ flexDirection: p.primary || small() ? "column" : "row", alignItems: "center", gap: 9, padding: small() ? 5 : 10, minHeight: small() ? 52 : 66, borderRadius: small() ? 13 : 16, backgroundColor: selected() ? c.rosterSelected : "transparent", alignSelf: p.primary || small() ? "center" : "stretch", width: small() ? 52 : p.primary ? 108 : undefined }}>
       <View style={{ width: slot(), height: slot() }}>
         <View style={{ position: "absolute", top: inset(), left: inset() }}>
-          <Avatar id={`roster-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={size()} state={rosterState(p.agent())} rosterPointer={pointer()} pauseIdle />
+          <Avatar id={`roster-avatar-${p.agent().id}`} name={p.agent().name} photo={agentPhoto(p.agent().id)} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={size()} state={rosterState(p.agent())} rosterPointer={pointer()} pauseIdle />
         </View>
         <If when={marker() && (small() || p.primary)}><View testID={`corner-${marker()}-${p.agent().id}`} style={{ position: "absolute", right: 1, bottom: 1, width: 12, height: 12, borderRadius: 6, borderWidth: 2, borderColor: selected() ? c.rosterSelected : rosterBackground(), backgroundColor: dotColor() }} /></If>
       </View>
@@ -875,7 +879,7 @@ function App(Personal: typeof native = native) {
     return state()?.agents.find(a => a.id === id)?.name;
   }
   function identity(id: string) {
-    return { name: agentName(id) ?? t("已移除的 Agent", "Removed agent"), mascot: agentMascot(id), tint: agentTint(id) };
+    return { name: agentName(id) ?? t("已移除的 Agent", "Removed agent"), photo: agentPhoto(id), mascot: agentMascot(id), tint: agentTint(id) };
   }
   function Conversation(p: { owner: string }) {
     const owner = p.owner, anchor = positions.get(owner);
@@ -1356,7 +1360,7 @@ function App(Personal: typeof native = native) {
       </View>
     </View></If>
     <If when={!channel.active()} else={<Channel channel={channel} width={width()} fontSize={appSettings.fontSize()} narrow={viewport().width < 640}
-      name={agentName} mascot={agentMascot} tint={agentTint} participants={roster().map(a => a.id)}
+      name={agentName} photo={agentPhoto} mascot={agentMascot} tint={agentTint} participants={roster().map(a => a.id)}
       toggleRoster={() => rosterOpen.set(!rosterOpen())} composition={value => composing.set(value)} />}>
     <View onLayout={e => chatColumn.set({ x: e.bounds.origin.x, width: e.bounds.size.width })} style={{ flex: 1 }}>
     <If when={exchange()} else={<View style={{ flex: 1 }}>
@@ -1383,7 +1387,7 @@ function App(Personal: typeof native = native) {
       <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, pointerEvents: "none",
         backgroundColor: c.paper, maskImage: "linear-gradient(white, #ffffff88 40%, transparent)" }} />
       <If when={panel() !== "profile"}><View style={{ alignItems: "center", gap: 3 }}>
-        <View onFocusIn={() => avatarFocused.set(true)} onFocusOut={() => avatarFocused.set(false)}><Button testID="avatar" accessibilityLabel={t("打开助手面板", "Open agent panel")} onPress={() => { openProfile(); }}><Avatar name={state()?.settings.name} mascot={agentMascot(agentId())} tint={agentTint(agentId())} id="header-avatar" size={56} state={avatarActivity()} engaged={avatarFocused()} /></Button></View>
+        <View onFocusIn={() => avatarFocused.set(true)} onFocusOut={() => avatarFocused.set(false)}><Button testID="avatar" accessibilityLabel={t("打开助手面板", "Open agent panel")} onPress={() => { openProfile(); }}><Avatar name={state()?.settings.name} photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} id="header-avatar" size={56} state={avatarActivity()} engaged={avatarFocused()} /></Button></View>
         <Button disabled={state()?.setup !== "ready"} accessibilityLabel={t("编辑助手", "Edit agent")} hoverStyle={{ backgroundColor: c.bubble }} onPress={() => editing.set(appearance(agentId()) ?? null)} style={{ paddingHorizontal: 10, paddingVertical: 2, borderRadius: 12, backgroundColor: c.card }}><Text style={{ fontSize: 12, color: c.text }}>{state()?.settings.name ?? ""}</Text></Button>
       </View></If>
       <If when={viewport().width < 640}><View style={{ position: "absolute", left: 8, top: 46 }}>
@@ -1400,7 +1404,7 @@ function App(Personal: typeof native = native) {
         borderLeftWidth: 1, borderColor: profile.line, backgroundColor: dark() ? profile.background : "#fbfbfb" }}>
         <View style={{ alignItems: "center", paddingTop: 24, paddingHorizontal: 24, paddingBottom: 16 }}>
           <View style={{ position: "absolute", top: 44, right: 14 }}><Action label={t("关闭助手面板", "Close agent panel")} icon="×" shortcut="close" onPress={closePanel} /></View>
-          <Avatar mascot={agentMascot(agentId())} tint={agentTint(agentId())} size={60} state={avatarActivity()} />
+          <Avatar photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} size={60} state={avatarActivity()} />
           <Text style={{ fontSize: 21, fontWeight: "600", color: profile.text, numberOfLines: 1, maxWidth: "100%", marginTop: 4 }}>{current().settings.name}</Text>
           <If when={current().setup === "ready"} else={<Action label={t("选择新连接", "Change connection")} onPress={() => { closePanel(); migrating.set(true); }} />}>
             <EngineSummary value={current().settings} open={() => engineOpen.set(true)} />
@@ -1440,17 +1444,17 @@ function App(Personal: typeof native = native) {
       </View>
       <If when={state()?.setup === "ready"}><Composer inReply /></If>
     </Dialog></If>
-    <If when={engineOpen() && state()}><AgentEngineEditor client={Personal} refresh={readSnapshot} manage={resume => appSettings.open("engines", resume)} agentId={agentId()} viewport={viewport()} mascot={agentMascot(agentId())} tint={agentTint(agentId())} value={state()?.settings ?? defaultSettings} close={() => engineOpen.set(false)} /></If>
+    <If when={engineOpen() && state()}><AgentEngineEditor client={Personal} refresh={readSnapshot} manage={resume => appSettings.open("engines", resume)} agentId={agentId()} viewport={viewport()} photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} value={state()?.settings ?? defaultSettings} close={() => engineOpen.set(false)} /></If>
     <If when={creating()}>{animal => <IdentityEditor client={Personal} viewport={viewport()} mascot={animal()} tint={mascots[animal()].fill} name=""
       mainKernel={appearance(mainAgentId())?.kernel ?? ""}
-      save={async (name, mascot, tint, engine) => {
-        const id = await Personal.createAssistant(name, mascot, tint, engine);
+      save={async (name, mascot, tint, engine, photo) => {
+        const id = await Personal.createAssistant(name, mascot, tint, engine, photo ?? "");
         await polling;
         openAgent(id);
       }} close={() => creating.set(null)} />}</If>
-    <If when={editing()}>{target => <IdentityEditor client={Personal} viewport={viewport()} mascot={agentMascot(target().id)} tint={agentTint(target().id)} name={target().name}
-      save={async (name, mascot, tint) => {
-        await Personal.renameAgent(target().id, name, mascot, tint);
+    <If when={editing()}>{target => <IdentityEditor client={Personal} viewport={viewport()} photo={agentPhoto(target().id)} mascot={agentMascot(target().id)} tint={agentTint(target().id)} name={target().name}
+      save={async (name, mascot, tint, _engine, photo) => {
+        await Personal.renameAgent(target().id, name, mascot, tint, photo);
         await polling;
         await refresh();
       }} close={() => editing.set(null)} />}</If>
@@ -1482,14 +1486,14 @@ function App(Personal: typeof native = native) {
         <Button testID={`search-${item().kind}-${item().kind === "agent" ? item().title : item().id}`} accessibilityLabel={item().kind === "agent" ? item().title : `${agentName(item().agentId)} · ${item().title}`}
           onPress={() => { void openHit(item()); }} hoverStyle={{ backgroundColor: c.rosterHover }}
           style={{ ...row, paddingHorizontal: 10, height: searchRowHeight, gap: 11, borderRadius: 12, backgroundColor: hitIndex() === index() ? c.bubble : "transparent" }}>
-          <Avatar id={`search-avatar-${item().kind}-${index()}`} name={agentName(item().agentId)} mascot={agentMascot(item().agentId)} tint={agentTint(item().agentId)} size={32} state="idle" static />
+          <Avatar id={`search-avatar-${item().kind}-${index()}`} name={agentName(item().agentId)} photo={agentPhoto(item().agentId)} mascot={agentMascot(item().agentId)} tint={agentTint(item().agentId)} size={32} state="idle" static />
           <Text style={{ flex: 1, fontSize: 14, color: c.text, numberOfLines: 1 }}>{item().title.replace(/\s+/g, " ")}</Text>
           <Text style={{ maxWidth: "30%", fontSize: 12, color: c.muted, numberOfLines: 1 }}>{item().kind === "agent" ? (hitIndex() === index() ? "↵" : "") : agentName(item().agentId)}</Text>
         </Button></View>}</List></If>
       <If when={searchError() || (!loadingSearch() && !results().length)}><Text style={{ padding: 24, textAlign: "center", fontSize: 14, color: c.muted }}>{localizeError(searchError()) || t("没有找到匹配的结果", "No results found")}</Text></If>
     </Dialog></If>
     </>}>
-      <AgentSetup client={Personal} width={viewport().width} height={viewport().height} agentId={agentId()} initial={state()?.settings ?? defaultSettings} migration={state()?.setup === "migration"} mascot={agentMascot(agentId())} tint={agentTint(agentId())} refresh={refresh} history={() => migrating.set(false)} />
+      <AgentSetup client={Personal} width={viewport().width} height={viewport().height} agentId={agentId()} initial={state()?.settings ?? defaultSettings} migration={state()?.setup === "migration"} photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} refresh={refresh} history={() => migrating.set(false)} />
     </If></If>
   </View>;
 }

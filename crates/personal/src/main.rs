@@ -107,6 +107,8 @@ impl App {
         storage::save(&tx, Some(&db.state), &mut next).map_err(|e| e.to_string())?;
         tx.commit().map_err(|e|e.to_string())?;
         db.trace.commit(pending);
+        // Both sidebar and tool deletions commit here. Never unlink a file before commit.
+        self.cleanup_replaced_avatars(&db.state, &next);
         db.state = next;
         self.changes.notify_all();
         Ok(result)
@@ -473,6 +475,7 @@ impl App {
                     settings.duty.clear();
                     let mut member = model::Member::new(settings);
                     member.set_appearance(args)?;
+                    self.update_avatar(&mut member, args)?;
                     let id = member.id.clone();
                     w.insert_agent(member)?;
                     Ok(json!(id))
@@ -634,6 +637,7 @@ impl App {
                     if args.get("mascot").is_some() || args.get("tint").is_some() {
                         member.set_appearance(args)?;
                     }
+                    self.update_avatar(member, args)?;
                     member.settings.name = name;
                     Ok(json!(true))
                 })

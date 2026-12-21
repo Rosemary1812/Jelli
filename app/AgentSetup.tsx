@@ -42,7 +42,7 @@ function Tile(p: { id: string; engine: string; title: string; selected: boolean;
   </Button>;
 }
 
-export function AgentSetup(p: { client: typeof Personal; agentId: string; initial: Settings; migration: boolean; mascot: Mascot; tint: string; refresh: () => Promise<void>; history: () => void; width: number; height: number }) {
+export function AgentSetup(p: { client: typeof Personal; agentId: string; initial: Settings; migration: boolean; photo?: string; mascot: Mascot; tint: string; refresh: () => Promise<void>; history: () => void; width: number; height: number }) {
   const id = p.agentId, initial = p.initial;
   const page = signal<Page>("choose"), error = signal(""), saving = signal(false);
   const found = signal<string[]>([]), selected = signal<string[]>([]), scanning = signal(false);
@@ -198,7 +198,7 @@ export function AgentSetup(p: { client: typeof Personal; agentId: string; initia
     contentStyle={{ minHeight: p.height, justifyContent: "center", alignItems: "center", paddingVertical: 32 }}>
     <View style={{ flexDirection: wide() ? "row" : "column", alignItems: "center", gap: wide() ? 40 : 22 }}>
       <View style={{ width: wide() ? 296 : cardWidth(), gap: wide() ? 20 : 10, alignItems: "flex-start" }}>
-        <Avatar size={wide() ? 105 : 56} mascot={p.mascot} tint={p.tint} state="idle" static />
+        <Avatar size={wide() ? 105 : 56} photo={p.photo} mascot={p.mascot} tint={p.tint} state="idle" static />
         <Text style={{ fontSize: wide() ? 33 : 25, fontWeight: "600", color: c.text }}>{title()}</Text>
         <Text style={{ fontSize: wide() ? 16 : 14, lineHeight: wide() ? 29 : 21, color: muted() }}>{hint()}</Text>
       </View>
