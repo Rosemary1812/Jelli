@@ -43,3 +43,26 @@ test("document press opens the file and the image menu reveals its own path", as
   await app.waitUntil(() => opened.length === 2);
   expect(opened).toEqual([["/example/report.pdf", false], ["/example/photo.png", true]]);
 });
+
+for (const kind of ["audio", "video"] as const) {
+  test(`${kind} card keeps both file actions at narrow and wide widths`, async () => {
+    const opened: [string, boolean][] = [];
+    const name = "项目会议的完整记录与演示文件." + (kind === "audio" ? "wav" : "mov");
+    const file = { id: kind, kind, name, path: "/example/" + name, size: 22528 };
+    const app = await open("./MediaPreview.tsx", {
+      platform: "macos", localeSettings: { languages: ["en"] }, width: 340, height: 560,
+      colorScheme: kind === "audio" ? "dark" : "light",
+      modules: { "personal/native": {
+        "Personal.snapshot": () => ({ messages: [{ content: [{ kind: "files", data: JSON.stringify({ files: [file] }) }] }] }),
+        "Personal.openMedia": (path: string, reveal: boolean) => { opened.push([path, reveal]); },
+      } },
+    });
+    await app.waitFor(name);
+    await app.press("Open file");
+    await app.setViewport(780, 560);
+    await app.press("Show in Finder");
+    await app.waitUntil(() => opened.length === 2);
+    expect(opened).toEqual([[file.path, false], [file.path, true]]);
+    expect(app.shows("Play " + kind)).toBe(kind === "audio");
+  });
+}
