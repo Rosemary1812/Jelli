@@ -147,10 +147,10 @@ export function IdentityEditor(p: { client: typeof Personal;
       </View>
     </View>
     <View style={{ display: source() ? "none" : undefined, flex: 1, backgroundColor: c.sidebar, padding: compact() ? 16 : 28, paddingTop: compact() ? 16 : 50 }}>
-      <Input testID="identity-name" accessibilityLabel={t("名字", "Name")} value={name()} onChange={e => { name.set(e.value); error.set(""); }} autoFocus placeholder={creating ? t("输入名字", "Enter a name") : p.name}
+      <If when={!source()}><Input testID="identity-name" accessibilityLabel={t("名字", "Name")} value={name()} onChange={e => { name.set(e.value); error.set(""); }} autoFocus placeholder={creating ? t("输入名字", "Enter a name") : p.name}
         onSubmit={() => { if (creating) void save(); }}
         style={{ height: compact() ? 44 : 62, paddingHorizontal: 10, textAlign: "center", fontSize: compact() ? 24 : 32,
-          fontWeight: "600", color: c.text, backgroundColor: c.bubble, borderRadius: 10 }} />
+          fontWeight: "600", color: c.text, backgroundColor: c.bubble, borderRadius: 10 }} /></If>
       <If when={!expanded()}><View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
         <Avatar id="identity-preview" photo={preview()} name={name()} mascot={animal()} tint={tint()} size={Math.min(compact() ? 122 : creating ? 126 : 160, tile() * 2)} state="idle" />
       </View></If>
