@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+source scripts/toolchain.sh
+export JELLI_HOME="${JELLI_HOME:-${PERSONAL_HOME:-$root/.local/workspace-data}}"
+export JELLI_EXTENSION="$root/extensions/coordinator.mjs"
+action="${1:-run}"
+shift $(( $# > 0 ? 1 : 0 ))
+case "$action" in
+  backend) cargo build -p jelli; exec target/debug/jelli-daemon ;;
+  use-codex-login) cargo build -p jelli; exec target/debug/jelli-daemon use-codex-login ;;
+  rpc) exec target/debug/jelli-daemon rpc "$@" ;;
+  check) "$cli" check app/App.tsx ;;
+  test) cargo test -p jelli ;;
+  document-test) cargo build -p jelli; exec python3 tests/agent_documents.py ;;
+  acp-test) cargo build -p jelli; exec python3 tests/acp.py "$@" ;;
+  recovery-test) cargo build -p jelli; exec python3 tests/recovery.py -v ;;
+  recovery-ui-test) cargo build -p jelli; exec python3 tests/recovery-ui.py ;;
+  avatar-test) "$cli" test app/Avatar.test.tsx "$@" ;;
+  ui-test) "$cli" test app/App.test.tsx "$@" ;;
+  run)
+    cargo build -p jelli
+    export JELLI_DAEMON="$root/target/debug/jelli-daemon"
+    exec "$cli" run app/App.tsx --target macos "$@" ;;
+  *) echo 'Usage: scripts/dev {run|backend|use-codex-login|rpc|check|test|ui-test|avatar-test|document-test|acp-test|recovery-test|recovery-ui-test}' >&2; exit 2 ;;
+esac

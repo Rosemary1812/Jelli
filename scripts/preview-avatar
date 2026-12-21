@@ -2,21 +2,19 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
-export CARGO_HOME="${PERSONAL_CARGO_HOME:-/Users/lulingxi/Coding/ContactSheet/.tools/cargo}"
-export RUSTUP_HOME="${PERSONAL_RUSTUP_HOME:-/Users/lulingxi/Coding/ContactSheet/.tools/rustup}"
-export PATH="$CARGO_HOME/bin:$PATH" RUSTUP_TOOLCHAIN=stable MACOSX_DEPLOYMENT_TARGET=14.0
-cli="${NSH_BIN:-/Users/lulingxi/Coding/ContactSheet/toolchain/nsh/target/debug/nsh}"
+source scripts/toolchain.sh
 "$cli" build app/AvatarPreview.tsx -o .local/avatar-preview-ui
-cargo build --manifest-path app/.nsh/rust/Cargo.toml -p nsh-app-personal-native-macos-app --target-dir app/target
+cargo build --manifest-path app/.nsh/rust/Cargo.toml -p nsh-app-jelli-native-macos-app --target-dir app/target
 python3 - <<'PY'
 from pathlib import Path
 import json, plistlib, shutil
 root = Path.cwd()
 app = root / '.local/Avatar Preview.app'
 (app/'Contents/MacOS').mkdir(parents=True, exist_ok=True)
-shutil.copy2(root/'app/target/debug/nsh-app-personal-native-macos-app', app/'Contents/MacOS/Personal')
+(app/'Contents/MacOS/Personal').unlink(missing_ok=True)
+shutil.copy2(root/'app/target/debug/nsh-app-jelli-native-macos-app', app/'Contents/MacOS/Jelli')
 shutil.copytree(root/'.local/avatar-preview-ui', app/'Contents/Resources/nsh', dirs_exist_ok=True)
 (app/'Contents/Resources/nsh/app.json').write_text(json.dumps(dict(id='local.personal.nsh.avatar-preview', name='Avatar Preview')))
-(app/'Contents/Info.plist').write_bytes(plistlib.dumps(dict(CFBundleIdentifier='local.personal.nsh.avatar-preview', CFBundleName='Avatar Preview', CFBundleExecutable='Personal', CFBundlePackageType='APPL', CFBundleVersion='1', NSHighResolutionCapable=True)))
+(app/'Contents/Info.plist').write_bytes(plistlib.dumps(dict(CFBundleIdentifier='local.personal.nsh.avatar-preview', CFBundleName='Avatar Preview', CFBundleExecutable='Jelli', CFBundlePackageType='APPL', CFBundleVersion='1', NSHighResolutionCapable=True)))
 PY
 codesign --force --deep --sign - '.local/Avatar Preview.app'

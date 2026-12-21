@@ -2,19 +2,16 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
-export CARGO_HOME="${PERSONAL_CARGO_HOME:-/Users/lulingxi/Coding/ContactSheet/.tools/cargo}"
-export RUSTUP_HOME="${PERSONAL_RUSTUP_HOME:-/Users/lulingxi/Coding/ContactSheet/.tools/rustup}"
-export PATH="$CARGO_HOME/bin:$PATH" RUSTUP_TOOLCHAIN=stable MACOSX_DEPLOYMENT_TARGET=14.0
-cli="${NSH_BIN:-/Users/lulingxi/Coding/ContactSheet/toolchain/nsh/target/debug/nsh}"
-cargo build -p personal
+source scripts/toolchain.sh
+cargo build -p jelli
 "$cli" build app/App.tsx -o build/ui
-cargo build --manifest-path app/.nsh/rust/Cargo.toml -p nsh-app-personal-native-macos-app --target-dir app/target
-host="$root/app/target/debug/nsh-app-personal-native-macos-app"
+cargo build --manifest-path app/.nsh/rust/Cargo.toml -p nsh-app-jelli-native-macos-app --target-dir app/target
+host="$root/app/target/debug/nsh-app-jelli-native-macos-app"
 app="$root/build/Jelli.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/nsh"
 cp "$host" "$app/Contents/MacOS/Jelli"
-rm -f "$app/Contents/MacOS/PersonalHost"
-cp target/debug/personal-daemon "$app/Contents/MacOS/personal-daemon"
+rm -f "$app/Contents/MacOS/PersonalHost" "$app/Contents/MacOS/personal-daemon"
+cp target/debug/jelli-daemon "$app/Contents/MacOS/jelli-daemon"
 cp -R build/ui/. "$app/Contents/Resources/nsh/"
 resources="$app/Contents/Resources"
 iconset="$root/build/Jelli.iconset"
@@ -53,6 +50,6 @@ if find "$app" \( -name '*.py' -o -name '*.pyc' \) -print -quit | grep -q .; the
 fi
 chmod +x "$app/Contents/MacOS/Jelli"
 scripts/build-notifications "$app/Contents/Helpers"
-codesign --force --deep --sign "${TIDEPOOL_SIGN_IDENTITY:--}" "$app"
+codesign --force --deep --sign "${JELLI_SIGN_IDENTITY:-${TIDEPOOL_SIGN_IDENTITY:--}}" "$app"
 touch "$app"
 echo "$app"
