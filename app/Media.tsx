@@ -107,7 +107,7 @@ function FileCard(p: { client: typeof Personal; file: MediaFile; width: number; 
     </View>
   </View>;
 }
-export function Files(p: { client: typeof Personal; files: MediaFile[]; outgoing?: boolean; caption?: boolean; compact?: boolean }) {
+export function Files(p: { client: typeof Personal; files: MediaFile[]; outgoing?: boolean; caption?: boolean; compact?: boolean; onRemove?: (path: string) => void }) {
   const selected = signal<MediaFile | null>(null), scale = signal(1), width = signal(280), zoomError = signal(false);
   const images = () => p.files.filter(f => f.kind === "image");
   const columns = () => images().length > 1 && width() >= 330 ? 2 : 1;
@@ -120,12 +120,21 @@ export function Files(p: { client: typeof Personal; files: MediaFile[]; outgoing
   return <View testID="media-group" onLayout={e => { if (e.bounds.size.width > 0) width.set(e.bounds.size.width); }} style={{ width: "100%", maxWidth: 560, marginTop: p.caption ? 10 : 0, gap: 10 }}>
     <View style={{ width: "100%", gap: 10, flexDirection: wrap() ? "row" : "column", flexWrap: wrap() ? "wrap" : "nowrap",
       alignItems: p.outgoing && !wrap() ? "flex-end" : "flex-start", justifyContent: p.outgoing && wrap() ? "flex-end" : "flex-start" }}>
-      <Each of={p.files} key={file => file.id}>{file =>
-        <FileCard outgoing={p.outgoing} compact={p.compact} client={p.client} file={file()} width={cardWidth(file())} grouped={columns() > 1}
-          zoom={() => { selected.set(file()); scale.set(1); zoomError.set(false); }} />}
-      </Each>
+      <Each of={p.files} key={file => file.id}>{file => {
+        const card = <FileCard outgoing={p.outgoing} compact={p.compact} client={p.client} file={file()} width={cardWidth(file()) - (p.onRemove ? 8 : 0)} grouped={columns() > 1}
+          zoom={() => { selected.set(file()); scale.set(1); zoomError.set(false); }} />;
+        if (!p.onRemove) return card;
+        return <View style={{ maxWidth: "100%", paddingTop: 6, paddingRight: 8 }}>
+          {card}
+          <Button accessibilityLabel={t(`移除 ${file().name}`, `Remove ${file().name}`)} onPress={() => p.onRemove?.(file().path)}
+            hoverStyle={{ backgroundColor: ink() }}
+            style={{ position: "absolute", right: 0, top: 0, width: 22, height: 22, borderRadius: 11, borderWidth: 1, borderColor: paper(), backgroundColor: muted(), alignItems: "center", justifyContent: "center" }}>
+            <Text style={{ color: paper(), fontSize: 16 }}>×</Text>
+          </Button>
+        </View>;
+      }}</Each>
     </View>
-    <If when={selected()}>{file => <Dialog testID="media-gallery" accessibilityLabel={t("图片图库", "Gallery")} onOpenChange={e => { if (!e.open) selected.set(null); }} backdropStyle={{ backgroundColor: "#000000bb" }} style={{ position: "absolute", left: "6%", right: "6%", top: 60, bottom: 60, padding: 16, gap: 12, backgroundColor: paper(), borderRadius: 18 }}>
+    <If when={selected()}>{file => <Dialog testID="media-gallery" accessibilityLabel={t("图片图库", "Gallery")} onOpenChange={e => { if (!e.open) selected.set(null); }} backdropStyle={{ backgroundColor: "#000000bb" }} style={{ position: "absolute", left: "6%", right: "6%", top: p.compact ? 36 : 60, bottom: p.compact ? 36 : 60, padding: p.compact ? 10 : 16, gap: p.compact ? 6 : 12, backgroundColor: paper(), borderRadius: 18 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}><View style={{ flex: 1, minWidth: 0, gap: 4 }}><Text style={{ color: ink(), fontSize: 14, numberOfLines: 2 }}>{file().name}</Text><Text style={{ color: muted(), fontSize: 12 }}>{images().findIndex(f => f.id === file().id) + 1} / {images().length} · {Math.round(scale() * 100)}%</Text></View><Control closesPanel label={t("关闭图库", "Close gallery")} short={t("关闭", "Close")} press={() => selected.set(null)} /></View>
       <View style={{ flex: 1, overflow: "hidden", alignItems: "center", justifyContent: "center", backgroundColor: well(), borderRadius: 8 }}>
         <If when={!zoomError()} else={<Text style={{ color: muted() }}>{t("图片无法读取", "Cannot read image")}</Text>}><Image src={file().path} onError={() => zoomError.set(true)} style={{ width: "100%", height: "100%", objectFit: "contain", transform: [{ scale: scale() }] }} /></If>
@@ -140,7 +149,7 @@ export function Media(p: { client: typeof Personal; content: Presentation; outgo
   try { return <Files outgoing={p.outgoing} caption={p.caption} client={p.client} files={parseFiles(p.content.data)} />; }
   catch { return <Text style={{ color: "#b45147" }}>{t("展示记录损坏，文字历史仍可查看", "Content damaged. Text history is still available.")}</Text>; }
 }
-export function AttachmentPreview(p: { client: typeof Personal; text: string }) {
+export function AttachmentPreview(p: { client: typeof Personal; text: string; onRemove: (path: string) => void }) {
   const files = signal<MediaFile[]>([]), error = signal("");
   effect(() => {
     const text = p.text;
@@ -149,5 +158,5 @@ export function AttachmentPreview(p: { client: typeof Personal; text: string }) 
     void p.client.attachmentPreview(text).then(data => { if (current) { files.set(parseFiles(data)); error.set(""); } }).catch(e => { if (current) error.set(String(e)); });
     cleanup(() => { current = false; });
   });
-  return <View><If when={files().length}><Files compact client={p.client} files={files()} /></If><If when={error()}><Text style={{ color: "#b45147" }}>{localizeError(error())}</Text></If></View>;
+  return <View><If when={files().length}><Files compact onRemove={p.onRemove} client={p.client} files={files()} /></If><If when={error()}><Text style={{ color: "#b45147" }}>{localizeError(error())}</Text></If></View>;
 }

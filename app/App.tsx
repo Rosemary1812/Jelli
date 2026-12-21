@@ -734,8 +734,8 @@ function App(Personal: typeof native = native) {
     threadOffset.set(0);
     panel.set("closed"); replyDraft.set(Personal.draft(root.id)); reply.set(root);
   }
-  function edit(text: string, inReply = false, clearFiles = false) {
-    const value = packDraft(text, clearFiles ? "" : unpackDraft(inReply ? replyDraft() : draft()).files);
+  function edit(text: string, inReply = false, files = unpackDraft(inReply ? replyDraft() : draft()).files) {
+    const value = packDraft(text, files);
     const key = inReply ? reply()?.id : agentId();
     if (!key) return;
     if (inReply) replyDraft.set(value); else draft.set(value);
@@ -922,9 +922,12 @@ function App(Personal: typeof native = native) {
     const hasDraft = () => Boolean(current().text.trim() || current().files);
     const stopping = () => state()?.mainStatus === "stopping";
     return <View style={{ width: "100%", maxWidth: width(), alignSelf: "center", paddingHorizontal: 20, paddingBottom: 18, paddingTop: 8 }}>
-      <Scroll style={{ maxHeight: 180 }}><AttachmentPreview client={Personal} text={current().files} /></Scroll>
+      <Scroll style={{ maxHeight: 180 }}><AttachmentPreview client={Personal} text={current().files} onRemove={path => {
+        const { text, files } = current();
+        edit(text, p.inReply, files.split("\n").filter(line => line !== "- `" + path + "`").join("\n"));
+      }} /></Scroll>
       <If when={current().files}><View style={{ alignSelf: "flex-end" }}>
-        <Action id={p.inReply ? "reply-clear-files" : "clear-files"} label={t("移除全部附件", "Remove all attachments")} onPress={() => edit(current().text, p.inReply, true)} />
+        <Action id={p.inReply ? "reply-clear-files" : "clear-files"} label={t("移除全部附件", "Remove all attachments")} onPress={() => edit(current().text, p.inReply, "")} />
       </View></If>
       <If when={state()?.setup === "ready" && panel() !== "profile" && Boolean(p.inReply) === Boolean(reply()) && runningTasks().length > 0}>
         <View testID="running-tasks" style={{ paddingHorizontal: 8, paddingBottom: 4 }}>
