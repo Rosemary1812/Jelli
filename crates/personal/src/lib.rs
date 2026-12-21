@@ -242,6 +242,8 @@ pub struct UsageRow {
 #[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Agent {
     #[serde(default)]
+    pub error: String,
+    #[serde(default)]
     pub mascot: String,
     #[serde(default)]
     pub tint: String,
@@ -381,7 +383,7 @@ pub struct Endpoint {
     pub address: String,
     pub token: String,
 }
-pub const DAEMON_PROTOCOL: u64 = 14;
+pub const DAEMON_PROTOCOL: u64 = 16;
 
 pub fn compatible_daemon(snapshot: &serde_json::Value) -> bool {
     snapshot["daemon_protocol"].as_u64().is_some_and(|version| version >= DAEMON_PROTOCOL)
@@ -428,7 +430,7 @@ pub fn call(
 ) -> Result<serde_json::Value, String> {
     // Codex probes can take 25 seconds, including while validating a new assistant.
     let seconds = match method {
-        "create_assistant" | "diagnose_local_engine" | "connect_agent" | "engine_models" | "switch_engine" => 30,
+        "create_assistant" | "diagnose_local_engine" | "connect_agent" | "engine_models" | "switch_engine" | "recover_session" => 30,
         _ => 10,
     };
     call_with_timeout(endpoint, method, args, Duration::from_secs(seconds))
