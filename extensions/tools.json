@@ -656,6 +656,25 @@
     }
   },
   {
+    "name": "present_pull_request",
+    "description": "Report a GitHub pull request you successfully created for this task to the user and their Library. Call once after creation, including drafts. Do not report PRs you merely reviewed, referenced or updated. This records your report locally and does not create a PR or verify authorship.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "Canonical https://github.com/owner/repo/pull/123 URL without query or fragment"
+        },
+        "title": {
+          "type": "string",
+          "description": "The actual single-line PR title"
+        }
+      },
+      "required": ["url", "title"],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "present_files",
     "description": "Display local images/GIFs, video, audio and downloadable files in the conversation. Copies files to persistent storage. Paths are absolute or relative to your workspace. Call this tool to show deliverables, rather than merely mentioning their paths.",
     "inputSchema": {
