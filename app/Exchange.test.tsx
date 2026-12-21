@@ -1,9 +1,16 @@
 import { expect, open, test } from "nsh/test";
 
 // Seed with tests/ui_fixture.py --exchange in an isolated PERSONAL_HOME.
+test("the English link counts sent and received messages together", async () => {
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["en-US"] }, width: 1000, height: 780, reducedMotion: true });
+  await app.waitFor("2 messages with 阿青");
+  expect(app.shows("id:exchange-msg-6")).toBe(false);
+});
+
 test("both directions open a read-only history without copying private text to chat", async () => {
   const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, reducedMotion: true });
   await app.waitFor("id:exchange-msg-5");
+  await app.waitFor("与 阿青 交流了 2 条消息");
   expect(app.shows("id:exchange-msg-6")).toBe(false);
   expect(app.shows("已联系 阿青")).toBe(false);
   await app.waitFor("id:message-msg-7");
@@ -32,10 +39,10 @@ test("both directions open a read-only history without copying private text to c
   await app.waitFor("id:private-msg-5");
   await app.press("前往 阿青 的聊天");
   await app.waitFor("给阿青发消息");
-  await app.waitFor("消息来自 小满");
+  await app.waitFor("与 小满 交流了 2 条消息");
   expect(app.shows("已联系 小满")).toBe(false);
   await app.window("main").screenshot(".local/a4.png");
-  await app.press("消息来自 小满");
+  await app.press("与 小满 交流了 2 条消息");
   await app.waitFor("id:exchange-history");
   await app.window("main").screenshot(".local/a5.png");
   await app.press("id:close-exchange");

@@ -7,7 +7,8 @@ import { ApprovalQueue, type Decision } from "./ApprovalCard";
 import { t, localizeError } from "./i18n";
 import { Channel } from "./Channel";
 import { createChannel } from "./channel-state";
-import { Exchange, ExchangeLink, peerOf, type ExchangeTarget } from "./Exchange";
+import { groupExchanges, peerOf } from "./exchange-groups";
+import { Exchange, ExchangeLink, type ExchangeTarget } from "./Exchange";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
 import { Storage, Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
@@ -364,7 +365,8 @@ function App(Personal: typeof native = native) {
   const transcript = computed(() => timeline().filter(m =>
     m.text || m.content?.length || (m.role === "user" && ["paused", "unconfirmed", "failed", "interrupted"].includes(m.status)) || cards().has(m.id)
   ));
-  const messages = computed(() => transcript().filter(m => !m.exchangeFrom || m.exchangeFrom !== agentId()));
+  const grouped = computed(() => groupExchanges(transcript(), agentId()));
+  const messages = () => grouped().rows;
   const byId = computed(() => new Map(messages().filter(m => !peerOf(m, agentId())).map(m => [m.id, m])));
   // Consecutive replies to one message share the same inline excerpt.
   const excerpts = computed(() => {
@@ -738,7 +740,7 @@ function App(Personal: typeof native = native) {
         });
       }} maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 60 }} style={{ flex: 1, marginTop: -underlap() }} contentStyle={{ paddingTop: underlap() + 10, paddingBottom: 12 }}>{item =>
         <If when={peerOf(item(), agentId())} else={<MessageRow message={item} />}>
-          <ExchangeLink message={item} identity={identity} open={target => exchange.set(target)} />
+          <ExchangeLink message={item} me={agentId()} count={grouped().counts.get(item().id) ?? 1} identity={identity} open={target => exchange.set(target)} />
         </If>
       }</List>
     );
