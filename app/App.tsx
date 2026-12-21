@@ -4,6 +4,7 @@ import { AgentConfirmation, AgentMenu, AgentActions, type AgentChange } from "./
 import { manualUnread, sidebarAgents, restorePins, restoreReadState, rosterMarker, updateReadState, type ReadState } from "./roster-read";
 import { createApprovalQueue } from "./approval";
 import { ApprovalQueue, type Decision } from "./ApprovalCard";
+import { permissionChoices } from "./permissions";
 import { t, localizeError } from "./i18n";
 import { Channel } from "./Channel";
 import { createChannel } from "./channel-state";
@@ -40,11 +41,6 @@ type Message = State["messages"][number];
 type Settings = State["settings"];
 type Panel = "closed" | "profile";
 const defaultSettings: Settings = { thinkingEffort: "", codexModel: "", acpName: "", acpCommand: "", acpArgs: [], acpModel: "", name: "", duty: "", kernel: "", workspace: "", piPath: "pi", codexPath: "codex", provider: "", model: "" };
-const permissionChoices = () => [
-  { mode: "ask", label: t("需要确认", "Ask first"), detail: t("操作需要授权时，先询问你", "Ask before actions that need approval") },
-  { mode: "auto", label: t("自动审批", "Auto"), detail: t("由当前内核判断是否需要询问", "Let the engine decide when to ask") },
-  { mode: "full", label: t("完全访问", "Full access"), detail: t("允许执行内核支持的全部操作", "Allow all actions supported by the engine") },
-] as const;
 const permissionLabel = (mode: string | undefined) => permissionChoices().find(choice => choice.mode === mode)?.label ?? t("待确认", "Pending");
 function PermissionShield(p: { mode?: string; color: string; size?: number }) {
   const size = p.size ?? 16;
@@ -1248,7 +1244,10 @@ function App(Personal: typeof native = native) {
     <If when={layout().resizeLeft}><Divider side="left" /></If>
     <If when={layout().resizeRight}><Divider side="right" /></If>
     </View>
-    <If when={appSettings.section()}><GlobalSettings channelEnabled={state()?.channelEnabled === true} setChannelEnabled={async enabled => {
+    <If when={appSettings.section()}><GlobalSettings defaultAgentPermission={state()?.defaultAgentPermission ?? "ask"} setDefaultAgentPermission={async mode => {
+      await Personal.setDefaultAgentPermission(mode);
+      await readSnapshot();
+    }} channelEnabled={state()?.channelEnabled === true} setChannelEnabled={async enabled => {
       await Personal.channelSetEnabled(enabled);
       await readSnapshot();
     }} client={Personal} developer={developer} settings={appSettings} viewport={viewport()} /></If>

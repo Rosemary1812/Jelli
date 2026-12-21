@@ -161,6 +161,10 @@ impl Personal {
     pub async fn reconnect(agent_id: String) -> Result<(), String> {
         call("main_restart", json!({"agentId":agent_id})).await
     }
+    /// Set the workspace default for newly created agents.
+    pub async fn set_default_agent_permission(mode: String) -> Result<(), String> {
+        call("set_default_agent_permission", json!({"mode": mode})).await
+    }
     /// Verify an existing session or explicitly continue under a new binding.
     pub async fn recover_session(agent_id: String, session: String, fresh: bool) -> Result<(), String> {
         call("recover_session", json!({"agentId":agent_id,"session":session,"fresh":fresh})).await
