@@ -584,6 +584,11 @@ impl App {
             }
             "local_engines" => self.local_engines(),
             "save_local_engine" => self.save_local_engine(args),
+            "engine_metadata" => {
+                let mut settings = self.machine_settings();
+                settings.kernel = required(args, "id")?;
+                connection::metadata(&settings)
+            }
             "diagnose_local_engine" => self.diagnose_local_engine(&required(args, "id")?),
             "local_usage" => Ok(json!(self.db.lock().unwrap().state.local_usage())),
             "discover_agents" => {
@@ -1280,7 +1285,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let result=app.api(&method,&request["args"],engine.as_deref());
                 respond(req,result);
             });
-        } else if matches!(method.as_str(), "create_assistant" | "diagnose_local_engine" | "local_engines" | "connect_agent" | "engine_models" | "switch_engine") && engine.is_none() {
+        } else if matches!(method.as_str(), "create_assistant" | "diagnose_local_engine" | "engine_metadata" | "local_engines" | "connect_agent" | "engine_models" | "switch_engine") && engine.is_none() {
             // A CLI handshake can take seconds. Keep snapshots and active engines responsive.
             let app = app.clone();
             std::thread::spawn(move || respond(req, app.api(&method, &request["args"], None)));

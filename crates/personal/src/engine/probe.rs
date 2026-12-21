@@ -45,13 +45,19 @@ impl Peer {
         }
         Ok(v.get("result").ok_or("连接请求失败")?.clone())
     }
-    fn codex_models(&mut self, list: bool, selected: &str) -> Result<Vec<Value>> {
+    pub(super) fn codex_init(&mut self) -> Result<()> {
         self.result(json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"tidepool","version":"1"}}}))?;
         self.send(json!({"method":"initialized","params":{}}))?;
+        Ok(())
+    }
+    pub(super) fn codex_account(&mut self) -> Result<Value> {
+        self.result(json!({"id":2,"method":"account/read","params":{"refreshToken":false}}))
+    }
+    fn codex_models(&mut self, list: bool, selected: &str) -> Result<Vec<Value>> {
+        self.codex_init()?;
         // Catalog reads need no account round trip. Keep authentication on connection probes.
         if !list {
-            let a = self
-                .result(json!({"id":2,"method":"account/read","params":{"refreshToken":false}}))?;
+            let a = self.codex_account()?;
             if a["account"].is_null() && a["requiresOpenaiAuth"] != false {
                 return Err("请先在终端运行 codex login，然后重新连接".into());
             }
@@ -240,6 +246,7 @@ pub fn run(action: &str) -> Result<()> {
     };
     let deadline = Instant::now() + Duration::from_secs(timeout);
     let value = match action {
+        "metadata" => json!(metadata::read(&s)?),
         "discover" => inventory(&s, &Value::Null, true)?,
         "inventory" => inventory(&s["settings"], &s["profiles"], false)?,
         "models" if s["kernel"] == "claude" => json!([]),

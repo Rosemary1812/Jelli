@@ -10,7 +10,7 @@ pub struct AcpProfile {
 }
 
 impl App {
-    fn machine_settings(&self) -> Settings {
+    pub(super) fn machine_settings(&self) -> Settings {
         Settings {
             workspace: self.root.join("workspace").to_string_lossy().into_owned(),
             pi_path: std::env::var("PERSONAL_PI").unwrap_or_else(|_| "pi".into()),

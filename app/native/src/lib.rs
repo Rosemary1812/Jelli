@@ -80,6 +80,10 @@ impl Personal {
         blocking(|| serde_json::from_value(request("local_engines", json!({}))?).map_err(|e| e.to_string()))
             .await.map_err(|e| e.to_string())?
     }
+    pub async fn engine_metadata(id: String) -> Result<personal::EngineMetadata, String> {
+        blocking(move || serde_json::from_value(request("engine_metadata", json!({"id": id}))?).map_err(|e| e.to_string()))
+            .await.map_err(|e| e.to_string())?
+    }
     pub async fn diagnose_local_engine(id: String) -> Result<(), String> {
         call("diagnose_local_engine", json!({"id": id})).await
     }

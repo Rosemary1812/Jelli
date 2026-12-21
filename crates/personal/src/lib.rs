@@ -202,6 +202,15 @@ impl Settings {
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
+pub struct EngineMetadata {
+    pub version: String,
+    pub account: String,
+    pub plan: String,
+    pub auth: String,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "native", derive(JsObject))]
 pub struct LocalEngine {
     pub id: String,
     pub kernel: String,
