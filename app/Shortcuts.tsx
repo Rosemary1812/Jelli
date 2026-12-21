@@ -20,8 +20,10 @@ export function Keycaps(p: { keys: readonly string[] }) {
   </View>;
 }
 
-export function ActionTip(p: { label: string; shortcut?: readonly string[]; placement?: "top" | "bottom" | "left" | "right"; showNewline?: boolean }) {
-  return <Tooltip placement={p.placement ?? "top"} style={{ paddingHorizontal: 10, paddingVertical: 7, gap: 6,
+export function ActionTip(p: { label: string; shortcut?: readonly string[]; placement?: "top" | "bottom" | "left" | "right"; showNewline?: boolean; onEscape?: () => void }) {
+  // NSH consumes Escape while a tooltip is visible. Forward it to the active panel.
+  return <Tooltip onOpenChange={e => { if (!e.open && e.reason === "cancel") p.onEscape?.(); }}
+    placement={p.placement ?? "top"} style={{ paddingHorizontal: 10, paddingVertical: 7, gap: 6,
     borderWidth: 0.5, borderColor: c.line, borderRadius: 8, backgroundColor: c.card, boxShadow: "0 2px 9px rgba(0,0,0,0.11)" }}>
     <View style={{ ...row, gap: 9, justifyContent: "space-between" }}>
       <Text style={{ fontSize: 13, color: c.text }}>{p.label}</Text>

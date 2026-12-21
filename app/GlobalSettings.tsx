@@ -121,7 +121,7 @@ export function GlobalSettings(p: { channelEnabled: boolean; setChannelEnabled: 
     </View>
     <View style={{ flex: 1, gap: 14, paddingHorizontal: compact() ? 4 : 12, paddingVertical: 8 }}>
       <View style={row}><Text style={{ flex: 1, fontSize: 22, fontWeight: "600", color: c.text }}>{sections.find(item => item.id === s.section())?.label()}</Text>
-        <SettingButton label={t("关闭应用设置", "Close settings")} text="×" shortcut={keys.close} onPress={s.close} /></View>
+        <SettingButton label={t("关闭应用设置", "Close settings")} text="×" closesPanel onPress={s.close} /></View>
       <If when={s.error()}><Note error text={localizeError(s.error())} /></If>
       <If when={s.section() === "engines"}><LocalEngines client={p.client} /></If>
       <If when={s.section() === "general"}><Scroll style={{ flex: 1 }} contentStyle={{ gap: 14 }}>

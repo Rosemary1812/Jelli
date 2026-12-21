@@ -171,6 +171,8 @@ test("new agent respects composition and dialogs and preserves drafts", async ()
   await app.keyboard.press("mod+k");
   expect(app.shows("id:agent-search")).toBe(false);
   expect(app.value("id:identity-name")).toBe("草稿助手");
+  await app.hover("关闭设置");
+  await app.waitFor("Esc");
   await app.keyboard.press("escape");
   await app.waitFor("id:identity-name", { state: "gone" });
   expect(app.value("id:composer")).toBe("保留草稿");

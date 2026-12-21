@@ -90,7 +90,7 @@ export function Exchange(p: {
       <List ref={list} each={history()} keyExtractor={m => m.id} estimatedItemSize={96} style={{ flex: 1 }}
         maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 60 }} contentStyle={{ paddingVertical: 16 }}>{(item, index) => <Entry item={item} index={index} />}</List>
     </View>
-    <Button testID="close-exchange" tooltip={<ActionTip label={t("关闭对话", "Close conversation")} shortcut={keys.close} />} accessibilityLabel={t("关闭对话", "Close conversation")} onPress={p.close} style={{ paddingHorizontal: 16, paddingVertical: 9, borderRadius: 20, backgroundColor: c.bubble }} hoverStyle={{ backgroundColor: c.selected }}>
+    <Button testID="close-exchange" tooltip={<ActionTip label={t("关闭对话", "Close conversation")} shortcut={keys.close} onEscape={p.close} />} accessibilityLabel={t("关闭对话", "Close conversation")} onPress={p.close} style={{ paddingHorizontal: 16, paddingVertical: 9, borderRadius: 20, backgroundColor: c.bubble }} hoverStyle={{ backgroundColor: c.selected }}>
       <Text style={{ fontSize: 14, color: c.text }}>{t("关闭对话", "Close conversation")}</Text>
     </Button>
   </View>;
