@@ -32,6 +32,19 @@ class Presentation(unittest.TestCase):
   with self.assertRaises(RuntimeError): self.rpc('present_files',{'files':[]})
   self.assertEqual(len(self.rpc('snapshot')['messages']),len(old['messages'])+1)
 
+ def test_presented_attachment_keeps_origin_after_restart(self):
+  self.start()
+  folder=self.home/'attachments'/'group'; folder.mkdir(parents=True)
+  original=folder/'input.gif'; original.write_bytes(b'GIF89a')
+  alias=self.home/'alias.gif'; alias.symlink_to(original)
+  result=self.home/'input.gif'; result.write_bytes(b'GIF89b')
+  self.rpc('present_files',{'files':[{'path':str(alias)},{'path':str(result)}]})
+  self.stop();self.start()
+  content=self.rpc('snapshot')['messages'][-1]['content'][0]
+  forwarded,generated=json.loads(content['data'])['files']
+  self.assertEqual(forwarded['origin'],'attachment')
+  self.assertNotIn('origin',generated)
+
  def test_rejects_partial_groups_fifo_and_keeps_old_text(self):
   import os
   self.start()

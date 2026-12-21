@@ -18,15 +18,14 @@ export function agentFiles(state: Pick<LibraryState, "messages" | "selectedAgent
       const group = readFileGroup(content.data);
       damaged += group.damaged;
       for (const file of group.files) {
-        // Earlier file pickers saved the on-disk index as part of the display name.
-        const name = message.role === "user" && file.name === file.path.split("/").at(-1)
-          ? file.name.replace(/^\d+-/, "") : file.name;
-        entries.push({ file: { ...file, name }, time: timestamp(message.at), direction });
+        if (file.origin === "attachment") continue;
+        entries.push({ file, time: timestamp(message.at), direction });
       }
     }
   }
   for (const message of state.messages) {
-    collect(message, state.selectedAgentId, message.role === "assistant" ? "交付" : "收到");
+    // Incoming exchanges can forward original inputs. Only explicit deliveries count.
+    if (message.role === "assistant") collect(message, state.selectedAgentId, "交付");
   }
   for (const delivery of state.receivedFiles ?? []) {
     collect(delivery, delivery.relatedAgentId, delivery.role === "assistant" ? "交付" : "收到");

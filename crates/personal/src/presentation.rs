@@ -261,9 +261,11 @@ impl App {
                 } else {
                     PathBuf::from(&workspace).join(source)
                 };
+                let mut from_attachment = false;
                 if let Ok(canonical_source) = fs::canonicalize(&source) {
                     if let Ok(rel) = canonical_source.strip_prefix(&canonical_root) {
                         let first = rel.components().next().and_then(|c| c.as_os_str().to_str());
+                        from_attachment = first == Some("attachments");
                         let inside_workspace = canonical_workspace
                             .as_ref()
                             .is_some_and(|ws| canonical_source.starts_with(ws));
@@ -305,7 +307,12 @@ impl App {
                 }
                 target.sync_all().map_err(|e| e.to_string())?;
                 let kind = file_kind(&source);
-                files.push(json!({"id":fid,"name":name,"path":path,"kind":kind,"size":size}));
+                // The presentation copy has a new path. Retain the input origin across restarts.
+                let mut item = json!({"id":fid,"name":name,"path":path,"kind":kind,"size":size});
+                if from_attachment {
+                    item["origin"] = json!("attachment");
+                }
+                files.push(item);
             }
             let content = Presentation {
                 id: pid,
