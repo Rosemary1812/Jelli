@@ -135,6 +135,8 @@ export function Files(p: { client: typeof Personal; files: MediaFile[]; outgoing
   </View>;
 }
 export function Media(p: { client: typeof Personal; content: Presentation; outgoing?: boolean; caption?: boolean }) {
+  // The PR link is already in the message body.
+  if (p.content.kind === "pull_request" && p.content.version === 1 && p.caption) return null;
   if (p.content.kind !== "files") return <Text style={{ color: ink() }}>{t("此版本暂不支持该展示内容", "This version cannot display this content")}</Text>;
   if (p.content.version !== 1) return <Text style={{ color: ink() }}>{t("请更新客户端以查看此展示", "Update Jelli to view this content")}</Text>;
   try { return <Files outgoing={p.outgoing} caption={p.caption} client={p.client} files={parseFiles(p.content.data)} />; }
