@@ -532,24 +532,37 @@ function App(Personal: typeof native = native) {
     const options = unused.length ? unused : all;
     creating.set(options[Math.floor(Math.random() * options.length)]);
   }
+  const rosterBackground = () => dark() ? c.sidebar : compact() ? "#f5f5f5" : "#f7f7f7";
+  const rosterFade = 24;
+  const rosterScrollbar = {
+    motion: { idle: 700, exit: 300 }, minThumbLength: 32,
+    vertical: {
+      style: { position: "absolute", top: 0, bottom: 0, right: 0, width: 12, padding: 2, alignItems: "flex-end" },
+      thumbStyle: { width: 6, borderRadius: 3, backgroundColor: "#bcbcbc" },
+    },
+  } as const;
   function SidebarIcon(p: { kind: "add" | "search" | "collapse" | "settings" | "github"; label: string; onPress: () => void }) {
-    const paths = { add: "M4 11h14M11 4v14", search: "M16 10a6 6 0 1 1-12 0a6 6 0 0 1 12 0M14.5 14.5L20 20", collapse: "M4 5h16v14H4ZM9 5v14", settings: gear16, github: markGithub16 };
+    const paths = { add: "M5 11h12M11 5v12", search: "M14.5 9.5a5 5 0 1 1-10 0a5 5 0 0 1 10 0M13 13L17 17", collapse: "M5 6h12v10H5ZM8 6v10", settings: gear16, github: markGithub16 };
     const path = new Path2D(paths[p.kind]);
+    const round = () => !compact() && (p.kind === "search" || p.kind === "add");
     const footer = p.kind === "settings" || p.kind === "github";
     const size = p.kind === "settings" ? 19 : p.kind === "github" ? 17 : 22;
     return <Button accessibilityLabel={p.label} onPress={p.onPress}
       tooltip={<Tooltip placement={compact() ? "right" : footer ? "top" : "bottom"} style={{ padding: 7, borderRadius: 7, backgroundColor: c.text }}>
         <Text style={{ fontSize: 12, color: c.paper }}>{p.label}</Text>
       </Tooltip>}
-      hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }} style={{ width: compact() ? 38 : 36, height: compact() && !footer ? 38 : 36, borderRadius: compact() ? 10 : 18, alignItems: "center", justifyContent: "center", backgroundColor: !compact() && (p.kind === "search" || p.kind === "add") ? c.card : "transparent" }}>
+      hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }} style={{ width: compact() ? 38 : 36, height: compact() && !footer ? 38 : 36, borderRadius: compact() ? 10 : 18, alignItems: "center", justifyContent: "center",
+        backgroundColor: round() ? c.card : "transparent", borderWidth: round() && !dark() ? 0.5 : 0, borderColor: "#eaeaea" }}>
       <Canvas style={{ width: size, height: size }} draw={cx => {
         if (footer) {
           cx.fillStyle = dark() ? "#B8B6BE" : "#65636B";
           cx.scale(size / 16, size / 16);
           cx.fill(path);
         } else {
-          cx.strokeStyle = c.text;
-          cx.lineWidth = 1.6;
+          cx.strokeStyle = p.kind === "collapse" ? c.muted : dark() ? c.text : "#3c3c3c";
+          cx.lineWidth = p.kind === "collapse" ? 1.15 : 1.3;
+          cx.lineCap = "round";
+          cx.lineJoin = "round";
           cx.stroke(path);
         }
       }} />
@@ -631,7 +644,7 @@ function App(Personal: typeof native = native) {
       style={{ flexDirection: p.primary || small() ? "column" : "row", alignItems: "center", gap: 9, padding: small() ? 5 : 10, minHeight: small() ? 52 : 66, borderRadius: small() ? 13 : 16, backgroundColor: selected() ? c.rosterSelected : "transparent", alignSelf: p.primary || small() ? "center" : "stretch", width: small() ? 52 : p.primary ? 108 : undefined }}>
       <View>
         <Avatar id={`roster-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={p.primary && !small() ? 64 : 42} state={rosterState(p.agent())} static={rosterState(p.agent()) === "idle"} />
-        <If when={marker() && (small() || p.primary)}><View testID={`corner-${marker()}-${p.agent().id}`} style={{ position: "absolute", right: 1, bottom: 1, width: 12, height: 12, borderRadius: 6, borderWidth: 2, borderColor: selected() ? c.rosterSelected : c.sidebar, backgroundColor: dotColor() }} /></If>
+        <If when={marker() && (small() || p.primary)}><View testID={`corner-${marker()}-${p.agent().id}`} style={{ position: "absolute", right: 1, bottom: 1, width: 12, height: 12, borderRadius: 6, borderWidth: 2, borderColor: selected() ? c.rosterSelected : rosterBackground(), backgroundColor: dotColor() }} /></If>
       </View>
       <If when={!small()}><View style={{ flex: p.primary ? undefined : 1, gap: 4 }}>
         <Text style={{ color: c.text, fontSize: p.primary ? 14 : 15, fontWeight: "500", numberOfLines: 1 }}>{p.agent().name}</Text>
@@ -1040,31 +1053,33 @@ function App(Personal: typeof native = native) {
     <If when={state()} else={<View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12 }}><Text style={{ color: c.muted }}>{localizeError(startupError() || connectionError()) || t("正在打开 Jelli…", "Opening Jelli…")}</Text><If when={startupError()}><Action label={t("重试启动", "Try again")} primary onPress={() => { void start(); }} /></If></View>}>
     <If when={state()?.setup === "new" || (state()?.setup === "migration" && migrating())} else={<>
     <View style={{ flex: 1, flexDirection: "row" }}>
-    <If when={layout().left > 0}><View testID="agent-roster" style={{ width: layout().left, paddingTop: compact() ? 42 : 44, paddingHorizontal: compact() ? 9 : 10, paddingBottom: 14, gap: compact() ? 12 : 18, borderRightWidth: 1, borderColor: c.line, backgroundColor: compact() && !dark() ? "#f5f5f5" : c.sidebar }}>
-      <View style={{ flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "flex-end", gap: compact() ? 5 : 8, marginBottom: compact() ? 6 : 0 }}>
+    <If when={layout().left > 0}><View testID="agent-roster" style={{ width: layout().left, paddingTop: compact() ? 42 : 44, paddingHorizontal: compact() ? 9 : 10, paddingBottom: 14, borderRightWidth: 1, borderColor: c.line, backgroundColor: rosterBackground() }}>
+      <View style={{ flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "flex-end", gap: compact() ? 5 : 10, marginBottom: 18 }}>
         <SidebarIcon kind="collapse" label={compact() ? t("展开侧栏", "Expand sidebar") : t("收起侧栏", "Collapse sidebar")} onPress={toggleRosterSize} />
         <SidebarIcon kind="search" label={t("搜索工作区", "Search workspace")} onPress={() => searchOpen.set(true)} />
         <If when={state()?.setup === "ready"}><SidebarIcon kind="add" label={t("新建 Agent", "New agent")} onPress={startCreating} /></If>
       </View>
-      <Scroll style={{ flex: 1 }} contentStyle={{ gap: compact() ? 6 : 5 }}>
-      <If when={primary()}>{agent => <View testID="main-agent-slot" style={{ alignItems: "center", marginBottom: 8 }}>
-        <AgentEntry agent={agent} primary />
-      </View>}</If>
-      <If when={state()?.setup === "ready" && state()?.channelEnabled}>
-        <Button testID="channel-entry" accessibilityLabel={t("请示频道", "Requests")} disabled={sending()} onPress={() => {
-          navigation++; panel.set("closed"); exchange.set(null); reply.set(null); rosterOpen.set(false); void channel.open();
-        }} hoverStyle={{ backgroundColor: channel.active() ? c.rosterSelected : c.rosterHover }}
-          style={{ ...row, justifyContent: compact() ? "center" : "flex-start", backgroundColor: channel.active() ? c.rosterSelected : "transparent", paddingHorizontal: 10, minHeight: 42, borderRadius: 12 }}>
-          <Text style={{ color: c.muted, fontSize: 18 }}>#</Text>
-          <If when={!compact()}><Text style={{ flex: 1, color: c.text, fontSize: 15, fontWeight: "500" }}>{t("请示频道", "Requests")}</Text></If>
-          <If when={state()?.channelPending}><Text style={{ color: c.muted, fontSize: 13 }}>{state()?.channelPending}</Text></If>
-        </Button>
-      </If>
-      <If when={others().length && (primary() || state()?.channelEnabled)}><View style={{ height: 1, marginHorizontal: compact() ? 11 : 12, marginBottom: 8, backgroundColor: c.line }} /></If>
-        <If when={!compact() && others().length}><Text style={{ fontSize: 12, paddingHorizontal: 10, paddingBottom: 6, color: c.muted }}>{t("我的 Agent", "My agents")}</Text></If>
-        <Each of={others()} key={a => a.id}>{a => <AgentEntry agent={a} />}</Each>
-      </Scroll>
-      <View style={{ flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "space-between", gap: compact() ? 6 : 4, borderTopWidth: compact() ? 0 : 1, borderColor: c.line, paddingTop: 10 }}>
+      <View style={{ flex: 1 }}>
+        <Scroll testID="agent-roster-scroll" scrollbar={dark() ? true : rosterScrollbar} style={{ flex: 1 }} contentStyle={{ gap: compact() ? 6 : 5, paddingBottom: rosterFade }}>
+          <If when={primary()}>{agent => <View testID="main-agent-slot" style={{ alignItems: "center", marginBottom: 8 }}>
+            <AgentEntry agent={agent} primary />
+          </View>}</If>
+          <If when={state()?.setup === "ready" && state()?.channelEnabled}>
+            <Button testID="channel-entry" accessibilityLabel={t("请示频道", "Requests")} disabled={sending()} onPress={() => {
+              navigation++; panel.set("closed"); exchange.set(null); reply.set(null); rosterOpen.set(false); void channel.open();
+            }} hoverStyle={{ backgroundColor: channel.active() ? c.rosterSelected : c.rosterHover }}
+              style={{ ...row, justifyContent: compact() ? "center" : "flex-start", backgroundColor: channel.active() ? c.rosterSelected : "transparent", paddingHorizontal: 10, minHeight: 42, borderRadius: 12 }}>
+              <Text style={{ color: c.muted, fontSize: 18 }}>#</Text>
+              <If when={!compact()}><Text style={{ flex: 1, color: c.text, fontSize: 15, fontWeight: "500" }}>{t("请示频道", "Requests")}</Text></If>
+              <If when={state()?.channelPending}><Text style={{ color: c.muted, fontSize: 13 }}>{state()?.channelPending}</Text></If>
+            </Button>
+          </If>
+          <Each of={others()} key={a => a.id}>{a => <AgentEntry agent={a} />}</Each>
+        </Scroll>
+        <View style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: rosterFade, pointerEvents: "none",
+          backgroundColor: rosterBackground(), maskImage: "linear-gradient(transparent, #ffffff20 25%, #ffffff85 50%, #ffffffe0 75%, white)" }} />
+      </View>
+      <View style={{ flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "space-between", gap: compact() ? 6 : 4, paddingTop: 4 }}>
         <SidebarIcon kind="settings" label={t("设置", "Settings")} onPress={() => appSettings.open()} />
         <SidebarIcon kind="github" label={t("打开 GitHub 仓库", "Open GitHub repository")} onPress={() => { void openUrl("https://github.com/Rosemary1812/Tidepool").then(result => { if (!result.opened) { appSettings.error.set("无法打开 GitHub，请检查默认浏览器"); appSettings.open(); } }).catch(() => { appSettings.error.set("无法打开 GitHub，请检查默认浏览器"); appSettings.open(); }); }} />
       </View>

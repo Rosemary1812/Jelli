@@ -17,7 +17,7 @@ export const c = {
   get well() { return dark() ? "#202020" : "#eeeeee"; },
   get lift() { return dark() ? "#424242" : "#ffffff"; },
   get selected() { return dark() ? "#494949" : "#e5e5e5"; },
-  get rosterSelected() { return dark() ? "#303034" : "#eeedeb"; },
+  get rosterSelected() { return dark() ? "#303034" : "#f2f1ef"; },
   get rosterHover() { return dark() ? "#272727" : "#f2f2f2"; },
   get rosterMuted() { return dark() ? "#aaa6ae" : "#89838b"; },
 };
