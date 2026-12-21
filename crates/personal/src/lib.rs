@@ -345,6 +345,8 @@ pub struct AttentionItem {
 #[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Snapshot {
     #[serde(default)]
+    pub default_agent_permission: String,
+    #[serde(default)]
     pub channel_pending: u32,
     #[serde(default)]
     pub channel_enabled: bool,
@@ -385,8 +387,8 @@ pub struct Endpoint {
     pub address: String,
     pub token: String,
 }
-// Protocol 17 supports custom avatars but has no desktop pages or change waits.
-pub const DAEMON_PROTOCOL: u64 = 18;
+// Protocol 19 supports creation permissions but lacks desktop pages and change waits.
+pub const DAEMON_PROTOCOL: u64 = 20;
 
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]

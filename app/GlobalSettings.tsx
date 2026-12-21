@@ -1,3 +1,4 @@
+import { permissionChoices } from "./permissions";
 import { language, localizeError, t, type Language } from "./i18n";
 import type { Personal } from "personal/native";
 import { DeveloperSettings, type createDeveloperTools } from "./DeveloperTools";
@@ -89,8 +90,17 @@ export function createGlobalSettings(simulated = false) {
   };
 }
 
-export function GlobalSettings(p: { channelEnabled: boolean; setChannelEnabled: (enabled: boolean) => Promise<void>; client: typeof Personal; developer: ReturnType<typeof createDeveloperTools>; settings: ReturnType<typeof createGlobalSettings>; viewport: { width: number; height: number } }) {
+export function GlobalSettings(p: { defaultAgentPermission: string; setDefaultAgentPermission: (mode: string) => Promise<void>; channelEnabled: boolean; setChannelEnabled: (enabled: boolean) => Promise<void>; client: typeof Personal; developer: ReturnType<typeof createDeveloperTools>; settings: ReturnType<typeof createGlobalSettings>; viewport: { width: number; height: number } }) {
   const s = p.settings;
+  const savingPermission = signal(false);
+  async function choosePermission(mode: string) {
+    if (savingPermission() || mode === p.defaultAgentPermission) return;
+    savingPermission.set(true);
+    s.error.set("");
+    try { await p.setDefaultAgentPermission(mode); }
+    catch (error) { s.error.set(String(error)); }
+    finally { savingPermission.set(false); }
+  }
   const savingChannel = signal(false);
   async function toggleChannel(enabled: boolean) {
     if (savingChannel()) return;
@@ -101,7 +111,7 @@ export function GlobalSettings(p: { channelEnabled: boolean; setChannelEnabled: 
     finally { savingChannel.set(false); }
   }
   const width = () => Math.min(764, p.viewport.width - 24);
-  const height = () => Math.min(s.section() === "engines" ? 640 : 480, p.viewport.height - 28);
+  const height = () => Math.min(s.section() === "engines" ? 640 : s.section() === "general" ? 590 : 480, p.viewport.height - 28);
   const segments = () => ({ ...row, flexWrap: "wrap" as const, alignSelf: "flex-start" as const, backgroundColor: c.well, borderRadius: 11, padding: 3, gap: 0 });
   const compact = () => width() < 580;
   return <Dialog testID="app-settings" accessibilityLabel={t("水母设置", "Jelli settings")} onOpenChange={e => { if (!e.open) s.close(); }}
@@ -143,6 +153,17 @@ export function GlobalSettings(p: { channelEnabled: boolean; setChannelEnabled: 
           <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>{t("Agent 工作时发送消息", "Messages sent while an agent is busy")}</Text>
           <View style={segments()}><Each of={[...sendModes]}>{item => <SettingSegment id={`chat-mode-${item().value}`} label={item().label()}
             selected={s.sendMode() === item().value} disabled={s.changingMode()} onPress={() => { void s.chooseMode(item().value); }} />}</Each></View>
+        </View>
+        <View style={{ borderTopWidth: 1, borderColor: c.line, paddingTop: 15, gap: 6 }}>
+          <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>{t("新建 Agent 的默认权限", "Default permissions for new agents")}</Text>
+          <View style={segments()}><Each of={permissionChoices().slice()}>{choice =>
+            <SettingSegment id={`default-permission-${choice().mode}`} label={choice().label}
+              selected={p.defaultAgentPermission === choice().mode} disabled={savingPermission()}
+              onPress={() => { void choosePermission(choice().mode); }} />
+          }</Each></View>
+          <Note text={p.defaultAgentPermission === "full"
+            ? t("新 Agent 默认获得完全访问权限。代建时可单独指定权限，不影响已有 Agent。", "New agents get full access by default. A creating agent can request a different mode. Existing agents are unaffected.")
+            : t("代建时可单独指定权限，未指定时使用此设置。不影响已有 Agent。", "Agents can request a different mode when creating another agent. Existing agents are unaffected.")} />
         </View>
       </Scroll></If>
       <If when={s.section() === "experiments"}>
