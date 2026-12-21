@@ -59,3 +59,70 @@ test("a long thread defers older rows until the first scroll and keeps them acro
   await history.older();
   expect(calls).toEqual([300, 200]);
 });
+
+test("an epoch change restores every expanded page together using fresh cursors", async () => {
+  const snapshot = await createSimulation("会话").snapshot("");
+  const row = (id: string) => ({ ...snapshot.messages[0]!, id });
+  const target = signal<ThreadTarget>({ agent: "a", root: "quoted", epoch: 1, boundary: 300, lazy: true });
+  const calls: number[] = [];
+  let release = () => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const history = createThreadHistory(target, async (_agent, _root, epoch, before) => {
+    calls.push(before);
+    if (before === 190) await gate;
+    return { start: before === 300 ? (epoch === 1 ? 200 : 190) : 0, messages: [row(epoch + ":" + before)] };
+  }, () => { throw Error("stale"); }, error => { throw Error(error); });
+  await history.older();
+  await history.older();
+  const previous = history.page();
+  target.set({ ...target(), epoch: 2 });
+  await Promise.resolve();
+  expect(history.page()).toBe(previous);
+  expect(calls).toEqual([300, 200, 300, 190]);
+  release();
+  await gate;
+  await Promise.resolve();
+  expect(history.page()?.messages.map(m => m.id)).toEqual(["2:190", "2:300"]);
+  expect(history.page()?.start).toBe(0);
+});
+
+test("an epoch change keeps an outstanding scroll but a different range cancels restoration", async () => {
+  const target = signal<ThreadTarget>({ agent: "a", root: "quoted", epoch: 1, boundary: 300, lazy: true });
+  const calls: number[] = [];
+  let release = () => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const history = createThreadHistory(target, async (_agent, _root, epoch) => {
+    calls.push(epoch);
+    if (epoch !== 2) await gate;
+    return { start: 100, messages: [] };
+  }, () => { throw Error("stale"); }, error => { throw Error(error); });
+  const first = history.older();
+  target.set({ ...target(), epoch: 2 });
+  await Promise.resolve();
+  expect(history.page()?.start).toBe(100);
+  target.set({ ...target(), epoch: 3 });
+  target.set({ ...target(), boundary: 200 });
+  expect(history.page()).toBe(undefined);
+  release();
+  await first;
+  await Promise.resolve();
+  expect(history.page()).toBe(undefined);
+  expect(calls).toEqual([1, 2, 3]);
+});
+
+test("an invalid restoration cursor requests one refresh without dropping the old page or looping", async () => {
+  const target = signal<ThreadTarget>({ agent: "a", root: "quoted", epoch: 1, boundary: 300, lazy: true });
+  let calls = 0, stale = 0;
+  const history = createThreadHistory(target, async (_agent, _root, epoch, before) => {
+    calls++;
+    return { start: epoch === 2 ? before : 100, messages: [] };
+  }, () => { stale++; target.set({ ...target() }); }, error => { throw Error(error); });
+  await history.older();
+  const previous = history.page();
+  target.set({ ...target(), epoch: 2 });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(history.page()).toBe(previous);
+  expect(stale).toBe(1);
+  expect(calls).toBe(2);
+});
