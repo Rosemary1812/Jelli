@@ -108,7 +108,7 @@ export function LocalEngines(p: { client: typeof Personal }) {
       const results = { ...diagnoses() };
       delete results[engine.id];
       diagnoses.set(results);
-      if (enabled) await readMetadata(updated);
+      if (enabled) void readMetadata(updated);
     } catch (e) { if (active) error.set(String(e)); }
     finally { if (active) changing.set(""); }
   }

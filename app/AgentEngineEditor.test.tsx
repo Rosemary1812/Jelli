@@ -52,7 +52,7 @@ test("manage installed engines without erasing a successful test on rescan", asy
   await app.press("id:engine-test");
   await app.waitFor("连接可用");
   await app.press("重新扫描");
-  await app.waitFor("重新扫描");
+  await app.waitFor("扫描中…", { state: "gone" });
   await app.waitFor("id:engine-row-pi >> 连接可用");
   await app.press("id:engine-add");
   await app.press("添加自定义 ACP 引擎");
