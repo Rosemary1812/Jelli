@@ -161,6 +161,10 @@ impl Personal {
     pub async fn reconnect(agent_id: String) -> Result<(), String> {
         call("main_restart", json!({"agentId":agent_id})).await
     }
+    /// Set the workspace default for newly created agents.
+    pub async fn set_default_agent_permission(mode: String) -> Result<(), String> {
+        call("set_default_agent_permission", json!({"mode": mode})).await
+    }
     /// Set the requested permission mode for future turns of this chat.
     pub async fn set_permission(agent_id: String, mode: String) -> Result<(), String> {
         call("set_permission", json!({"agentId":agent_id, "mode":mode})).await

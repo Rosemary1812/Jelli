@@ -275,7 +275,7 @@
   },
   {
     "name": "agent_create",
-    "description": "创建命名 Agent，返回 id；如还要派发任务，随后调用 task_start",
+    "description": "创建命名 Agent，权限由用户在设置中指定的默认值决定，不能自行指定。返回 id；如还要派发任务，随后调用 task_start",
     "inputSchema": {
       "type": "object",
       "properties": {

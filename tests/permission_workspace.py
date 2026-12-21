@@ -57,6 +57,19 @@ def run():
 
             begin('ask')
             assert 'error' in engine('set_permission', mode='full')
+            assert 'error' in engine('set_default_agent_permission', mode='full')
+            assert rpc('snapshot')['default_agent_permission'] == 'ask'
+            call = pool.submit(engine, 'agent_create', name='Changed')
+            approval = until(pending, 'creation approval', 4)
+            assert '需要确认' in approval['detail']
+            rpc('set_default_agent_permission', mode='full')
+            rpc('approval', id=approval['id'], decision='accept')
+            assert '默认权限已更改' in call.result()['error']
+            assert all(a['name'] != 'Changed' for a in rpc('snapshot')['agents'])
+            manual = rpc('create_assistant', name='Manual', mascot='star', tint='#20d6a5ff')
+            rpc('set_default_agent_permission', mode='auto')
+            assert rpc('snapshot', agentId=manual)['permission_mode'] == 'full'
+            assert rpc('snapshot')['permission_mode'] == 'ask'
             document = engine('memory_read')['result']
             memory_file = home / 'agents' / rpc('snapshot')['main_agent_id'] / 'MEMORY.md'
             original = memory_file.read_bytes()
@@ -100,10 +113,14 @@ def run():
             assert engine('routine_list')['result'][0]['enabled'] is True
 
             for decision, name in [('decline', 'Denied'), ('accept', 'Accepted')]:
-                call = pool.submit(engine, 'agent_create', name=name, duty='fixture')
+                call = pool.submit(engine, 'agent_create', name=name, permission='full')
                 approval = until(pending, 'workspace approval', 4)
                 rpc('approval', id=approval['id'], decision=decision)
-                assert ('result' in call.result()) == (decision == 'accept')
+                result = call.result()
+                assert ('result' in result) == (decision == 'accept')
+                if decision == 'accept':
+                    assert rpc('snapshot', agentId=result['result']['id'])['permission_mode'] == 'auto'
+            rpc('set_default_agent_permission', mode='ask')
             call = pool.submit(engine, 'agent_create', name='Cancelled', duty='fixture')
             approval = until(pending, 'stop pending approval', 4)
             rpc('main_stop')
@@ -158,7 +175,10 @@ def run():
                   'delegated permission ceiling', 8)
             rpc('main_stop', agentId=worker_task)
             rpc('set_permission', mode='full')
+            rpc('set_default_agent_permission', mode='auto')
         with running(home) as rpc:
+            assert rpc('snapshot')['default_agent_permission'] == 'auto'
+            assert rpc('snapshot', agentId=manual)['permission_mode'] == 'full'
             restored, cancelled = rpc('routine_list')
             assert cancelled['state'] == 'cancelled'
             assert restored['id'] == routine_id and restored['enabled'] is False

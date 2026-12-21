@@ -380,6 +380,8 @@ impl Member {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Workspace {
     #[serde(default)]
+    pub default_agent_permission: Permission,
+    #[serde(default)]
     pub channel_enabled: bool,
     #[serde(default)]
     pub channel: channel::Channel,
@@ -412,6 +414,7 @@ impl Workspace {
             ..Default::default()
         });
         Self {
+            default_agent_permission: Permission::default(),
             channel_enabled: false,
             channel: Default::default(),
             receipts: Default::default(),
@@ -580,6 +583,7 @@ impl Workspace {
             t
         }).collect();
         Ok(Snapshot {
+            default_agent_permission: self.default_agent_permission.label().into(),
             channel_enabled: self.channel_enabled,
             channel_pending: self.channel_pending(),
             attention: Vec::new(),
@@ -628,10 +632,11 @@ impl Workspace {
         self.member_mut(caller)?.link(String::new(), &summary.id, "");
         Ok(json!(summary))
     }
-    pub fn insert_agent(&mut self, member: Member) -> Result<(), String> {
+    pub fn insert_agent(&mut self, mut member: Member) -> Result<(), String> {
         if self.members.values().any(|a| a.owner_id.is_empty() && a.settings.name == member.settings.name) {
             return Err("已有同名 Agent，请选择该身份或使用新名字".into());
         }
+        member.permission = self.default_agent_permission;
         self.members.insert(member.id.clone(), member);
         Ok(())
     }
@@ -1697,6 +1702,31 @@ mod tests {
         m.settings.kernel = "pi".into();
         w
     }
+    #[test]
+    fn new_agent_permission_is_persistent_and_only_applies_at_insertion() {
+        let mut legacy = json!(configured_workspace());
+        legacy.as_object_mut().unwrap().remove("default_agent_permission");
+        let mut w: Workspace = serde_json::from_value(legacy).unwrap();
+        let main = w.main.clone();
+        w.member_mut(&main).unwrap().permission = Permission::Full;
+        assert_eq!(w.view(&main).unwrap().default_agent_permission, "ask");
+        let first = w.create(&main, &json!({"name":"A","permission":"full"})).unwrap();
+        let a = first["id"].as_str().unwrap();
+        w.default_agent_permission = Permission::Auto;
+        let mut w: Workspace = serde_json::from_value(json!(w)).unwrap();
+        assert_eq!(w.view(a).unwrap().default_agent_permission, "auto");
+        let b = create(&mut w, a, "B", "pi");
+        w.default_agent_permission = Permission::Full;
+        let c = Member::new(Settings { name: "C".into(), ..Default::default() });
+        let id = c.id.clone();
+        w.insert_agent(c).unwrap();
+        w.default_agent_permission = Permission::Ask;
+        assert_eq!(w.member(a).unwrap().permission, Permission::Ask);
+        assert_eq!(w.member(&b).unwrap().permission, Permission::Auto);
+        assert_eq!(w.member(&id).unwrap().permission, Permission::Full);
+        assert_eq!(w.member(&main).unwrap().permission, Permission::Full);
+    }
+
     fn create(w: &mut Workspace, owner: &str, name: &str, kernel: &str) -> String {
         text(
             &w.create(
