@@ -167,6 +167,7 @@ export function createSimulation(scene: string): PersonalModule {
     async attachmentPreview() { return JSON.stringify({ files: [] }); },
     async localEngines() { return []; }, async localUsage() { return []; },
     async discoverAgents() { return []; }, async engineModels() { return []; },
+    engineMetadata: unsupported, setEngineEnabled: unsupported,
     debugEvents: unsupported, diagnoseLocalEngine: unsupported, saveLocalEngine: unsupported,
     switchEngine: unsupported, connectAgent: unsupported, completeSetup: unsupported,
     resumeGuidance: unsupported, changeSchedule: unsupported, createAssistant: unsupported,

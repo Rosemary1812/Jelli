@@ -1,13 +1,15 @@
 import { t, localizeError } from "./i18n";
-import { computed, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, reduceMotion, Scroll, type ScrollRef, signal, Text, View } from "nsh";
+import { AgentMark } from "./AgentMark";
 import { Button } from "nsh/base";
 import type { Personal } from "personal/native";
 import { c, row } from "./palette";
-import { Note, SettingButton, SettingField } from "./SettingsControls";
+import { Note, SettingButton, SettingField, SettingSwitch } from "./SettingsControls";
 
 type LocalEngine = Awaited<ReturnType<typeof Personal.localEngines>>[number];
 type Diagnosis = { kind: "running" } | { kind: "success" } | { kind: "failed"; reason: string };
-type Page = { kind: "list" } | { kind: "detail"; id: string } | { kind: "edit"; engine?: LocalEngine };
+type Metadata = Awaited<ReturnType<typeof Personal.engineMetadata>>;
+type Page = { kind: "list" } | { kind: "add" } | { kind: "edit"; engine?: LocalEngine };
 
 function EngineForm(p: { client: typeof Personal; engine?: LocalEngine; cancel: () => void; saved: (id: string) => void }) {
   const name = signal(p.engine?.name ?? ""), command = signal(p.engine?.command ?? "");
@@ -40,80 +42,200 @@ function EngineForm(p: { client: typeof Personal; engine?: LocalEngine; cancel: 
   </Scroll>;
 }
 
-export function LocalEngines(p: { client: typeof Personal; }) {
+export function LocalEngines(p: { client: typeof Personal }) {
   const engines = signal<LocalEngine[]>([]), page = signal<Page>({ kind: "list" });
-  const scanning = signal(false), error = signal(""), showMissing = signal(false);
-  let scanNumber = 0;
+  const selectedId = signal(""), expanded = signal(false), error = signal("");
+  const scanning = signal(false), changing = signal(""), metadata = signal<Record<string, Metadata>>({});
   const diagnoses = signal<Record<string, Diagnosis>>({});
-  const selected = computed(() => { const current = page(); return current.kind === "detail" ? engines().find(e => e.id === current.id) : undefined; });
+  const busy = () => scanning() || !!changing();
+  const visible = computed(() => engines().filter(e => e.detected || e.kernel === "custom"));
+  const selected = computed(() => visible().find(e => e.id === selectedId()) ?? visible()[0]);
   const edited = () => { const current = page(); return current.kind === "edit" ? current.engine : undefined; };
-  const visible = () => engines().filter(engine => engine.detected || engine.kernel === "custom");
-  const missing = () => engines().filter(engine => !engine.detected && engine.kernel !== "custom");
-  function status(engine: LocalEngine) {
-    const result = diagnoses()[engine.id];
-    if (result?.kind === "running") return t("诊断中…", "Checking…");
-    if (result?.kind === "success") return t("连接可用", "Connected");
-    if (result?.kind === "failed") return t("连接失败", "Connection failed");
-    return engine.detected ? t("已发现 · 待诊断", "Detected · Unchecked") : t("未找到程序", "Not found");
+  let scroll: ScrollRef | undefined, active = true;
+  cleanup(() => { active = false; });
+
+  function inspect(id: string) {
+    selectedId.set(id);
+    expanded.set(false);
+    scroll?.scrollToEnd({ animated: !reduceMotion() });
+  }
+  function current(engine: LocalEngine) {
+    return active && engines().some(item => item === engine);
+  }
+  async function readMetadata(engine: LocalEngine) {
+    if (!engine.enabled || !engine.detected || engine.kernel === "custom") return;
+    try {
+      const info = await p.client.engineMetadata(engine.id);
+      if (current(engine)) metadata.set({ ...metadata(), [engine.id]: info });
+    } catch {
+      // Version and account information are optional, independent of a connection test.
+      if (current(engine)) {
+        const next = { ...metadata() };
+        delete next[engine.id];
+        metadata.set(next);
+      }
+    }
   }
   async function scan(focus = "") {
-    if (scanning()) return;
-    scanNumber++; scanning.set(true); error.set(""); diagnoses.set({});
+    if (busy()) return;
+    scanning.set(true); error.set("");
     try {
-      engines.set(await p.client.localEngines());
-      if (focus) page.set({ kind: "detail", id: focus });
-    } catch (e) { error.set(String(e)); }
-    finally { scanning.set(false); }
+      const next = await p.client.localEngines();
+      if (!active) return;
+      const results: Record<string, Diagnosis> = {};
+      for (const item of next) {
+        const old = engines().find(e => e.id === item.id);
+        const result = diagnoses()[item.id];
+        if (result && result.kind !== "running" && old && JSON.stringify(old) === JSON.stringify(item)) results[item.id] = result;
+      }
+      diagnoses.set(results);
+      metadata.set({});
+      engines.set(next);
+      selectedId.set(focus || selected()?.id || "");
+      if (focus) inspect(focus);
+      for (const engine of next) void readMetadata(engine);
+    } catch (e) { if (active) error.set(String(e)); }
+    finally { if (active) scanning.set(false); }
   }
-  function list() { page.set({ kind: "list" }); }
-  function inspect(engine: LocalEngine) { page.set({ kind: "detail", id: engine.id }); }
+  async function toggle(engine: LocalEngine, enabled: boolean) {
+    if (busy()) return;
+    error.set(""); changing.set(engine.id);
+    try {
+      await p.client.setEngineEnabled(engine.id, enabled);
+      if (!active) return;
+      const updated = { ...engine, enabled };
+      engines.set(engines().map(e => e.id === engine.id ? updated : e));
+      const results = { ...diagnoses() };
+      delete results[engine.id];
+      diagnoses.set(results);
+      if (enabled) await readMetadata(updated);
+    } catch (e) { if (active) error.set(String(e)); }
+    finally { if (active) changing.set(""); }
+  }
   async function diagnose(engine: LocalEngine) {
-    if (diagnoses()[engine.id]?.kind === "running") return;
-    const scanAtStart = scanNumber;
+    if (busy() || !engine.enabled || diagnoses()[engine.id]?.kind === "running") return;
     const record = (result: Diagnosis) => {
-      if (scanAtStart === scanNumber) diagnoses.set({ ...diagnoses(), [engine.id]: result });
+      if (current(engine)) diagnoses.set({ ...diagnoses(), [engine.id]: result });
     };
     record({ kind: "running" });
     try { await p.client.diagnoseLocalEngine(engine.id); record({ kind: "success" }); }
     catch (e) { record({ kind: "failed", reason: String(e) }); }
+    if (current(engine)) void readMetadata(engine);
+  }
+  function status(engine: LocalEngine, detail = false) {
+    if (!engine.enabled) return detail ? t("已停用。重新启用后可建立新连接。", "Disabled. Enable to allow new connections.") : t("已停用", "Disabled");
+    if (!engine.detected) return t("未找到程序", "Not found");
+    const result = diagnoses()[engine.id], info = metadata()[engine.id];
+    if (result?.kind === "running") return t("正在测试连接…", "Testing connection…");
+    if (result?.kind === "failed") return detail ? localizeError(result.reason) : t("连接失败，请重试", "Connection failed. Retry.");
+    if (result?.kind === "success" && detail) return t("连接可用", "Connected");
+    if (info?.auth === "required") return t("需要登录", "Sign in required");
+    if (info?.auth === "authenticated") {
+      const plan = info.plan.replace(/^(pro|plus|max|team|free|business|enterprise)$/i, name => name[0].toUpperCase() + name.slice(1));
+      const subscription = engine.kernel === "codex" && plan ? "ChatGPT " + plan : plan;
+      return [detail && info.account || t("已登录", "Signed in"), subscription].filter(Boolean).join(" · ");
+    }
+    if (result?.kind === "success") return t("连接可用", "Connected");
+    return engine.kernel === "custom" ? t("自定义 ACP", "Custom ACP") : t("已安装", "Installed");
+  }
+  function warning(engine: LocalEngine) {
+    return engine.enabled && (!engine.detected || diagnoses()[engine.id]?.kind === "failed" || metadata()[engine.id]?.auth === "required");
+  }
+  function Title(p: { item: LocalEngine; detail?: boolean }) {
+    return <View style={{ ...row, justifyContent: p.detail ? "space-between" : "flex-start" }}>
+      <Text style={{ color: c.text, fontSize: 14, fontWeight: "500", flexShrink: 1, numberOfLines: 1 }}>{p.item.name}</Text>
+      <If when={metadata()[p.item.id]?.version}>{version =>
+        <Text style={{ color: c.muted, fontSize: 12, maxWidth: "45%", numberOfLines: 1 }}>{"v" + version().replace(/^v/i, "")}</Text>}
+      </If>
+    </View>;
   }
   function EngineRow(p: { item: LocalEngine }) {
-    return <Button accessibilityLabel={t(`查看 ${p.item.name}`, `View ${p.item.name}`)} onPress={() => inspect(p.item)} hoverStyle={{ backgroundColor: c.bubble }}
-      style={{ ...row, paddingVertical: 13, paddingHorizontal: 4, borderBottomWidth: 1, borderColor: c.line }}>
-      <View style={{ flex: 1, gap: 3 }}><Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>{p.item.name}</Text>
-        <Text style={{ color: c.muted, fontSize: 12 }}>{p.item.kernel === "custom" ? t("自定义 ACP", "Custom ACP") : t("本机 CLI", "Local CLI")}</Text></View>
-      <Text style={{ color: c.muted, fontSize: 12 }}>{status(p.item)}   ›</Text>
-    </Button>;
+    const chosen = () => selected()?.id === p.item.id;
+    return <View style={{ ...row, paddingRight: 13, borderBottomWidth: 1, borderColor: c.line, backgroundColor: chosen() ? c.bubble : c.card }}>
+      <Button testID={"engine-row-" + p.item.id} accessibilityLabel={t(`查看 ${p.item.name}`, `View ${p.item.name}`)}
+        selected={chosen()} onPress={() => inspect(p.item.id)} hoverStyle={{ backgroundColor: chosen() ? c.bubble : c.sidebar }}
+        style={{ ...row, flex: 1, alignItems: "flex-start", paddingHorizontal: 15, paddingVertical: 12, gap: 12 }}>
+        <AgentMark engine={p.item.kernel} size={18} />
+        <View style={{ flex: 1, gap: 4 }}>
+          <Title item={p.item} />
+          <View style={{ ...row, gap: 5 }}>
+            <If when={warning(p.item)}><View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: "#e45245" }} /></If>
+            <Text style={{ color: c.muted, fontSize: 12, flex: 1, numberOfLines: 1 }}>{status(p.item)}</Text>
+          </View>
+        </View>
+      </Button>
+      <SettingSwitch id={"engine-toggle-" + p.item.id} label={t(`启用 ${p.item.name}`, `Enable ${p.item.name}`)}
+        checked={p.item.enabled} disabled={busy() || diagnoses()[p.item.id]?.kind === "running"} change={value => { void toggle(p.item, value); }} />
+    </View>;
   }
-  const reason = () => { const result = diagnoses()[selected()?.id ?? ""]; return result?.kind === "failed" ? result.reason : ""; };
+  function Detail(p: { item: LocalEngine }) {
+    const result = () => diagnoses()[p.item.id]?.kind;
+    return <View style={{ padding: 16, gap: 9, borderTopWidth: 1, borderColor: c.line }}>
+      <View style={row}><AgentMark engine={p.item.kernel} size={18} /><View style={{ flex: 1 }}><Title item={p.item} detail /></View></View>
+      <View style={row}>
+        <View style={{ flex: 1, gap: 4 }}>
+          <Text style={{ fontSize: 12, color: c.muted }}>{metadata()[p.item.id]?.account && p.item.enabled && !result() ? t("账户", "Account") : t("连接状态", "Connection status")}</Text>
+          <Note text={status(p.item, true)} error={warning(p.item)} />
+        </View>
+        <If when={p.item.enabled && p.item.detected}>
+          <SettingButton id="engine-test" label={result() === "failed" ? t("重试", "Retry") : t("测试连接", "Test connection")}
+            selected disabled={busy() || result() === "running"} onPress={() => { void diagnose(p.item); }} />
+        </If>
+      </View>
+      <View style={{ ...row, justifyContent: "space-between" }}>
+        <SettingButton label={t("启动配置", "Launch settings")} text={(expanded() ? "⌄  " : "›  ") + t("启动配置", "Launch settings")}
+          onPress={() => expanded.set(!expanded())} />
+        <If when={p.item.kernel === "custom"}><SettingButton label={t("编辑连接", "Edit connection")} disabled={busy()}
+          onPress={() => page.set({ kind: "edit", engine: p.item })} /></If>
+      </View>
+      <If when={expanded()}>
+        <Note text={p.item.path || p.item.command} />
+        <If when={p.item.args.length > 0}><Note text={t(`启动参数  ${JSON.stringify(p.item.args)}`, `Arguments  ${JSON.stringify(p.item.args)}`)} /></If>
+        <If when={p.item.model}><Note text={t(`默认模型  ${p.item.model}`, `Default model  ${p.item.model}`)} /></If>
+      </If>
+    </View>;
+  }
+
+  const list = () => page.set({ kind: "list" });
+  const add = () => page.set({ kind: "add" });
   void scan();
   return <View style={{ flex: 1, gap: 8 }}>
     <If when={error()}><Note text={localizeError(error())} error /></If>
-    <If when={page().kind === "list"}><View style={{ ...row, flexWrap: "wrap" }}>
-      <View style={{ flex: 1 }}><Note text={t("此 Mac 上的连接可供所有 Agent 使用。", "All agents can use connections on this Mac.")} /></View>
-      <SettingButton label={t("重新检测", "Scan again")} disabled={scanning()} text={scanning() ? t("检测中…", "Scanning…") : t("重新检测", "Scan again")} onPress={() => { void scan(); }} /></View>
-      <Scroll testID="local-engine-list" style={{ flex: 1 }} contentStyle={{ gap: 3 }}>
-        <Each of={visible()} key={engine => engine.id}>{engine => <EngineRow item={engine()} />}</Each>
-        <If when={!scanning() && !error() && !visible().length}><Note text={t("未发现已安装的引擎。", "No installed engines found.")} /></If>
-        <View style={{ alignItems: "flex-start", paddingVertical: 5 }}>
-          <SettingButton label={t("添加自定义 ACP 引擎", "Add custom ACP engine")} text={t("＋ 添加自定义 ACP 引擎", "＋ Add custom ACP engine")} disabled={scanning()} onPress={() => page.set({ kind: "edit" })} />
-          <If when={missing().length > 0}><SettingButton label={t("未安装的引擎", "Missing engines")} text={t(`${showMissing() ? "收起" : "查看"}未安装的引擎（${missing().length}）`, `${showMissing() ? "Hide" : "Show"} missing engines (${missing().length})`)} onPress={() => showMissing.set(!showMissing())} /></If>
+    <If when={page().kind === "list"}>
+      <View style={row}>
+        <Text style={{ color: c.text, fontWeight: "600", fontSize: 15 }}>{t("引擎", "Engines")}</Text>
+        <SettingButton label={t("添加引擎", "Add engine")} text="＋" onPress={add} disabled={busy()} />
+        <View style={{ flex: 1 }} />
+        <SettingButton label={t("重新扫描", "Rescan")} disabled={busy()} text={scanning() ? t("扫描中…", "Scanning…") : t("重新扫描", "Rescan")} onPress={() => { void scan(); }} />
+      </View>
+      <Scroll ref={ref => { scroll = ref; }} testID="local-engine-list" style={{ flex: 1 }}>
+        <View style={{ borderWidth: 1, borderColor: c.line, borderRadius: 12, overflow: "hidden" }}>
+          <Each of={visible()} key={engine => engine.id}>{engine => <EngineRow item={engine()} />}</Each>
+          <If when={!scanning() && !error() && !visible().length}><View style={{ padding: 15 }}><Note text={t("未发现已安装的引擎。", "No installed engines found.")} /></View></If>
+          <Button testID="engine-add" disabled={busy()} onPress={add} style={{ padding: 14 }} hoverStyle={{ backgroundColor: c.sidebar }}>
+            <Text style={{ color: c.muted, fontSize: 13 }}>{t("＋　添加引擎", "＋  Add engine")}</Text>
+          </Button>
+          <If when={selected()}>{engine => <Detail item={engine()} />}</If>
         </View>
-        <If when={showMissing()}><Each of={missing()} key={engine => engine.id}>{engine => <EngineRow item={engine()} />}</Each></If>
+      </Scroll>
+      <Text style={{ fontSize: 12, color: c.muted }}>{t("所有 Agent 共享这些设置。停用不会中断正在运行的任务。", "Shared by all agents. Disabling an engine won't interrupt running tasks.")}</Text>
+    </If>
+    <If when={page().kind === "add"}>
+      <View style={{ alignItems: "flex-start" }}><SettingButton label={t("返回引擎列表", "Back to engines")} text={t("‹ 本机引擎", "‹ Local engines")} onPress={list} /></View>
+      <Scroll style={{ flex: 1 }} contentStyle={{ gap: 10 }}>
+        <View style={{ alignItems: "flex-start" }}><SettingButton label={t("添加自定义 ACP 引擎", "Add custom ACP engine")} selected onPress={() => page.set({ kind: "edit" })} /></View>
+        <Each of={visible().filter(e => !e.enabled)} key={e => e.id}>{e =>
+          <View style={row}><AgentMark engine={e().kernel} size={18} /><Text style={{ flex: 1, color: c.text }}>{e().name}</Text>
+            <SettingButton label={t("启用", "Enable")} disabled={busy()} onPress={() => { void toggle(e(), true); list(); selectedId.set(e().id); }} /></View>}
+        </Each>
+        <Note text={t("安装以下程序后，返回列表重新扫描即可添加。", "Install a tool below, then rescan to add it.")} />
+        <Each of={engines().filter(e => !e.detected && e.kernel !== "custom")} key={e => e.id}>{e =>
+          <View style={{ ...row, paddingVertical: 7 }}><AgentMark engine={e().kernel} size={18} />
+            <Text style={{ flex: 1, color: c.text, fontSize: 14 }}>{e().name}</Text><Note text={e().command} /></View>}
+        </Each>
       </Scroll>
     </If>
-    <If when={selected()}>{engine => <Scroll style={{ flex: 1 }} contentStyle={{ gap: 12 }}>
-      <View style={{ alignItems: "flex-start" }}><SettingButton label={t("返回引擎列表", "Back to engine list")} text={t("‹ 本机引擎", "‹ Local engines")} onPress={list} /></View>
-      <Text style={{ fontSize: 18, fontWeight: "600", color: c.text }}>{engine().name}</Text>
-      <Note text={engine().path || engine().command} />
-      <If when={engine().args.length > 0}><Note text={t(`启动参数  ${JSON.stringify(engine().args)}`, `Arguments  ${JSON.stringify(engine().args)}`)} /></If>
-      <If when={engine().model}><Note text={t(`默认模型  ${engine().model}`, `Default model  ${engine().model}`)} /></If>
-      <Text style={{ fontSize: 14, color: c.text }}>{status(engine())}</Text>
-      <If when={reason()}><Note error text={localizeError(reason())} /></If>
-      <View style={{ ...row, flexWrap: "wrap" }}><SettingButton label={t("诊断连接", "Test connection")} disabled={diagnoses()[engine().id]?.kind === "running"} selected onPress={() => { void diagnose(engine()); }} />
-        <If when={engine().kernel === "custom"}><SettingButton label={t("编辑连接", "Edit connection")} onPress={() => page.set({ kind: "edit", engine: engine() })} /></If></View>
-    </Scroll>}</If>
-    <If when={page().kind === "edit"}><EngineForm client={p.client} engine={edited()} cancel={() => { const current = edited(); if (current) inspect(current); else list(); }}
+    <If when={page().kind === "edit"}><EngineForm client={p.client} engine={edited()} cancel={() => edited() ? list() : add()}
       saved={id => { list(); void scan(id); }} /></If>
   </View>;
 }
