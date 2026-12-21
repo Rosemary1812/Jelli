@@ -34,6 +34,10 @@
 
 ## 从源码运行
 
+**升级已有工作区前，请先备份整个数据目录。** 等任务结束，退出所有连接到该目录的客户端，在旧版代码目录中用原来的 `PERSONAL_HOME` 运行 `./scripts/personal rpc daemon_exit`，确认后台已退出后再复制目录。未设置该变量时，开发数据在当前工作树的 `.local/workspace-data`。
+
+首次启动时，协议 20 的后台会在 SQLite 事务中把旧工作区按消息、成员、任务和请求回执分别保存。迁移中断可用同一版本重试。迁移后的旧格式视图只供读取。回退前先保留升级后的完整目录，再用旧版打开升级前备份的副本。回退的副本不会包含升级后的新消息。
+
 macOS 源码开发需要 Rust stable 1.97 或更高版本和 Node。首次构建时，在工作树内检出 NSH 0.10.1 的固定提交并编译 CLI。已有共享目录或软链接时，请先确认它指向同一提交，避免切换其他项目的工具链。
 
 ```bash
@@ -91,6 +95,18 @@ Pi 使用自己的 RPC、提供方配置与扩展。Claude Code 使用 stream-js
 **恢复。** 每个 Agent 单独绑定原生会话。重启后优先使用内核声明的 load 或 resume。两者都未声明时，每回合新建会话，只传入最近已完成对话的至多 16,000 个字符。原生恢复失败会显示错误。Jelli 自身保存身份、事项、审阅和聊天记录。断连后执行结果不明的输入需要核查。
 
 ## 验证
+
+使用隔离数据库对照后台性能时，执行以下命令。使用同一份测试脚本并传入 `--daemon <旧版后台路径>` 就能测量旧版。测试通过本机接口读取和更新示例会话，不会请求模型。普通计时到响应体收完为止，启动测试还包括后台启动、兼容性探测、首屏请求及 JSON 解析。
+
+```sh
+source ./scripts/rust-env
+cargo build --locked --release -p personal
+python3 tests/performance.py --counts 100 1000 10000 --repeats 31
+python3 tests/performance.py --startup --counts 100 10000 --repeats 10
+python3 tests/performance.py --thread --counts 10000 --repeats 31
+python3 tests/performance.py --agents 8 --exchanges --counts 1000 --repeats 31
+python3 tests/performance.py --receipts 5000 --counts 120 --repeats 31
+```
 
 浏览器里的 15 个交互场景见[水族馆预览工程](examples/preview/README.md)。它直接编译当前工作树的前端，用示例数据运行，无需启动原生后台或连接模型。
 
