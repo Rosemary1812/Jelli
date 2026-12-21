@@ -30,13 +30,18 @@
 
 ## 从源码运行
 
-开发启动会构建 Rust 后台，再打开 NSH 原生客户端。
+源码开发需要 Rust stable 和 Node。首次构建时，在工作树内检出 NSH 0.10.0 的固定提交并编译 CLI。已有共享目录或软链接时，请先确认它指向同一提交，避免切换其他项目的工具链。
 
 ```sh
+git clone --filter=blob:none --no-checkout https://github.com/longbridge/nsh.git toolchain/nsh
+git -C toolchain/nsh checkout --detach 983874e74759dc6fe5558a9c51107226dea78657
+(cd toolchain/nsh && RUSTUP_TOOLCHAIN=stable cargo build --locked -p nsh-cli)
 ./scripts/personal run
 ```
 
-源码开发需要 Rust、Node 和 NSH 工具链。Python 3 仅用于部分测试与头像预览构建。打包客户端、后台与命令行不需要安装 Python 或 Node；所选 Agent CLI 自身的依赖仍按该 CLI 的要求安装。NSH 源码检出到 `toolchain/nsh`，版本为 `4a114852947a3ed486ad90b9d2dd22a0487a15f7`。本机脚本默认使用 ContactSheet 安装的工具链，其他环境通过 `NSH_BIN`、`PERSONAL_CARGO_HOME` 和 `PERSONAL_RUSTUP_HOME` 指定路径。请安装想要连接的本地 CLI，并按该 CLI 的说明完成登录或模型配置。
+开发启动会构建 Rust 后台，再打开 NSH 原生客户端。脚本与界面测试默认使用 `toolchain/nsh/target/debug/nsh`。也可以通过 `NSH_BIN` 指定同一检出版本编译的 CLI，通过 `PERSONAL_CARGO_HOME` 和 `PERSONAL_RUSTUP_HOME` 指定 Rust 环境。
+
+Python 3 仅用于部分测试与头像预览构建。打包客户端、后台与命令行不需要安装 Python 或 Node。请按所选 Agent CLI 的要求安装依赖并完成登录或模型配置。
 
 开发数据默认保存在当前工作树的 `.local/workspace-data`，可用 `PERSONAL_HOME` 覆盖。不同数据目录可以分别运行。切换聊天保留独立草稿；切换内核保留 Agent 身份和事项，原生引擎会话按内核绑定。关闭客户端窗口后后台继续工作。停止任务、退出空闲后台可通过同一数据目录运行：
 

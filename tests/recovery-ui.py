@@ -18,7 +18,7 @@ def stalled_pi(mode):
         probe.tearDown()
 
 
-cli = os.environ.get('NSH_BIN', '/Users/lulingxi/Coding/ContactSheet/toolchain/nsh/target/debug/nsh')
+cli = os.environ.get('NSH_BIN', str(ROOT / 'toolchain/nsh/target/debug/nsh'))
 with stalled_pi('connect-stall') as probe:
     probe.wait(lambda: (probe.home/'pi-input.jsonl').exists())
     subprocess.run([cli, 'test', 'app/Recovery.test.tsx'], cwd=ROOT, env=probe.env, check=True)

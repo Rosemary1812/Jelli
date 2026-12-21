@@ -5,7 +5,7 @@ cd "$root"
 export CARGO_HOME="${PERSONAL_CARGO_HOME:-/Users/lulingxi/Coding/ContactSheet/.tools/cargo}"
 export RUSTUP_HOME="${PERSONAL_RUSTUP_HOME:-/Users/lulingxi/Coding/ContactSheet/.tools/rustup}"
 export PATH="$CARGO_HOME/bin:$PATH" RUSTUP_TOOLCHAIN=stable MACOSX_DEPLOYMENT_TARGET=14.0
-cli="${NSH_BIN:-/Users/lulingxi/Coding/ContactSheet/toolchain/nsh/target/debug/nsh}"
+cli="${NSH_BIN:-$root/toolchain/nsh/target/debug/nsh}"
 "$cli" build app/AvatarPreview.tsx -o .local/avatar-preview-ui
 cargo build --manifest-path app/.nsh/rust/Cargo.toml -p nsh-app-personal-native-macos-app --target-dir app/target
 python3 - <<'PY'

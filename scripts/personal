@@ -12,7 +12,7 @@ export MACOSX_DEPLOYMENT_TARGET=14.0
 export PERSONAL_HOME="${PERSONAL_HOME:-$root/.local/workspace-data}"
 export PERSONAL_EXTENSION="$root/extensions/coordinator.mjs"
 export PATH="/Users/lulingxi/.local/share/fnm/node-versions/v22.23.2/installation/bin:$PATH"
-cli="${NSH_BIN:-/Users/lulingxi/Coding/ContactSheet/toolchain/nsh/target/debug/nsh}"
+cli="${NSH_BIN:-$root/toolchain/nsh/target/debug/nsh}"
 action="${1:-run}"
 shift $(( $# > 0 ? 1 : 0 ))
 case "$action" in
