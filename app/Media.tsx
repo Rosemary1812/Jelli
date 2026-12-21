@@ -1,7 +1,7 @@
 import { ActionTip, keys } from "./Shortcuts";
 import { t, localizeError } from "./i18n";
 import { c } from "./palette";
-import { AudioPlayer, Canvas, cleanup, effect, colorScheme, Image, signal, Text, Video, View, type ContextMenuEvent, type VideoRef } from "nsh";
+import { AudioPlayer, Canvas, cleanup, computed, effect, linkedSignal, colorScheme, Image, signal, Text, Video, View, type ContextMenuEvent, type VideoRef } from "nsh";
 import { Menu } from "nsh/desktop";
 import { Button, Dialog, Tooltip } from "nsh/base";
 import type { Personal } from "personal/native";
@@ -140,14 +140,25 @@ export function Media(p: { client: typeof Personal; content: Presentation; outgo
   try { return <Files outgoing={p.outgoing} caption={p.caption} client={p.client} files={parseFiles(p.content.data)} />; }
   catch { return <Text style={{ color: "#b45147" }}>{t("展示记录损坏，文字历史仍可查看", "Content damaged. Text history is still available.")}</Text>; }
 }
-export function AttachmentPreview(p: { client: typeof Personal; text: string }) {
-  const files = signal<MediaFile[]>([]), error = signal("");
+export function createAttachmentPreview(text: () => string, load: (value: string) => Promise<string>) {
+  // Draft edits replace the composer state even when the attachments are
+  // unchanged. Key preview work and its error state to the file list alone.
+  const source = computed(text);
+  const files = linkedSignal<MediaFile[]>(() => { source(); return []; });
+  const error = linkedSignal(() => { source(); return ""; });
   effect(() => {
-    const text = p.text;
+    const text = source();
+    if (!text.includes("- `")) return;
     let current = true;
-    if (!text.includes("- `")) { files.set([]); return; }
-    void p.client.attachmentPreview(text).then(data => { if (current) { files.set(parseFiles(data)); error.set(""); } }).catch(e => { if (current) error.set(String(e)); });
-    cleanup(() => { current = false; });
+    void load(text).then(data => {
+      if (current) files.set(parseFiles(data));
+    }).catch(e => { if (current) error.set(String(e)); });
+    return () => { current = false; };
   });
+  return { files, error };
+}
+
+export function AttachmentPreview(p: { client: typeof Personal; text: string }) {
+  const { files, error } = createAttachmentPreview(() => p.text, text => p.client.attachmentPreview(text));
   return <View><If when={files().length}><Files compact client={p.client} files={files()} /></If><If when={error()}><Text style={{ color: "#b45147" }}>{localizeError(error())}</Text></If></View>;
 }
