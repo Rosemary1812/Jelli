@@ -63,7 +63,7 @@ def running(binary, home, *, poll_seconds=.05):
                 proc.terminate()
 
 
-def seed(binary, home, count, *, thread=False, agents=1):
+def seed(binary, home, count, *, thread=False, agents=1, exchanges=False):
     with running(binary, home) as rpc:
         agent = rpc("snapshot")[0]["main_agent_id"]
     with sqlite3.connect(home / "personal.sqlite") as db:
@@ -78,6 +78,9 @@ def seed(binary, home, count, *, thread=False, agents=1):
             peer = copy.deepcopy(member)
             peer.update(id=f"peer-{i}", session=f"session-{i}")
             peer["settings"]["name"] = f"Peer {i}"
+            if exchanges:
+                for row in peer["messages"][::5]:
+                    row.update(exchange_from=peer["id"], exchange_to=agent)
             data["members"][peer["id"]] = peer
         write_legacy_workspace(db, data)
     return agent
@@ -90,10 +93,10 @@ def summary(samples):
                 median_bytes=statistics.median(size for _, size in samples))
 
 
-def measure(binary, count, repeats, *, thread=False, agents=1, raw=False):
+def measure(binary, count, repeats, *, thread=False, agents=1, exchanges=False, raw=False):
     with tempfile.TemporaryDirectory() as folder:
         home = Path(folder)
-        agent = seed(binary, home, count, thread=thread, agents=agents)
+        agent = seed(binary, home, count, thread=thread, agents=agents, exchanges=exchanges)
         with running(binary, home) as rpc:
             samples = {name: [] for name in ("open", "unchanged", "rename", "refresh")}
             for i in range(repeats + 1):
@@ -104,9 +107,10 @@ def measure(binary, count, repeats, *, thread=False, agents=1, raw=False):
                     return value
                 page = sample("open", "snapshot", includeExchanges=True, desktop=True)
                 state = page.get("snapshot", page)
-                assert state["messages"][-1]["id"] == str(count-1)
+                received = ((count + 4) // 5) * (agents - 1) if exchanges else 0
+                assert state["messages"][-received-1]["id"] == str(count-1)
                 if "snapshot" in page:
-                    assert len(state["messages"]) == min(count, 100)
+                    assert len(state["messages"]) == min(count, 100) + received
                     assert len(page["context"]) == int(thread and count > 100)
                 assert len(state["agents"]) == agents
                 since = dict(includeExchanges=True, desktop=True, knownSequence=state["sequence"])
@@ -118,9 +122,36 @@ def measure(binary, count, repeats, *, thread=False, agents=1, raw=False):
                 sample("rename", "rename_agent", name=name)
                 changed = sample("refresh", "snapshot", **since)
                 assert changed.get("snapshot", changed)["settings"]["name"] == name
+                if "snapshot" in page:
+                    assert not changed["snapshot"]["messages"] and changed["reuse_exchanges"]
             if raw:
                 return samples
             return {name: summary(values) for name, values in samples.items()}
+
+
+def startup(binary, count, repeats, *, raw=False):
+    """Wall time through a compatibility probe and first page, with no UI.
+
+    The first launch uses the old schema in both versions. The second uses
+    the same directory after a clean exit. The endpoint check polls every
+    2 ms. Both responses include Python JSON decoding in this metric.
+    """
+    samples = {"first_start": [], "restart": []}
+    for i in range(repeats + 1):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            agent = seed(binary, home, count)
+            for label in samples:
+                start = time.perf_counter_ns()
+                with running(binary, home, poll_seconds=.002) as rpc:
+                    probe, _, size = rpc("snapshot", probe=True)
+                    page, _, body = rpc("snapshot", desktop=True, agentId=agent, includeExchanges=True)
+                    elapsed = (time.perf_counter_ns() - start) / 1e6
+                    assert probe["daemon_protocol"]
+                    assert page.get("snapshot", page)["messages"][-1]["id"] == str(count - 1)
+                    if i:
+                        samples[label].append((elapsed, size + body))
+    return samples if raw else {name: summary(values) for name, values in samples.items()}
 
 
 if __name__ == "__main__":
@@ -130,11 +161,20 @@ if __name__ == "__main__":
     parser.add_argument("--repeats", type=int, default=21)
     parser.add_argument("--thread", action="store_true", help="All replies refer to the first message")
     parser.add_argument("--agents", type=int, default=1, help="Independent histories of the same size")
+    parser.add_argument("--exchanges", action="store_true", help="Every fifth peer row is a private exchange")
+    parser.add_argument("--startup", action="store_true", help="Time startup and restart instead of warm RPCs")
     parser.add_argument("--raw", action="store_true", help="Emit each [ms, bytes] pair instead of summaries")
     options = parser.parse_args()
     if min(*options.counts, options.repeats, options.agents) < 1:
         parser.error("counts, repeats and agents must be positive")
+    if options.exchanges and options.agents < 2:
+        parser.error("--exchanges requires --agents of at least 2")
+    if options.startup and (options.thread or options.agents != 1):
+        parser.error("--startup uses one ordinary conversation")
     for n in options.counts:
-        print(json.dumps(dict(messages=n, runs=options.repeats, agents=options.agents, thread=options.thread,
-                              **measure(options.daemon.resolve(), n, options.repeats,
-                                        thread=options.thread, agents=options.agents, raw=options.raw))), flush=True)
+        binary = options.daemon.resolve()
+        result = (startup(binary, n, options.repeats, raw=options.raw) if options.startup else
+                  measure(binary, n, options.repeats, thread=options.thread, agents=options.agents,
+                          exchanges=options.exchanges, raw=options.raw))
+        print(json.dumps(dict(messages=n, runs=options.repeats, agents=options.agents,
+                              thread=options.thread, exchanges=options.exchanges, **result)), flush=True)
