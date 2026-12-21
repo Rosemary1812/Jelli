@@ -926,9 +926,6 @@ function App(Personal: typeof native = native) {
         const { text, files } = current();
         edit(text, p.inReply, files.split("\n").filter(line => line !== "- `" + path + "`").join("\n"));
       }} /></Scroll>
-      <If when={current().files}><View style={{ alignSelf: "flex-end" }}>
-        <Action id={p.inReply ? "reply-clear-files" : "clear-files"} label={t("移除全部附件", "Remove all attachments")} onPress={() => edit(current().text, p.inReply, "")} />
-      </View></If>
       <If when={state()?.setup === "ready" && panel() !== "profile" && Boolean(p.inReply) === Boolean(reply()) && runningTasks().length > 0}>
         <View testID="running-tasks" style={{ paddingHorizontal: 8, paddingBottom: 4 }}>
           <Scroll style={{ maxHeight: 140 }}>
