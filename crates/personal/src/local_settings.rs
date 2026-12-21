@@ -10,7 +10,7 @@ pub struct AcpProfile {
 }
 
 impl App {
-    fn machine_settings(&self) -> Settings {
+    pub(super) fn machine_settings(&self) -> Settings {
         Settings {
             workspace: self.root.join("workspace").to_string_lossy().into_owned(),
             pi_path: std::env::var("PERSONAL_PI").unwrap_or_else(|_| "pi".into()),
@@ -21,10 +21,25 @@ impl App {
 
     pub fn local_engines(&self) -> Result<Value, String> {
         let profiles = self.db.lock().unwrap().state.local_engines.clone();
-        Ok(json!(connection::inventory(
-            &self.machine_settings(),
-            &profiles
-        )?))
+        let mut rows = connection::inventory(&self.machine_settings(), &profiles)?;
+        let db = self.db.lock().unwrap();
+        for row in &mut rows {
+            row.enabled = !db.state.disabled_engines.contains(&row.id);
+        }
+        Ok(json!(rows))
+    }
+
+    pub fn require_engine_enabled(&self, settings: &Settings) -> Result<(), String> {
+        self.db.lock().unwrap().state.require_engine_enabled(settings)
+    }
+
+    pub fn set_engine_enabled(&self, args: &Value) -> Result<Value, String> {
+        let key = required(args, "id")?;
+        let enabled = args["enabled"].as_bool().ok_or("请指定引擎启用状态")?;
+        self.edit(|w| {
+            w.set_engine_enabled(&key, enabled)?;
+            Ok(json!(true))
+        })
     }
 
     pub fn save_local_engine(&self, args: &Value) -> Result<Value, String> {
@@ -75,6 +90,7 @@ impl App {
     pub fn diagnose_local_engine(&self, key: &str) -> Result<Value, String> {
         let mut settings = self.machine_settings();
         self.select_local_engine(&mut settings, key)?;
+        self.require_engine_enabled(&settings)?;
         connection::probe(&settings)?;
         Ok(json!(true))
     }
@@ -174,6 +190,40 @@ impl TurnUsage {
 }
 
 impl Workspace {
+    fn set_engine_enabled(&mut self, key: &str, enabled: bool) -> Result<(), String> {
+        if !self.local_engines.iter().any(|p| p.id == key)
+            && (key == "custom" || model::kernel(key).is_err())
+        {
+            return Err("本机引擎不存在".into());
+        }
+        if enabled {
+            self.disabled_engines.remove(key);
+        } else {
+            self.disabled_engines.insert(key.into());
+        }
+        Ok(())
+    }
+
+    pub fn require_engine_enabled(&self, settings: &Settings) -> Result<(), String> {
+        // Agent settings store a snapshot, not a profile ID. Match the engine picker.
+        let key = if settings.kernel == "custom" {
+            let Some(profile) = self.local_engines.iter().find(|p| {
+                p.name == settings.acp_name
+                    && p.command == settings.acp_command
+                    && p.args == settings.acp_args
+            }) else {
+                return Ok(());
+            };
+            &profile.id
+        } else {
+            &settings.kernel
+        };
+        if self.disabled_engines.contains(key) {
+            return Err("引擎已停用，请在「设置 → 本机引擎」中重新启用，或为此 Agent 切换引擎".into());
+        }
+        Ok(())
+    }
+
     pub fn local_usage(&self) -> Vec<UsageRow> {
         let mut rows = vec![];
         for member in self.members.values() {
@@ -206,6 +256,43 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn engine_switches_survive_restart_and_do_not_disable_other_profiles() {
+        let original = Workspace::new(std::path::Path::new("/tmp"));
+        let old = serde_json::to_value(&original).unwrap();
+        assert!(old.get("disabled_engines").is_none());
+        let mut w: Workspace = serde_json::from_value(old).unwrap();
+        let codex = Settings { kernel: "codex".into(), ..Default::default() };
+        let custom = Settings {
+            kernel: "custom".into(),
+            acp_name: "testing".into(),
+            acp_command: "local-cli".into(),
+            ..Default::default()
+        };
+        w.local_engines.push(AcpProfile {
+            id: "sample".into(),
+            name: custom.acp_name.clone(),
+            command: custom.acp_command.clone(),
+            args: vec![],
+            model: String::new(),
+        });
+        assert!(w.require_engine_enabled(&codex).is_ok());
+        assert!(w.set_engine_enabled("custom", false).is_err());
+        assert!(w.set_engine_enabled("unknown", false).is_err());
+        for key in ["codex", "sample", "sample"] {
+            w.set_engine_enabled(key, false).unwrap();
+        }
+        let mut w: Workspace = serde_json::from_value(serde_json::to_value(&w).unwrap()).unwrap();
+        assert!(w.require_engine_enabled(&codex).is_err());
+        assert!(w.require_engine_enabled(&custom).is_err());
+        let other = Settings { acp_name: "other".into(), ..custom.clone() };
+        assert!(w.require_engine_enabled(&other).is_ok());
+        w.set_engine_enabled("codex", true).unwrap();
+        w.set_engine_enabled("sample", true).unwrap();
+        assert!(w.require_engine_enabled(&codex).is_ok());
+        assert!(w.require_engine_enabled(&custom).is_ok());
+    }
 
     #[test]
     fn missing_counts_stay_unknown_across_model_calls() {

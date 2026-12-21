@@ -77,11 +77,12 @@ export function AgentEngineEditor(p: { client: typeof Personal; agentId: string;
     return engine.kernel === settings.kernel && (engine.kernel !== "custom" ||
       (engine.command === settings.acpCommand && engine.name === settings.acpName && JSON.stringify(engine.args) === JSON.stringify(settings.acpArgs)));
   }
+  const disabledDraft = () => engines().some(e => matches(e, draft()) && !e.enabled);
   function choices() {
-    const list = engines().filter(engine => engine.detected || engine.kernel === "custom" || matches(engine, original));
+    const list = engines().filter(engine => (engine.enabled && (engine.detected || engine.kernel === "custom")) || matches(engine, original));
     if (!list.some(engine => matches(engine, original))) {
       list.unshift({ id: original.kernel, kernel: original.kernel, name: engineName(original.kernel, original.acpName),
-        command: original.acpCommand, args: original.acpArgs, model: modelId(original), path: "", detected: false });
+        command: original.acpCommand, args: original.acpArgs, model: modelId(original), path: "", enabled: true, detected: false });
     }
     return list;
   }
@@ -134,7 +135,7 @@ export function AgentEngineEditor(p: { client: typeof Personal; agentId: string;
     });
   }
   async function apply() {
-    if (saving() || modelUnavailable()) return;
+    if (saving() || disabledDraft() || modelUnavailable()) return;
     saving.set(true); error.set("");
     try {
       await p.client.switchEngine(id, draft());
@@ -153,8 +154,8 @@ export function AgentEngineEditor(p: { client: typeof Personal; agentId: string;
 
   function engineRow(engine: () => LocalEngine) {
     const selected = () => matches(engine(), draft());
-    return <EngineOption id={`engine-choice-${engine().id}`} label={engine().name} brand={engine().kernel}
-      selected={selected()} current={matches(engine(), original)} disabled={saving()} press={() => chooseEngine(engine())} />;
+    return <EngineOption id={`engine-choice-${engine().id}`} label={engine().enabled ? engine().name : engine().name + t(" · 已停用", " · Disabled")} brand={engine().kernel}
+      selected={selected()} current={matches(engine(), original)} disabled={saving() || !engine().enabled} press={() => chooseEngine(engine())} />;
   }
   const problem = () => { const c = catalog(); return c.kind === "error" ? c.message : ""; };
   const pad = () => width() < 440 ? 14 : 26;
@@ -208,7 +209,7 @@ export function AgentEngineEditor(p: { client: typeof Personal; agentId: string;
     <View style={{ ...row, flexWrap: "wrap", justifyContent: "flex-end" }}>
       <View style={{ flex: 1, alignItems: "flex-start" }}><Command id="engine-manage" label={t("管理本机引擎", "Manage engines")} title={t("管理本机引擎 ↗", "Manage engines ↗")} link disabled={saving()} press={manage} /></View>
       <Command id="engine-cancel" label={t("取消", "Cancel")} disabled={saving()} press={dismiss} />
-      <Command id="engine-apply" label={saving() ? t("正在验证…", "Checking…") : draft().kernel === original.kernel ? t("验证并保存", "Check and save") : t(`切换到 ${name(draft().kernel)}`, `Switch to ${name(draft().kernel)}`)} primary disabled={saving() || modelUnavailable()} press={() => { void apply(); }} />
+      <Command id="engine-apply" label={saving() ? t("正在验证…", "Checking…") : draft().kernel === original.kernel ? t("验证并保存", "Check and save") : t(`切换到 ${name(draft().kernel)}`, `Switch to ${name(draft().kernel)}`)} primary disabled={saving() || disabledDraft() || modelUnavailable()} press={() => { void apply(); }} />
     </View>
   </Dialog></If>;
 }

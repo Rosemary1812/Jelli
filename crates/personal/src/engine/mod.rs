@@ -1,5 +1,6 @@
 mod acp;
 mod native;
+mod metadata;
 mod probe;
 pub mod prompt;
 pub mod tools;

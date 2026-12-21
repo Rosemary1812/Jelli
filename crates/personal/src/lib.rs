@@ -190,6 +190,9 @@ pub struct EngineModel {
     pub label: String,
     pub efforts: Vec<String>,
 }
+fn default_enabled() -> bool {
+    true
+}
 impl Settings {
     pub fn validate_acp(&self) -> Result<(), String> {
         if self.kernel == "custom"
@@ -202,6 +205,15 @@ impl Settings {
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
+pub struct EngineMetadata {
+    pub version: String,
+    pub account: String,
+    pub plan: String,
+    pub auth: String,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "native", derive(JsObject))]
 pub struct LocalEngine {
     pub id: String,
     pub kernel: String,
@@ -210,6 +222,8 @@ pub struct LocalEngine {
     pub args: Vec<String>,
     pub model: String,
     pub detected: bool,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
     pub path: String,
 }
 
@@ -367,7 +381,7 @@ pub struct Endpoint {
     pub address: String,
     pub token: String,
 }
-pub const DAEMON_PROTOCOL: u64 = 13;
+pub const DAEMON_PROTOCOL: u64 = 14;
 
 pub fn compatible_daemon(snapshot: &serde_json::Value) -> bool {
     snapshot["daemon_protocol"].as_u64().is_some_and(|version| version >= DAEMON_PROTOCOL)
