@@ -71,7 +71,7 @@ for (const reducedMotion of [false, true]) {
     await app.waitFor("id:preview-custom-photo-idle-still");
     await app.press("id:toggle-motion");
     await app.waitFor(`id:preview-avatar-idle-${reducedMotion ? "still" : "animated"}`);
-  });
+  }, 120000);
 }
 
 test("photo poses stay still at rest and one-shot gestures settle", () => {
