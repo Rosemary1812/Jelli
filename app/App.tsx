@@ -1172,7 +1172,8 @@ function App(Personal: typeof native = native) {
       <View style={{ flex: 1, justifyContent: "center" }}>
         <Button accessibilityLabel={t("关闭引用回复", "Close thread")} onPress={closeReply} style={{ flex: 1, minHeight: 20 }} />
         <Scroll ref={replyList} testID="reply-messages" onScroll={e => {
-          followThreadEnd = e.contentSize.height - e.size.height - e.offset.y <= 60;
+          // Only tolerate fractional layout rounding. Even a short scroll up means the reader left the tail.
+          followThreadEnd = e.contentSize.height - e.size.height - e.offset.y <= 1;
         }} onLayout={e => {
           if (sourceTop === undefined) return;
           const distance = sourceTop - transcriptTop() - e.bounds.origin.y - 7;
