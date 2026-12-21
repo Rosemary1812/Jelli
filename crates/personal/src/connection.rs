@@ -46,6 +46,24 @@ pub fn probe(settings: &Settings) -> Result<(), String> {
     run("probe", settings, &serde_json::json!(settings)).map(|_| ())
 }
 
+pub fn reconnect(settings: &Settings, dir: &std::path::Path, session: &str) -> Result<(), String> {
+    if settings.kernel == "codex" {
+        let path = dir.join(format!("codex-{session}.json"));
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                let state: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                let thread = state["session"].as_str().filter(|id| !id.is_empty()).ok_or("缺少会话编号")?;
+                let mut input = serde_json::json!(settings);
+                input["resume_thread"] = serde_json::json!(thread);
+                return run("resume", settings, &input).map(|_| ());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    probe(settings)
+}
+
 pub fn inventory(settings: &Settings, profiles: &[crate::local_settings::AcpProfile]) -> Result<Vec<personal::LocalEngine>, String> {
     let input = serde_json::json!({"settings": settings, "profiles": profiles});
     serde_json::from_value(run("inventory", settings, &input)?).map_err(|e| e.to_string())

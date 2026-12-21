@@ -48,8 +48,8 @@ function conversation(scene: string, task: Task | undefined, pending: boolean): 
 // Each window owns its data. The native module is imported only for types.
 export function createSimulation(scene: string): PersonalModule {
   const agents: Agent[] = [
-    { id: main, name: "小满", duty: "个人助手", kernel: "codex", avatarId: "", mascot: "octopus", tint: "", status: "idle", activity: "", lastIncomingId: "", lastMessage: "" },
-    { id: helper, name: "阿青", duty: "整理观测记录", kernel: "codex", avatarId: "", mascot: "ray", tint: "", status: "idle", activity: "", lastIncomingId: "", lastMessage: "" },
+    { id: main, name: "小满", duty: "个人助手", kernel: "codex", avatarId: "", mascot: "octopus", tint: "", status: "idle", activity: "", error: "", lastIncomingId: "", lastMessage: "" },
+    { id: helper, name: "阿青", duty: "整理观测记录", kernel: "codex", avatarId: "", mascot: "ray", tint: "", status: "idle", activity: "", error: "", lastIncomingId: "", lastMessage: "" },
   ];
   let mainAgentId = main;
   function agent(id: string) {
@@ -112,6 +112,7 @@ export function createSimulation(scene: string): PersonalModule {
     newId,
     channelSetEnabled: unsupported, channelRead: unsupported, channelSend: unsupported,
     async start() { offline = false; },
+    recoverSession: unsupported,
     async reconnect() { offline = false; },
     async snapshot(id) {
       if (offline) throw new Error("后台连接已断开");

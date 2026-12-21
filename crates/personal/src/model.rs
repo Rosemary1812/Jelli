@@ -303,6 +303,7 @@ impl Member {
     }
     pub fn summary(&self) -> Agent {
         Agent {
+            error: self.error.clone(),
             mascot: self.mascot.clone(),
             avatar_id: self.avatar_id.clone(),
             tint: self.tint.clone(),

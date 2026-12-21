@@ -14,6 +14,31 @@ struct FilesInput {
     #[serde(default)]
     caption: String,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PullRequestInput {
+    url: String,
+    title: String,
+}
+
+fn pull_request_label(url: &str) -> Option<String> {
+    let mut parts = url.strip_prefix("https://github.com/")?.split('/');
+    let (owner, repo, route, number) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some()
+        || owner.is_empty()
+        || !owner.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        || matches!(repo, "" | "." | "..")
+        || !repo.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+        || route != "pull"
+        || number.is_empty()
+        || number.starts_with('0')
+        || !number.bytes().all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(format!("{owner}/{repo}#{number}"))
+}
+
 fn file_kind(path: &std::path::Path) -> &'static str {
     match path
         .extension()
@@ -28,7 +53,7 @@ fn file_kind(path: &std::path::Path) -> &'static str {
         _ => "file",
     }
 }
-// The member owns its conversation. A file presented during a delegated turn also
+// The member owns its conversation. A deliverable presented during a delegated turn also
 // belongs in the direct requester's library, even after the task has finished.
 impl Workspace {
     pub(crate) fn delegated_files(&self, requester: &str) -> Vec<Message> {
@@ -59,7 +84,7 @@ impl Workspace {
                     .content
                     .iter()
                     .filter(|p| {
-                        p.kind == "files" && (p.agent_id.is_empty()
+                        matches!(p.kind.as_str(), "files" | "pull_request") && (p.agent_id.is_empty()
                             || p.agent_id == worker || p.agent_id == member.identity())
                     })
                     .cloned()
@@ -228,7 +253,7 @@ impl App {
                 related_task_id: task,
                 ..Default::default()
             };
-            // Publish only the explicit file delivery, never the task prompt or transcript.
+            // Publish only the explicit delivery, never the task prompt or transcript.
             // Self-delegations already reach the owner's library via delegated_files.
             if owner != aid && w.tasks.iter().any(|t| {
                 t.id == aid && t.id == message.related_task_id && t.requester_id != owner
@@ -241,6 +266,30 @@ impl App {
             Ok(json!({"messageId":message_id,"presentationId":content.id}))
         })
     }
+    pub(crate) fn present_pull_request(&self, aid: &str, args: &Value) -> Result<Value, String> {
+        let input: PullRequestInput = serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
+        let label = pull_request_label(&input.url).ok_or("请提供规范的 GitHub PR 链接")?;
+        let title = input.title.trim();
+        if title.is_empty() || title.len() > 4000 || title.contains(char::is_control) {
+            return Err("请提供不超过 4000 字节的单行 PR 标题".into());
+        }
+        let mut escaped = String::new();
+        for ch in title.chars() {
+            if r"\[]*_~<>!`".contains(ch) {
+                escaped.push('\\');
+            }
+            escaped.push(ch);
+        }
+        let content = Presentation {
+            id: id(),
+            kind: "pull_request".into(),
+            version: 1,
+            data: json!({"title": title, "url": input.url}).to_string(),
+            ..Default::default()
+        };
+        self.append_presentation(aid, content, format!("[{escaped} · {label}]({})", input.url))
+    }
+
     pub(crate) fn present_files(&self, aid: &str, args: &Value) -> Result<Value, String> {
         let input: FilesInput = serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
         if input.files.is_empty() || input.files.len() > 10 || input.caption.len() > 4000 {
@@ -261,9 +310,11 @@ impl App {
                 } else {
                     PathBuf::from(&workspace).join(source)
                 };
+                let mut from_attachment = false;
                 if let Ok(canonical_source) = fs::canonicalize(&source) {
                     if let Ok(rel) = canonical_source.strip_prefix(&canonical_root) {
                         let first = rel.components().next().and_then(|c| c.as_os_str().to_str());
+                        from_attachment = first == Some("attachments");
                         let inside_workspace = canonical_workspace
                             .as_ref()
                             .is_some_and(|ws| canonical_source.starts_with(ws));
@@ -305,7 +356,12 @@ impl App {
                 }
                 target.sync_all().map_err(|e| e.to_string())?;
                 let kind = file_kind(&source);
-                files.push(json!({"id":fid,"name":name,"path":path,"kind":kind,"size":size}));
+                // The presentation copy has a new path. Retain the input origin across restarts.
+                let mut item = json!({"id":fid,"name":name,"path":path,"kind":kind,"size":size});
+                if from_attachment {
+                    item["origin"] = json!("attachment");
+                }
+                files.push(item);
             }
             let content = Presentation {
                 id: pid,

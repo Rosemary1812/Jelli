@@ -17,11 +17,13 @@ test("saved guidance follows its chat and can be continued after stopping", asyn
   await app.press("id:agent-Fixture");
   await app.waitFor("只保留室内活动");
   await app.press("id:stop");
-  await app.waitFor("继续补充");
+  await app.waitFor("重新发送");
+  expect(app.shows("继续补充")).toBe(false);
   await app.waitFor("id:status-A");
   expect(app.shows("text:执行已停止")).toBe(false);
   await app.hover("id:status-A");
   await app.waitFor("text:执行已停止");
-  await app.press("继续补充");
+  await app.press("重新发送");
   await app.waitFor("三天室内");
+  await app.waitUntil(() => !app.shows("重新发送"));
 });

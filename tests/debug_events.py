@@ -33,7 +33,12 @@ def check(run):
     run.wait(lambda s: run.marks("delivery"), "worker started")
     run.release("delivery")
     run.wait(lambda s: any(t["id"] == tid and "DONE_delivery" in t["result"] for t in s["tasks"]), "report")
+    incoming = run.rpc("snapshot")["received_files"]
+    pr, = [m for m in incoming if m["content"][0]["kind"] == "pull_request"]
+    assert (pr["related_task_id"], pr["related_agent_id"]) == (tid, target)
+    assert pr["content"][0]["agent_id"] == target
     events = trace()["events"]
+    assert "github.com/example/demo" not in json.dumps(events)
     assert "JOB-delivery" not in json.dumps(events)
     assert "交付说明" not in json.dumps(events, ensure_ascii=False)
     calls = [e["status"] for e in events if e["kind"] == "tool" and e["detail"] == "present_files"]
