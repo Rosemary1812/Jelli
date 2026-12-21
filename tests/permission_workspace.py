@@ -104,6 +104,35 @@ def run():
                 approval = until(pending, 'workspace approval', 4)
                 rpc('approval', id=approval['id'], decision=decision)
                 assert ('result' in call.result()) == (decision == 'accept')
+            main = rpc('snapshot')['main_agent_id']
+            successor = rpc('agent_create', name='Successor')['id']
+            target = next(a['id'] for a in rpc('agent_list') if a['name'] == 'Accepted')
+
+            def roster():
+                return {a['id'] for a in rpc('agent_list')}
+
+            # Switching the main Agent while approval is pending revokes the caller's authority.
+            call = pool.submit(engine, 'agent_delete', agent_id=target)
+            approval = until(pending, 'delete before main switch', 4)
+            rpc('set_main_agent', agent_id=successor, request_id=str(uuid.uuid4()))
+            rpc('approval', agentId=main, id=approval['id'], decision='accept')
+            assert 'error' in call.result() and target in roster()
+            assert 'error' in engine('agent_delete', agentId=successor, agent_id=target)
+            assert pending() is None
+            rpc('set_main_agent', agent_id=main, request_id=str(uuid.uuid4()))
+            for decision in ('decline', 'accept'):
+                call = pool.submit(engine, 'agent_delete', agent_id=target)
+                approval = until(pending, 'delete approval', 4)
+                assert approval['method'] == 'workspace/agent_delete'
+                assert 'Accepted' in approval['detail'] and target in approval['detail']
+                assert target in roster()
+                rpc('approval', id=approval['id'], decision=decision)
+                reply = call.result()
+                if decision == 'decline':
+                    assert 'error' in reply and target in roster()
+                else:
+                    assert reply['result'] == {'id': target, 'name': 'Accepted'}
+                    assert target not in roster()
             call = pool.submit(engine, 'agent_create', name='Cancelled', duty='fixture')
             approval = until(pending, 'stop pending approval', 4)
             rpc('main_stop')
@@ -114,6 +143,11 @@ def run():
             rpc('main_stop')
             until(lambda: rpc('snapshot')['main_status'] == 'idle', 'stopped', 5)
             begin('full')
+            assert [a['id'] for a in engine('agent_list')['result'] if a['is_main']] == [main]
+            assert 'error' in engine('agent_delete', agent_id=main)
+            assert 'error' in engine('delete_agent', agent_id=successor, request_id=str(uuid.uuid4()))
+            assert engine('agent_delete', agent_id=successor)['result'] == {'id': successor, 'name': 'Successor'}
+            assert successor not in roster() and main in roster()
             assert 'result' in engine('agent_create', name='Full', duty='fixture')
             worker = next(a['id'] for a in rpc('snapshot')['agents'] if a['name'] == 'Full')
             # Agent IDs supplied by a tool caller cannot switch the authenticated identity.
@@ -159,6 +193,7 @@ def run():
             rpc('main_stop', agentId=worker_task)
             rpc('set_permission', mode='full')
         with running(home) as rpc:
+            assert roster().isdisjoint({successor, target})
             restored, cancelled = rpc('routine_list')
             assert cancelled['state'] == 'cancelled'
             assert restored['id'] == routine_id and restored['enabled'] is False
