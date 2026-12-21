@@ -8,7 +8,7 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
     await app.waitFor("id:agent-阿青");
     expect(app.shows("我的 Agent")).toBe(false);
     expect(app.viewStyle("id:agent-roster")?.backgroundColor).toBe(appearance === "light" ? "#f7f7f7ff" : "#202020ff");
-    const selected = appearance === "light" ? "#eeedebff" : "#303034ff";
+    const selected = appearance === "light" ? "#f2f1efff" : "#303034ff";
     expect(app.viewStyle("id:agent-小满")?.backgroundColor).toBe(selected);
     await app.hover("id:agent-阿青");
     await app.wait(300);
