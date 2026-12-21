@@ -31,6 +31,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - name: Prepare Rust and Python
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
@@ -38,6 +41,7 @@ jobs:
           rustc --version
           python3 --version
       - name: Build daemon and CLI
+        id: build
         run: |
           source scripts/rust-env
           cargo build --locked -p jelli
@@ -54,6 +58,8 @@ jobs:
             echo "::endgroup::"
           done
       - name: Verify and unpack the NSH CLI
+        id: nsh
+        if: "${{ !cancelled() && steps.build.outcome == 'success' }}"
         working-directory: ${{ runner.temp }}
         run: |
           curl -fsSL --retry 3 -o nsh.tar.gz https://github.com/longbridge/nsh/releases/download/v0.10.1/nsh-macos-arm64.tar.gz
@@ -61,13 +67,17 @@ jobs:
           tar -xzf nsh.tar.gz
           echo "NSH_BIN=$PWD/nsh/bin/nsh" >> "$GITHUB_ENV"
       - name: Check NSH application
+        if: "${{ !cancelled() && steps.nsh.outcome == 'success' }}"
         run: ./scripts/dev check
       - name: Verify Jelli navigation in a disposable workspace
+        id: smoke
+        if: "${{ !cancelled() && steps.nsh.outcome == 'success' }}"
         run: ./scripts/ci-smoke
       - name: Save navigation screenshots
-        if: always()
+        if: "${{ !cancelled() && steps.smoke.outcome != 'skipped' }}"
         uses: actions/upload-artifact@v4
         with:
           name: navigation-${{ github.run_attempt }}
           path: .local/verification-evidence/live-*.png
           retention-days: 7
+          if-no-files-found: error

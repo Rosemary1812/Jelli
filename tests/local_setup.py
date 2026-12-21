@@ -282,7 +282,10 @@ def test_engine_switch():
 
             def approval(previous=None):
                 state = rpc('snapshot')
-                assert not state['error'], state['error']
+                if state['error']:
+                    # Include failures from the disposable ACP peer before cleanup.
+                    logs = [path.read_text(errors='replace')[-2000:] for path in home.rglob('engine.log')]
+                    raise AssertionError('\n'.join([state['error'], *logs]))
                 return next((p for p in state['approvals'] if p['status'] == 'pending' and p['id'] != previous), None)
 
             first = until(approval, 'first turn reached live approval', 10)
