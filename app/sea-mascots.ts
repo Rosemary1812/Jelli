@@ -46,32 +46,54 @@ export function mascotForAgent(id: string, mainId?: string): Mascot {
   return companions[hash % companions.length] ?? "octopus";
 }
 
-// The silhouettes contain absolute Bézier coordinate pairs. Move the tips more
-// than the face so the animal can swim without distorting its eyes.
+// Milliseconds per stroke.
+export const swimPeriod: Record<Mascot, number> = {
+  octopus: 2200, moon: 3400, bell: 1650, ribbon: 2850, ray: 2450, star: 1900,
+};
+
+// The silhouettes contain absolute Bézier coordinate pairs. Weight each stroke
+// toward the extremities, leaving the face anchored. Phase zero is the rest pose.
 export function swimmingPath(kind: Mascot, phase: number): string {
-  const wave = Math.sin(phase);
+  const wave = Math.sin(phase), ripple = Math.sin(2 * phase);
   return mascots[kind].path.replace(/(-?\d+) (-?\d+)/g, (_, xText: string, yText: string) => {
     const x = Number(xText), y = Number(yText);
     const lower = Math.max(0, (y - 56) / 40), edge = (x - 53) / 53;
-    let dx = .012 * (x - 53) * wave, dy = -.013 * (y - 50) * wave;
+    let dx = 0, dy = 0;
     switch (kind) {
-      case "octopus":
-        dx += lower * 2.3 * wave;
-        dy += lower * 3.8 * Math.sin(phase + edge * 3);
+      case "octopus": {
+        // Alternating arm curls, with a quicker flick at the outer tips.
+        const arm = Math.max(lower, y > 50 ? edge * edge : 0);
+        dx = arm * (3 * wave - 2 * edge * ripple);
+        dy = arm * (5 * wave * Math.cos(6 * edge) + 2 * ripple * Math.sin(6 * edge));
         break;
-      case "moon": case "bell": case "ribbon":
-        dx += lower * (kind === "ribbon" ? 6.4 : 3.8) * Math.sin(phase + lower + edge);
-        dx += edge * 1.7 * wave * (1 - Math.min(1, lower));
-        dy += lower * 2 * wave;
+      }
+      case "moon":
+        // Wide, slow contractions of the entire dome.
+        dx = -5 * edge * wave + 4 * lower * ripple;
+        dy = (51 - y) * .13 * wave;
+        break;
+      case "bell":
+        // A short squeeze at the skirt sends the tassels outward.
+        dx = edge * (12 * lower - 9 * Math.max(0, 1 - Math.abs(y - 67) / 21)) * wave;
+        dy = lower * (1.8 * wave + .7 * ripple);
+        break;
+      case "ribbon":
+        // The two trailing ribbons bend back on themselves in an S.
+        dx = lower * (10 * wave * Math.cos(4 * lower) + 5 * ripple * Math.sin(4 * lower));
+        dy = lower * 4 * edge * ripple;
         break;
       case "ray":
-        dy += 5 * edge * edge * wave;
-        dx += lower * 4.5 * wave;
+        // Fold the fins inward at both ends of a stroke, counter-steer with the tail.
+        dy = 11 * edge * edge * wave * Math.max(0, 1 - lower);
+        dx = -6 * edge * edge * edge * wave * wave - 8 * lower * ripple;
         break;
-      case "star":
-        dy += 2.8 * edge * wave;
-        dx += lower * 2.4 * wave;
+      case "star": {
+        // Bend the raised arm and rock on alternate feet.
+        const top = Math.max(0, (37 - y) / 29);
+        dx = 8 * top * wave + 4 * lower * ripple;
+        dy = -9 * edge * Math.abs(edge) * wave + 5 * lower * edge * ripple;
         break;
+      }
     }
     return (x + dx).toFixed(2) + " " + (y + dy).toFixed(2);
   });
