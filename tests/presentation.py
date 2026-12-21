@@ -32,6 +32,31 @@ class Presentation(unittest.TestCase):
   with self.assertRaises(RuntimeError): self.rpc('present_files',{'files':[]})
   self.assertEqual(len(self.rpc('snapshot')['messages']),len(old['messages'])+1)
 
+ def test_pull_request_delivery_survives_restart(self):
+  self.start()
+  url = 'https://github.com/a-team/demo.test_v2/pull/42'
+  title = 'Fix [preview](https://example.org)'
+  before = self.rpc('snapshot')
+  for bad in ('http://github.com/a/b/pull/1', 'https://github.com.evil/a/b/pull/1',
+              'https://github.com/a/../pull/1', url + '?q=1', url + '#comment',
+              url + '/files', url[:-2] + '0', url[:-2] + '01', url + ' '):
+   with self.assertRaises(RuntimeError):
+    self.rpc('present_pull_request', {'url':bad, 'title':title})
+  for bad in ('   ', 'first\nsecond', 'a' * 4001):
+   with self.assertRaises(RuntimeError):
+    self.rpc('present_pull_request', {'url':url, 'title':bad})
+  result = self.rpc('present_pull_request', {'url':url, 'title':' '+title+' '})
+  messages = self.rpc('snapshot')['messages']
+  self.assertEqual(len(messages), len(before['messages'])+1)
+  message = messages[-1]
+  content, = message['content']
+  self.assertEqual(content['agent_id'], before['selected_agent_id'])
+  self.assertEqual((content['id'], content['kind'], content['version']), (result['presentationId'], 'pull_request', 1))
+  self.assertEqual(json.loads(content['data']), {'title':title, 'url':url})
+  self.assertEqual(message['text'], r'[Fix \[preview\](https://example.org) · a-team/demo.test_v2#42]('+url+')')
+  self.stop(); self.start()
+  self.assertEqual(self.rpc('snapshot')['messages'][-1], message)
+
  def test_presented_attachment_keeps_origin_after_restart(self):
   self.start()
   folder=self.home/'attachments'/'group'; folder.mkdir(parents=True)
@@ -163,7 +188,7 @@ for line in sys.stdin:
  if method=='initialize': emit({'id':v['id'],'result':{}})
  elif method=='account/read': emit({'id':v['id'],'result':{'requiresOpenaiAuth':False}})
  elif method in ('thread/start','thread/resume'):
-  if method=='thread/start': assert 'present_files' in [t['name'] for t in v['params']['dynamicTools']]
+  if method=='thread/start': assert {'present_files','present_pull_request'} <= {t['name'] for t in v['params']['dynamicTools']}
   emit({'id':v['id'],'result':{'sandbox':{'type':'readOnly'},'approvalsReviewer':'user','approvalPolicy':'on-request','thread':{'id':'native-thread'}}})
  elif method=='turn/start':
   emit({'id':v['id'],'result':{'turn':{'id':'turn'}}})
