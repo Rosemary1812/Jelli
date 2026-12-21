@@ -90,7 +90,13 @@ struct App {
 }
 impl App {
     fn edit<T>(&self, f: impl FnOnce(&mut Workspace) -> Result<T, String>) -> Result<T, String> {
-        let mut db = self.db.lock().unwrap();
+        self.edit_locked(&mut self.db.lock().unwrap(), f)
+    }
+    fn edit_locked<T>(
+        &self,
+        db: &mut Database,
+        f: impl FnOnce(&mut Workspace) -> Result<T, String>,
+    ) -> Result<T, String> {
         let mut next = db.state.clone();
         let result = f(&mut next)?;
         next.reconcile_consultations();
@@ -293,7 +299,7 @@ impl App {
             "setup_receipt" => {
                 let key = format!("false:{aid}:{}", required(args, "request_id")?);
                 let db = self.db.lock().unwrap();
-                if let Some(receipt) = db.state.receipts.get(&key)
+                if let Some(receipt) = storage::receipt(&db.conn, &key)?
                     && receipt["method"] == "complete_setup" {
                     if receipt["input"]["initial_args"] != args["initial_args"] {
                         return Err("请求编号已用于其他操作".into());

@@ -11,7 +11,9 @@ CREATE TABLE workspace_receipts(id TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE VIEW agents_workspace(id,body) AS
 SELECT meta.id, json_set(meta.body,
     '$.sequence', (SELECT value FROM workspace_sequence WHERE id=1),
-    '$.receipts', json((SELECT json_group_object(id,json(body)) FROM workspace_receipts)),
+    -- json_group_object truncates keys containing NUL. Quote the entire ID.
+    '$.receipts', json((SELECT '{'||coalesce(group_concat(json_quote(id)||':'||body),'')||'}'
+                       FROM workspace_receipts)),
     '$.tasks', json((SELECT json_group_array(json(body)) FROM (SELECT body FROM workspace_tasks ORDER BY position))),
     '$.members', json((SELECT json_group_object(m.id,json_set(m.body,
         '$.activity',m.activity, '$.last_active_at',m.last_active_at,

@@ -36,3 +36,23 @@ test("paging twice reaches the beginning and keeps replies accessible", async ()
   }
   await app.waitFor("id:message-followup-199");
 }, 150000);
+
+test("search reveals a task card or message older than the loaded page", async () => {
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, reducedMotion: true });
+  await app.waitFor("id:message-followup-199");
+  expect(app.shows("id:task-card-task-6")).toBe(false);
+  for (const [query, hit, target] of [
+    ["整理项目进展 7", "search-task-task-6", "task-card-task-6"],
+    ["第 1 件事", "search-message-user-0", "message-user-0"],
+  ] as const) {
+    await app.keyboard.press("mod+k");
+    await app.waitFor("id:agent-search-input");
+    await app.clear("id:agent-search-input");
+    await app.type("id:agent-search-input", query);
+    await app.waitFor("id:" + hit);
+    await app.press("id:" + hit);
+    await app.waitFor("id:agent-search", { state: "gone" });
+    await app.waitFor("id:messages >> id:" + target);
+    expect(app.shows("id:task-panel")).toBe(false);
+  }
+}, 60000);

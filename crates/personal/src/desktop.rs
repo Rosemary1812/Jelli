@@ -13,10 +13,10 @@ fn page_start(member: &Member, end: usize) -> usize {
         .enumerate()
         .rev()
         .filter(|(_, m)| {
-            // Empty task notifications can all resolve to one earlier card.
-            // Count only rows we know will actually be visible.
+            // Many private messages or empty task events can collapse to
+            // one card. Do not let them crowd the conversation off screen.
             Member::in_chat(m)
-                && m.exchange_from != member.id
+                && !exchange::private(m)
                 && (!model::chat_text(m).is_empty()
                     || !m.content.is_empty()
                     || (m.role == "user"

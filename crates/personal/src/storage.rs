@@ -95,16 +95,22 @@ fn load(conn: &Connection) -> Result<Workspace> {
             .tasks
             .push(serde_json::from_str(row.get_ref(1)?.as_str()?)?);
     }
-    let mut stmt = conn.prepare("SELECT id,body FROM workspace_receipts")?;
-    let mut rows = stmt.query([])?;
-    while let Some(row) = rows.next()? {
-        state.receipts.insert(
-            row.get(0)?,
-            serde_json::from_str(row.get_ref(1)?.as_str()?)?,
-        );
-    }
     state.member(&state.main)?;
     Ok(state)
+}
+
+pub fn receipt(conn: &Connection, key: &str) -> std::result::Result<Option<Value>, String> {
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT body FROM workspace_receipts WHERE id=?",
+            [key],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    raw.map(|body| serde_json::from_str(&body))
+        .transpose()
+        .map_err(|e| e.to_string())
 }
 
 // Only the unpublished candidate is temporarily disassembled. If any write
@@ -116,7 +122,12 @@ pub fn save(
 ) -> Result<()> {
     let mut members = take(&mut state.members);
     let tasks = take(&mut state.tasks);
-    let receipts = take(&mut state.receipts);
+    if !state.pending_receipts.is_empty() {
+        let mut insert = tx.prepare_cached("INSERT INTO workspace_receipts VALUES(?,?)")?;
+        for (key, value) in take(&mut state.pending_receipts) {
+            insert.execute((key, serde_json::to_string(&value)?))?;
+        }
+    }
     let sequence = take(&mut state.sequence);
     tx.execute("INSERT INTO workspace_meta VALUES(1,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body WHERE body<>excluded.body",[serde_json::to_string(state)?])?;
     tx.execute(
@@ -129,21 +140,10 @@ pub fn save(
             tx.execute("DELETE FROM workspace_members WHERE id=?", [id])?;
             tx.execute("DELETE FROM workspace_messages WHERE member=?", [id])?;
         }
-        for id in old.receipts.keys().filter(|id| !receipts.contains_key(*id)) {
-            tx.execute("DELETE FROM workspace_receipts WHERE id=?", [id])?;
-        }
         if tasks.len() < old.tasks.len() {
             tx.execute(
                 "DELETE FROM workspace_tasks WHERE position>=?",
                 [tasks.len()],
-            )?;
-        }
-    }
-    for (key, value) in &receipts {
-        if old.and_then(|o| o.receipts.get(key)) != Some(value) {
-            tx.execute(
-                "INSERT OR REPLACE INTO workspace_receipts VALUES(?,?)",
-                (key, serde_json::to_string(value)?),
             )?;
         }
     }
@@ -198,7 +198,6 @@ pub fn save(
     }
     state.members = members;
     state.tasks = tasks;
-    state.receipts = receipts;
     state.sequence = sequence;
     Ok(())
 }
@@ -269,7 +268,9 @@ mod tests {
                 ..Default::default()
             });
         }
-        legacy.receipts.insert("old".into(), json!({"result":true}));
+        legacy
+            .pending_receipts
+            .insert("old".into(), json!({"result":true}));
         legacy.tasks.push(Task {
             id: "task".into(),
             status: "completed".into(),
@@ -319,7 +320,7 @@ mod tests {
                 .into();
             m.messages[1].text = "改写".into();
             state.tasks[0].result = "完成".into();
-            state.receipts.insert("new".into(), json!("ok"));
+            state.pending_receipts.insert("new".into(), json!("ok"));
             Ok(())
         })
         .unwrap();
@@ -339,7 +340,11 @@ mod tests {
         let exported: String = conn
             .query_row("SELECT body FROM agents_workspace", [], |r| r.get(0))
             .unwrap();
-        let view: Workspace = serde_json::from_str(&exported).unwrap();
+        let mut view: Workspace = serde_json::from_str(&exported).unwrap();
+        assert_eq!(view.pending_receipts.len(), 2);
+        assert_eq!(view.pending_receipts["old"]["result"], true);
+        assert_eq!(view.pending_receipts["new"], "ok");
+        view.pending_receipts.clear();
         assert_eq!(json!(view), json!(db.state));
         assert_eq!(json!(load(conn).unwrap()), json!(db.state));
         for _ in 0..2 {
@@ -349,8 +354,9 @@ mod tests {
             assert_eq!(msgs[0].id, "1");
             assert_eq!(msgs[1].text, "改写");
             assert_eq!(state.tasks[0].result, "完成");
-            assert_eq!(state.receipts["old"]["result"], true);
-            assert_eq!(state.receipts["new"], "ok");
+            assert!(state.pending_receipts.is_empty());
+            assert_eq!(receipt(conn, "old").unwrap().unwrap()["result"], true);
+            assert_eq!(receipt(conn, "new").unwrap().unwrap(), "ok");
         }
     }
 
@@ -405,13 +411,16 @@ mod tests {
         assert!(
             app.edit(|state| {
                 state.tasks.clear();
-                state.receipts.clear();
+                state
+                    .pending_receipts
+                    .insert("rollback".into(), json!("never"));
                 state.member_mut(&aid)?.messages.push(Message::default());
                 Ok(())
             })
             .is_err()
         );
         let db = app.db.lock().unwrap();
+        assert!(receipt(&db.conn, "rollback").unwrap().is_none());
         assert_eq!(json!(db.state), expected);
         assert_eq!(json!(load(&db.conn).unwrap()), expected);
         let events: u32 = db

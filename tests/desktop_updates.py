@@ -143,6 +143,49 @@ class DesktopUpdates(unittest.TestCase):
             self.assertFalse(newer["snapshot"]["messages"])
             self.assertEqual(rpc("snapshot", **self.args)[0]["snapshot"]["messages"][-1]["text"], "corrected")
 
+    def test_grouped_exchanges_do_not_crowd_out_the_conversation(self):
+        with sqlite3.connect(self.home / "personal.sqlite") as db:
+            data = json.loads(db.execute("SELECT body FROM agents_workspace").fetchone()[0])
+            rows = data["members"][self.agent]["messages"]
+            for row in rows[-100:]:
+                row.update(exchange_from="other", exchange_to=self.agent)
+            rows[-101].update(role="agent", agent_prose=True, related_agent_id="other")
+            write_legacy_workspace(db, data)
+        with running(DAEMON, self.home) as rpc:
+            page = rpc("snapshot", **self.args)[0]
+            self.assertEqual(page["start"], 49)
+            messages = page["snapshot"]["messages"]
+            self.assertEqual(sum(not m.get("exchange_from") for m in messages), 100)
+            self.assertEqual([m["id"] for m in messages], [str(i) for i in range(49, 250)])
+
+    def test_retry_reads_one_durable_receipt_without_waking_other_windows(self):
+        args = dict(agentId=self.agent, name="First", request_id="範例\x00key")
+        key = f"false:{self.agent}:{args['request_id']}"
+        with running(DAEMON, self.home) as rpc:
+            with ThreadPoolExecutor(4) as pool:
+                before = rpc("snapshot", **self.args)[0]["snapshot"]["sequence"]
+                self.assertTrue(all(pool.map(lambda _: rpc("rename_agent", **args)[0], range(8))))
+                after = rpc("snapshot", **self.args)[0]["snapshot"]["sequence"]
+                self.assertEqual(after, before + 1)
+            with sqlite3.connect(self.home / "personal.sqlite") as db:
+                saved = json.loads(db.execute("SELECT body FROM agents_workspace").fetchone()[0])
+                self.assertEqual(saved["receipts"][key]["input"], args)
+                db.execute("CREATE TRIGGER fail_insert BEFORE INSERT ON workspace_receipts "
+                           "BEGIN SELECT RAISE(ABORT,'refused'); END")
+                with self.assertRaisesRegex(RuntimeError, "refused"):
+                    rpc("rename_agent", agentId=self.agent, name="Should roll back", request_id="retry")
+                self.assertIsNone(rpc("snapshot", **self.args, knownSequence=after)[0])
+                db.execute("DROP TRIGGER fail_insert")
+            rpc("rename_agent", agentId=self.agent, name="Second", request_id="retry")
+        with running(DAEMON, self.home) as rpc:
+            before = rpc("snapshot", **self.args)[0]["snapshot"]["sequence"]
+            self.assertTrue(rpc("rename_agent", **args)[0])
+            with self.assertRaisesRegex(RuntimeError, "请求编号"):
+                rpc("rename_agent", **dict(args, name="Different"))
+            page = rpc("snapshot", **self.args)[0]
+            self.assertEqual(page["snapshot"]["settings"]["name"], "Second")
+            self.assertEqual(page["snapshot"]["sequence"], before)
+
     def test_empty_card_events_do_not_hide_the_actual_conversation(self):
         with sqlite3.connect(self.home / "personal.sqlite") as db:
             data = json.loads(db.execute("SELECT body FROM agents_workspace").fetchone()[0])

@@ -388,8 +388,10 @@ pub struct Workspace {
     pub channel_enabled: bool,
     #[serde(default)]
     pub channel: channel::Channel,
-    #[serde(default)]
-    pub receipts: BTreeMap<String,Value>,
+    // Imported once from a legacy workspace or staged by a new request.
+    // Committed receipts live only in SQLite, outside the copy on each edit.
+    #[serde(default, rename = "receipts")]
+    pub pending_receipts: BTreeMap<String, Value>,
     pub sequence: u32,
     // Change watermark for remote private messages. Rebuilt on startup.
     #[serde(skip)]
@@ -422,7 +424,7 @@ impl Workspace {
         Self {
             channel_enabled: false,
             channel: Default::default(),
-            receipts: Default::default(),
+            pending_receipts: Default::default(),
             local_engines: vec![],
             disabled_engines: Default::default(),
             sequence: 0,

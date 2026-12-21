@@ -9,37 +9,39 @@ impl App {
         engine: Option<&str>,
         f: impl FnOnce(&mut Workspace) -> Result<T, String>,
     ) -> Result<T, String> {
-        self.edit(|w| {
-            if let Some(session) = args.get("session_id") {
-                let a = w.member(aid)?;
-                if *session != a.session || !a.owner_id.is_empty() {
-                    return Err("会话已切换或不属于此助手".into());
-                }
+        // Check and commit under the same lock. Concurrent retries read
+        // the committed result without changing sequence or notifying the UI.
+        let mut db = self.db.lock().unwrap();
+        if let Some(session) = args.get("session_id") {
+            let a = db.state.member(aid)?;
+            if *session != a.session || !a.owner_id.is_empty() {
+                return Err("会话已切换或不属于此助手".into());
             }
-            let Some(key) = args.get("request_id") else {
-                return f(w);
-            };
-            let key = key
-                .as_str()
-                .filter(|s| !s.trim().is_empty() && s.len() <= 160)
-                .ok_or("无效请求编号")?;
-            let key = format!("{}:{aid}:{key}", engine.is_some());
-            let mut input = args.clone();
-            if method.starts_with("routine_") && input["implicit_version"] == true {
-                input.as_object_mut().unwrap().remove("version");
+        }
+        let Some(key) = args.get("request_id") else {
+            return self.edit_locked(&mut db, f);
+        };
+        let key = key
+            .as_str()
+            .filter(|s| !s.trim().is_empty() && s.len() <= 160)
+            .ok_or("无效请求编号")?;
+        let key = format!("{}:{aid}:{key}", engine.is_some());
+        let mut input = args.clone();
+        if method.starts_with("routine_") && input["implicit_version"] == true {
+            input.as_object_mut().unwrap().remove("version");
+        }
+        if method == "complete_setup" {
+            input.as_object_mut().unwrap().remove("connection");
+        }
+        if let Some(receipt) = storage::receipt(&db.conn, &key)? {
+            if receipt["method"] != method || receipt["input"] != input {
+                return Err("请求编号已用于其他操作".into());
             }
-            if method == "complete_setup" {
-                input.as_object_mut().unwrap().remove("connection");
-            }
-            if let Some(receipt) = w.receipts.get(&key) {
-                if receipt["method"] != method || receipt["input"] != input {
-                    return Err("请求编号已用于其他操作".into());
-                }
-                return serde_json::from_value(receipt["result"].clone())
-                    .map_err(|e| e.to_string());
-            }
+            return serde_json::from_value(receipt["result"].clone()).map_err(|e| e.to_string());
+        }
+        self.edit_locked(&mut db, |w| {
             let result = f(w)?;
-            w.receipts
+            w.pending_receipts
                 .insert(key, json!({"method":method,"input":input,"result":result}));
             Ok(result)
         })
