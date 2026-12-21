@@ -11,6 +11,7 @@ test("developer tools are opt-in and close when disabled", async () => {
   await app.waitFor("关闭开发者模式");
   expect(app.shows("id:settings-tab-developer")).toBe(false);
   await app.waitFor("打开开发者工具");
+  expect(app.shows("⌘ ⌥ D")).toBe(false);
   await app.press("打开开发者工具");
   const tools = app.window("developer-tools");
   await app.waitUntil(() => !!tools.state());
@@ -63,7 +64,13 @@ test("developer tools are opt-in and close when disabled", async () => {
   await app.waitFor("允许一次");
   await tools.pressClose();
   await app.waitUntil(() => !simulation.state());
+  await app.waitUntil(() => !tools.state());
   await app.keyboard.press("mod+alt+d");
+  await app.press("设置");
+  await app.press("实验性功能");
+  await app.waitFor("打开开发者工具");
+  expect(!!tools.state()).toBe(false);
+  await app.press("打开开发者工具");
   await app.waitUntil(() => !!tools.state());
   await app.press("设置");
   await app.press("实验性功能");

@@ -1,3 +1,4 @@
+import { ActionTip, bindings, Keycaps, keys } from "./Shortcuts";
 import { createSidePanels } from "./SidePanels";
 import { AgentConfirmation, AgentMenu, AgentActions, type AgentChange } from "./AgentMenu";
 import { manualUnread, sidebarAgents, restorePins, restoreReadState, rosterMarker, updateReadState, type ReadState } from "./roster-read";
@@ -131,9 +132,9 @@ function packDraft(text: string, files: string) {
   return files ? draftPrefix + JSON.stringify({ text, files }) : text;
 }
 
-function Action(p: { label: string; onPress: () => void; primary?: boolean; disabled?: boolean; id?: string; icon?: string }) {
+function Action(p: { label: string; onPress: () => void; primary?: boolean; disabled?: boolean; id?: string; icon?: string; shortcut?: readonly string[] }) {
   return <Button testID={p.id} accessibilityLabel={p.label} disabled={p.disabled} onPress={p.onPress}
-    tooltip={p.icon ? <Tooltip style={{ padding: 7, borderRadius: 7, backgroundColor: c.text }}><Text style={{ fontSize: 12, color: c.paper }}>{p.label}</Text></Tooltip> : undefined}
+    tooltip={p.icon ? <ActionTip label={p.label} shortcut={p.shortcut} showNewline={p.shortcut === keys.send} /> : undefined}
     hoverStyle={{ backgroundColor: p.primary ? c.accentHover : c.bubble }} focusVisibleStyle={{ borderColor: c.accent, borderWidth: 2 }}
     style={{ paddingHorizontal: p.icon ? 0 : 12, paddingVertical: p.icon ? 0 : 7, width: p.icon ? 32 : undefined, height: p.icon ? 32 : undefined, justifyContent: "center", alignItems: "center", borderRadius: 16, backgroundColor: p.primary ? c.accent : "transparent", opacity: p.disabled ? 0.35 : 1 }}>
     <Text style={{ fontSize: p.icon ? 20 : 13, color: p.primary ? c.onAccent : c.muted }}>{p.icon ?? p.label}</Text>
@@ -163,6 +164,7 @@ function App(Personal: typeof native = native) {
   const engineOpen = signal(false);
   const searchOpen = signal(false), searchQuery = signal("");
   const migrating = signal(false);
+  const creating = signal<Mascot | null>(null);
   const exchange = signal<ExchangeTarget | null>(null);
   const agentId = signal(""), rosterOpen = signal(false), roster = signal<State["agents"]>([]);
   const state = signal<State | null>(null), notice = signal(""), connectionError = signal(""), panel = signal<Panel>("closed"), selected = signal("");
@@ -310,16 +312,23 @@ function App(Personal: typeof native = native) {
   }
   void start();
   const timer = setInterval(() => { void refresh(); }, 350); cleanup(() => clearInterval(timer));
+  const workspaceBlocked = () => change() || creating() || editing() || engineOpen() || appSettings.section() || composing() || migrating();
   effect(() => {
-    if (change() || editing() || engineOpen() || appSettings.section() || composing() || (!searchOpen() && !exchange() && !reply() && panel() === "closed")) return;
-    return keymap.bind("escape", () => {
+    if (workspaceBlocked() || (!searchOpen() && !exchange() && !reply() && panel() === "closed")) return;
+    return keymap.bind(bindings.close, () => {
       if (searchOpen()) closeSearch();
       else if (exchange()) closeExchange();
       else if (reply()) closeReply();
       else closePanel();
     }, { when: "always" });
   });
-  cleanup(keymap.bind("mod+k", () => { if (!change() && !editing() && !appSettings.section() && !composing()) { if (searchOpen()) closeSearch(); else searchOpen.set(true); } }, { when: "always" }));
+  cleanup(keymap.bind(bindings.search, () => {
+    if (workspaceBlocked() || state()?.setup === "new") return;
+    if (searchOpen()) closeSearch(); else searchOpen.set(true);
+  }, { when: "always" }));
+  cleanup(keymap.bind(bindings.create, () => {
+    if (!workspaceBlocked() && !searchOpen() && !reply() && !exchange()) startCreating();
+  }, { when: "always" }));
   const threadOffset = createAnimatedValue(0);
   let sourceTop: number | undefined, followThreadEnd = true;
   const headerHeight = 96;
@@ -486,8 +495,8 @@ function App(Personal: typeof native = native) {
   }
   effect(() => {
     if (!searchOpen() || composing()) return;
-    const up = keymap.bind("up", () => moveHit(-1), { when: "always" });
-    const down = keymap.bind("down", () => moveHit(1), { when: "always" });
+    const up = keymap.bind(bindings.up, () => moveHit(-1), { when: "always" });
+    const down = keymap.bind(bindings.down, () => moveHit(1), { when: "always" });
     return () => { up(); down(); };
   });
   function revealMessage(owner: string, id: string) {
@@ -523,9 +532,8 @@ function App(Personal: typeof native = native) {
       if (hit.kind === "message") revealMessage(hit.agentId, hit.id);
     } catch (e) { if (current()) searchError.set(String(e)); }
   }
-  const creating = signal<Mascot | null>(null);
   function startCreating() {
-    if (sending()) return;
+    if (sending() || state()?.setup !== "ready") return;
     const all = Object.keys(mascots) as Mascot[];
     const used = new Set(roster().map(a => agentMascot(a.id)));
     const unused = all.filter(m => !used.has(m));
@@ -538,9 +546,8 @@ function App(Personal: typeof native = native) {
     const footer = p.kind === "settings" || p.kind === "github";
     const size = p.kind === "settings" ? 19 : p.kind === "github" ? 17 : 22;
     return <Button accessibilityLabel={p.label} onPress={p.onPress}
-      tooltip={<Tooltip placement={compact() ? "right" : footer ? "top" : "bottom"} style={{ padding: 7, borderRadius: 7, backgroundColor: c.text }}>
-        <Text style={{ fontSize: 12, color: c.paper }}>{p.label}</Text>
-      </Tooltip>}
+      tooltip={<ActionTip label={p.label} placement={compact() ? "right" : footer ? "top" : "bottom"}
+        shortcut={p.kind === "add" ? keys.create : p.kind === "search" ? keys.search : undefined} />}
       hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }} style={{ width: compact() ? 38 : 36, height: compact() && !footer ? 38 : 36, borderRadius: compact() ? 10 : 18, alignItems: "center", justifyContent: "center", backgroundColor: !compact() && (p.kind === "search" || p.kind === "add") ? c.card : "transparent" }}>
       <Canvas style={{ width: size, height: size }} draw={cx => {
         if (footer) {
@@ -931,7 +938,7 @@ function App(Personal: typeof native = native) {
           <Popover open={open()} onOpenChange={e => menuFor.set(e.open ? agentId() : "")}
             placement="top" align="end" offset={8} margin={8}
             trigger={<Button testID={toggleId} accessibilityLabel={t(`对话权限，${permissionLabel(activeMode())}`, `Chat permissions, ${permissionLabel(activeMode())}`)}
-              tooltip={<Tooltip placement="top" style={{ padding: 7, borderRadius: 7, backgroundColor: c.text }}><Text style={{ fontSize: 12, color: c.paper }}>{permissionLabel(activeMode())}</Text></Tooltip>}
+              tooltip={<ActionTip label={permissionLabel(activeMode())} />}
               focusVisibleStyle={{ borderColor: c.accent, borderWidth: 1 }}
               hoverStyle={{ backgroundColor: selectedTint() }}
               style={{ ...row, gap: 4, height: 32, paddingHorizontal: 8, borderRadius: 16, backgroundColor: open() ? selectedTint() : "transparent" }}>
@@ -966,7 +973,7 @@ function App(Personal: typeof native = native) {
           </Popover>
         </If>
         <If when={!busy() || hasDraft()}>
-          <Action id={p.inReply ? "reply-send" : "send"} label={t("发送消息", "Send message")} icon="↑" primary disabled={savingPermission() || sending() || importing().includes(p.inReply ? reply()?.id ?? "" : agentId()) || !hasDraft()} onPress={() => { void send(p.inReply); }} />
+          <Action id={p.inReply ? "reply-send" : "send"} label={t("发送消息", "Send message")} icon="↑" shortcut={keys.send} primary disabled={savingPermission() || sending() || importing().includes(p.inReply ? reply()?.id ?? "" : agentId()) || !hasDraft()} onPress={() => { void send(p.inReply); }} />
         </If>
         <If when={busy()}>
           <Action id={p.inReply ? "reply-stop" : "stop"} label={stopping() ? t("正在停止回复", "Stopping reply") : t("停止回复", "Stop reply")} icon="■" disabled={stopping()} onPress={() => { void act(() => Personal.stop(agentId())); }} />
@@ -1112,7 +1119,7 @@ function App(Personal: typeof native = native) {
       <View testID="task-panel" style={{ width: layout().right, ...(layout().fullProfile ? { position: "absolute", top: 0, right: 0, bottom: 0 } : {}),
         borderLeftWidth: 1, borderColor: profile.line, backgroundColor: profile.background }}>
         <View style={{ alignItems: "center", paddingTop: 24, paddingHorizontal: 24, paddingBottom: 16, borderBottomWidth: selected() ? 1 : 0, borderColor: profile.line }}>
-          <View style={{ position: "absolute", top: 44, right: 14 }}><Action label={t("关闭事项面板", "Close tasks")} icon="×" onPress={closePanel} /></View>
+          <View style={{ position: "absolute", top: 44, right: 14 }}><Action label={t("关闭事项面板", "Close tasks")} icon="×" shortcut={keys.close} onPress={closePanel} /></View>
           <Avatar mascot={agentMascot(agentId())} tint={agentTint(agentId())} size={60} state={avatarActivity()} />
           <Text style={{ fontSize: 21, fontWeight: "600", color: profile.text, numberOfLines: 1, maxWidth: "100%", marginTop: 4 }}>{current().settings.name}</Text>
           <If when={current().setup === "ready"} else={<Action label={t("选择新连接", "Change connection")} onPress={() => { closePanel(); migrating.set(true); }} />}>
@@ -1183,6 +1190,11 @@ function App(Personal: typeof native = native) {
           onChange={e => searchQuery.set(e.value)} onCompositionChange={e => composing.set(e.composing)}
           placeholder={t("搜索 Agent、消息、事项或文件名…", "Search agents, messages, tasks or filenames…")} onSubmit={() => { void openHit(results()[hitIndex()]); }}
           style={{ flex: 1, height: 42, fontSize: 17, color: c.text }} />
+        <If when={results().length && !composing()}><View style={{ ...row, gap: 3 }}>
+          <Keycaps keys={keys.up} /><Keycaps keys={keys.down} />
+          <Text style={{ color: c.muted, fontSize: 12, marginRight: 5 }}>{t("选择", "Select")}</Text>
+          <Keycaps keys={keys.send} /><Text style={{ color: c.muted, fontSize: 12 }}>{t("打开", "Open")}</Text>
+        </View></If>
       </View>
       <If when={results().length}><List ref={restoreSearchList} each={results()} keyExtractor={hitKey} estimatedItemSize={searchRowHeight}
         style={{ height: searchListHeight() }}>{(item, index) => <View>

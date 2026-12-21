@@ -1,5 +1,5 @@
 import { t } from "./i18n";
-import { type JSX, cleanup, keymap, Scroll, signal, Text, View } from "nsh";
+import { type JSX, cleanup, Scroll, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Personal } from "personal/native";
 import { c, row } from "./palette";
@@ -68,7 +68,6 @@ export function createDeveloperTools(snapshot: () => Snapshot | null, render?: R
   function toggle() {
     void command(enabled() ? "disable" : "enable");
   }
-  if (render) cleanup(keymap.bind("mod+alt+d", open, { when: "always" }));
   if (render) cleanup(() => { revision++; clearInterval(timer); Window.get(id)?.close(); });
   return { enabled, toggle, open, error: errorText, busy };
 }
@@ -89,7 +88,6 @@ export function DeveloperSettings(p: { tools: ReturnType<typeof createDeveloperT
     <If when={d.enabled()}>
       <View style={row}>
         <SettingButton label={t("打开开发者工具", "Open developer tools")} onPress={() => { p.close(); d.open(); }} />
-        <Note text="⌘ ⌥ D" />
       </View>
     </If>
   </View>;

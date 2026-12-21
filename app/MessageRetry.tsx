@@ -1,3 +1,4 @@
+import { ActionTip } from "./Shortcuts";
 import { t, localizeError } from "./i18n";
 import { Canvas, effect, Path2D, reduceMotion, signal, Text, View } from "nsh";
 import { Button, Tooltip } from "nsh/base";
@@ -37,9 +38,7 @@ export function MessageRetry(p: {
       <Text style={{ fontSize: 12, color: dark() ? "#bbb7c0" : "#706c74" }}>{p.pending ? t("正在重新发送…", "Resending…") : failureLabel(p.reason)}</Text>
     </View>
     <Button testID={`retry-${p.id}`} accessibilityLabel={t("重新发送", "Resend")} onPress={p.retry} disabled={p.disabled || p.pending}
-      tooltip={<Tooltip placement="bottom" style={{ padding: 7, borderRadius: 7, backgroundColor: c.text }}>
-        <Text style={{ fontSize: 12, color: c.paper }}>{p.pending ? t("正在重新发送…", "Resending…") : t("重新发送", "Resend")}</Text>
-      </Tooltip>}
+      tooltip={<ActionTip placement="bottom" label={p.pending ? t("正在重新发送…", "Resending…") : t("重新发送", "Resend")} />}
       style={{ width: 28, height: 28, borderRadius: 8, alignItems: "center", justifyContent: "center", opacity: p.disabled && !p.pending ? 0.45 : 1 }}
       hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}>
       <Canvas style={{ width: 16, height: 16 }} draw={ctx => {

@@ -6,6 +6,7 @@ import { Button, Dialog } from "nsh/base";
 import manifest from "./nsh.json";
 import { c, row } from "./palette";
 import { Note, selectionShadow, SettingButton, SettingSegment, SettingSwitch } from "./SettingsControls";
+import { Keycaps, keys } from "./Shortcuts";
 import { LocalEngines } from "./LocalEngines";
 
 const sections = [
@@ -120,7 +121,7 @@ export function GlobalSettings(p: { channelEnabled: boolean; setChannelEnabled: 
     </View>
     <View style={{ flex: 1, gap: 14, paddingHorizontal: compact() ? 4 : 12, paddingVertical: 8 }}>
       <View style={row}><Text style={{ flex: 1, fontSize: 22, fontWeight: "600", color: c.text }}>{sections.find(item => item.id === s.section())?.label()}</Text>
-        <SettingButton label={t("关闭应用设置", "Close settings")} text="×" onPress={s.close} /></View>
+        <SettingButton label={t("关闭应用设置", "Close settings")} text="×" shortcut={keys.close} onPress={s.close} /></View>
       <If when={s.error()}><Note error text={localizeError(s.error())} /></If>
       <If when={s.section() === "engines"}><LocalEngines client={p.client} /></If>
       <If when={s.section() === "general"}><Scroll style={{ flex: 1 }} contentStyle={{ gap: 14 }}>
@@ -164,21 +165,23 @@ export function GlobalSettings(p: { channelEnabled: boolean; setChannelEnabled: 
   </Dialog>;
 }
 
-const shortcutGroups = [
+type Shortcut = { action: () => string; keys: readonly string[]; alternate?: readonly string[] };
+const shortcutGroups: { title: () => string; shortcuts: Shortcut[] }[] = [
   {
-    title: () => t("搜索", "Search"),
+    title: () => t("常用操作", "Common actions"),
     shortcuts: [
-      { action: () => t("打开或关闭工作区搜索", "Toggle workspace search"), keys: "⌘K" },
-      { action: () => t("选择上一个结果", "Select previous result"), keys: "↑" },
-      { action: () => t("选择下一个结果", "Select next result"), keys: "↓" },
-      { action: () => t("打开选中结果", "Open selected result"), keys: "↩" },
+      { action: () => t("新建 Agent", "New agent"), keys: keys.create },
+      { action: () => t("打开或关闭工作区搜索", "Toggle workspace search"), keys: keys.search },
     ],
   },
   {
-    title: () => t("对话与面板", "Chat and panels"),
+    title: () => t("键盘操作", "Keyboard controls"),
     shortcuts: [
-      { action: () => t("发送消息", "Send message"), keys: "↩" },
-      { action: () => t("关闭当前浮层或面板", "Close current overlay or panel"), keys: "Esc" },
+      { action: () => t("发送消息", "Send message"), keys: keys.send },
+      { action: () => t("换行", "Insert line break"), keys: keys.newline },
+      { action: () => t("关闭当前浮层或面板", "Close current overlay or panel"), keys: keys.close },
+      { action: () => t("切换搜索结果", "Navigate search results"), keys: keys.up, alternate: keys.down },
+      { action: () => t("打开选中结果", "Open selected result"), keys: keys.send },
     ],
   },
 ];
@@ -189,10 +192,11 @@ function ShortcutList() {
       <Text style={{ fontSize: 13, fontWeight: "500", color: c.muted, marginBottom: 6 }}>{group().title()}</Text>
       <Each of={group().shortcuts}>{item => <View style={{ ...row, minHeight: 44 }}>
         <Text style={{ flex: 1, fontSize: 14, color: c.text }}>{item().action()}</Text>
-        <View style={{ minWidth: 24, height: 24, justifyContent: "center", alignItems: "center",
-          backgroundColor: c.sidebar, paddingHorizontal: 7, borderRadius: 6 }}>
-          <Text style={{ fontSize: item().keys === "Esc" ? 13 : 15, color: c.muted }}>{item().keys}</Text>
-        </View>
+        <Keycaps keys={item().keys} />
+        <If when={item().alternate}>
+          <Text style={{ fontSize: 12, color: c.muted }}>{t("或", "or")}</Text>
+          <Keycaps keys={item().alternate!} />
+        </If>
       </View>}</Each>
     </View>}</Each>
   </Scroll>;
