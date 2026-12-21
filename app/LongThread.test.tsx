@@ -12,3 +12,16 @@ test("long threads open at the newest reply and mount the root on demand", async
   await app.press("返回主对话");
   await app.waitUntil(() => !app.shows("id:reply-panel"));
 });
+
+test("paging twice reaches the beginning and keeps replies accessible", async () => {
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 680, height: 780, reducedMotion: true });
+  await app.waitFor("id:message-followup-199");
+  expect(app.shows("id:message-user-0")).toBe(false);
+  for (let i = 0; i < 4 && !app.shows("id:message-user-0"); i++) {
+    await app.scroll("id:messages", -30000);
+    await app.wait(250);
+  }
+  await app.waitFor("id:message-user-0");
+  await app.scroll("id:messages", 50000);
+  await app.waitFor("id:message-followup-199");
+});

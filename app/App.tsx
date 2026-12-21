@@ -7,6 +7,7 @@ import { ApprovalQueue, type Decision } from "./ApprovalCard";
 import { t, localizeError } from "./i18n";
 import { Channel } from "./Channel";
 import { visitDestination } from "./navigation";
+import { createThreadHistory } from "./thread-history";
 import { createDraftWriter } from "./draft-writer";
 import { createChannel } from "./channel-state";
 import { Exchange, ExchangeLink, peerOf, type ExchangeTarget } from "./Exchange";
@@ -438,7 +439,7 @@ function App(Personal: typeof native = native) {
   const repliesByRoot = computed(() => {
     const index = new Map<string, Message[]>();
     const me = agentId();
-    for (const m of threadMessages()) {
+    for (const m of messages()) {
       if (!m.replyTo || peerOf(m, me)) continue;
       const group = index.get(m.replyTo);
       if (group) group.push(m);
@@ -446,9 +447,23 @@ function App(Personal: typeof native = native) {
     }
     return index;
   });
+  const earlier = createThreadHistory(Personal.threadPage, () => { void refresh(); }, error => notice.set(error));
+  effect(() => {
+    const root = reply(), h = state()?.history;
+    const target = root && h?.start && h.context.some(m => m.id === root.id)
+      ? { agent: agentId(), root: root.id, epoch: h.epoch, boundary: h.start }
+      : undefined;
+    earlier.select(target);
+  });
   const threadRows = computed(() => {
     const root = reply();
-    return root ? [root, ...(repliesByRoot().get(root.id) ?? [])] : [];
+    if (!root) return [];
+    const page = earlier.page();
+    const prior = page?.messages.filter(m => m.text || m.content?.length || cards().has(m.id) ||
+      (m.role === "user" && ["paused", "unconfirmed", "failed", "interrupted"].includes(m.status))) ?? [];
+    const replies = repliesByRoot().get(root.id) ?? [];
+    const first = byId().get(root.id) ?? root;
+    return page?.start ? [...prior, ...replies] : [first, ...prior, ...replies];
   });
   // Short threads shrink to fit between the dismissal targets. Lists need a bounded viewport.
   const longThread = computed(() => threadRows().length > 24);
@@ -1299,7 +1314,7 @@ function App(Personal: typeof native = native) {
             </View>
           </Scroll>
         }>
-          <List ref={ref => { replyList = ref; }} testID="reply-messages" each={threadRows()} keyExtractor={m => m.id}
+          <List ref={ref => { replyList = ref; }} testID="reply-messages" onLoadMoreAtStart={() => { void earlier.older(); }} each={threadRows()} keyExtractor={m => m.id}
             initialScrollAtEnd estimatedItemSize={100} maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 60 }}
             onLayout={e => animateThread(e.bounds.origin.y)} style={{ flex: 1, transform: [{ translateY: threadOffset }] }}>
             {m => <MessageRow message={m} thread />}
