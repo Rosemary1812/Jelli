@@ -1,4 +1,4 @@
-export type MediaFile = { id: string; name: string; path: string; kind: "image" | "video" | "audio" | "file"; size: number };
+export type MediaFile = { origin?: "attachment"; id: string; name: string; path: string; kind: "image" | "video" | "audio" | "file"; size: number };
 function isFile(value: unknown): value is MediaFile {
   return typeof value === "object" && value !== null && "id" in value && typeof value.id === "string" &&
     "name" in value && typeof value.name === "string" && "path" in value && typeof value.path === "string" && value.path.startsWith("/") &&

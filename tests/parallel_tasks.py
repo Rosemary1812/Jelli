@@ -85,6 +85,7 @@ def peer(directory):
                 output = Path("交付说明.md")
                 output.write_text("来自独立后台任务")
                 call_tool("present_files", {"files": [{"path": str(output)}]})
+                call_tool("present_pull_request", {"url": "https://github.com/example/demo/pull/5", "title": "Add feature"})
             record = {"session": session, "cwd": os.getcwd(), "permission": mode}
             with (directory / (key + ".jsonl")).open("a") as log:
                 print(json.dumps(record), file=log)

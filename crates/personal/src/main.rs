@@ -236,6 +236,7 @@ impl App {
                     | "memory_read"
                     | "memory_update"
                     | "present_files"
+                    | "present_pull_request"
                     | "present_ui"
             )
         {
@@ -330,6 +331,7 @@ impl App {
             }
             "present_ui" => self.present_ui(&aid, args),
             "ui_submit" => self.ui_submit(&aid, args),
+            "present_pull_request" => self.present_pull_request(&aid, args),
             "present_files" => self.present_files(&aid, args),
             "attachment_preview" => Ok(self.attachment_data(&text(args, "text"))),
             "context" => {
