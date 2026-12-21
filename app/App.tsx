@@ -616,6 +616,17 @@ function App(Personal: typeof native = native) {
   }
   function AgentEntry(p: { agent: () => Agent; primary?: boolean; result?: boolean }) {
     const small = () => compact() && !p.result;
+    // Keep the original layout slot so text and notification dots stay anchored.
+    const slot = () => p.primary && !small() ? 64 : 42;
+    const size = () => p.result ? slot() : small() ? 46 : p.primary ? 72 : 48;
+    const inset = () => (slot() - size()) / 2;
+    const pointer = signal<{ x: number; y: number } | undefined>(undefined);
+    function track({ position }: { position: { x: number; y: number } }) {
+      const radius = size() / 2;
+      const centerX = small() ? 26 : p.primary ? 54 : 31;
+      const centerY = small() ? 26 : p.primary ? 42 : 33;
+      pointer.set({ x: (position.x - centerX) / radius, y: (position.y - centerY) / radius });
+    }
     const waiting = () => state()?.attention.find(item => item.agentId === p.agent().id);
     const marker = () => rosterMarker(p.agent(), read(), Boolean(waiting()));
     const reason = () => waiting()?.kind === "task" ? t("需要核查", "Needs review") : t("需要你确认", "Needs approval");
@@ -631,7 +642,7 @@ function App(Personal: typeof native = native) {
       return item.title && (item.taskId || item.kind === "task") ? reason() + " · " + item.title : reason();
     };
     const selected = () => !channel.active() && agentId() === p.agent().id;
-    return <AgentMenu disabled={!appearance(mainAgentId())} onOpen={() => mainInput?.blur()} trigger={<Button testID={`${p.result ? "search-agent" : "agent"}-${p.agent().name}`} accessibilityLabel={label()} onPress={() => openAgent(p.agent().id)}
+    return <AgentMenu disabled={!appearance(mainAgentId())} onOpen={() => mainInput?.blur()} trigger={<Button onMouseEnter={track} onMouseMove={track} onMouseLeave={() => pointer.set(undefined)} testID={`${p.result ? "search-agent" : "agent"}-${p.agent().name}`} accessibilityLabel={label()} onPress={() => openAgent(p.agent().id)}
       tooltip={small() ? <Tooltip placement="right" delay={220} style={{ width: 268, paddingHorizontal: 10, paddingVertical: 9, gap: 4,
         borderRadius: 13, borderWidth: 1, borderColor: c.line, backgroundColor: c.card, boxShadow: "0 4px 14px rgba(0,0,0,0.10)" }}>
         <View testID={`agent-preview-${p.agent().name}`} style={{ ...row, gap: 5 }}>
@@ -642,8 +653,10 @@ function App(Personal: typeof native = native) {
       </Tooltip> : undefined}
       hoverStyle={{ backgroundColor: selected() ? c.rosterSelected : c.rosterHover }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }}
       style={{ flexDirection: p.primary || small() ? "column" : "row", alignItems: "center", gap: 9, padding: small() ? 5 : 10, minHeight: small() ? 52 : 66, borderRadius: small() ? 13 : 16, backgroundColor: selected() ? c.rosterSelected : "transparent", alignSelf: p.primary || small() ? "center" : "stretch", width: small() ? 52 : p.primary ? 108 : undefined }}>
-      <View>
-        <Avatar id={`roster-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={p.primary && !small() ? 64 : 42} state={rosterState(p.agent())} static={rosterState(p.agent()) === "idle"} />
+      <View style={{ width: slot(), height: slot() }}>
+        <View style={{ position: "absolute", top: inset(), left: inset() }}>
+          <Avatar id={`roster-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={size()} state={rosterState(p.agent())} rosterPointer={pointer()} pauseIdle />
+        </View>
         <If when={marker() && (small() || p.primary)}><View testID={`corner-${marker()}-${p.agent().id}`} style={{ position: "absolute", right: 1, bottom: 1, width: 12, height: 12, borderRadius: 6, borderWidth: 2, borderColor: selected() ? c.rosterSelected : rosterBackground(), backgroundColor: dotColor() }} /></If>
       </View>
       <If when={!small()}><View style={{ flex: p.primary ? undefined : 1, gap: 4 }}>
