@@ -1,0 +1,390 @@
+use super::*;
+use rusqlite::OptionalExtension;
+use std::{mem::take, path::Path};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+pub fn open(conn: &Connection, root: &Path) -> Result<Workspace> {
+    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,session TEXT,task TEXT,schedule TEXT,body TEXT);
+        CREATE TABLE IF NOT EXISTS agents_workspace(id INTEGER PRIMARY KEY, body TEXT NOT NULL);")?;
+    let migrating = tx.query_row(
+        "SELECT type FROM sqlite_master WHERE name='agents_workspace'",
+        [],
+        |r| r.get::<_, String>(0),
+    )? == "table";
+    if migrating {
+        tx.execute_batch(include_str!("storage.sql"))?;
+    }
+    let import: Option<String> = tx
+        .query_row("SELECT body FROM workspace_import WHERE id=1", [], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    let (mut state, previous) = if migrating || import.is_some() {
+        let state = match import {
+            Some(raw) => serde_json::from_str(&raw)?,
+            None => Workspace::new(root),
+        };
+        tx.execute_batch("DELETE FROM workspace_messages; DELETE FROM workspace_members;
+            DELETE FROM workspace_tasks; DELETE FROM workspace_receipts; DELETE FROM workspace_import;")?;
+        (state, None)
+    } else {
+        let persisted = load(&tx)?;
+        (persisted.clone(), Some(persisted))
+    };
+    state.member(&state.main)?;
+    presentation::restore_legacy_attachments(root, &mut state);
+    state.recover();
+    state.reconcile_consultations();
+    state.sequence = state.sequence.wrapping_add(1);
+    save(&tx, previous.as_ref(), &mut state)?;
+    tx.commit()?;
+    Ok(state)
+}
+
+// Read individual rows instead of materializing a second copy of the entire
+// workspace JSON via the export view.
+fn load(conn: &Connection) -> Result<Workspace> {
+    let raw: String = conn.query_row("SELECT body FROM workspace_meta WHERE id=1", [], |r| {
+        r.get(0)
+    })?;
+    let mut state: Workspace = serde_json::from_str(&raw)?;
+    state.sequence =
+        conn.query_row("SELECT value FROM workspace_sequence WHERE id=1", [], |r| {
+            r.get(0)
+        })?;
+    let mut stmt = conn.prepare("SELECT id,body,activity,last_active_at FROM workspace_members")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let mut member: Member = serde_json::from_str(&row.get::<_, String>(1)?)?;
+        member.activity = row.get(2)?;
+        member.last_active_at = row.get(3)?;
+        state.members.insert(row.get(0)?, member);
+    }
+    let mut stmt = conn
+        .prepare("SELECT member,position,body FROM workspace_messages ORDER BY member,position")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let member = state.member_mut(row.get_ref(0)?.as_str()?)?;
+        if member.messages.len() != row.get::<_, usize>(1)? {
+            return Err("消息索引不连续".into());
+        }
+        member
+            .messages
+            .push(serde_json::from_str(row.get_ref(2)?.as_str()?)?);
+    }
+    let mut stmt = conn.prepare("SELECT position,body FROM workspace_tasks ORDER BY position")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        if state.tasks.len() != row.get::<_, usize>(0)? {
+            return Err("任务索引不连续".into());
+        }
+        state
+            .tasks
+            .push(serde_json::from_str(row.get_ref(1)?.as_str()?)?);
+    }
+    let mut stmt = conn.prepare("SELECT id,body FROM workspace_receipts")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        state.receipts.insert(
+            row.get(0)?,
+            serde_json::from_str(row.get_ref(1)?.as_str()?)?,
+        );
+    }
+    state.member(&state.main)?;
+    Ok(state)
+}
+
+// Only the unpublished candidate is temporarily disassembled. If any write
+// fails the caller discards it and rolls back the events in the same transaction.
+pub fn save(
+    tx: &rusqlite::Transaction<'_>,
+    old: Option<&Workspace>,
+    state: &mut Workspace,
+) -> Result<()> {
+    let mut members = take(&mut state.members);
+    let tasks = take(&mut state.tasks);
+    let receipts = take(&mut state.receipts);
+    let sequence = take(&mut state.sequence);
+    tx.execute("INSERT INTO workspace_meta VALUES(1,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body WHERE body<>excluded.body",[serde_json::to_string(state)?])?;
+    tx.execute(
+        "INSERT OR REPLACE INTO workspace_sequence VALUES(1,?)",
+        [sequence],
+    )?;
+    if let Some(old) = old {
+        for id in old.members.keys().filter(|id| !members.contains_key(*id)) {
+            tx.execute("DELETE FROM workspace_members WHERE id=?", [id])?;
+            tx.execute("DELETE FROM workspace_messages WHERE member=?", [id])?;
+        }
+        for id in old.receipts.keys().filter(|id| !receipts.contains_key(*id)) {
+            tx.execute("DELETE FROM workspace_receipts WHERE id=?", [id])?;
+        }
+        if tasks.len() < old.tasks.len() {
+            tx.execute(
+                "DELETE FROM workspace_tasks WHERE position>=?",
+                [tasks.len()],
+            )?;
+        }
+    }
+    for (key, value) in &receipts {
+        if old.and_then(|o| o.receipts.get(key)) != Some(value) {
+            tx.execute(
+                "INSERT OR REPLACE INTO workspace_receipts VALUES(?,?)",
+                (key, serde_json::to_string(value)?),
+            )?;
+        }
+    }
+    for (i, task) in tasks.iter().enumerate() {
+        if old.and_then(|o| o.tasks.get(i)) != Some(task) {
+            tx.execute(
+                "INSERT OR REPLACE INTO workspace_tasks VALUES(?,?)",
+                (i, serde_json::to_string(task)?),
+            )?;
+        }
+    }
+    let mut put = tx.prepare_cached("INSERT OR REPLACE INTO workspace_messages VALUES(?,?,?)")?;
+    for (id, member) in &mut members {
+        let messages = take(&mut member.messages);
+        let activity = take(&mut member.activity);
+        let last = take(&mut member.last_active_at);
+        tx.execute("INSERT INTO workspace_members VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+            body=excluded.body, activity=excluded.activity, last_active_at=excluded.last_active_at
+            WHERE body<>excluded.body OR activity<>excluded.activity OR last_active_at<>excluded.last_active_at",
+            (id,serde_json::to_string(member)?,&activity,&last))?;
+        let previous = old
+            .and_then(|o| o.members.get(id))
+            .map(|m| m.messages.as_slice())
+            .unwrap_or_default();
+        if messages.len() < previous.len() {
+            tx.execute(
+                "DELETE FROM workspace_messages WHERE member=? AND position>=?",
+                (id, messages.len()),
+            )?;
+        }
+        for (i, message) in messages.iter().enumerate() {
+            if previous.get(i) != Some(message) {
+                put.execute((id, i, serde_json::to_string(message)?))?;
+            }
+        }
+        member.messages = messages;
+        member.activity = activity;
+        member.last_active_at = last;
+    }
+    state.members = members;
+    state.tasks = tasks;
+    state.receipts = receipts;
+    state.sequence = sequence;
+    Ok(())
+}
+
+impl App {
+    pub fn update_activity(
+        &self,
+        aid: &str,
+        label: String,
+        started: bool,
+    ) -> std::result::Result<(), String> {
+        let mut db = self.db.lock().unwrap();
+        let Database { state, conn, .. } = &mut *db;
+        let seq = state.sequence.wrapping_add(1);
+        let member = state.member_mut(aid)?;
+        let at = now();
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let count = tx
+            .execute(
+                "UPDATE workspace_members SET activity=?,last_active_at=? WHERE id=?",
+                (&label, &at, aid),
+            )
+            .map_err(|e| e.to_string())?;
+        if count != 1 {
+            return Err("未找到持久化的 Agent".into());
+        }
+        tx.execute("UPDATE workspace_sequence SET value=? WHERE id=1", [seq])
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        member.in_flight |= started;
+        member.activity = label;
+        member.last_active_at = at;
+        state.sequence = seq;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(root: &Path, count: usize) -> App {
+        let conn = Connection::open(root.join("personal.sqlite")).unwrap();
+        let mut legacy = Workspace::new(root);
+        let a = legacy.members.get_mut(&legacy.main).unwrap();
+        for i in 0..count {
+            a.messages.push(Message {
+                id: i.to_string(),
+                role: "assistant".into(),
+                text: "a".repeat(1024),
+                status: "sent".into(),
+                ..Default::default()
+            });
+        }
+        legacy.receipts.insert("old".into(), json!({"result":true}));
+        legacy.tasks.push(Task {
+            id: "task".into(),
+            status: "completed".into(),
+            ..Default::default()
+        });
+        conn.execute(
+            "CREATE TABLE agents_workspace(id INTEGER PRIMARY KEY, body TEXT NOT NULL)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO agents_workspace VALUES(1,?)",
+            [serde_json::to_string(&legacy).unwrap()],
+        )
+        .unwrap();
+        let state = open(&conn, root).unwrap();
+        App {
+            catalogs: Default::default(),
+            scheduler: mpsc::sync_channel(1).0,
+            db: Arc::new(Mutex::new(Database {
+                conn,
+                state,
+                trace: Default::default(),
+            })),
+            root: root.into(),
+            address: Default::default(),
+            tokens: Default::default(),
+            workspace_approvals: Default::default(),
+            controls: Default::default(),
+            connections: Default::default(),
+        }
+    }
+
+    #[test]
+    fn migration_and_incremental_edits_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = fixture(dir.path(), 3);
+        app.edit(|state| {
+            let m = state.members.get_mut(&state.main).unwrap();
+            m.messages.remove(0);
+            m.messages[1].text = "改写".into();
+            state.tasks[0].result = "完成".into();
+            state.receipts.insert("new".into(), json!("ok"));
+            Ok(())
+        })
+        .unwrap();
+        let db = app.db.lock().unwrap();
+        let conn = &db.conn;
+        assert!(
+            conn.execute(
+                "INSERT OR REPLACE INTO agents_workspace VALUES(1,?)",
+                ["{}"]
+            )
+            .is_err()
+        );
+        let exported: String = conn
+            .query_row("SELECT body FROM agents_workspace", [], |r| r.get(0))
+            .unwrap();
+        let view: Workspace = serde_json::from_str(&exported).unwrap();
+        assert_eq!(json!(view), json!(db.state));
+        assert_eq!(json!(load(conn).unwrap()), json!(db.state));
+        for _ in 0..2 {
+            let state = open(conn, dir.path()).unwrap();
+            let msgs = &state.members[&state.main].messages;
+            assert_eq!(msgs.len(), 2);
+            assert_eq!(msgs[0].id, "1");
+            assert_eq!(msgs[1].text, "改写");
+            assert_eq!(state.tasks[0].result, "完成");
+            assert_eq!(state.receipts["old"]["result"], true);
+            assert_eq!(state.receipts["new"], "ok");
+        }
+    }
+
+    #[test]
+    fn failed_migration_preserves_original_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE agents_workspace(id INTEGER PRIMARY KEY,body TEXT NOT NULL);
+            INSERT INTO agents_workspace VALUES(1,'broken');",
+        )
+        .unwrap();
+        assert!(open(&conn, dir.path()).is_err());
+        let raw: String = conn
+            .query_row("SELECT body FROM agents_workspace", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(raw, "broken");
+        assert!(
+            conn.execute(
+                "INSERT OR REPLACE INTO agents_workspace VALUES(1,?)",
+                ["retry"]
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn activity_is_constant_writes_and_failed_edits_are_atomic() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = fixture(dir.path(), 100);
+        let (aid, before) = {
+            let db = app.db.lock().unwrap();
+            (db.state.main.clone(), db.conn.total_changes())
+        };
+        app.update_activity(&aid, "working".into(), true).unwrap();
+        let expected = {
+            let db = app.db.lock().unwrap();
+            assert_eq!(db.conn.total_changes() - before, 2);
+            assert!(db.state.members[&aid].in_flight);
+            assert_eq!(json!(db.state), json!(load(&db.conn).unwrap()));
+            db.conn
+                .execute_batch(
+                    "CREATE TRIGGER fail_activity BEFORE UPDATE ON workspace_sequence
+                BEGIN SELECT RAISE(ABORT,'failed'); END;
+                CREATE TRIGGER fail_message BEFORE INSERT ON workspace_messages
+                BEGIN SELECT RAISE(ABORT,'failed'); END;",
+                )
+                .unwrap();
+            json!(db.state)
+        };
+        assert!(app.update_activity(&aid, "lost".into(), false).is_err());
+        assert!(
+            app.edit(|state| {
+                state.tasks.clear();
+                state.receipts.clear();
+                state.member_mut(&aid)?.messages.push(Message::default());
+                Ok(())
+            })
+            .is_err()
+        );
+        let db = app.db.lock().unwrap();
+        assert_eq!(json!(db.state), expected);
+        assert_eq!(json!(load(&db.conn).unwrap()), expected);
+        let events: u32 = db
+            .conn
+            .query_row("SELECT count(*) FROM events", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(events, 0);
+    }
+
+    #[test]
+    #[ignore = "manual SQLite activity benchmark"]
+    fn activity_scale() {
+        for count in [100, 1000, 10000] {
+            let dir = tempfile::tempdir().unwrap();
+            let app = fixture(dir.path(), count);
+            let aid = app.db.lock().unwrap().state.main.clone();
+            let mut times = Vec::new();
+            for i in 0..11 {
+                let start = std::time::Instant::now();
+                app.update_activity(&aid, i.to_string(), false).unwrap();
+                times.push(start.elapsed());
+            }
+            times.sort();
+            println!("{count} messages: {:?}", times[5]);
+        }
+    }
+}

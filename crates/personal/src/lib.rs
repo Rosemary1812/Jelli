@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Presentation {
     pub id: String,
@@ -30,7 +30,7 @@ pub struct SearchHit {
     pub title: String,
     pub context: String,
 }
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
 pub struct MessageRevision {
     pub text: String,
@@ -38,7 +38,7 @@ pub struct MessageRevision {
     #[serde(default)]
     pub reason: String,
 }
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Message {
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -94,7 +94,7 @@ pub struct Routine {
     pub timezone: String,
     pub enabled: bool,
 }
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Task {
     #[serde(default)]

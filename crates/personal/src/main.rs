@@ -22,6 +22,7 @@ mod presentation;
 mod roster;
 mod routines;
 mod runtime;
+mod storage;
 mod search;
 mod guidance;
 use fs2::FileExt;
@@ -91,15 +92,10 @@ impl App {
         let result = f(&mut next)?;
         next.reconcile_consultations();
         next.sequence = next.sequence.wrapping_add(1);
-        let bytes = serde_json::to_string(&next).map_err(|e| e.to_string())?;
         let mut pending = db.trace.pending();
         let tx=db.conn.unchecked_transaction().map_err(|e|e.to_string())?;
         operations::record(&tx,&db.state,&next,&mut pending).map_err(|e|e.to_string())?;
-        tx.execute(
-                "INSERT OR REPLACE INTO agents_workspace VALUES(1,?1)",
-                [bytes],
-            )
-            .map_err(|e| e.to_string())?;
+        storage::save(&tx, Some(&db.state), &mut next).map_err(|e| e.to_string())?;
         tx.commit().map_err(|e|e.to_string())?;
         db.trace.commit(pending);
         db.state = next;
@@ -1218,16 +1214,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("Pi 登录配置升级失败：{error}");
     }
     let conn = Connection::open(root.join("personal.sqlite"))?;
-    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,session TEXT,task TEXT,schedule TEXT,body TEXT); CREATE TABLE IF NOT EXISTS agents_workspace(id INTEGER PRIMARY KEY, body TEXT NOT NULL);")?;
-    let mut state = match conn.query_row("SELECT body FROM agents_workspace WHERE id=1", [], |r| {
-        r.get::<_, String>(0)
-    }) {
-        Ok(raw) => serde_json::from_str(&raw)?,
-        Err(rusqlite::Error::QueryReturnedNoRows) => Workspace::new(&root),
-        Err(e) => return Err(e.into()),
-    };
-    presentation::restore_legacy_attachments(&root, &mut state);
-    state.recover();
+    let state = storage::open(&conn, &root)?;
     let server = Server::http("127.0.0.1:0").map_err(|e| e.to_string())?;
     let endpoint = Endpoint {
         address: server.server_addr().to_string(),
@@ -1245,7 +1232,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         controls: Default::default(),
         connections: Default::default(),
     };
-    app.edit(|_| Ok(()))?;
     let tmp = root.join("endpoint.tmp");
     let mut ep = File::create(&tmp)?;
     ep.set_permissions(fs::Permissions::from_mode(0o600))?;
