@@ -9,17 +9,21 @@ Each keeps its own conversations, memory, and assignments.</p>
   <a href="docs/build.md">Build for macOS</a>　·　<a href="docs/build.md#browser-preview">Try the preview</a>　·　<a href="docs/design.md">Architecture</a>　·　<a href="README.zh-CN.md">简体中文</a>
 </p>
 
-[![Octopus delegates a temperature check to Ray, then answers a follow-up question](docs/images/workspace-en.gif)](docs/images/workspace-en.png)
+![Octopus checks tide times with Bell Jelly and lighthouse hours with Ray to plan a Saturday outing.](docs/images/mac-en.png)
 
-<p align="center"><sub>Browser preview with sample data · <a href="docs/images/workspace-en.png">Still image</a></sub></p>
+<p align="center"><sub>Jelli on macOS · Sample workspace</sub></p>
 
 ## Work with a team you know
 
 **Give each agent a role.** Connect Codex, Claude Code, Pi, or an [ACP agent](docs/guide.md#内核与登录). You can switch engines without losing the agent’s identity or task history. Each engine manages its own session.
 
-**Keep talking while work runs.** An agent can start a background task or delegate it to a teammate. Open the task card to add a detail or stop that task. You can also go straight to the teammate’s conversation.
+**Keep talking while work runs.** An agent can start a background task or delegate it to a teammate. Open an active task card to add a detail or stop that task. You can also go straight to the teammate’s conversation.
 
 **Pick up where you left off.** Press <kbd>⌘</kbd> <kbd>K</kbd> to search messages, tasks, and attachment names. Schedule recurring work and check the results when you return. The local daemon keeps working after you close the window.
+
+[![Octopus delegates a temperature check to Ray, then answers a follow-up question](docs/images/workspace-en.gif)](docs/images/workspace-en.png)
+
+<p align="center"><sub>Delegating a task · Browser preview with sample data · <a href="docs/images/workspace-en.png">Still image</a></sub></p>
 
 ## Get started
 
