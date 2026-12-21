@@ -1,5 +1,6 @@
 """Use an isolated HOME. Optionally pass the previous release's personal-daemon."""
 from contextlib import contextmanager
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -24,8 +25,18 @@ def daemon(exe, env, root):
 
         yield rpc
     finally:
-        proc.terminate()
+        if proc.poll() is None:
+            proc.terminate()
         proc.wait(timeout=10)
+
+
+def stopped(root):
+    with (root / "daemon.lock").open("rb") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        return True
 
 
 def check(home, old):
@@ -36,14 +47,26 @@ def check(home, old):
     legacy = support / "PersonalNSH"
     current = support / "Jelli"
     seed = {**env, "PERSONAL_HOME": str(legacy)}
+    db = legacy / "personal.sqlite"
+    if not old:
+        legacy.mkdir(parents=True)
+        db.touch()
     subprocess.check_call([old or DAEMON, "use-codex-login"], env=seed)
     with daemon(old or DAEMON, seed, legacy) as rpc:
         original = rpc("snapshot")["main_agent_id"]
         memory = rpc("memory_read")
         rpc("memory_update", revision=memory["revision"], content="fixture memory")
-    db = legacy / "personal.sqlite"
-    if not old:
-        (legacy / "jelli.sqlite").rename(db)
+    if old:
+        with daemon(old, seed, legacy) as rpc:
+            previous = rpc("snapshot")
+            subprocess.check_call([DAEMON, "ensure"], env=env, timeout=20)
+            try:
+                upgraded = rpc("snapshot")
+                assert upgraded["main_agent_id"] == original
+                assert upgraded["daemon_protocol"] > previous["daemon_protocol"]
+            finally:
+                rpc("daemon_exit")
+                until(lambda: stopped(legacy), "upgraded daemon exit", 10)
     inode = db.stat().st_ino
     profile = legacy / "agents" / original / "PROFILE.md"
     profile.write_text("<!-- tidepool-name:start -->\nold\n<!-- tidepool-name:end -->\ncustom prose\n")
