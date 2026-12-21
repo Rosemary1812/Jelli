@@ -7,7 +7,6 @@ home.mkdir(parents=True)
 workspace = home / 'workspace'
 workspace.mkdir()
 env = dict(os.environ, PERSONAL_HOME=str(home), PERSONAL_EXTENSION=str(ROOT/'extensions/coordinator.mjs'))
-env['PATH'] = '/Users/lulingxi/.local/share/fnm/node-versions/v22.23.2/installation/bin:' + env['PATH']
 
 messages = []
 for i in range(18):

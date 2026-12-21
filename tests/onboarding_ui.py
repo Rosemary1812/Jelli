@@ -51,7 +51,7 @@ def run(case):
                                                    status='sent', at='2026-12-01T00:00:00Z'))
                     db.execute('UPDATE agents_workspace SET body=? WHERE id=1', (json.dumps(state),))
                 proc = start()
-            cli = os.environ.get('NSH_BIN', '/Users/lulingxi/Coding/ContactSheet/toolchain/nsh/target/debug/nsh')
+            cli = os.environ.get('NSH_BIN', str(ROOT / 'toolchain/nsh/target/debug/nsh'))
             subprocess.run([cli, 'test', 'app/AgentSetup.test.tsx', '--filter', case, *sys.argv[1:]],
                            cwd=ROOT, env=env, check=True)
             view = rpc('snapshot')

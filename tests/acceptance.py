@@ -5,7 +5,6 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 HOME = ROOT / '.local' / ('acceptance-' + time.strftime('%Y%m%d-%H%M%S'))
 HOME.mkdir(parents=True)
 env = dict(os.environ, PERSONAL_HOME=str(HOME), PERSONAL_EXTENSION=str(ROOT/'extensions/coordinator.mjs'))
-env['PATH'] = '/Users/lulingxi/.local/share/fnm/node-versions/v22.23.2/installation/bin:' + env['PATH']
 subprocess.check_call([str(ROOT/'target/debug/personal-daemon'), 'use-codex-login'],env=env)
 log = open(HOME/'daemon.log','w')
 process = subprocess.Popen([str(ROOT/'target/debug/personal-daemon')],env=env,stdout=log,stderr=log)
