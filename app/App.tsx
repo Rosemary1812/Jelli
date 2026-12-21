@@ -325,7 +325,7 @@ function App(Personal: typeof native = native) {
   });
   cleanup(keymap.bind(bindings.search, () => {
     if (workspaceBlocked() || state()?.setup === "new") return;
-    if (searchOpen()) closeSearch(); else searchOpen.set(true);
+    if (searchOpen()) closeSearch(); else openSearch();
   }, { when: "always" }));
   cleanup(keymap.bind(bindings.create, () => {
     if (!workspaceBlocked() && !searchOpen() && !reply() && !exchange()) startCreating();
@@ -439,6 +439,26 @@ function App(Personal: typeof native = native) {
       panel.set("closed"); selected.set(""); notice.set(""); connectionError.set("");
     });
   }
+  let searchButton: ViewRef | undefined;
+  const searchAnchor = signal<{ x: number; y: number } | null>(null);
+  async function openSearch(fromSidebar = false) {
+    const ticket = ++searchNavigation;
+    const button = fromSidebar ? await searchButton?.measure() : null;
+    if (ticket !== searchNavigation || workspaceBlocked()) return;
+    searchAnchor.set(button ? {
+      x: button.pagePosition.x + button.bounds.size.width / 2,
+      y: button.pagePosition.y + button.bounds.size.height + 8,
+    } : null);
+    searchOpen.set(true);
+  }
+  const searchFrame = computed(() => {
+    const { width, height } = viewport(), anchor = searchAnchor();
+    const w = Math.min(560, width - 24);
+    // Align the magnifier with the toolbar button. Keyboard search stays centered.
+    const x = anchor ? anchor.x - 30 : (width - w) / 2;
+    return { left: Math.max(12, Math.min(x, width - w - 12)), width: w,
+      top: Math.max(16, Math.min(anchor?.y ?? height * 0.12, height - 160)) };
+  });
   function closeSearch() { searchNavigation++; searchOpen.set(false); }
   function rosterState(a: Agent): AvatarState {
     if (a.id === agentId()) return avatarActivity();
@@ -461,7 +481,7 @@ function App(Personal: typeof native = native) {
   const searchListHeight = computed(() => {
     const hits = results();
     const headings = new Set(hits.map(hit => hit.kind)).size;
-    return Math.min(viewport().height * 0.62, hits.length * searchRowHeight + headings * searchHeadingHeight);
+    return Math.min(Math.max(0, viewport().height - searchFrame().top - 78), viewport().height * 0.62, hits.length * searchRowHeight + headings * searchHeadingHeight);
   });
   const hitIndex = () => Math.max(0, results().findIndex(h => hitKey(h) === selectedHit()));
   const searchRevision = computed(() => state()?.sequence);
@@ -475,6 +495,12 @@ function App(Personal: typeof native = native) {
     if (lastQuery !== query) { results.set([]); selectedHit.set(""); }
     lastQuery = query;
     loadingSearch.set(true); searchError.set("");
+    // Empty searches contain just the roster, already available in the snapshot.
+    if (!query.trim()) {
+      results.set(roster().map(a => ({ kind: "agent", agentId: a.id, id: a.id, title: a.name, context: a.name })));
+      loadingSearch.set(false);
+      return;
+    }
     const timer = setTimeout(async () => {
       try {
         const found = await Personal.workspaceSearch(query);
@@ -556,7 +582,7 @@ function App(Personal: typeof native = native) {
     const round = () => !compact() && (p.kind === "search" || p.kind === "add");
     const footer = p.kind === "settings" || p.kind === "github";
     const size = p.kind === "settings" ? 19 : p.kind === "github" ? 17 : 22;
-    return <Button accessibilityLabel={p.label} onPress={p.onPress}
+    return <Button ref={ref => { if (p.kind === "search") searchButton = ref; }} accessibilityLabel={p.label} onPress={p.onPress}
       tooltip={<ActionTip label={p.label} placement={compact() ? "right" : footer ? "top" : "bottom"}
         shortcut={p.kind === "add" ? keys.create : p.kind === "search" ? keys.search : undefined} />}
       hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }} style={{ width: compact() ? 38 : 36, height: compact() && !footer ? 38 : 36, borderRadius: compact() ? 10 : 18, alignItems: "center", justifyContent: "center",
@@ -1077,7 +1103,7 @@ function App(Personal: typeof native = native) {
     <If when={layout().left > 0}><View testID="agent-roster" style={{ width: layout().left, paddingTop: compact() ? 42 : 44, paddingHorizontal: compact() ? 9 : 10, paddingBottom: 14, borderRightWidth: 1, borderColor: c.line, backgroundColor: rosterBackground() }}>
       <View style={{ flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "flex-end", gap: compact() ? 5 : 10, marginBottom: 18 }}>
         <SidebarIcon kind="collapse" label={compact() ? t("展开侧栏", "Expand sidebar") : t("收起侧栏", "Collapse sidebar")} onPress={toggleRosterSize} />
-        <SidebarIcon kind="search" label={t("搜索工作区", "Search workspace")} onPress={() => searchOpen.set(true)} />
+        <SidebarIcon kind="search" label={t("搜索工作区", "Search workspace")} onPress={() => { void openSearch(true); }} />
         <If when={state()?.setup === "ready"}><SidebarIcon kind="add" label={t("新建 Agent", "New agent")} onPress={startCreating} /></If>
       </View>
       <View style={{ flex: 1 }}>
@@ -1208,8 +1234,8 @@ function App(Personal: typeof native = native) {
       }} close={() => editing.set(null)} />}</If>
     <If when={change()}>{value => <AgentConfirmation change={value()} viewport={viewport()} close={() => change.set(null)}
       apply={() => applyChange(value())} inspect={() => { const id = value().target.id; change.set(null); openAgent(id); }} />}</If>
-    <If when={searchOpen()}><Dialog testID="agent-search" accessibilityLabel={t("搜索工作区", "Search workspace")} closeOnEscape={!composing()} onOpenChange={e => { if (!e.open) closeSearch(); }}
-      backdropStyle={{ backgroundColor: "#0000002b" }} style={{ position: "absolute", top: Math.max(16, viewport().height * 0.12), left: Math.max(12, (viewport().width - 560) / 2), width: Math.min(560, viewport().width - 24), padding: 9, borderRadius: 24, backgroundColor: c.card, boxShadow: "0 12px 44px rgba(0,0,0,0.14)" }}>
+    <If when={searchOpen()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="agent-search" accessibilityLabel={t("搜索工作区", "Search workspace")} closeOnEscape={!composing()} onOpenChange={e => { if (!e.open) closeSearch(); }}
+      backdropStyle={{ backgroundColor: "#0000002b" }} style={{ position: "absolute", ...searchFrame(), padding: 9, borderRadius: 24, backgroundColor: c.card, boxShadow: "0 12px 44px rgba(0,0,0,0.14)" }}>
       <View style={{ ...row, height: 48, paddingHorizontal: 11, gap: 11 }}>
         <Canvas style={{ width: 21, height: 21 }} draw={cx => {
           cx.strokeStyle = c.muted;
