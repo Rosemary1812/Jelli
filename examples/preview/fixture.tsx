@@ -6,7 +6,7 @@ let sequence = 1,
   serial = 0,
   fail = scene === "setup-2";
 let setup = scene.startsWith("setup-") ? "new" : "ready";
-const agents = ["Mushroom", "阿青", "小满", "星河", "墨鱼"].map((name, i) => ({
+const agents = ["章鱼", "鳐鱼", "钟形水母", "海星", "海月水母"].map((name, i) => ({
   id: String(i),
   name,
   status: "idle",
@@ -192,7 +192,7 @@ const fixture = {
         input: "1250",
         output: "386",
         total: "1636",
-        agentName: "Mushroom",
+        agentName: agents[0].name,
       },
     ];
   },
@@ -288,7 +288,9 @@ const fixture = {
 const simulation = { task: "已完成", approval: "三个审批", files: "文件" }[
   scene
 ];
-const client = simulation ? createSimulation(simulation) : fixture;
+const client = simulation
+  ? createSimulation(simulation, { main: agents[0].name, helper: agents[1].name })
+  : fixture;
 export const Jelli = {
   ...client,
   // Each preview scene fits on one page, including searches and references.

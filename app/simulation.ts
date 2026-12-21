@@ -17,7 +17,7 @@ function message(id: string, role: string, text: string, status = "completed"): 
     relatedAgentId: "", relatedTaskId: "", content: [] };
 }
 
-function conversation(scene: string, task: Task | undefined, pending: boolean): Message[] {
+function conversation(scene: string, task: Task | undefined, pending: boolean, helperName: string): Message[] {
   const question = message("question", "user", "帮我汇总沿岸站点的水温。", scene === "正在等待" ? "queued" : "sent");
   if (scene === "正在等待") return [question];
   const answer = message("answer", "assistant", pending ? "需要你确认后才能读取观测记录。" : summary);
@@ -28,7 +28,7 @@ function conversation(scene: string, task: Task | undefined, pending: boolean): 
   if (task) {
     answer.relatedTaskId = task.id;
     answer.relatedAgentId = helper;
-    answer.text = "已将汇总工作交给阿青。";
+    answer.text = `已将汇总工作交给${helperName}。`;
   }
   if (scene === "文件") {
     answer.content.push({ id: "demo-files", kind: "files", version: 1, agentId: main, session: "demo",
@@ -46,10 +46,10 @@ function conversation(scene: string, task: Task | undefined, pending: boolean): 
 }
 
 // Each window owns its data. The native module is imported only for types.
-export function createSimulation(scene: string): JelliModule {
+export function createSimulation(scene: string, names = { main: "小满", helper: "阿青" }): JelliModule {
   const agents: Agent[] = [
-    { id: main, name: "小满", duty: "个人助手", kernel: "codex", avatarId: "", mascot: "octopus", tint: "", status: "idle", activity: "", error: "", lastIncomingId: "", lastMessage: "" },
-    { id: helper, name: "阿青", duty: "整理观测记录", kernel: "codex", avatarId: "", mascot: "ray", tint: "", status: "idle", activity: "", error: "", lastIncomingId: "", lastMessage: "" },
+    { id: main, name: names.main, duty: "个人助手", kernel: "codex", avatarId: "", mascot: "octopus", tint: "", status: "idle", activity: "", error: "", lastIncomingId: "", lastMessage: "" },
+    { id: helper, name: names.helper, duty: "整理观测记录", kernel: "codex", avatarId: "", mascot: "ray", tint: "", status: "idle", activity: "", error: "", lastIncomingId: "", lastMessage: "" },
   ];
   let mainAgentId = main;
   function agent(id: string) {
@@ -75,7 +75,7 @@ export function createSimulation(scene: string): JelliModule {
     detail: scene === "超长命令" ? "cat " + Array.from({ length: 48 }, (_, i) => "站点-" + (i + 1) + "/观测记录.csv").join(" ") : "cat " + file,
   }));
   const chats: Record<string, Message[]> = {
-    [main]: conversation(scene, task, count > 0),
+    [main]: conversation(scene, task, count > 0, names.helper),
     [helper]: task ? [{ ...message("assignment", "assistant", task.result || task.error || task.goal), relatedTaskId: task.id }] : [],
   };
   const drafts = new Map<string, string>();
