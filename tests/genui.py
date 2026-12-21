@@ -3,7 +3,7 @@ import json
 import unittest
 import urllib.request
 from recovery import Recovery
-from local_setup import custom
+from local_setup import LOCAL_RPC, custom
 
 class GenUI(Recovery):
  def start_workspace(self):
@@ -64,7 +64,7 @@ class GenUI(Recovery):
   endpoint=json.loads((self.home/'endpoint.json').read_text())
   def engine(method,args):
    req=urllib.request.Request('http://'+endpoint['address']+'/rpc',data=json.dumps({'method':method,'args':args}).encode(),headers={'Authorization':'Bearer '+(self.home/'engine-token').read_text()})
-   return json.load(urllib.request.urlopen(req,timeout=3))
+   return json.load(LOCAL_RPC.open(req,timeout=3))
   other=self.rpc('agent_create',dict(name='Other',duty='Other',kernel='pi'))['id']
   created=engine('present_ui',dict(agentId=other,title='Bound owner',html='<p>Owned</p>'))['result']
   content=next(c for m in self.snapshot()['messages'] for c in m['content'] if c['id']==created['ui_id'])

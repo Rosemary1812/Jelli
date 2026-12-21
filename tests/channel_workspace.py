@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from agent_workspace import until
-from local_setup import custom, rejected, running
+from local_setup import LOCAL_RPC, custom, rejected, running
 from permission_workspace import PI
 
 
@@ -57,7 +57,7 @@ def run(home):
                 data=json.dumps(dict(method=method, args=args)).encode(),
                 headers={"Authorization": "Bearer " + token.read_text()},
             )
-            with urllib.request.urlopen(req, timeout=20) as response:
+            with LOCAL_RPC.open(req, timeout=20) as response:
                 return json.load(response)
 
         rejected(rpc, "channel_set_enabled", enabled=False)

@@ -14,11 +14,10 @@ import unittest
 import urllib.request
 
 from agent_workspace import connect_assistant, until
-from local_setup import running
+from local_setup import LOCAL_RPC, running
 
 ROOT = Path(__file__).resolve().parent.parent
 BINARY = ROOT / 'target/debug/personal-daemon'
-LOCAL_RPC = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 FAKE_PI = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys

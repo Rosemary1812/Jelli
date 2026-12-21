@@ -9,7 +9,7 @@ import urllib.request
 import uuid
 
 from agent_workspace import ROOT, until
-from local_setup import custom, running
+from local_setup import LOCAL_RPC, custom, running
 
 PI = """#!/usr/bin/env python3
 import json, os, pathlib, sys
@@ -42,7 +42,7 @@ def run():
                 request = urllib.request.Request('http://' + endpoint['address'] + '/rpc',
                     data=json.dumps(dict(method=method, args=args)).encode(),
                     headers={'Authorization': 'Bearer ' + (home / 'token').read_text()})
-                with urllib.request.urlopen(request, timeout=10) as response:
+                with LOCAL_RPC.open(request, timeout=10) as response:
                     return json.load(response)
 
             def begin(mode):
