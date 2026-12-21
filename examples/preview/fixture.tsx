@@ -295,7 +295,7 @@ export const Personal = {
     const count = snapshot.messages.length;
     return {
       snapshot, mode: "replace", start: 0, end: count, epoch: snapshot.sequence,
-      localCount: count, context: [], reuseContext: false,
+      localCount: count, context: [], reuseExchanges: false, reuseContext: false,
     };
   },
   async threadPage() { return { start: 0, messages: [] }; },

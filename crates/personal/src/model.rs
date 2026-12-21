@@ -390,6 +390,9 @@ pub struct Workspace {
     #[serde(default)]
     pub receipts: BTreeMap<String,Value>,
     pub sequence: u32,
+    // Change watermark for remote private messages. Rebuilt on startup.
+    #[serde(skip)]
+    pub exchange_epoch: u32,
     pub main: String,
     #[serde(default)]
     pub roster_id: String,
@@ -422,6 +425,7 @@ impl Workspace {
             local_engines: vec![],
             disabled_engines: Default::default(),
             sequence: 0,
+            exchange_epoch: 0,
             main: main.id.clone(),
             roster_id: main.id.clone(),
             members: BTreeMap::from([(main.id.clone(), main)]),

@@ -401,6 +401,7 @@ pub struct DesktopPage {
     pub mode: String,
     pub context: Vec<Message>,
     pub reuse_context: bool,
+    pub reuse_exchanges: bool,
 }
 
 pub fn compatible_daemon(snapshot: &serde_json::Value) -> bool {
@@ -470,9 +471,9 @@ pub fn call_with_timeout(endpoint: &Endpoint, method: &str, args: serde_json::Va
         .read_to_string(&mut response)
         .map_err(|e| e.to_string())?;
     let (_, json) = response.split_once("\r\n\r\n").ok_or("无效的后台响应")?;
-    let value: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let mut value: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     if let Some(error) = value.get("error") {
         return Err(error.as_str().unwrap_or("后台请求失败").to_string());
     }
-    Ok(value["result"].clone())
+    Ok(value.get_mut("result").map(serde_json::Value::take).unwrap_or_default())
 }

@@ -189,7 +189,18 @@ impl App {
         };
         let epoch = member.history_epoch;
         let mut view = state.view_with_messages(aid, rows)?;
-        if args["includeExchanges"] == true {
+        // The local rows and the remote suffix have independent lifetimes.
+        // A rename or activity change must not rescan every peer's transcript.
+        let reuse_exchanges = mode != "replace"
+            && args["includeExchanges"] == true
+            && known.is_some_and(|v| {
+                (u64::from(state.exchange_epoch)..=u64::from(state.sequence)).contains(&v)
+            });
+        if reuse_exchanges {
+            for row in &mut view.messages {
+                exchange::project(row, aid);
+            }
+        } else if args["includeExchanges"] == true {
             state.add_exchanges(&mut view);
         }
         view.attention = state.attention();
@@ -215,6 +226,7 @@ impl App {
                 local_count,
                 context,
                 reuse_context,
+                reuse_exchanges,
             }));
         }
         let mut snapshot = json!(view);

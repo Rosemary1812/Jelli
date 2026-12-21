@@ -15,12 +15,20 @@ export function mergePage(previous: DesktopState | undefined | null, page: Page)
   const context = reuse && page.reuseContext ? previous?.history?.context ?? [] : page.context;
   const incoming = snapshot.messages;
   let messages = incoming;
-  if (previous && kept) {
-    const local = previous.messages.length === kept ? previous.messages : previous.messages.slice(0, kept);
-    if (mode === "prepend") {
-      messages = [...incoming.slice(0, localCount), ...local, ...incoming.slice(localCount)];
+  if (reuse && previous) {
+    if (page.reuseExchanges && !localCount) {
+      messages = previous.messages;
+    } else if (page.reuseExchanges && mode === "prepend") {
+      messages = [...incoming, ...previous.messages];
     } else {
-      messages = incoming.length ? [...local, ...incoming] : local;
+      const local = previous.messages.length === kept ? previous.messages : previous.messages.slice(0, kept);
+      if (mode === "prepend") {
+        messages = [...incoming.slice(0, localCount), ...local, ...incoming.slice(localCount)];
+      } else if (page.reuseExchanges && kept < previous.messages.length) {
+        messages = [...local, ...incoming, ...previous.messages.slice(kept)];
+      } else {
+        messages = incoming.length ? [...local, ...incoming] : local;
+      }
     }
   }
   return { ...snapshot, messages, history: { start, end, epoch, localCount: kept + localCount, context } };

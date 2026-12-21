@@ -45,6 +45,7 @@ pub fn open(conn: &Connection, root: &Path) -> Result<Workspace> {
     state.recover();
     state.reconcile_consultations();
     state.sequence = state.sequence.wrapping_add(1);
+    state.exchange_epoch = state.sequence;
     for member in state.members.values_mut() {
         member.history_epoch = state.sequence;
     }
@@ -124,6 +125,7 @@ pub fn save(
     )?;
     if let Some(old) = old {
         for id in old.members.keys().filter(|id| !members.contains_key(*id)) {
+            state.exchange_epoch = sequence;
             tx.execute("DELETE FROM workspace_members WHERE id=?", [id])?;
             tx.execute("DELETE FROM workspace_messages WHERE member=?", [id])?;
         }
@@ -162,19 +164,28 @@ pub fn save(
             body=excluded.body, activity=excluded.activity, last_active_at=excluded.last_active_at
             WHERE body<>excluded.body OR activity<>excluded.activity OR last_active_at<>excluded.last_active_at",
             (id,serde_json::to_string(member)?,&activity,&last))?;
-        let previous = old.and_then(|o| o.members.get(id)).map(|m| &m.messages);
+        let prior = old.and_then(|o| o.members.get(id));
+        if prior.is_some_and(|m| m.owner_id != member.owner_id) {
+            state.exchange_epoch = sequence;
+        }
+        let previous = prior.map(|m| &m.messages);
         let old_len = previous.map_or(0, |h| h.len());
         if previous.is_none() || messages.len() < old_len {
             member.history_epoch = sequence;
         }
         if messages.len() < old_len {
+            state.exchange_epoch = sequence;
             tx.execute(
                 "DELETE FROM workspace_messages WHERE member=? AND position>=?",
                 (id, messages.len()),
             )?;
         }
         for (i, message) in messages.candidates(previous) {
-            if previous.and_then(|h| h.get(i)) != Some(message) {
+            let original = previous.and_then(|h| h.get(i));
+            if original != Some(message) {
+                if exchange::private(message) || original.is_some_and(exchange::private) {
+                    state.exchange_epoch = sequence;
+                }
                 if i < old_len {
                     member.history_epoch = sequence;
                 }

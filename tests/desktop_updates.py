@@ -103,6 +103,39 @@ class DesktopUpdates(unittest.TestCase):
             rpc("message_edit", message_id="24", text="new")
             self.assertIsNone(rpc("thread_page", **args, before=page["start"])[0])
 
+    def test_remote_exchanges_are_reused_only_while_unmodified(self):
+        import copy
+        with sqlite3.connect(self.home / "personal.sqlite") as db:
+            data = json.loads(db.execute("SELECT body FROM agents_workspace").fetchone()[0])
+            other = copy.deepcopy(data["members"][self.agent])
+            other.update(id="other", session="other-session")
+            other["messages"][0].update(exchange_from="other", exchange_to=self.agent)
+            data["members"]["other"] = other
+            write_legacy_workspace(db, data)
+        with running(DAEMON, self.home) as rpc:
+            page = rpc("snapshot", **self.args)[0]
+            self.assertFalse(page["reuse_exchanges"])
+            self.assertEqual(page["snapshot"]["messages"][-1]["id"], "exchange:other:0")
+            rpc("rename_agent", name="Changed")
+            renamed = rpc("snapshot", **self.args, **cursor(page))[0]
+            self.assertTrue(renamed["reuse_exchanges"])
+            self.assertEqual(renamed["snapshot"]["messages"], [])
+            older = rpc("snapshot", **self.args, **cursor(renamed), older=True)[0]
+            self.assertTrue(older["reuse_exchanges"])
+            self.assertEqual(len(older["snapshot"]["messages"]), 100)
+            rpc("message_edit", agentId="other", message_id="0", text="corrected")
+            changed = rpc("snapshot", **self.args, **cursor(older))[0]
+            self.assertFalse(changed["reuse_exchanges"])
+            self.assertEqual(changed["local_count"], 0)
+            self.assertEqual([m["text"] for m in changed["snapshot"]["messages"]], ["corrected"])
+            self.assertEqual(rpc("snapshot", **self.args, **cursor(renamed))[0]["snapshot"]["messages"],
+                             changed["snapshot"]["messages"])
+            rpc("message_edit", agentId="other", message_id="1", text="unrelated")
+            newer = rpc("snapshot", **self.args, **cursor(changed))[0]
+            self.assertTrue(newer["reuse_exchanges"])
+            self.assertFalse(newer["snapshot"]["messages"])
+            self.assertEqual(rpc("snapshot", **self.args)[0]["snapshot"]["messages"][-1]["text"], "corrected")
+
     def test_empty_card_events_do_not_hide_the_actual_conversation(self):
         with sqlite3.connect(self.home / "personal.sqlite") as db:
             data = json.loads(db.execute("SELECT body FROM agents_workspace").fetchone()[0])

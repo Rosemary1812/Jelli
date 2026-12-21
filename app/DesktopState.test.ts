@@ -5,7 +5,7 @@ import { createSimulation } from "./simulation";
 test("paging separates the local window from remote exchanges and older context", async () => {
   const snapshot = await createSimulation("会话").snapshot("");
   const row = (id: string) => ({ ...snapshot.messages[0]!, id });
-  const start = { start: 1, end: 3, epoch: 7, mode: "replace", localCount: 1, reuseContext: false,
+  const start = { start: 1, end: 3, epoch: 7, mode: "replace", localCount: 1, reuseExchanges: false, reuseContext: false,
     context: [row("file")], snapshot: { ...snapshot, messages: [row("b"), row("remote")] } };
   const initial = mergePage(null, start);
   const next = mergePage(initial, { ...start, mode: "append", end: 4, reuseContext: true, context: [],
@@ -22,9 +22,28 @@ test("paging separates the local window from remote exchanges and older context"
 test("an activity change retains message objects without duplicating history", async () => {
   const snapshot = await createSimulation("会话").snapshot("");
   const initial = mergePage(null, { snapshot, start: 0, end: 2, epoch: 7, mode: "replace",
-    localCount: 2, context: [], reuseContext: false });
+    localCount: 2, context: [], reuseExchanges: false, reuseContext: false });
   const next = mergePage(initial, { start: 0, end: 2, epoch: 7, mode: "append",
-    localCount: 0, context: [], reuseContext: true, snapshot: { ...snapshot, activity: "读取中", messages: [] } });
+    localCount: 0, context: [], reuseExchanges: true, reuseContext: true, snapshot: { ...snapshot, activity: "读取中", messages: [] } });
   expect(next.messages === initial.messages).toBe(true);
   expect(next.activity).toBe("读取中");
+});
+
+test("the remote suffix survives metadata, append and prepend without crossing assistants", async () => {
+  const snapshot = await createSimulation("会话").snapshot("");
+  const row = (id: string) => ({ ...snapshot.messages[0]!, id });
+  const page = { start: 5, end: 5, epoch: 7, mode: "replace", localCount: 0, context: [],
+    reuseExchanges: false, reuseContext: false, snapshot: { ...snapshot, messages: [row("remote")] } };
+  const initial = mergePage(null, page);
+  const current = { ...page, mode: "append", reuseExchanges: true, snapshot: { ...snapshot, messages: [] } };
+  const metadata = mergePage(initial, current);
+  expect(metadata.messages === initial.messages).toBe(true);
+  const appended = mergePage(metadata, { ...current, end: 6, localCount: 1, snapshot: { ...snapshot, messages: [row("new")] } });
+  const earlier = mergePage(appended, { ...current, end: 6, start: 4, mode: "prepend", localCount: 1,
+    snapshot: { ...snapshot, messages: [row("old")] } });
+  expect(earlier.messages.map(m => m.id)).toEqual(["old", "new", "remote"]);
+  const removed = mergePage(earlier, { ...current, end: 6, start: 4, reuseExchanges: false });
+  expect(removed.messages.map(m => m.id)).toEqual(["old", "new"]);
+  const switched = mergePage(earlier, { ...current, snapshot: { ...snapshot, selectedAgentId: "other", messages: [] } });
+  expect(switched.messages).toEqual([]);
 });
