@@ -84,7 +84,10 @@ def fixture():
         elif method == 'session/prompt':
             assert params['sessionId'] == 'fixture-session'
             prompt = params['prompt'][-1]['text']
-            if not loaded or prompt == 'after memory change' or (kernel == 'amp' and prompt == 'preset check full'):
+            # A cancelled first turn can leave a resumable session without
+            # a confirmed system prompt. Validate the replay when it arrives.
+            replay = (prompt == 'follow up' or prompt.startswith('【自动化到点事件')) and len(params['prompt']) == 2
+            if not loaded or replay or prompt == 'after memory change' or (kernel == 'amp' and prompt == 'preset check full'):
                 assert len(params['prompt']) == 2
                 assert '<tidepool_instructions>' in params['prompt'][0]['text']
                 assert '<agent_profile>' in params['prompt'][0]['text']

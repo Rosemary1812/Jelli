@@ -67,6 +67,9 @@ def run():
     call("status", TIDEPOOL_ENGINE="1", code=1)
     assert len(call("sessions", "list")) == 2
     sid = call("sessions", "start", "hello", "--request-id", "hello")["session_id"]
+    # Exercise cancellation after the ACP session has actually been saved.
+    until(lambda: any(a["status"] == "pending" for a in rpc("snapshot")["approvals"]),
+          "first ACP permission request", 15)
     call("sessions", "send", sid, "follow up")
     call("sessions", "wait", sid, "--timeout", "0", code=124)
     call("sessions", "stop", sid)
@@ -90,7 +93,8 @@ def run():
     assert not call("schedules", "pause", rid)["enabled"]
     assert call("schedules", "resume", rid)["enabled"]
     until(lambda: call("schedules", "history", rid), "delivery", 10)
-    until(lambda: call("schedules", "show", rid)["last_result"] == "执行成功", "agent reply", 15)
+    result = until(lambda: call("schedules", "show", rid)["last_result"], "agent reply", 15)
+    assert result == "执行成功", (result, call("schedules", "history", rid))
     missed = call("schedules", "create", "--in", "5s", "--mode", "standalone", "--prompt", "  重新连接  ")
     assert missed["mode"] == "standalone" and missed["prompt"] == "  重新连接  "
     revoked = call("schedules", "create", "--in", "6s", "--prompt", "取消验证")
