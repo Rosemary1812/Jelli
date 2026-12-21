@@ -1,4 +1,5 @@
-import { expect, open, test } from "nsh/test";
+import { type App, expect, open, test } from "nsh/test";
+import { followPointer } from "./Avatar";
 import { avatarState, type AvatarSnapshot, type AvatarState } from "./avatar-state";
 import { createAvatarMotion } from "./avatar-art";
 import { marineColors, marinePaint } from "./marine-paint";
@@ -37,6 +38,15 @@ test("changing state preserves the visible pose and pausing stops ambient motion
   expect(frame("idle", 1800, true).eyeHeight < .25).toBe(true);
 });
 
+test("eyes turn toward a new pointer and settle after it leaves", () => {
+  const idle = { x: 0, y: 0, attention: 0 };
+  const left = followPointer(idle, { x: -1, y: 0 }, 65);
+  expect(left.x < 0 && left.attention > 0).toBe(true);
+  const right = followPointer(left, { x: 1, y: -1 }, 130);
+  expect(right.x > 0 && right.y < 0).toBe(true);
+  expect(followPointer(right, undefined, 350)).toEqual(idle);
+});
+
 const idle: AvatarSnapshot = { mainStatus: "idle", error: "", messages: [], tasks: [], approvals: [] };
 const message = (status: string, text = "", role = "assistant") => ({ content: [], id: "message", relatedAgentId: "", relatedTaskId: "", statusDetail: "", role, status, text, replyTo: "", at: "", editedAt: "", editHistory: [], exchangeFrom: "", exchangeTo: "", agentProse: false });
 
@@ -56,17 +66,37 @@ test("avatar follows live work, not historical text or completed tasks", () => {
   expect(avatarState({ ...idle, tasks: [{ ...task, status: "completed" }] })).toBe("idle");
 });
 
+async function expectMotion(app: App, moving: boolean) {
+  // Headless counts changed frames. On macOS compare the rendered frames directly.
+  const frame = () => {
+    try { return app.workCounts().commits; }
+    catch (error) {
+      if ((error as { code?: string }).code !== "ERR_NSH_TEST_UNSUPPORTED") throw error;
+      return app.screenshot();
+    }
+  };
+  await app.clock!.runFor(250); // Finish any button press feedback.
+  const before = await frame();
+  await app.clock!.runFor(200);
+  const after = await frame();
+  if (moving) expect(after).not.toEqual(before);
+  else expect(after).toEqual(before);
+}
+
 for (const reducedMotion of [false, true]) {
   test(`avatar state changes and reduced motion=${reducedMotion}`, async () => {
-    const app = await open("./AvatarPreview.tsx", { platform: "macos", width: 800, height: 600, reducedMotion });
+    const app = await open("./AvatarPreview.tsx", { platform: "macos", width: 800, height: 600, reducedMotion, clock: {} });
     const states: AvatarState[] = ["thinking", "responding", "waiting", "failed", "interrupted", "working", "queued", "sending", "idle"];
     for (const state of states) {
       await app.press(`id:select-${state}`);
       await app.waitFor(`id:preview-avatar-${state}-${reducedMotion ? "still" : "animated"}`);
     }
+    await expectMotion(app, !reducedMotion);
     await app.press("id:toggle-motion");
     await app.waitFor("id:preview-avatar-idle-still");
+    await expectMotion(app, false);
     await app.press("id:toggle-motion");
     await app.waitFor(`id:preview-avatar-idle-${reducedMotion ? "still" : "animated"}`);
+    await expectMotion(app, !reducedMotion);
   });
 }
