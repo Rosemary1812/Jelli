@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" role="img" aria-labelledby="title">
+  <title id="title">Jelli · 水母 — A personal workspace for agents on macOS</title>
+  <defs>
+    <clipPath id="frame"><rect width="1200" height="360" rx="22"/></clipPath>
+    <path id="current" d="M-20 285 C260 376 405 289 640 257 S888 349 1220 143"/>
+    <g id="tide">
+      <use href="#current"/>
+      <use href="#current" y="8"/>
+      <use href="#current" y="16"/>
+      <use href="#current" y="24"/>
+      <use href="#current" y="32"/>
+    </g>
+    <path id="star" d="M0 -13 Q1 -1 10 0 Q1 1 0 13 Q-1 1 -10 0 Q-1 -1 0 -13"/>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="360" fill="#f8f6ef"/>
+    <circle cx="903" cy="180" r="139" fill="#f6cb9b"/>
+    <g fill="none" stroke="#597e86" stroke-width="1.2">
+      <use href="#tide"/>
+      <use href="#tide" y="40"/>
+      <use href="#tide" y="80"/>
+      <use href="#tide" y="120"/>
+      <use href="#tide" y="160"/>
+      <use href="#tide" y="200"/>
+    </g>
+    <g fill="#15171d">
+      <text x="89" y="198" font-family="Georgia, 'Times New Roman', serif" font-size="154" letter-spacing="-7">Jelli</text>
+      <text x="94" y="249" font-family="Helvetica, Arial, sans-serif" font-size="19" letter-spacing="4">AGENT WORKSPACE FOR macOS</text>
+      <use href="#star" x="715" y="124"/>
+      <use href="#star" transform="translate(748 92) scale(.55)"/>
+      <use href="#star" transform="translate(1077 72) scale(.8)"/>
+      <g transform="translate(903 172) rotate(-16)">
+        <path d="M-89 9 C-89 -42 -68 -89 0 -89 S89 -42 89 9 Q89 30 103 44 C121 63 86 78 67 71 C43 62 47 97 15 90 C-5 86 -5 69 -24 81 C-52 99 -57 66 -72 67 C-106 70 -122 43 -104 36 Q-89 31 -89 9Z"/>
+        <g fill="#f8f6ef">
+          <ellipse cx="-17" cy="-12" rx="11" ry="21"/>
+          <ellipse cx="28" cy="-12" rx="11" ry="21"/>
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>
