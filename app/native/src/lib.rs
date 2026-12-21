@@ -261,29 +261,17 @@ impl Personal {
     }
     /// Choose a project folder without changing it until settings are saved.
     pub async fn choose_workspace() -> Result<String, String> {
-        let paths =
-            pick_paths(nsh_core::file_dialog::OpenDialog::folders().button_label("选择项目"))
-                .await?;
-        Ok(paths
-            .and_then(|p| p.first().cloned())
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default())
+        let folder = file_dialog().button_label("选择项目").open_folder().await?;
+        Ok(folder.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
     }
     /// Choose a local ACP executable without launching it.
     pub async fn choose_executable() -> Result<String, String> {
-        let paths = pick_paths(nsh_core::file_dialog::OpenDialog::files().button_label("选择程序")).await?;
-        Ok(paths.and_then(|p| p.into_iter().next())
-            .map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
+        let file = file_dialog().button_label("选择程序").open_file().await?;
+        Ok(file.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
     }
     /// Copy selected files into the private attachment store for an executor to read.
     pub async fn attach_files() -> Result<String, String> {
-        let paths = pick_paths(
-            nsh_core::file_dialog::OpenDialog::files()
-                .multiple(true)
-                .button_label("添加文件"),
-        )
-        .await?
-        .unwrap_or_default();
+        let paths = file_dialog().button_label("添加文件").open_files().await?;
         blocking(move || attachments::store(&personal::data_dir(), paths, Vec::new()))
             .await.map_err(|e| e.to_string())?
     }
