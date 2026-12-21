@@ -14,23 +14,29 @@ pub fn open(conn: &Connection, root: &Path) -> Result<Workspace> {
         [],
         |r| r.get::<_, String>(0),
     )? == "table";
-    if migrating {
-        tx.execute_batch(include_str!("storage.sql"))?;
-    }
-    let import: Option<String> = tx
-        .query_row("SELECT body FROM workspace_import WHERE id=1", [], |r| {
-            r.get(0)
-        })
-        .optional()?;
-    let (mut state, previous) = if migrating || import.is_some() {
-        let state = match import {
+    let (mut state, previous) = if migrating {
+        let raw: Option<String> = tx
+            .query_row("SELECT body FROM agents_workspace WHERE id=1", [], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let state = match raw {
             Some(raw) => serde_json::from_str(&raw)?,
             None => Workspace::new(root),
         };
-        tx.execute_batch("DELETE FROM workspace_messages; DELETE FROM workspace_members;
-            DELETE FROM workspace_tasks; DELETE FROM workspace_receipts; DELETE FROM workspace_import;")?;
+        tx.execute_batch(include_str!("storage.sql"))?;
         (state, None)
     } else {
+        // A development build accepted offline writes to the export. Never
+        // silently apply a pending import over later committed changes.
+        if tx.table_exists(None, "workspace_import")? {
+            if tx.query_row("SELECT EXISTS(SELECT 1 FROM workspace_import)", [], |r| {
+                r.get::<_, bool>(0)
+            })? {
+                return Err("存在未合并的旧版导入，请保留数据库并核对两份工作区。".into());
+            }
+            tx.execute_batch("DROP TRIGGER IF EXISTS import_workspace")?;
+        }
         let persisted = load(&tx)?;
         (persisted.clone(), Some(persisted))
     };
@@ -299,6 +305,10 @@ mod tests {
                 ["{}"]
             )
             .is_err()
+        );
+        assert!(
+            conn.execute("UPDATE agents_workspace SET body=?", ["{}"])
+                .is_err()
         );
         let exported: String = conn
             .query_row("SELECT body FROM agents_workspace", [], |r| r.get(0))

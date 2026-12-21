@@ -1,4 +1,5 @@
 """Real daemon storage and recovery checks; no model account required."""
+from legacy_workspace import write_legacy_workspace
 import json
 import sqlite3
 import recovery
@@ -47,7 +48,7 @@ class Presentation(unittest.TestCase):
    state=json.loads(db.execute('select body from agents_workspace').fetchone()[0])
    member=state['members'][state['main']]
    member['messages'].append(dict(id='legacy',role='assistant',text='old readable text',reply_to='',status='sent',at='0'))
-   db.execute('update agents_workspace set body=?',(json.dumps(state),))
+   write_legacy_workspace(db, state)
   self.start()
   restored=self.rpc('snapshot')['messages'][-1]
   self.assertEqual(restored['text'],'old readable text');self.assertEqual(restored['content'],[])
@@ -109,7 +110,7 @@ class Presentation(unittest.TestCase):
       group['files'].pop()
       m['content'][0]['data']=json.dumps(group)
       m['text']=cases[3][1]
-   db.execute('update agents_workspace set body=?',(json.dumps(state),))
+   write_legacy_workspace(db, state)
   self.start()
   verify()
 
@@ -215,7 +216,7 @@ for line in sys.stdin:
    # The old record's containing conversation supplies the missing owner.
    del next(m for m in data['members'][worker]['messages'] if m['id']==shared)['content'][0]['agent_id']
    del next(m for m in data['members'][tid]['messages'] if m['id']==shared)['content'][0]['agent_id']
-   db.execute('update agents_workspace set body=?', [json.dumps(data)])
+   write_legacy_workspace(db, data)
   self.start()
   def restored():
    check_delivery()

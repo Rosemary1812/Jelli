@@ -1,4 +1,5 @@
 """Exercise first-run setup and a persisted Wuu workspace through the real daemon."""
+from legacy_workspace import write_legacy_workspace
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -98,7 +99,7 @@ def test_setup():
                                  'text': message['text'], 'revision': 0})
             old['memories'].append({'id': 'memory-old', 'text': '蓝色', 'source': '蓝色'})
             old_session = old['session']
-            db.execute('UPDATE agents_workspace SET body=?', [json.dumps(state)])
+            write_legacy_workspace(db, state)
 
         # Closing and reopening the app without choosing an engine must remain safe.
         for _ in range(2):

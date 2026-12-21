@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Start an isolated, real daemon with a long conversation for UI checks."""
+from legacy_workspace import write_legacy_workspace
 import json, os, pathlib, sqlite3, subprocess, sys, time, uuid
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 home = ROOT / '.local' / ('ui-polish-' + time.strftime('%Y%m%d-%H%M%S'))
@@ -66,7 +67,7 @@ with sqlite3.connect(home/'personal.sqlite') as db:
             msg(7,'assistant','周六开放时间是 10:00 到 18:00。我已经告诉阿青了。'),
             msg(10,'user','好，帮我留出两个小时。'),
             msg(11,'assistant','已留出周六上午十点到十二点。')]
-    db.execute('update agents_workspace set body=? where id=1',(json.dumps(data),))
+    write_legacy_workspace(db, data)
 proc = boot()
 (home/'test-daemon.pid').write_text(str(proc.pid))
 (ROOT/'.local/ui-fixture-path').write_text(str(home))

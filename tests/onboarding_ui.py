@@ -1,4 +1,5 @@
 """Drive the native UI bridge with isolated databases and a local ACP subprocess."""
+from legacy_workspace import write_legacy_workspace
 import json
 import os
 from pathlib import Path
@@ -49,7 +50,7 @@ def run(case):
                     member['settings'].update(kernel='wuu', name='小岚')
                     member['messages'].append(dict(id='old', role='user', text='之前的对话', reply_to='',
                                                    status='sent', at='2026-12-01T00:00:00Z'))
-                    db.execute('UPDATE agents_workspace SET body=? WHERE id=1', (json.dumps(state),))
+                    write_legacy_workspace(db, state)
                 proc = start()
             cli = os.environ.get('NSH_BIN', str(ROOT / 'toolchain/nsh/target/debug/nsh'))
             subprocess.run([cli, 'test', 'app/AgentSetup.test.tsx', '--filter', case, *sys.argv[1:]],
