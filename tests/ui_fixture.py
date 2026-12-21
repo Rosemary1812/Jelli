@@ -14,7 +14,7 @@ messages = []
 for i in range(18):
     messages.extend([
         dict(id=f'user-{i}', role='user', text=f'第 {i+1} 件事：帮我整理今天的项目进展。', reply_to='', status='sent', at='2026-11-29T10:00:00Z'),
-        dict(id=f'assistant-{i}', role='assistant', text=f'第 {i+1} 项已经整理好了。\n\n- 保留主聊天的阅读位置。\n- 在引用回复里继续讨论。\n- 在事项面板查看执行结果。', reply_to='', status='sent', at='2026-11-29T10:00:01Z')])
+        dict(id=f'assistant-{i}', role='assistant', text=f'第 {i+1} 项已经整理好了。\n\n- 保留主聊天的阅读位置。\n- 在引用回复里继续讨论。\n- 在聊天中查看任务状态。', reply_to='', status='sent', at='2026-11-29T10:00:01Z')])
 tasks = [dict(id=f'task-{i}', title=f'整理项目进展 {i+1}', goal='整理项目进展，并给出下一步建议。', cwd=str(workspace), status='completed', session='', turn='', revision=1, result='## 本次结果\n\n完成了项目检查。\n\n| 检查 | 结果 |\n| --- | --- |\n| 构建 | 通过 |\n| 中文输入 | 待实测 |', trace='UI_FIXTURE_TRACE: this is fixture output, not an engine execution.', review='这是用于测试界面排版的示例事项。', error='') for i in range(7)]
 # Generate the workspace with the same daemon used by the UI.
 binary = str(ROOT/'target/debug/personal-daemon')

@@ -110,7 +110,7 @@ test("dragging either divider can fold the panel and both can reopen", async () 
   await app.waitFor("id:task-panel", { state: "gone" });
   await app.press("id:avatar");
   await app.waitFor("id:task-panel");
-  await app.press("关闭事项面板");
+  await app.press("关闭助手面板");
   await app.waitFor("收起侧栏");
 });
 
@@ -122,7 +122,7 @@ test("713pt window temporarily uses the rail while tasks are open", async () => 
   await app.setViewport(713, 680);
   await app.waitFor("展开侧栏");
   expect(app.shows("id:task-panel")).toBe(true);
-  await app.press("关闭事项面板");
+  await app.press("关闭助手面板");
   await app.waitFor("收起侧栏");
 });
 

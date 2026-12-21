@@ -11,7 +11,7 @@ test("live workspace: profile library navigation", async () => {
   expect(app.shows("id:routines-section")).toBe(false);
   expect(app.shows("活动")).toBe(false);
   await app.screenshot(".local/verification-evidence/live-library.png");
-  await app.press("关闭事项面板");
+  await app.press("关闭助手面板");
   await app.waitUntil(() => !app.shows("id:task-panel"));
   expect(app.shows("id:avatar")).toBe(true);
 });

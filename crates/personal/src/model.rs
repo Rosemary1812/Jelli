@@ -304,6 +304,7 @@ impl Member {
     }
     pub fn summary(&self) -> Agent {
         Agent {
+            error: self.error.clone(),
             mascot: self.mascot.clone(),
             tint: self.tint.clone(),
             last_incoming_id: self.chat_messages().rev().find(|m| {
