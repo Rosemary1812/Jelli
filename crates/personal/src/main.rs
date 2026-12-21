@@ -311,6 +311,7 @@ impl App {
                 Ok(json!(true))
             }),
             "snapshot" => self.read_snapshot(&aid, args),
+            "thread_page" => self.read_thread(&aid, args),
             "present_ui" => self.present_ui(&aid, args),
             "ui_submit" => self.ui_submit(&aid, args),
             "present_files" => self.present_files(&aid, args),

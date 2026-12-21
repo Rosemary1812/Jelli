@@ -381,7 +381,14 @@ pub struct Endpoint {
     pub address: String,
     pub token: String,
 }
-pub const DAEMON_PROTOCOL: u64 = 15;
+pub const DAEMON_PROTOCOL: u64 = 16;
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "native", derive(JsObject))]
+pub struct ThreadPage {
+    pub start: u32,
+    pub messages: Vec<Message>,
+}
 
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]

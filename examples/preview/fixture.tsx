@@ -298,6 +298,7 @@ export const Personal = {
       localCount: count, context: [], reuseContext: false,
     };
   },
+  async threadPage() { return { start: 0, messages: [] }; },
   async waitForChange() {
     await delay(5000);
     return (await client.snapshot("")).sequence;

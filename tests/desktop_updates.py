@@ -71,11 +71,37 @@ class DesktopUpdates(unittest.TestCase):
             page = rpc("snapshot", **self.args)[0]
             self.assertEqual(len(page["snapshot"]["messages"]), 100)
             self.assertEqual(page["start"], 149)
-            self.assertEqual([m["id"] for m in page["context"]], ["0", "1", "2"])
+            self.assertEqual([m["id"] for m in page["context"]], ["0", "1"])
+            earlier = rpc("thread_page", agentId=self.agent, root="0", before=page["start"], epoch=page["epoch"])[0]
+            self.assertEqual([m["id"] for m in earlier["messages"]], ["2"])
             self.assertEqual(page["context"][1]["content"][0]["kind"], "files")
             probe = rpc("snapshot", probe=True)[0]
             self.assertFalse(probe["messages"])
             self.assertTrue(probe["daemon_protocol"])
+
+    def test_thread_fetches_replies_separately_and_rejects_stale_offsets(self):
+        with sqlite3.connect(self.home / "personal.sqlite") as db:
+            data = json.loads(db.execute("SELECT body FROM agents_workspace").fetchone()[0])
+            rows = data["members"][self.agent]["messages"]
+            for row in rows[1:]:
+                row.update(reply_to="0")
+            rows[10].update(exchange_from="other", exchange_to=self.agent)
+            rows[20].update(id="routine:hidden")
+            rows[30].update(reply_to="other-root")
+            write_legacy_workspace(db, data)
+        with running(DAEMON, self.home) as rpc:
+            page, _, size = rpc("snapshot", **self.args)
+            self.assertEqual([m["id"] for m in page["context"]], ["0", "10"])
+            self.assertLess(size, 150_000)
+            args = dict(agentId=self.agent, root="0", epoch=page["epoch"])
+            older = rpc("thread_page", **args, before=page["start"])[0]
+            self.assertEqual(older["start"], 50)
+            first = rpc("thread_page", **args, before=older["start"])[0]
+            self.assertEqual(first["start"], 0)
+            replies = first["messages"] + older["messages"] + page["snapshot"]["messages"]
+            self.assertEqual([m["id"] for m in replies], [str(i) for i in range(1, 250) if i not in (10, 20, 30)])
+            rpc("message_edit", message_id="24", text="new")
+            self.assertIsNone(rpc("thread_page", **args, before=page["start"])[0])
 
     def test_empty_card_events_do_not_hide_the_actual_conversation(self):
         with sqlite3.connect(self.home / "personal.sqlite") as db:

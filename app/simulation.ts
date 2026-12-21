@@ -119,7 +119,7 @@ export function createSimulation(scene: string): PersonalModule {
       if (scene === "审批断线" && sequence === 1) { offline = true; sequence++; }
       return result;
     },
-    desktopSnapshot: unsupported, waitForChange: unsupported,
+    desktopSnapshot: unsupported, threadPage: unsupported, waitForChange: unsupported,
     async notificationRoute() { return ""; },
     draft: key => drafts.get(key) ?? "",
     saveDraft(key, text) { drafts.set(key, text); },

@@ -47,7 +47,7 @@ fn context(member: &Member, start: usize) -> Vec<Message> {
         .filter(|m| Member::in_chat(m))
         .filter_map(|m| {
             let private = exchange::private(m);
-            let quoted = roots.contains(m.id.as_str()) || roots.contains(m.reply_to.as_str());
+            let quoted = roots.contains(m.id.as_str());
             let files = m.content.iter().any(|c| c.kind == "files");
             if !private && !quoted && !files && m.related_task_id.is_empty() {
                 return None;
@@ -86,6 +86,41 @@ impl App {
             })
             .unwrap();
         Ok(json!(db.state.sequence))
+    }
+
+    // A quote needs its root on the first screen, not every earlier reply.
+    // Positions count persisted rows, just like the main transcript cursor.
+    pub fn read_thread(&self, aid: &str, args: &Value) -> Result<Value, String> {
+        let root = required(args, "root")?;
+        let before = args["before"].as_u64().ok_or("缺少历史位置")? as usize;
+        let db = self.db.lock().unwrap();
+        let member = db.state.member(aid)?;
+        if args["epoch"] != member.history_epoch || before > member.messages.len() {
+            return Ok(Value::Null);
+        }
+        let mut replies = member
+            .messages
+            .iter()
+            .take(before)
+            .enumerate()
+            .rev()
+            .filter(|(_, m)| m.reply_to == root && Member::in_chat(m) && !exchange::private(m));
+        let mut rows = Vec::new();
+        let mut start = 0;
+        for (i, m) in replies.by_ref().take(PAGE_SIZE) {
+            start = i;
+            rows.push(model::chat_record(m));
+        }
+        if replies.next().is_none() {
+            start = 0;
+        }
+        drop(replies);
+        drop(db);
+        rows.reverse();
+        Ok(json!(ThreadPage {
+            start: start as u32,
+            messages: rows
+        }))
     }
 
     pub fn read_snapshot(&self, aid: &str, args: &Value) -> Result<Value, String> {

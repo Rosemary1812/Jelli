@@ -76,6 +76,16 @@ impl Personal {
         }).await.map_err(|e| e.to_string())?
     }
 
+    /// Retrieve one older page of a quoted conversation at the same history revision.
+    pub async fn thread_page(
+        agent_id: String, root: String, epoch: u32, before: u32,
+    ) -> Result<Option<personal::ThreadPage>, String> {
+        blocking(move || {
+            let args = json!({"agentId": agent_id, "root": root, "epoch": epoch, "before": before});
+            serde_json::from_value(request("thread_page", args)?).map_err(|e| e.to_string())
+        }).await.map_err(|e| e.to_string())?
+    }
+
     /// Return only changes since the cursor or a page of earlier messages.
     pub async fn desktop_snapshot(
         agent_id: String, older: bool, anchor: String, cursor: Option<HistoryCursor>,
