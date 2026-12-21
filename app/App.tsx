@@ -65,7 +65,6 @@ function PermissionShield(p: { mode?: string; color: string; size?: number }) {
 }
 const statuses: Record<string, () => string> = {
   not_sent: () => t("未发出", "Not sent"),
-  paused: () => t("补充已保留，尚未生效", "Follow-up saved but not applied"),
   unconfirmed: () => t("接收未确认，请核查后再发送", "Delivery unconfirmed. Check before resending."),
   waiting: () => t("等待协作结果", "Waiting for collaborators"),
   idle: () => t("随时在这里", "Ready"),
@@ -99,16 +98,15 @@ function MessageStatus(p: { message: () => Message }) {
     </Tooltip>}>
     <Canvas style={{ width: 16, height: 16 }} draw={ctx => {
       const value = code();
-      const stopped = value === "cancelled", paused = value === "paused";
+      const stopped = value === "cancelled";
       const uncertain = value === "unknown" || value === "unconfirmed";
-      ctx.strokeStyle = stopped || paused ? c.muted : uncertain ? (dark() ? "#efb766" : "#a26a19") : (dark() ? "#ff958a" : "#bd5147");
+      ctx.strokeStyle = stopped ? c.muted : uncertain ? (dark() ? "#efb766" : "#a26a19") : (dark() ? "#ff958a" : "#bd5147");
       ctx.lineWidth = 1.45;
       ctx.lineCap = "round";
       ctx.beginPath();
       ctx.arc(8, 8, 6.35, 0, Math.PI * 2);
       ctx.stroke();
       if (stopped) ctx.stroke(new Path2D("M6 6 H10 V10 H6 Z"));
-      else if (paused) ctx.stroke(new Path2D("M6.4 5.8 V10.2 M9.6 5.8 V10.2"));
       else if (uncertain) ctx.stroke(new Path2D("M6.2 6 Q6.4 4.5 8 4.5 C10.2 4.5 10.5 6.8 9 7.6 Q8 8.2 8 9 M8 11.3 V11.4"));
       else ctx.stroke(new Path2D("M8 4.7 V8.8 M8 11.2 V11.3"));
     }} />
@@ -790,7 +788,7 @@ function App(Personal: typeof native = native) {
     return error;
   });
   async function retryMessage(message: Message) {
-    if (message.status !== "not_sent" || retrying() || busy() || sending() || connectionError()) return;
+    if (!["not_sent", "paused"].includes(message.status) || retrying() || busy() || sending() || connectionError()) return;
     const aid = agentId();
     retrying.set({ agent: aid, id: message.id });
     // Keep fast local acknowledgements visible and absorb a second click.
@@ -804,6 +802,21 @@ function App(Personal: typeof native = native) {
       await feedback;
       retrying.set(null);
     }
+  }
+  function PausedResend(p: { message: () => Message }) {
+    const label = () => t("重新发送", "Resend");
+    return <Button testID={`resume-${p.message().id}`} accessibilityLabel={label()}
+      disabled={Boolean(retrying() || connectionError()) || busy() || sending()}
+      tooltip={<ActionTip label={label()} placement="bottom" />}
+      onPress={() => { void retryMessage(p.message()); }}
+      style={{ width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: c.bubble }}
+      hoverStyle={{ backgroundColor: c.card }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}>
+      <Canvas style={{ width: 16, height: 16 }} draw={ctx => {
+        ctx.strokeStyle = c.muted;
+        ctx.lineWidth = 1.5; ctx.lineCap = "round"; ctx.lineJoin = "round";
+        ctx.stroke(new Path2D("M14 8a6 6 0 1 1-2.5-4.87 M9 1l3 2.3-2.5 2.6"));
+      }} />
+    </Button>;
   }
   function MessageRow(p: { message: () => Message; thread?: boolean }) {
     let anchor: ViewRef | undefined;
@@ -826,7 +839,7 @@ function App(Personal: typeof native = native) {
     let started = false;
     const retryPending = () => retrying()?.agent === agentId() && retrying()?.id === p.message().id;
     const replyCount = () => t(`${count()} 条回复`, count() === 1 ? "1 reply" : `${count()} replies`);
-    const showStatus = () => ["failed", "error", "unknown", "interrupted", "cancelled", "unconfirmed", "paused"].includes(p.message().status);
+    const showStatus = () => ["failed", "error", "unknown", "interrupted", "cancelled", "unconfirmed"].includes(p.message().status);
     return <View testID={`message-${p.message().id}`} style={{ width: "100%", maxWidth: width(), alignSelf: "center", backgroundColor: highlightedMessage() === p.message().id ? c.card : "transparent", paddingHorizontal: narrowTable() ? 8 : 20, paddingVertical: 7, alignItems: user() ? "flex-end" : "flex-start" }}>
       <If when={source()}><View style={{ alignSelf: source()?.role === "user" ? "flex-end" : "flex-start", maxWidth: "88%" }}>
         <Button ref={ref => { anchor = ref; }} testID={`quote-${p.message().id}`} accessibilityLabel={t("查看引用对话", "View thread")} onPress={() => { void quote(p.message(), anchor); }}
@@ -836,8 +849,10 @@ function App(Personal: typeof native = native) {
         <View style={{ alignSelf: source()?.role === "user" ? "flex-end" : "flex-start", width: 18, height: 11, marginHorizontal: 12, borderBottomWidth: 2, borderColor: c.line,
           ...(source()?.role === "user" ? { borderRightWidth: 2, borderBottomRightRadius: 10 } : { borderLeftWidth: 2, borderBottomLeftRadius: 10 }) }} />
       </View></If>
+      <If when={!p.message().text && user() && p.message().status === "paused"}><PausedResend message={p.message} /></If>
       <If when={!p.message().text && user() && showStatus()}><MessageStatus message={p.message} /></If>
       <If when={p.message().text}><View onMouseEnter={() => hovered.set(true)} onMouseLeave={() => hovered.set(false)} style={{ ...row, width: "100%", flexWrap: narrowTable() ? "wrap" : "nowrap", justifyContent: user() ? "flex-end" : "flex-start", gap: 8 }}>
+      <If when={user() && p.message().status === "paused"}><PausedResend message={p.message} /></If>
       <If when={user() && showStatus()}><MessageStatus message={p.message} /></If>
       <View ref={ref => { if (!source()) anchor = ref; }} onLayout={() => {
         if (!lift || started) return;
@@ -884,16 +899,12 @@ function App(Personal: typeof native = native) {
           <If when={previewError()}><Text style={{ color: c.muted, fontSize: 12 }}>{localizeError(previewError())}</Text></If>
         </View>
       }</If>
-      <If when={(!p.thread && count() > 0) || p.message().status === "paused"}><View style={{ ...row, gap: 6, marginTop: 5, paddingHorizontal: 4 }}>
-        <If when={!p.thread && count() > 0}><Button testID={`thread-${p.message().id}`} accessibilityLabel={replyCount()} onPress={() => { void quote(p.message(), anchor); }}
+      <If when={!p.thread && count() > 0}><View style={{ ...row, gap: 6, marginTop: 5, paddingHorizontal: 4 }}>
+        <Button testID={`thread-${p.message().id}`} accessibilityLabel={replyCount()} onPress={() => { void quote(p.message(), anchor); }}
           style={{ minHeight: 28, minWidth: 28, paddingHorizontal: 6, justifyContent: "center", alignItems: "center", borderRadius: 8 }}
           focusVisibleStyle={{ backgroundColor: c.bubble, borderWidth: 1, borderColor: c.accent }} hoverStyle={{ backgroundColor: c.bubble }}>
           <Text style={{ fontSize: 12, color: c.accent }}>{replyCount()}</Text>
-        </Button></If>
-        <If when={p.message().status === "paused"}>
-          <Action id={`resume-${p.message().id}`} label={t("继续补充", "Resume follow-up")} disabled={busy() || sending()}
-            onPress={() => { void act(() => Personal.resumeGuidance(agentId(), p.message().id)); }} />
-        </If>
+        </Button>
       </View></If>
     </View>;
   }
