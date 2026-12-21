@@ -30,7 +30,7 @@
 
 ## 从源码运行
 
-源码开发需要 Rust stable 和 Node。首次构建时，在工作树内检出 NSH 0.10.0 的固定提交并编译 CLI。已有共享目录或软链接时，请先确认它指向同一提交，避免切换其他项目的工具链。
+macOS 源码开发需要 Rust stable 1.97 或更高版本和 Node。首次构建时，在工作树内检出 NSH 0.10.0 的固定提交并编译 CLI。已有共享目录或软链接时，请先确认它指向同一提交，避免切换其他项目的工具链。
 
 ```sh
 git clone --filter=blob:none --no-checkout https://github.com/longbridge/nsh.git toolchain/nsh
@@ -39,7 +39,9 @@ git -C toolchain/nsh checkout --detach 176d9d716c55a496c949b7ee0dac5c322fdeab71
 ./scripts/personal run
 ```
 
-开发启动会构建 Rust 后台，再打开 NSH 原生客户端。脚本与界面测试默认使用 `toolchain/nsh/target/debug/nsh`。也可以通过 `NSH_BIN` 指定同一检出版本编译的 CLI，通过 `PERSONAL_CARGO_HOME` 和 `PERSONAL_RUSTUP_HOME` 指定 Rust 环境。
+开发启动会构建 Rust 后台，再打开 NSH 原生客户端。脚本与界面测试默认使用 `toolchain/nsh/target/debug/nsh`。也可以通过 `NSH_BIN` 指定同一检出版本编译的 CLI。
+
+开发和预览脚本沿用 `PATH`、`CARGO_HOME` 和 `RUSTUP_HOME`，默认选择 stable 工具链。需要为本项目单独指定 Rust 目录时，可设置 `PERSONAL_CARGO_HOME` 和 `PERSONAL_RUSTUP_HOME`，它们优先于对应的标准变量。
 
 Python 3 仅用于部分测试与头像预览构建。打包客户端、后台与命令行不需要安装 Python 或 Node。请按所选 Agent CLI 的要求安装依赖并完成登录或模型配置。
 
