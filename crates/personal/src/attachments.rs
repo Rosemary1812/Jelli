@@ -65,7 +65,7 @@ fn is_internal_state_file(root: &Path, path: &Path, workspace_dir: Option<&Path>
     let inside_workspace = workspace_dir
         .and_then(|w| fs::canonicalize(w).ok())
         .is_some_and(|ws| canonical_path.starts_with(ws));
-    if first.is_some_and(|n| n.starts_with("personal.sqlite")) {
+    if first.is_some_and(jelli::is_database_file) {
         return true;
     }
     !inside_workspace
@@ -600,16 +600,18 @@ mod tests {
         assert_eq!(forwarded_msg.content[0].kind, "files");
 
         // Internal sqlite state is rejected for forwarding
-        let sqlite_path = dir.path().join("personal.sqlite");
-        fs::write(&sqlite_path, "db").unwrap();
-        let err = w
-            .resolve_forwarded_attachments(
-                dir.path(),
-                &star,
-                &[sqlite_path.to_string_lossy().into_owned()],
-            )
-            .unwrap_err();
-        assert!(err.contains("内部状态文件"), "{err}");
+        for name in ["jelli.sqlite", "jelli.sqlite-wal", "personal.sqlite", "personal.sqlite-shm"] {
+            let sqlite_path = dir.path().join(name);
+            fs::write(&sqlite_path, "db").unwrap();
+            let err = w
+                .resolve_forwarded_attachments(
+                    dir.path(),
+                    &star,
+                    &[sqlite_path.to_string_lossy().into_owned()],
+                )
+                .unwrap_err();
+            assert!(err.contains("内部状态文件"), "{err}");
+        }
 
         // Outside-workspace path is rejected
         let outside = tempfile::tempdir().unwrap();

@@ -5,7 +5,6 @@ use std::{
     fs,
     io::{Read, Write},
     net::TcpStream,
-    path::PathBuf,
     time::Duration,
 };
 
@@ -407,18 +406,13 @@ fn a_daemon_with_the_same_protocol_must_supply_session_counts() {
     assert!(!compatible_daemon(&snapshot));
 }
 
-pub fn data_dir() -> PathBuf {
-    std::env::var_os("PERSONAL_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                .join("Library/Application Support/PersonalNSH")
-        })
-}
+mod compatibility;
+pub use compatibility::{data_dir, database_path, env_os, env_var, is_database_file};
+
 pub fn request(method: &str, args: serde_json::Value) -> Result<serde_json::Value, String> {
     let endpoint: Endpoint = serde_json::from_slice(
         &fs::read(data_dir().join("endpoint.json"))
-            .map_err(|_| "后台尚未启动，请使用 scripts/personal run".to_string())?,
+            .map_err(|_| "后台尚未启动，请使用 scripts/dev run".to_string())?,
     )
     .map_err(|e| e.to_string())?;
     call(&endpoint, method, args)

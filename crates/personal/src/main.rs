@@ -26,7 +26,7 @@ mod search;
 mod guidance;
 use fs2::FileExt;
 use model::{Input, Member, Workspace};
-use personal::*;
+use jelli::*;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -326,7 +326,7 @@ impl App {
                     }
                 }
                 let mut snapshot = json!(view);
-                snapshot["daemon_protocol"] = json!(personal::DAEMON_PROTOCOL);
+                snapshot["daemon_protocol"] = json!(jelli::DAEMON_PROTOCOL);
                 Ok(snapshot)
             }
             "present_ui" => self.present_ui(&aid, args),
@@ -1172,7 +1172,7 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
             && exiting.as_ref() != Some(&endpoint.token)
             && let Ok(snapshot) = call(&endpoint, "snapshot", json!({}))
         {
-            if personal::compatible_daemon(&snapshot) {
+            if jelli::compatible_daemon(&snapshot) {
                 return Ok(());
             }
             // Address this exact instance, even if another client has since replaced endpoint.json.
@@ -1199,7 +1199,7 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
         .spawn()?;
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {
-        if request("snapshot", json!({})).is_ok_and(|state| personal::compatible_daemon(&state)) {
+        if request("snapshot", json!({})).is_ok_and(|state| jelli::compatible_daemon(&state)) {
             return Ok(());
         }
         if child.try_wait()?.is_some() || Instant::now() >= deadline {
@@ -1215,7 +1215,7 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     match std::env::args().nth(1).as_deref() {
-        Some("codex-access") if std::env::var("PERSONAL_KERNEL").as_deref() == Ok("pi") => return login::access(),
+        Some("codex-access") if env_var("JELLI_KERNEL").as_deref() == Ok("pi") => return login::access(),
         Some("cli") => return cli::main(),
         Some("bridge") => return engine::tools::mcp(Some(&PathBuf::from(std::env::args_os().nth(2).ok_or("Missing bridge socket")?))),
         Some("adapter") => return engine::run(),
@@ -1228,7 +1228,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {}
     }
-    if ["TIDEPOOL_ENGINE","PERSONAL_ENGINE_TOKEN","PERSONAL_ENDPOINT"].iter().any(|key|std::env::var_os(key).is_some()) {
+    if ["JELLI_ENGINE","JELLI_ENGINE_TOKEN","JELLI_ENDPOINT"].iter().any(|key|env_os(key).is_some()) {
         return Err("请使用活动回合的受限工具".into());
     }
     match std::env::args().nth(1).as_deref() {
@@ -1266,7 +1266,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Err(error) = login::configure(&root, false) {
         eprintln!("Pi 登录配置升级失败：{error}");
     }
-    let conn = Connection::open(root.join("personal.sqlite"))?;
+    let conn = Connection::open(database_path(&root))?;
     conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,session TEXT,task TEXT,schedule TEXT,body TEXT); CREATE TABLE IF NOT EXISTS agents_workspace(id INTEGER PRIMARY KEY, body TEXT NOT NULL);")?;
     let mut state = match conn.query_row("SELECT body FROM agents_workspace WHERE id=1", [], |r| {
         r.get::<_, String>(0)

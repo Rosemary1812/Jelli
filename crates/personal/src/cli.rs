@@ -21,7 +21,7 @@ fn options(mut cmd: Command, names: &'static str) -> Command {
     cmd
 }
 fn parser() -> Command {
-    let mut cmd = Command::new("tidepool")
+    let mut cmd = Command::new("jelli").bin_name("jelli")
         .subcommand_required(true)
         .arg(option("workspace").global(true))
         .arg(option("request-id").global(true))
@@ -112,19 +112,19 @@ fn find(rows: Value, key: &str, value: &Value) -> Result<Value> {
 }
 fn restricted() -> bool {
     [
-        "TIDEPOOL_ENGINE",
-        "PERSONAL_ENGINE_TOKEN",
-        "PERSONAL_ENDPOINT",
-        "PERSONAL_KERNEL",
+        "JELLI_ENGINE",
+        "JELLI_ENGINE_TOKEN",
+        "JELLI_ENDPOINT",
+        "JELLI_KERNEL",
     ]
     .iter()
-    .any(|k| env::var_os(k).is_some())
+    .any(|k| jelli::env_os(k).is_some())
 }
 fn rpc(method: &str, mut data: Value) -> Result<Value> {
     data.as_object_mut().unwrap().retain(|_, v| !v.is_null());
     if restricted() {
-        if env::var_os("PERSONAL_ENGINE_TOKEN").is_none()
-            || env::var_os("PERSONAL_ENDPOINT").is_none()
+        if jelli::env_os("JELLI_ENGINE_TOKEN").is_none()
+            || jelli::env_os("JELLI_ENDPOINT").is_none()
         {
             return Err("请使用本回合的 Jelli 工具".into());
         }
@@ -360,9 +360,10 @@ fn run(args: &ArgMatches) -> Result<Option<Value>> {
             Some(rest) => PathBuf::from(env::var("HOME")?).join(rest),
             None => std::path::absolute(path)?,
         };
-        if env::var_os("PERSONAL_HOME").as_deref() != Some(dir.as_os_str()) {
+        if jelli::env_os("JELLI_HOME").as_deref() != Some(dir.as_os_str()) {
             return Err(std::process::Command::new(env::current_exe()?)
                 .args(env::args_os().skip(1))
+                .env("JELLI_HOME", &dir)
                 .env("PERSONAL_HOME", dir)
                 .exec()
                 .into());
@@ -371,13 +372,13 @@ fn run(args: &ArgMatches) -> Result<Option<Value>> {
     let (group, g) = args.subcommand().unwrap();
     if group == "mcp-config" {
         return Ok(Some(
-            json!({"mcpServers":{"tidepool":{"command":env::current_exe()?,"args":["cli","mcp"]}}}),
+            json!({"mcpServers":{"jelli":{"command":env::current_exe()?,"args":["cli","mcp"]}}}),
         ));
     }
     if group == "mcp" {
-        if !["PERSONAL_ENGINE_TOKEN", "PERSONAL_ENDPOINT"]
+        if !["JELLI_ENGINE_TOKEN", "JELLI_ENDPOINT"]
             .iter()
-            .all(|k| env::var(k).is_ok_and(|s| !s.is_empty()))
+            .all(|k| jelli::env_var(k).is_ok_and(|s| !s.is_empty()))
         {
             return Err("MCP 需要继承活动回合的临时凭据".into());
         }

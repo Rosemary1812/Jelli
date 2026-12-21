@@ -323,7 +323,7 @@ impl App {
                                 first,
                                 Some("agents" | "presentations" | "endpoint.json" | "daemon.lock" | "daemon.log")
                             )
-                            || first.is_some_and(|n| n.starts_with("personal.sqlite"))
+                            || first.is_some_and(jelli::is_database_file)
                         {
                             return Err("不能展示工作空间内部状态文件".into());
                         }
