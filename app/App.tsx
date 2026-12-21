@@ -6,6 +6,7 @@ import { createApprovalQueue } from "./approval";
 import { ApprovalQueue, type Decision } from "./ApprovalCard";
 import { t, localizeError } from "./i18n";
 import { Channel } from "./Channel";
+import { visitDestination } from "./navigation";
 import { createDraftWriter } from "./draft-writer";
 import { createChannel } from "./channel-state";
 import { Exchange, ExchangeLink, peerOf, type ExchangeTarget } from "./Exchange";
@@ -287,21 +288,28 @@ function App(Personal: typeof native = native) {
     const page = await Personal.desktopSnapshot(id, older, anchor, cursor);
     return page ? mergePage(previous, page) : null;
   }
+  const revision = () => state()?.sequence ?? 0;
   let routing = false;
   async function checkRoute() {
-    if (!started || !mounted || sending() || routing) return;
-    routing = true;
+    if (!started || routing) return;
     const ticket = navigation;
+    const current = () => mounted && !sending() && !searchOpen() && ticket === navigation;
+    if (!current()) return;
+    routing = true;
     try {
       const route = await Personal.notificationRoute("");
-      if (!route || !mounted || sending() || ticket !== navigation) return;
+      if (!route || !current()) return;
       const target = JSON.parse(route) as { agent: string; message: string };
-      const snapshot = await readPage(target.agent, null, false, target.message);
-      if (!mounted || sending() || ticket !== navigation || !snapshot?.messages.some(m => m.id === target.message)) return;
-      openAgent(target.agent, snapshot);
-      revealMessage(target.agent, target.message);
-      window.focus();
-      await Personal.notificationRoute(route);
+      const opened = await visitDestination(
+        () => readPage(target.agent, null, false, target.message), revision, current,
+        snapshot => {
+          if (snapshot.selectedAgentId !== target.agent || !snapshot.messages.some(m => m.id === target.message)) return false;
+          openAgent(target.agent, snapshot);
+          window.focus();
+          return revealMessage(target.agent, target.message);
+        },
+      );
+      if (opened) await Personal.notificationRoute(route);
     } catch (error) { if (mounted) notice.set(String(error)); }
     finally { routing = false; }
   }
@@ -382,7 +390,7 @@ function App(Personal: typeof native = native) {
   });
   cleanup(keymap.bind(bindings.search, () => {
     if (workspaceBlocked() || state()?.setup === "new") return;
-    if (searchOpen()) closeSearch(); else searchOpen.set(true);
+    if (searchOpen()) closeSearch(); else openSearch();
   }, { when: "always" }));
   cleanup(keymap.bind(bindings.create, () => {
     if (!workspaceBlocked() && !searchOpen() && !reply() && !exchange()) startCreating();
@@ -497,12 +505,17 @@ function App(Personal: typeof native = native) {
     } else {
       // Leave the current conversation intact until its replacement is ready.
       // This request must not queue behind the previous agent's periodic poll.
-      void readPage(id, cached, false, positions.get(id)?.id).then(page => {
-        const next = page ?? cached;
-        if (!mounted || ticket !== navigation || sending()) return;
-        if (!next || next.selectedAgentId !== id) { notice.set("找不到这位助手"); return; }
-        switchConversation(next);
-      }).catch(e => { if (mounted && ticket === navigation) notice.set(String(e)); });
+      const current = () => mounted && ticket === navigation && !sending();
+      void visitDestination(
+        async () => (await readPage(id, cached, false, positions.get(id)?.id)) ?? cached ?? null,
+        revision, current, next => {
+          if (next.selectedAgentId !== id) return false;
+          switchConversation(next);
+          return true;
+        },
+      ).then(opened => {
+        if (!opened && current()) notice.set("找不到这位助手");
+      }).catch(e => { if (current()) notice.set(String(e)); });
     }
   }
   function switchConversation(next: State) {
@@ -523,6 +536,7 @@ function App(Personal: typeof native = native) {
       panel.set("closed"); selected.set(""); notice.set(""); connectionError.set("");
     });
   }
+  function openSearch() { navigation++; searchOpen.set(true); }
   function closeSearch() { searchNavigation++; searchOpen.set(false); }
   function rosterState(a: Agent): AvatarState {
     if (a.id === agentId()) return avatarActivity();
@@ -584,20 +598,23 @@ function App(Personal: typeof native = native) {
     const down = keymap.bind(bindings.down, () => moveHit(1), { when: "always" });
     return () => { up(); down(); };
   });
-  function revealMessage(owner: string, id: string) {
-    reply.set(null); panel.set("closed"); highlightedMessage.set(id);
-    const navigation = searchNavigation;
-    setTimeout(() => {
-      if (navigation !== searchNavigation || agentId() !== owner) return;
-      const index = messages().findIndex(m => m.id === id);
-      if (index >= 0) list?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
-    }, 0);
+  async function revealMessage(owner: string, id: string) {
+    reply.set(null); panel.set("closed");
+    const ticket = navigation;
+    // Switching agents or leaving the requests channel mounts a new list.
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    if (!mounted || ticket !== navigation || agentId() !== owner || !list) return false;
+    const index = messages().findIndex(m => m.id === id);
+    if (index < 0) return false;
+    list.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+    highlightedMessage.set(id);
+    return true;
   }
   async function openHit(hit: Hit | undefined) {
     if (!hit || composing() || sending()) return;
     selectedHit.set(hitKey(hit));
     const ticket = ++searchNavigation, query = searchQuery(), owner = agentId();
-    const current = () => ticket === searchNavigation && searchOpen() && query === searchQuery() && owner === agentId() && !sending();
+    const current = () => mounted && ticket === searchNavigation && searchOpen() && query === searchQuery() && owner === agentId() && !sending();
     try {
       if (hit.kind === "file") {
         const latest = await Personal.workspaceSearch(query);
@@ -606,15 +623,22 @@ function App(Personal: typeof native = native) {
         await Personal.previewMedia(hit.id);
         return;
       }
-      const next = await readPage(hit.agentId, null, false, hit.kind === "message" ? hit.id : positions.get(hit.agentId)?.id);
-      if (!current()) return;
-      if (!next || hit.kind === "message" && !next.messages.some(m => m.id === hit.id)
-        || hit.kind === "task" && !next.tasks.some(t => t.id === hit.id)) throw new Error(t("这条结果已移除", "This result was removed"));
-      openAgent(hit.agentId, next);
-      searchQuery.set(query);
-      if (hit.kind === "agent") { reply.set(null); panel.set("closed"); }
-      if (hit.kind === "task") { reply.set(null); openProfile(hit.id); }
-      if (hit.kind === "message") revealMessage(hit.agentId, hit.id);
+      const anchor = hit.kind === "message" ? hit.id : positions.get(hit.agentId)?.id;
+      const opened = await visitDestination(
+        () => readPage(hit.agentId, null, false, anchor), revision, current,
+        next => {
+          if (next.selectedAgentId !== hit.agentId || hit.kind === "message" && !next.messages.some(m => m.id === hit.id)
+            || hit.kind === "task" && !next.tasks.some(t => t.id === hit.id)) return false;
+          openAgent(hit.agentId, next);
+          searchQuery.set(query);
+          if (hit.kind === "message") return revealMessage(hit.agentId, hit.id);
+          reply.set(null);
+          if (hit.kind === "task") openProfile(hit.id);
+          else panel.set("closed");
+          return true;
+        },
+      );
+      if (!opened && current()) throw new Error(t("这条结果已移除", "This result was removed"));
     } catch (e) { if (current()) searchError.set(String(e)); }
   }
   function startCreating() {
@@ -1172,7 +1196,7 @@ function App(Personal: typeof native = native) {
     <If when={layout().left > 0}><View testID="agent-roster" style={{ width: layout().left, paddingTop: compact() ? 42 : 44, paddingHorizontal: compact() ? 9 : 10, paddingBottom: 14, borderRightWidth: 1, borderColor: c.line, backgroundColor: rosterBackground() }}>
       <View style={{ flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "flex-end", gap: compact() ? 5 : 10, marginBottom: 18 }}>
         <SidebarIcon kind="collapse" label={compact() ? t("展开侧栏", "Expand sidebar") : t("收起侧栏", "Collapse sidebar")} onPress={toggleRosterSize} />
-        <SidebarIcon kind="search" label={t("搜索工作区", "Search workspace")} onPress={() => searchOpen.set(true)} />
+        <SidebarIcon kind="search" label={t("搜索工作区", "Search workspace")} onPress={openSearch} />
         <If when={state()?.setup === "ready"}><SidebarIcon kind="add" label={t("新建 Agent", "New agent")} onPress={startCreating} /></If>
       </View>
       <View style={{ flex: 1 }}>
