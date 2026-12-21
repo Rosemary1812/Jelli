@@ -1,11 +1,11 @@
 [package]
-name = "personal-native"
+name = "jelli-native"
 version = "0.1.0"
 edition = "2024"
 [workspace]
 [dependencies]
 nsh-core = { path = "../../toolchain/nsh/crates/nsh-core" }
-personal = { path = "../../crates/personal", features = ["native"] }
+jelli = { path = "../../crates/jelli", features = ["native"] }
 serde_json = "1"
 uuid = { version = "1", features = ["v4"] }
 

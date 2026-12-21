@@ -29,11 +29,11 @@ pub fn profile_summary(root: &Path, member: &Member) -> (String, String) {
     let mut fallback_lines = Vec::new();
     for line in content.lines() {
         let trimmed = line.trim();
-        if trimmed == "<!-- tidepool-name:start -->" {
+        if trimmed == "<!-- jelli-name:start -->" || trimmed == "<!-- tidepool-name:start -->" {
             in_name_block = true;
             continue;
         }
-        if trimmed == "<!-- tidepool-name:end -->" {
+        if trimmed == "<!-- jelli-name:end -->" || trimmed == "<!-- tidepool-name:end -->" {
             in_name_block = false;
             continue;
         }
@@ -103,7 +103,7 @@ pub fn update_profile(
         initialize(
             &profile,
             &format!(
-                "# Agent 身份\n\n<!-- tidepool-name:start -->\n{}\n<!-- tidepool-name:end -->\n",
+                "# Agent 身份\n\n<!-- jelli-name:start -->\n{}\n<!-- jelli-name:end -->\n",
                 member.settings.name
             ),
         )?;
@@ -116,13 +116,7 @@ pub fn update_profile(
             return Err("PROFILE.md 超过 64 KiB 上限，为防止丢失内容无法自动改写，请直接编辑该文件".into());
         }
     };
-    // Sync name block
-    let start = "<!-- tidepool-name:start -->\n";
-    let end = "\n<!-- tidepool-name:end -->";
-    if let (Some(b), Some(e_rel)) = (text.find(start), text.find(start).and_then(|s| text[s + start.len()..].find(end))) {
-        let begin = b + start.len();
-        text.replace_range(begin..begin + e_rel, &member.settings.name);
-    }
+    sync_name(&mut text, &member.settings.name);
     fn upsert_section(doc: &mut String, heading: &str, body: &str) {
         let header = format!("## {heading}\n");
         let clean = body.trim();
@@ -196,7 +190,7 @@ pub fn load(root: &Path, member: &Member) -> Result<Documents, String> {
         initialize(
             &profile,
             &format!(
-                "# Agent 身份\n\n<!-- tidepool-name:start -->\n{}\n<!-- tidepool-name:end -->\n",
+                "# Agent 身份\n\n<!-- jelli-name:start -->\n{}\n<!-- jelli-name:end -->\n",
                 member.settings.name
             ),
         )?;
@@ -208,13 +202,7 @@ pub fn load(root: &Path, member: &Member) -> Result<Documents, String> {
         .clone()
         .unwrap_or_else(|| OVERSIZED.into());
     if let Some(original) = &original_profile.content {
-        let start = "<!-- tidepool-name:start -->\n";
-        let end = "\n<!-- tidepool-name:end -->";
-        if let Some(begin) = original.find(start).map(|n| n + start.len()) {
-            if let Some(finish) = original[begin..].find(end).map(|n| n + begin) {
-                profile_content.replace_range(begin..finish, &member.settings.name);
-            }
-        }
+        sync_name(&mut profile_content, &member.settings.name);
         // An intermediate draft appended the old settings duty. Remove only an append
         // proved by that draft's marker and its exact pre-edit copy. User prose stays intact.
         let imported = dir.join(".legacy-duty-imported");
@@ -389,7 +377,7 @@ mod tests {
 
     #[test]
     fn oversized_files_are_preserved_and_do_not_block_a_turn() {
-        let root = std::env::temp_dir().join(format!("tidepool-documents-{}", id()));
+        let root = std::env::temp_dir().join(format!("jelli-documents-{}", id()));
         let member = Member::new(Settings::default());
         let original = load(&root, &member).unwrap().memory_revision.unwrap();
         let limit = "x".repeat(DOCUMENT_LIMIT);
@@ -412,7 +400,7 @@ mod tests {
 
     #[test]
     fn documents_follow_identity_and_import_existing_memories_once() {
-        let root = std::env::temp_dir().join(format!("tidepool-documents-{}", id()));
+        let root = std::env::temp_dir().join(format!("jelli-documents-{}", id()));
         let mut member = Member::new(Settings {
             name: "小满".into(),
             ..Default::default()
@@ -448,5 +436,18 @@ mod tests {
         fs::remove_file(&file).unwrap();
         assert_eq!(load(&root, &member).unwrap().memory, "# 记忆\n");
         fs::remove_dir_all(root).unwrap();
+    }
+}
+
+fn sync_name(text: &mut String, name: &str) {
+    for prefix in ["jelli", "tidepool"] {
+        let start = format!("<!-- {prefix}-name:start -->\n");
+        let end = format!("\n<!-- {prefix}-name:end -->");
+        if let Some(begin) = text.find(&start).map(|n| n + start.len())
+            && let Some(len) = text[begin..].find(&end)
+        {
+            text.replace_range(begin..begin + len, name);
+            return;
+        }
     }
 }

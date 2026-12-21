@@ -4,7 +4,7 @@
 
 | 场景 | 结果与复查位置（仓库相对路径） |
 |---|---|
-| Wuu 独立运行 | 实际模型调用 Agent 工具，进程重启后复述工具结果。身份绑定不变。[源码来源、提取范围与复跑命令](https://github.com/Rosemary1812/Tidepool/blob/ca65abb/wuu/README.md) |
+| Wuu 独立运行 | 实际模型调用 Agent 工具，进程重启后复述工具结果。身份绑定不变。[源码来源、提取范围与复跑命令](https://github.com/Rosemary1812/Jelli/blob/ca65abb/wuu/README.md) |
 | 从小满聊天创建阿青并交付事项 | Wuu → Codex、Claude → Codex、Codex → Claude 分别写出随机标记文件。检查派发关系、文件内容、审阅结果及重启后事项。最终记录分别在 `.local/workspace-check-obq6ghe8`、`.local/workspace-check-o8u8q0ps`、`.local/workspace-check-xihc_dxa` 的 verified.json |
 | 阿青继续委派 | Wuu 小满 → Wuu 阿青 → Codex 开发。开发读取随机生成的文件内容，父子事项均已审阅，结果逐级回到小满。`.local/chain-15owu6_p/verified.json` |
 | 在途切换内核 | 小满记住薄荷绿偏好，派给 Codex 后切换为 Claude。原身份、名字、偏好和执行者保留；Claude 收到一份报告并审阅。`.local/handoff-njwdyrmj/verified.json` |

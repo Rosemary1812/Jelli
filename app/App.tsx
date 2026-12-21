@@ -15,7 +15,7 @@ import { createDeveloperTools } from "./DeveloperTools";
 import { Storage, Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
 import { Button, Dialog, Input, Popover, Scrollbar, Tooltip } from "nsh/base";
 import { currentWindow, Tray } from "nsh/desktop";
-import { Personal as native } from "personal/native";
+import { Jelli as native } from "jelli/native";
 import { MessageRetry } from "./MessageRetry";
 import { AttachmentPreview, Media } from "./Media";
 import { gear16, markGithub16 } from "./vendor/octicons/paths";
@@ -164,9 +164,9 @@ const lightScrollbar = {
   },
 } as const;
 
-function App(Personal: typeof native = native) {
-  const channel = createChannel(Personal);
-  const simulated = Personal !== native;
+function App(Jelli: typeof native = native) {
+  const channel = createChannel(Jelli);
+  const simulated = Jelli !== native;
   const mainAgentId = signal("");
   const appSettings = createGlobalSettings(simulated);
   effect(() => Scrollbar.setTheme(dark() ? null : lightScrollbar));
@@ -190,10 +190,10 @@ function App(Personal: typeof native = native) {
   let mounted = true, started = false, starting = false;
   const developer = createDeveloperTools(state, simulated ? undefined : App);
   const window = currentWindow();
-  effect(() => { window.set({ title: simulated ? t("水族馆 · 模拟数据", "Jelli · Sample data") : "Jelli", titleBar: { style: "hidden", height: 42 } }); });
+  effect(() => { window.set({ title: simulated ? t("水母 · 模拟数据", "Jelli · Sample data") : "Jelli", titleBar: { style: "hidden", height: 42 } }); });
   if (!simulated) window.on("closePress", () => window.hide());
   window.focus();
-  if (!simulated) effect(() => { Tray.set({ icon: avatar, tooltip: "Jelli", onClick: () => window.focus(), menu: [{ label: t("打开 Jelli", "Open Jelli"), onSelect: () => window.focus() }, { label: t("停止当前 Agent", "Stop current agent"), onSelect: () => { void act(() => Personal.stop(agentId())); } }, { label: t("退出客户端（后台继续）", "Quit Jelli (keep service running)"), role: "quit" }] }); });
+  if (!simulated) effect(() => { Tray.set({ icon: avatar, tooltip: "Jelli", onClick: () => window.focus(), menu: [{ label: t("打开 Jelli", "Open Jelli"), onSelect: () => window.focus() }, { label: t("停止当前 Agent", "Stop current agent"), onSelect: () => { void act(() => Jelli.stop(agentId())); } }, { label: t("退出客户端（后台继续）", "Quit Jelli (keep service running)"), role: "quit" }] }); });
   cleanup(() => { mounted = false; if (!simulated) Tray.set(null); });
   const read = signal<ReadState | null>(null);
   const pins = signal<string[]>([]);
@@ -273,13 +273,13 @@ function App(Personal: typeof native = native) {
   async function readSnapshot() {
     const requested = agentId(), version = conversationVersion;
     try {
-      const next = await Personal.snapshot(requested);
+      const next = await Jelli.snapshot(requested);
       if (mounted && version === conversationVersion && requested === agentId() && !(state()?.selectedAgentId === requested && next.sequence < (state()?.sequence ?? 0))) {
         if (next.channelEnabled) void channel.refresh(next.sequence);
         else channel.active.set(false);
         updateRoster(next);
         if (next.selectedAgentId !== state()?.selectedAgentId) {
-          agentId.set(next.selectedAgentId); draft.set(Personal.draft(next.selectedAgentId));
+          agentId.set(next.selectedAgentId); draft.set(Jelli.draft(next.selectedAgentId));
         }
         const previous = state();
         if (next.sequence !== previous?.sequence || next.selectedAgentId !== previous?.selectedAgentId || next.runningSessionCount !== previous?.runningSessionCount) {
@@ -298,10 +298,10 @@ function App(Personal: typeof native = native) {
         connectionError.set("");
         if (!sending()) {
           const ticket = navigation;
-          const route = await Personal.notificationRoute();
+          const route = await Jelli.notificationRoute();
           if (route && mounted) {
             const target = JSON.parse(route) as { agent: string; message: string };
-            const snapshot = await Personal.snapshot(target.agent);
+            const snapshot = await Jelli.snapshot(target.agent);
             if (!mounted || sending() || ticket !== navigation) return;
             openAgent(target.agent, snapshot);
             revealMessage(target.agent, target.message);
@@ -316,7 +316,7 @@ function App(Personal: typeof native = native) {
   async function start() {
     if (starting) return;
     starting = true; startupError.set("");
-    try { await Personal.start(); if (mounted) { started = true; await refresh(); } }
+    try { await Jelli.start(); if (mounted) { started = true; await refresh(); } }
     catch (e) { if (mounted) startupError.set(String(e)); }
     finally { starting = false; }
   }
@@ -394,8 +394,8 @@ function App(Personal: typeof native = native) {
     deciding.set(id);
     notice.set("");
     try {
-      if (choice === "session") await Personal.approveForSession(owner, id);
-      else await Personal.approve(owner, id, choice === "once");
+      if (choice === "session") await Jelli.approveForSession(owner, id);
+      else await Jelli.approve(owner, id, choice === "once");
       // The daemon queues the reply. Keep this card disabled until the snapshot advances.
       await refresh();
     } catch (error) {
@@ -423,7 +423,7 @@ function App(Personal: typeof native = native) {
     } else {
       // Leave the current conversation intact until its replacement is ready.
       // This request must not queue behind the previous agent's periodic poll.
-      void Personal.snapshot(id).then(next => {
+      void Jelli.snapshot(id).then(next => {
         if (!mounted || ticket !== navigation || sending()) return;
         if (next.selectedAgentId !== id) { notice.set("找不到这位助手"); return; }
         switchConversation(next);
@@ -444,7 +444,7 @@ function App(Personal: typeof native = native) {
       channel.active.set(false); exchange.set(null); engineOpen.set(false); migrating.set(false);
       updateRoster(next);
       acknowledge(id);
-      agentId.set(id); state.set(next); draft.set(Personal.draft(id)); reply.set(null);
+      agentId.set(id); state.set(next); draft.set(Jelli.draft(id)); reply.set(null);
       panel.set("closed"); notice.set(""); connectionError.set("");
     });
   }
@@ -479,7 +479,7 @@ function App(Personal: typeof native = native) {
     return "idle";
   }
   const preview = (a: Agent) => a.status === "error" ? sessionProblem(a.error).label : a.status !== "idle" ? (a.activity || status(a.status)) : (a.lastMessage || status(a.status));
-  type Hit = Awaited<ReturnType<typeof Personal.workspaceSearch>>[number];
+  type Hit = Awaited<ReturnType<typeof Jelli.workspaceSearch>>[number];
   const searchGroups = () => [
     ["agent", "Agent"], ["message", t("历史消息", "Messages")], ["task", t("事项", "Tasks")], ["file", t("文件", "Files")],
   ] as const;
@@ -512,7 +512,7 @@ function App(Personal: typeof native = native) {
     }
     const timer = setTimeout(async () => {
       try {
-        const found = await Personal.workspaceSearch(query);
+        const found = await Jelli.workspaceSearch(query);
         if (live) results.set(searchGroups().flatMap(([kind]) => found.filter(h => h.kind === kind)));
       } catch (e) { if (live) { results.set([]); searchError.set(String(e)); } }
       finally { if (live) loadingSearch.set(false); }
@@ -551,13 +551,13 @@ function App(Personal: typeof native = native) {
     const current = () => ticket === searchNavigation && searchOpen() && query === searchQuery() && owner === agentId() && !sending();
     try {
       if (hit.kind === "file") {
-        const latest = await Personal.workspaceSearch(query);
+        const latest = await Jelli.workspaceSearch(query);
         if (!current()) return;
         if (!latest.some(h => hitKey(h) === hitKey(hit))) throw new Error(t("这份文件已移除", "This file was removed"));
-        await Personal.previewMedia(hit.id);
+        await Jelli.previewMedia(hit.id);
         return;
       }
-      let next = await Personal.snapshot(hit.agentId);
+      let next = await Jelli.snapshot(hit.agentId);
       if (!current()) return;
       let anchor: string | undefined;
       if (hit.kind === "task") {
@@ -566,7 +566,7 @@ function App(Personal: typeof native = native) {
         anchor = findCard(next);
         // Delegated work may only have a card in the requester's conversation.
         if (!anchor && task && task.requesterId !== hit.agentId) {
-          next = await Personal.snapshot(task.requesterId);
+          next = await Jelli.snapshot(task.requesterId);
           anchor = findCard(next);
         }
       }
@@ -642,15 +642,15 @@ function App(Personal: typeof native = native) {
         appearance(value.main.id)?.name !== value.main.name) {
       throw new Error(t("Agent 列表已更改，请重新打开菜单", "The agent list changed. Reopen the menu."));
     }
-    if (value.kind === "main") await Personal.setMainAgent(id);
+    if (value.kind === "main") await Jelli.setMainAgent(id);
     else {
-      await Personal.deleteAgent(id);
+      await Jelli.deleteAgent(id);
       navigation++;
       recent.delete(id);
       positions.delete(id);
       setPins(pins().filter(key => key !== id));
       if (agentId() === id) {
-        switchConversation(await Personal.snapshot(""));
+        switchConversation(await Jelli.snapshot(""));
         recent.delete(id);
       }
     }
@@ -768,14 +768,14 @@ function App(Personal: typeof native = native) {
     sourceTop = origin?.pagePosition.y;
     followThreadEnd = true;
     threadOffset.set(0);
-    panel.set("closed"); replyDraft.set(Personal.draft(root.id)); reply.set(root);
+    panel.set("closed"); replyDraft.set(Jelli.draft(root.id)); reply.set(root);
   }
   function edit(text: string, inReply = false, files = unpackDraft(inReply ? replyDraft() : draft()).files) {
     const value = packDraft(text, files);
     const key = inReply ? reply()?.id : agentId();
     if (!key) return;
     if (inReply) replyDraft.set(value); else draft.set(value);
-    try { Personal.saveDraft(key, value); } catch (e) { notice.set(String(e)); }
+    try { Jelli.saveDraft(key, value); } catch (e) { notice.set(String(e)); }
   }
   const savingPermission = signal(false);
   const importing = signal<string[]>([]);
@@ -789,9 +789,9 @@ function App(Personal: typeof native = native) {
     try {
       const aid = agentId();
       await appSettings.modeReady;
-      await Personal.send(aid, Personal.newId(), value, inReply ? key : "", appSettings.sendMode());
-      if (Personal.draft(key) === original) {
-        Personal.saveDraft(key, "");
+      await Jelli.send(aid, Jelli.newId(), value, inReply ? key : "", appSettings.sendMode());
+      if (Jelli.draft(key) === original) {
+        Jelli.saveDraft(key, "");
         if (!inReply && agentId() === aid) draft.set("");
         else if (inReply && reply()?.id === key) replyDraft.set("");
       }
@@ -811,11 +811,11 @@ function App(Personal: typeof native = native) {
       notice.set("");
       const files = await load();
       if (!files) return;
-      const current = unpackDraft(Personal.draft(key));
+      const current = unpackDraft(Jelli.draft(key));
       const all = [current.files, files].filter(Boolean).join("\n");
       if (all.split("\n").length > 10) throw new Error("一条消息最多添加 10 个文件");
       const value = packDraft(current.text, all);
-      Personal.saveDraft(key, value);
+      Jelli.saveDraft(key, value);
       if (!inReply && key === agentId()) draft.set(value); else if (reply()?.id === key) replyDraft.set(value);
     } catch (e) {
       notice.set(String(e));
@@ -844,7 +844,7 @@ function App(Personal: typeof native = native) {
     if (!s || !sessionError() || recovering() || sending() || (fresh && !probeError())) return;
     recovering.set(key);
     try {
-      await Personal.recoverSession(s.selectedAgentId, s.piSession, fresh);
+      await Jelli.recoverSession(s.selectedAgentId, s.piSession, fresh);
       failedProbe.set(null);
       await refresh();
     } catch (e) {
@@ -883,7 +883,7 @@ function App(Personal: typeof native = native) {
     // Keep fast local acknowledgements visible and absorb a second click.
     const feedback = new Promise<void>(resolve => setTimeout(resolve, 450));
     try {
-      await Personal.resumeGuidance(aid, message.id);
+      await Jelli.resumeGuidance(aid, message.id);
       await refresh();
     } catch (e) {
       if (aid === agentId()) notice.set(String(e));
@@ -920,7 +920,7 @@ function App(Personal: typeof native = native) {
     async function previewFile(path: string) {
       if (previewingFile()) return;
       previewError.set(""); previewingFile.set(true);
-      try { await Personal.previewMedia(path); } catch (e) { previewError.set(String(e)); }
+      try { await Jelli.previewMedia(path); } catch (e) { previewError.set(String(e)); }
       finally { previewingFile.set(false); }
     }
     const expires = arrivals.get(p.message().id);
@@ -964,7 +964,7 @@ function App(Personal: typeof native = native) {
         <MessageRetry id={p.message().id} reason={p.message().statusDetail ?? ""} pending={retryPending()}
           disabled={Boolean(retrying() || connectionError()) || busy() || sending()} retry={() => { void retryMessage(p.message()); }} />
       </If>
-      <Each of={p.message().content ?? []}>{content => <If when={content().kind === "ui"} else={<Media outgoing={user()} caption={Boolean(p.message().text)} client={Personal} content={content()} />}><GenUI client={Personal} content={content} /></If>}</Each>
+      <Each of={p.message().content ?? []}>{content => <If when={content().kind === "ui"} else={<Media outgoing={user()} caption={Boolean(p.message().text)} client={Jelli} content={content()} />}><GenUI client={Jelli} content={content} /></If>}</Each>
       <If when={!p.message().text && !user() && !p.thread && p.message().content?.length}>
         <Action id={`reply-${p.message().id}`} label={t("引用回复", "Reply in thread")} icon="↩" onPress={() => { void quote(p.message(), anchor); }} />
       </If>
@@ -1018,7 +1018,7 @@ function App(Personal: typeof native = native) {
       savingPermission.set(true);
       try {
         await act(async () => {
-          await Personal.setPermission(id, mode);
+          await Jelli.setPermission(id, mode);
           menuFor.set("");
         });
       } finally { savingPermission.set(false); }
@@ -1036,7 +1036,7 @@ function App(Personal: typeof native = native) {
                 <Text style={{ flex: 1, fontSize: 13, color: c.text, numberOfLines: 1 }}>{task().title}</Text>
                 <Button accessibilityLabel={t(`停止事项 · ${task().title}`, `Stop task · ${task().title}`)}
                   style={{ padding: 6, borderRadius: 8 }} hoverStyle={{ backgroundColor: c.bubble }}
-                  onPress={() => { void act(() => Personal.stopTask(agentId(), task().id)); }}>
+                  onPress={() => { void act(() => Jelli.stopTask(agentId(), task().id)); }}>
                   <Text style={{ fontSize: 13, color: c.muted }}>{t("停止", "Stop")}</Text>
                 </Button>
               </View>
@@ -1046,7 +1046,7 @@ function App(Personal: typeof native = native) {
         </View>
       </If>
       <View style={{ padding: 7, borderWidth: 1, borderColor: c.line, borderRadius: 27, backgroundColor: c.card }}>
-        <AttachmentPreview client={Personal} text={current().files} beforeExpand={() => {
+        <AttachmentPreview client={Jelli} text={current().files} beforeExpand={() => {
           // Preserve the bottom anchor only for readers already following new messages.
           const target = p.inReply ? (followThreadEnd ? replyList : undefined)
             : positions.has(agentId()) ? undefined : list;
@@ -1060,7 +1060,7 @@ function App(Personal: typeof native = native) {
           edit(text, p.inReply, files.split("\n").filter(line => line !== "- `" + path + "`").join("\n"));
         }} />
         <View style={{ ...row, gap: 4, alignItems: "flex-end" }}>
-          <Action label={t("添加文件", "Attach files")} icon="＋" onPress={() => { void attach(Boolean(p.inReply), () => Personal.attachFiles()); }} />
+          <Action label={t("添加文件", "Attach files")} icon="＋" onPress={() => { void attach(Boolean(p.inReply), () => Jelli.attachFiles()); }} />
           <Input ref={ref => { if (p.inReply) replyInput = ref; else mainInput = ref; }} autoFocus accessibilityLabel={p.inReply ? t("引用回复内容", "Thread reply") : t(`给${state()?.settings.name ?? ""}发消息`, `Message ${state()?.settings.name ?? ""}`)}
             testID={p.inReply ? "reply-input" : "composer"} value={current().text} onChange={e => edit(e.value, p.inReply)} placeholder={p.inReply ? t("回复这条消息…", "Reply to this message…") : t("发消息…", "Message…")}
             pasteBehavior="report" onPaste={({ text, files, uris }) => {
@@ -1072,7 +1072,7 @@ function App(Personal: typeof native = native) {
                 if (files.length + uris.length > 10) throw new Error(t("一次最多添加 10 个文件", "Attach up to 10 files at a time"));
                 if (files.some(file => file.size > 20 * 1024 * 1024)) throw new Error(t("请粘贴不超过 20 MB 的图片", "Paste images up to 20 MB each"));
                 const images = await Promise.all(files.map(async file => new Uint8Array(await file.arrayBuffer())));
-                return Personal.attachPastedFiles(uris, images);
+                return Jelli.attachPastedFiles(uris, images);
               });
             }}
             onCompositionChange={e => composing.set(e.composing)} multiline submitBehavior="submit" onSubmit={() => { void send(p.inReply); }} onContentSizeChange={e => resize(e.size.height)}
@@ -1119,7 +1119,7 @@ function App(Personal: typeof native = native) {
             <Action id={p.inReply ? "reply-send" : "send"} label={t("发送消息", "Send message")} icon="↑" shortcut="send" primary disabled={savingPermission() || sending() || importing().includes(p.inReply ? reply()?.id ?? "" : agentId()) || !hasDraft()} onPress={() => { void send(p.inReply); }} />
           </If>
           <If when={busy()}>
-            <Action id={p.inReply ? "reply-stop" : "stop"} label={stopping() ? t("正在停止回复", "Stopping reply") : t("停止回复", "Stop reply")} icon="■" disabled={stopping()} onPress={() => { void act(() => Personal.stop(agentId())); }} />
+            <Action id={p.inReply ? "reply-stop" : "stop"} label={stopping() ? t("正在停止回复", "Stopping reply") : t("停止回复", "Stop reply")} icon="■" disabled={stopping()} onPress={() => { void act(() => Jelli.stop(agentId())); }} />
           </If>
         </View>
       </View>
@@ -1144,10 +1144,10 @@ function App(Personal: typeof native = native) {
         }}</Each>
       </View>
       <If when={tab() === "routines"} else={
-        <AgentLibrary filter={filter()} client={Personal} state={p.current} query={query()} onQuery={value => query.set(value)} />
+        <AgentLibrary filter={filter()} client={Jelli} state={p.current} query={query()} onQuery={value => query.set(value)} />
       }>
         <Scroll style={{ flex: 1 }}>
-          <RoutinesSection client={Personal} viewport={viewport()} snapshot={state} refresh={refresh} />
+          <RoutinesSection client={Jelli} viewport={viewport()} snapshot={state} refresh={refresh} />
         </Scroll>
       </If>
     </View>;
@@ -1184,7 +1184,7 @@ function App(Personal: typeof native = native) {
       </View>
       <View style={{ flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "space-between", gap: compact() ? 6 : 4, paddingTop: 4 }}>
         <SidebarIcon kind="settings" label={t("设置", "Settings")} onPress={() => appSettings.open()} />
-        <SidebarIcon kind="github" label={t("打开 GitHub 仓库", "Open GitHub repository")} onPress={() => { void openUrl("https://github.com/Rosemary1812/Tidepool").then(result => { if (!result.opened) { appSettings.error.set("无法打开 GitHub，请检查默认浏览器"); appSettings.open(); } }).catch(() => { appSettings.error.set("无法打开 GitHub，请检查默认浏览器"); appSettings.open(); }); }} />
+        <SidebarIcon kind="github" label={t("打开 GitHub 仓库", "Open GitHub repository")} onPress={() => { void openUrl("https://github.com/Rosemary1812/Jelli").then(result => { if (!result.opened) { appSettings.error.set("无法打开 GitHub，请检查默认浏览器"); appSettings.open(); } }).catch(() => { appSettings.error.set("无法打开 GitHub，请检查默认浏览器"); appSettings.open(); }); }} />
       </View>
     </View></If>
     <If when={!channel.active()} else={<Channel channel={channel} width={width()} fontSize={appSettings.fontSize()} narrow={viewport().width < 640}
@@ -1197,7 +1197,7 @@ function App(Personal: typeof native = native) {
       <Text style={{ flex: 1, fontSize: 14, color: c.text }}>{t("这位助手需要更换本地 Agent 才能继续工作。", "Choose a new local agent to continue.")}</Text>
       <Action id="migrate-agent" label={t("选择新连接", "Change connection")} primary onPress={() => { panel.set("closed"); reply.set(null); migrating.set(true); }} />
     </View></If>
-    <If when={state()?.setup === "ready" && (notice() || connectionError() || bannerError() || ["connecting", "stopping"].includes(state()?.mainStatus ?? ""))}><View style={{ ...row, paddingHorizontal: 20, paddingVertical: 8, backgroundColor: dark() ? "#392a28" : "#fbefec" }}><Text style={{ flex: 1, fontSize: 12, color: "#b45147", numberOfLines: 3 }}>{localizeError(notice() || connectionError() || bannerError()) || (state()?.mainStatus === "stopping" ? t("正在等待停止确认。无响应时可强制重连，未确认的输入不会重发。", "Waiting for stop confirmation. Force reconnect if needed. Unconfirmed input will not be resent.") : t("正在连接…", "Connecting…"))}</Text><Action id="reconnect" label={state()?.mainStatus === "stopping" ? t("强制重连", "Force reconnect") : t("重连", "Reconnect")} onPress={() => { if (notice() && state()?.mainStatus === "error" && !connectionError()) { notice.set(""); void recover(false); } else void act(() => connectionError() ? Personal.start() : Personal.reconnect(agentId())); }} /><Action label={t("设置", "Settings")} onPress={() => { openProfile(); }} /></View></If>
+    <If when={state()?.setup === "ready" && (notice() || connectionError() || bannerError() || ["connecting", "stopping"].includes(state()?.mainStatus ?? ""))}><View style={{ ...row, paddingHorizontal: 20, paddingVertical: 8, backgroundColor: dark() ? "#392a28" : "#fbefec" }}><Text style={{ flex: 1, fontSize: 12, color: "#b45147", numberOfLines: 3 }}>{localizeError(notice() || connectionError() || bannerError()) || (state()?.mainStatus === "stopping" ? t("正在等待停止确认。无响应时可强制重连，未确认的输入不会重发。", "Waiting for stop confirmation. Force reconnect if needed. Unconfirmed input will not be resent.") : t("正在连接…", "Connecting…"))}</Text><Action id="reconnect" label={state()?.mainStatus === "stopping" ? t("强制重连", "Force reconnect") : t("重连", "Reconnect")} onPress={() => { if (notice() && state()?.mainStatus === "error" && !connectionError()) { notice.set(""); void recover(false); } else void act(() => connectionError() ? Jelli.start() : Jelli.reconnect(agentId())); }} /><Action label={t("设置", "Settings")} onPress={() => { openProfile(); }} /></View></If>
     <View onLayout={e => transcriptTop.set(e.bounds.origin.y)} style={{ flex: 1, opacity: reply() ? 0.13 : 1,
       transitionProperty: "opacity", transitionDuration: reduceMotion() ? 0 : 280 }}>
     <If when={messages().length > 0}>
@@ -1223,7 +1223,7 @@ function App(Personal: typeof native = native) {
       </View></If>
     </View>
     </View>
-    }>{target => <Exchange target={target} me={agentId()} messages={transcript} size={appSettings.fontSize()} client={Personal}
+    }>{target => <Exchange target={target} me={agentId()} messages={transcript} size={appSettings.fontSize()} client={Jelli}
       identity={identity} close={closeExchange} open={id => { if (id === agentId()) closeExchange(); else if (appearance(id)) openAgent(id); }} />}</If>
     </View>
     </If>
@@ -1245,9 +1245,9 @@ function App(Personal: typeof native = native) {
     <If when={layout().resizeRight}><Divider side="right" /></If>
     </View>
     <If when={appSettings.section()}><GlobalSettings channelEnabled={state()?.channelEnabled === true} setChannelEnabled={async enabled => {
-      await Personal.channelSetEnabled(enabled);
+      await Jelli.channelSetEnabled(enabled);
       await readSnapshot();
-    }} client={Personal} developer={developer} settings={appSettings} viewport={viewport()} /></If>
+    }} client={Jelli} developer={developer} settings={appSettings} viewport={viewport()} /></If>
     <If when={reply()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="reply-panel" accessibilityLabel={t("引用回复", "Reply in thread")} closeOnEscape={!searchOpen() && !composing()} onOpen={() => replyInput?.focus()} onClose={() => mainInput?.focus()} onOpenChange={e => { if (!e.open) closeReply(); }}
       backdropStyle={{ backgroundColor: "transparent" }} style={{ position: "absolute", top: transcriptTop(), bottom: 0, left: chatColumn().x, width: chatColumn().width, backgroundColor: "transparent" }}>
       <View style={{ flex: 1, justifyContent: "center" }}>
@@ -1273,17 +1273,17 @@ function App(Personal: typeof native = native) {
       </View>
       <If when={state()?.setup === "ready"}><Composer inReply /></If>
     </Dialog></If>
-    <If when={engineOpen() && state()}><AgentEngineEditor client={Personal} refresh={readSnapshot} manage={resume => appSettings.open("engines", resume)} agentId={agentId()} viewport={viewport()} mascot={agentMascot(agentId())} tint={agentTint(agentId())} value={state()?.settings ?? defaultSettings} close={() => engineOpen.set(false)} /></If>
-    <If when={creating()}>{animal => <IdentityEditor client={Personal} viewport={viewport()} mascot={animal()} tint={mascots[animal()].fill} name=""
+    <If when={engineOpen() && state()}><AgentEngineEditor client={Jelli} refresh={readSnapshot} manage={resume => appSettings.open("engines", resume)} agentId={agentId()} viewport={viewport()} mascot={agentMascot(agentId())} tint={agentTint(agentId())} value={state()?.settings ?? defaultSettings} close={() => engineOpen.set(false)} /></If>
+    <If when={creating()}>{animal => <IdentityEditor client={Jelli} viewport={viewport()} mascot={animal()} tint={mascots[animal()].fill} name=""
       mainKernel={appearance(mainAgentId())?.kernel ?? ""}
       save={async (name, mascot, tint, engine) => {
-        const id = await Personal.createAssistant(name, mascot, tint, engine);
+        const id = await Jelli.createAssistant(name, mascot, tint, engine);
         await polling;
         openAgent(id);
       }} close={() => creating.set(null)} />}</If>
-    <If when={editing()}>{target => <IdentityEditor client={Personal} viewport={viewport()} mascot={agentMascot(target().id)} tint={agentTint(target().id)} name={target().name}
+    <If when={editing()}>{target => <IdentityEditor client={Jelli} viewport={viewport()} mascot={agentMascot(target().id)} tint={agentTint(target().id)} name={target().name}
       save={async (name, mascot, tint) => {
-        await Personal.renameAgent(target().id, name, mascot, tint);
+        await Jelli.renameAgent(target().id, name, mascot, tint);
         await polling;
         await refresh();
       }} close={() => editing.set(null)} />}</If>
@@ -1322,7 +1322,7 @@ function App(Personal: typeof native = native) {
       <If when={searchError() || (!loadingSearch() && !results().length)}><Text style={{ padding: 24, textAlign: "center", fontSize: 14, color: c.muted }}>{localizeError(searchError()) || t("没有找到匹配的结果", "No results found")}</Text></If>
     </Dialog></If>
     </>}>
-      <AgentSetup client={Personal} width={viewport().width} height={viewport().height} agentId={agentId()} initial={state()?.settings ?? defaultSettings} migration={state()?.setup === "migration"} mascot={agentMascot(agentId())} tint={agentTint(agentId())} refresh={refresh} history={() => migrating.set(false)} />
+      <AgentSetup client={Jelli} width={viewport().width} height={viewport().height} agentId={agentId()} initial={state()?.settings ?? defaultSettings} migration={state()?.setup === "migration"} mascot={agentMascot(agentId())} tint={agentTint(agentId())} refresh={refresh} history={() => migrating.set(false)} />
     </If></If>
   </View>;
 }

@@ -1,4 +1,4 @@
-use personal::Settings;
+use jelli::Settings;
 use serde_json::Value;
 use std::{
     io::Write,
@@ -10,7 +10,7 @@ fn run(action: &str, settings: &Settings, input: &Value) -> Result<Value, String
     command.arg("connection").arg(action);
     if action != "discover" {
         command.current_dir(&settings.workspace);
-        let profile = personal::data_dir().join("pi-profile");
+        let profile = jelli::data_dir().join("pi-profile");
         if settings.kernel == "pi"
             && settings.provider == "openai-codex"
             && profile.join("models.json").is_file()
@@ -64,22 +64,22 @@ pub fn reconnect(settings: &Settings, dir: &std::path::Path, session: &str) -> R
     probe(settings)
 }
 
-pub fn inventory(settings: &Settings, profiles: &[crate::local_settings::AcpProfile]) -> Result<Vec<personal::LocalEngine>, String> {
+pub fn inventory(settings: &Settings, profiles: &[crate::local_settings::AcpProfile]) -> Result<Vec<jelli::LocalEngine>, String> {
     let input = serde_json::json!({"settings": settings, "profiles": profiles});
     serde_json::from_value(run("inventory", settings, &input)?).map_err(|e| e.to_string())
 }
 
-fn profile_models(settings: &Settings) -> Result<Vec<personal::EngineModel>, String> {
+fn profile_models(settings: &Settings) -> Result<Vec<jelli::EngineModel>, String> {
     serde_json::from_value(run("models", settings, &serde_json::json!(settings))?).map_err(|e| e.to_string())
 }
 
 /// A partial Pi catalog is usable for this request but must not replace a complete cache entry.
-pub fn models(settings: &Settings) -> Result<(Vec<personal::EngineModel>, bool), String> {
+pub fn models(settings: &Settings) -> Result<(Vec<jelli::EngineModel>, bool), String> {
     if settings.kernel == "claude" {
         // Claude Code only supports the CLI default. Login is checked by probe.
         return Ok((Vec::new(), true));
     }
-    if settings.kernel != "pi" || !personal::data_dir().join("pi-profile/models.json").is_file() {
+    if settings.kernel != "pi" || !jelli::data_dir().join("pi-profile/models.json").is_file() {
         return profile_models(settings).map(|rows| (rows, true));
     }
     // Runtime routes openai-codex through Jelli's private Pi profile.

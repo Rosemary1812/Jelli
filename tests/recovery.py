@@ -16,12 +16,12 @@ from agent_workspace import connect_assistant, until
 from local_setup import running
 
 ROOT = Path(__file__).resolve().parent.parent
-BINARY = ROOT / 'target/debug/personal-daemon'
+BINARY = ROOT / 'target/debug/jelli-daemon'
 LOCAL_RPC = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 FAKE_PI = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys
-home=pathlib.Path(os.environ['PERSONAL_HOME'])
+home=pathlib.Path(os.environ['JELLI_HOME'])
 p=home/'pi-launches'; n=int(p.read_text())+1 if p.exists() else 1; p.write_text(str(n))
 mode=(home/'pi-mode').read_text()
 def emit(v): print(json.dumps(v),flush=True)
@@ -50,7 +50,7 @@ class Recovery(unittest.TestCase):
   self.log=(self.home/'daemon.log').open('a')
   path=self.home/'fake-pi';path.write_text(FAKE_PI);path.chmod(0o700)
   (self.home/'pi-mode').write_text('normal')
-  self.env=dict(os.environ,PERSONAL_HOME=str(self.home),PERSONAL_PI=str(self.home/'fake-pi'),PERSONAL_CODEX=str(self.home/'fake-codex'))
+  self.env=dict(os.environ,JELLI_HOME=str(self.home),JELLI_PI=str(self.home/'fake-pi'),JELLI_CODEX=str(self.home/'fake-codex'))
   print('Evidence:',self.home,flush=True)
  def start(self):
   (self.home/'endpoint.json').unlink(missing_ok=True)
@@ -83,7 +83,7 @@ def send(**packet):
 
 
 def codex(home, mode):
-    assert not any(k.startswith("PERSONAL_") for k in os.environ)
+    assert not any(k.startswith(("JELLI_", "PERSONAL_", "TIDEPOOL_")) for k in os.environ if k not in ("JELLI_ENGINE", "TIDEPOOL_ENGINE"))
     for line in sys.stdin:
         packet = json.loads(line)
         method, params = packet.get("method"), packet.get("params", {})
@@ -353,7 +353,7 @@ class ProtocolFaults(unittest.TestCase):
         tid = self.dispatch()
         until((self.home / "effects").exists, "native effect", 5)
         self.stop()
-        with sqlite3.connect(self.home / "personal.sqlite") as db:
+        with sqlite3.connect(self.home / "jelli.sqlite") as db:
             data = json.loads(db.execute("select body from agents_workspace").fetchone()[0])
             data.pop("uncertain_dirs", None)
             db.execute("update agents_workspace set body=?", (json.dumps(data),))

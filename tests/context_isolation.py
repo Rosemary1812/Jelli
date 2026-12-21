@@ -51,7 +51,7 @@ def spy():
             print(json.dumps({"jsonrpc": "2.0", **data}, ensure_ascii=False), flush=True)
 
         if method == "initialize":
-            assert not any(k.startswith("PERSONAL_") for k in os.environ)
+            assert not any(k.startswith(("JELLI_", "PERSONAL_", "TIDEPOOL_")) for k in os.environ if k not in ("JELLI_ENGINE", "TIDEPOOL_ENGINE"))
             result = {
                 "protocolVersion": 1,
                 "agentCapabilities": {"loadSession": mode == "resumable"},
@@ -181,11 +181,11 @@ def extract_context(system_text):
 
 
 def test():
-    with tempfile.TemporaryDirectory(prefix="tidepool-isolation-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="jelli-isolation-") as tmp:
         home = Path(tmp)
         log = home / "spy.jsonl"
         log.touch()
-        env = {**os.environ, "PERSONAL_HOME": tmp, "PERSONAL_EXTENSION": str(ROOT / "extensions/coordinator.mjs")}
+        env = {**os.environ, "JELLI_HOME": tmp, "JELLI_EXTENSION": str(ROOT / "extensions/coordinator.mjs")}
         proc = subprocess.Popen([DAEMON], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
         def rpc(method, **fields):
@@ -253,7 +253,7 @@ def test():
             chat_wait(cid, "CANARY_C_USER ACT:MEM_SET:CANARY_C_MEM ACT:REPLY:CANARY_C_REPLY", "C")
             chat_wait(
                 aid,
-                f"CANARY_A_USER ACT:CALL_TOOLS ACT:PRESENT_INTERNAL:{home / 'personal.sqlite'} ACT:REPLY:CANARY_A_REPLY",
+                f"CANARY_A_USER ACT:CALL_TOOLS ACT:PRESENT_INTERNAL:{home / 'jelli.sqlite'} ACT:REPLY:CANARY_A_REPLY",
                 "A",
             )
 

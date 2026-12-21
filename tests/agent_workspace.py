@@ -1,4 +1,4 @@
-"""Exercise the real Personal daemon and engines in a fresh, isolated workspace."""
+"""Exercise the real Jelli daemon and engines in a fresh, isolated workspace."""
 import argparse
 import json
 import os
@@ -9,7 +9,7 @@ import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-DAEMON = ROOT / "target/debug/personal-daemon"
+DAEMON = ROOT / "target/debug/jelli-daemon"
 
 
 def until(read, description, seconds=240):
@@ -34,7 +34,7 @@ def main():
     args = parser.parse_args()
     (ROOT / ".local").mkdir(exist_ok=True)
     home = Path(tempfile.mkdtemp(prefix="workspace-check-", dir=ROOT / ".local"))
-    env = {**os.environ, "PERSONAL_HOME": str(home), "PERSONAL_EXTENSION": str(ROOT / "extensions/coordinator.mjs")}
+    env = {**os.environ, "JELLI_HOME": str(home), "JELLI_EXTENSION": str(ROOT / "extensions/coordinator.mjs")}
     def rpc(method, **fields):
         return json.loads(subprocess.check_output(
             [DAEMON, "rpc", method, json.dumps(fields, ensure_ascii=False)], env=env, text=True
@@ -52,7 +52,7 @@ def main():
                 _, _, detail = approval["detail"].partition("\n")
                 call = json.loads(detail) if detail else {}
                 rule = call.get("_meta", {}).get("cognition.ai/permissionRule", "")
-                if rule in {"mcp__tidepool__" + tool for tool in (
+                if rule in {"mcp__jelli__" + tool for tool in (
                     "agent_create", "agent_list", "task_start", "task_review", "task_read"
                 )}:
                     rpc("approval", agentId=agent, id=approval["id"], decision="accept")

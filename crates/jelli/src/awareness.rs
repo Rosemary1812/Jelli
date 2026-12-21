@@ -793,14 +793,14 @@ mod tests {
             let m = w.member_mut(&main).unwrap();
             m.settings.name = "小星".into();
             m.settings.kernel = "pi".into();
-            m.settings.workspace = "/proj/tidepool".into();
+            m.settings.workspace = "/proj/jelli".into();
         }
         let mushroom = text(
             &w.create(&main, &json!({"name": "Mushroom", "kernel": "codex"}))
                 .unwrap(),
             "id",
         );
-        w.member_mut(&mushroom).unwrap().settings.workspace = "/proj/tidepool".into();
+        w.member_mut(&mushroom).unwrap().settings.workspace = "/proj/jelli".into();
         (dir, w, main, mushroom)
     }
 
@@ -820,7 +820,7 @@ mod tests {
         fs::create_dir_all(&profile_dir).unwrap();
         fs::write(
             profile_dir.join("PROFILE.md"),
-            "# Agent 身份\n\n<!-- tidepool-name:start -->\nMushroom\n<!-- tidepool-name:end -->\n\n## 职责\n负责后端认证与数据库开发\n\n## 简介\n熟悉 Rust 与 SQLite 的主力开发助手\n",
+            "# Agent 身份\n\n<!-- jelli-name:start -->\nMushroom\n<!-- jelli-name:end -->\n\n## 职责\n负责后端认证与数据库开发\n\n## 简介\n熟悉 Rust 与 SQLite 的主力开发助手\n",
         )
         .unwrap();
 

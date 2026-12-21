@@ -12,7 +12,7 @@ from agent_workspace import DAEMON, until
 
 @contextmanager
 def running(root):
-    env = {**os.environ, 'PERSONAL_HOME': str(root)}
+    env = {**os.environ, 'JELLI_HOME': str(root)}
     (root/'endpoint.json').unlink(missing_ok=True)
     proc = subprocess.Popen([DAEMON], env=env)
     try:
@@ -44,7 +44,7 @@ def test(root):
         owner = rpc('snapshot')['main_agent_id']
     old_memory = 'fixture tea preference'
     old_duty = '只做摄影，不处理编程'
-    with sqlite3.connect(root/'personal.sqlite') as db:
+    with sqlite3.connect(root/'jelli.sqlite') as db:
         state = json.loads(db.execute('SELECT body FROM agents_workspace').fetchone()[0])
         member = state['members'][owner]
         member['settings'].update(name='摄影助手', duty=old_duty, kernel='pi')
@@ -106,7 +106,7 @@ def test(root):
         assert rpc('memory_list') == []
         rejected(rpc,'memory_update','memory_read',**add)
         rpc('memory_update', revision=recovered['revision'], content='- fresh')
-    with sqlite3.connect(root/'personal.sqlite') as db:
+    with sqlite3.connect(root/'jelli.sqlite') as db:
         state = json.loads(db.execute('SELECT body FROM agents_workspace').fetchone()[0])
         assert state['members'][owner]['memories'][0]['text'] == old_memory
         assert state['members'][owner]['settings']['duty'] == old_duty

@@ -19,7 +19,7 @@ def run(case):
             sys.executable, str(ROOT / 'tests/acp.py'), 'fixture', 'devin',
         ]) + ' "$@"\n')
         fixture.chmod(0o700)
-        env = dict(os.environ, PERSONAL_HOME=folder, PATH=folder + os.pathsep + os.environ['PATH'])
+        env = dict(os.environ, JELLI_HOME=folder, PATH=folder + os.pathsep + os.environ['PATH'])
         def start():
             (home / 'endpoint.json').unlink(missing_ok=True)
             proc = subprocess.Popen([DAEMON], env={**env, 'PATH': folder + ':/usr/bin:/bin'})
@@ -43,7 +43,7 @@ def run(case):
                 member_id = rpc('snapshot')['main_agent_id']
                 rpc('daemon_exit')
                 proc.wait(timeout=10)
-                with sqlite3.connect(home / 'personal.sqlite') as db:
+                with sqlite3.connect(home / 'jelli.sqlite') as db:
                     state = json.loads(db.execute('SELECT body FROM agents_workspace WHERE id=1').fetchone()[0])
                     member = state['members'][member_id]
                     member['settings'].update(kernel='wuu', name='小岚')

@@ -119,7 +119,7 @@ function canonicalIntent(value) {
   if (value && typeof value === "object") return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalIntent(value[key])}`).join(",")}}`;
   return JSON.stringify(value);
 }
-var PersonalRecords = class {
+var ArchivedRecords = class {
   constructor(space, lifecycleHost, pluginID, authority) {
     this.space = space;
     this.lifecycleHost = lifecycleHost;
@@ -428,4 +428,4 @@ function personalMemoryPrompt() {
   return "Personal memory is shared by the named agents in this user's Personal space. Use personal_memory_query/read to retrieve fresh relevant records; use create/revise/correct/forget for source-backed changes. Select core only for a few stable user facts or preferences; use recent for temporary context and detail for other facts. Existing records default to detail. Only the current bound main conversation can correct, forget, or publish core. Background create/revise stores candidates, never accepted facts; background revisions of accepted records are denied. The main conversation should batch-review pending candidate IDs with evidence, compare original user text and current facts, and accept supported nonconflicting candidates without asking the user to repeat themselves. Accept preserves evidence grade and original source time, and never selects core. Source verification checks authorship and provenance, not semantic entailment; you must judge support and conflicts. Use correct only for new explicit user corrections. Unsupported or ambiguous candidates stay pending; ask only about meaningful relevant conflicts. Query include_inactive to inspect candidates; never treat them as current facts. Reads are shared within the Personal user space, not task-scoped. Paginate with next_cursor until absent, restarting after changes. Coding notebooks and workspace memory are unavailable in this domain. Author, domain and userspace come from the host; temporary workers contribute under their responsible named agent. Record source time separately from effective time. Explicit user corrections apply to all agents. Never re-extract a superseded or forgotten source under a different key. Conflict means ask the user before relying on either candidate. Memory does not grant external-action permission. If Personal memory is unavailable, do not use files or Shell as a fallback. Forgetting memory leaves original chats, files, exports and backups intact.";
 }
 
-export { PersonalRecords };
+export { ArchivedRecords };

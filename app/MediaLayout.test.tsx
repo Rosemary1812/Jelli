@@ -30,9 +30,9 @@ test("document press opens the file and the image menu reveals its own path", as
   ];
   const app = await open("./MediaPreview.tsx", {
     platform: "macos", localeSettings: { languages: ["en"] }, width: 480, height: 780,
-    modules: { "personal/native": {
-      "Personal.snapshot": () => ({ messages: [{ content: [{ kind: "files", data: JSON.stringify({ files }) }] }] }),
-      "Personal.openMedia": (path: string, reveal: boolean) => { opened.push([path, reveal]); },
+    modules: { "jelli/native": {
+      "Jelli.snapshot": () => ({ messages: [{ content: [{ kind: "files", data: JSON.stringify({ files }) }] }] }),
+      "Jelli.openMedia": (path: string, reveal: boolean) => { opened.push([path, reveal]); },
     } },
   });
   await app.waitFor("Open report.pdf");
@@ -52,9 +52,9 @@ for (const kind of ["audio", "video"] as const) {
     const app = await open("./MediaPreview.tsx", {
       platform: "macos", localeSettings: { languages: ["en"] }, width: 340, height: 560,
       colorScheme: kind === "audio" ? "dark" : "light",
-      modules: { "personal/native": {
-        "Personal.snapshot": () => ({ messages: [{ content: [{ kind: "files", data: JSON.stringify({ files: [file] }) }] }] }),
-        "Personal.openMedia": (path: string, reveal: boolean) => { opened.push([path, reveal]); },
+      modules: { "jelli/native": {
+        "Jelli.snapshot": () => ({ messages: [{ content: [{ kind: "files", data: JSON.stringify({ files: [file] }) }] }] }),
+        "Jelli.openMedia": (path: string, reveal: boolean) => { opened.push([path, reveal]); },
       } },
     });
     await app.waitFor(name);

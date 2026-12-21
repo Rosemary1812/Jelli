@@ -1,5 +1,5 @@
 use nsh_core::prelude::*;
-use personal::{EngineModel, LocalEngine, Settings, Snapshot, UsageRow, request};
+use jelli::{EngineModel, LocalEngine, Settings, Snapshot, UsageRow, request};
 use serde_json::{Value, json};
 async fn call(method: &'static str, args: Value) -> Result<(), String> {
     blocking(move || request(method, args).map(|_| ()))
@@ -15,34 +15,34 @@ pub struct AssistantEngine {
     pub provider: String,
 }
 
-/// Native access to the local Personal coordinator.
+/// Native access to the local Jelli coordinator.
 #[module]
-pub struct Personal;
+pub struct Jelli;
 #[module]
-impl Personal {
+impl Jelli {
     /// Start the bundled coordinator when the native app is opened directly.
     pub async fn start() -> Result<(), String> {
         blocking(|| {
             let executable = std::env::current_exe().map_err(|e| e.to_string())?;
             let bin = executable.parent().ok_or("找不到客户端目录")?;
-            let daemon = bin.join("personal-daemon");
-            if request("snapshot", json!({})).is_ok_and(|state| personal::compatible_daemon(&state)) {
+            let daemon = bin.join("jelli-daemon");
+            if request("snapshot", json!({})).is_ok_and(|state| jelli::compatible_daemon(&state)) {
                 return Ok(());
             }
-            if let Some(dev_daemon) = std::env::var_os("PERSONAL_DAEMON") {
+            if let Some(dev_daemon) = jelli::env_os("JELLI_DAEMON") {
                 return ensure(std::process::Command::new(dev_daemon));
             }
             if !daemon.is_file() {
-                return Err("找不到本地后台，请使用 scripts/personal run 启动开发版。".into());
+                return Err("找不到本地后台，请使用 scripts/dev run 启动开发版。".into());
             }
-            let root = personal::data_dir();
+            let root = jelli::data_dir();
             std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
             let resources = bin.parent().ok_or("找不到应用资源")?.join("Resources");
             let home = std::env::var("HOME").unwrap_or_default();
-            let path = format!("{home}/.local/bin:{home}/.grok/bin:{home}/.local/share/fnm/aliases/default/bin:{home}/.local/share/fnm/node-versions/v22.23.2/installation/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:{}", std::env::var("PATH").unwrap_or_default());
+            let path = format!("{home}/.local/bin:{home}/.grok/bin:{home}/.local/share/fnm/aliases/default/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:{}", std::env::var("PATH").unwrap_or_default());
             let mut command = std::process::Command::new(daemon);
             command.env("PATH", path)
-                .env("PERSONAL_EXTENSION", resources.join("extensions/coordinator.mjs"));
+                .env("JELLI_EXTENSION", resources.join("extensions/coordinator.mjs"));
             ensure(command)
         }).await.map_err(|e| e.to_string())?
     }
@@ -72,7 +72,7 @@ impl Personal {
         })).map(|v| v.to_string())).await.map_err(|e| e.to_string())?
     }
     /// Search visible conversations, tasks and file names in the local workspace.
-    pub async fn workspace_search(query: String) -> Result<Vec<personal::SearchHit>, String> {
+    pub async fn workspace_search(query: String) -> Result<Vec<jelli::SearchHit>, String> {
         blocking(move || serde_json::from_value(request("workspace_search", json!({"query": query}))?)
             .map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?
     }
@@ -83,7 +83,7 @@ impl Personal {
         blocking(|| serde_json::from_value(request("local_engines", json!({}))?).map_err(|e| e.to_string()))
             .await.map_err(|e| e.to_string())?
     }
-    pub async fn engine_metadata(id: String) -> Result<personal::EngineMetadata, String> {
+    pub async fn engine_metadata(id: String) -> Result<jelli::EngineMetadata, String> {
         blocking(move || serde_json::from_value(request("engine_metadata", json!({"id": id}))?).map_err(|e| e.to_string()))
             .await.map_err(|e| e.to_string())?
     }
@@ -198,7 +198,7 @@ impl Personal {
     /// Consume a local notification once its chat message is available.
     pub async fn notification_route() -> Result<String, String> {
         blocking(|| {
-            let path = personal::data_dir().join("notification-route.json");
+            let path = jelli::data_dir().join("notification-route.json");
             let Ok(data) = std::fs::read_to_string(&path) else {return Ok(String::new())};
             let route: Value = serde_json::from_str(&data).map_err(|e|e.to_string())?;
             let state = request("snapshot",json!({"agentId":route["agent"]}))?;
@@ -288,14 +288,14 @@ impl Personal {
         )
         .await?
         .unwrap_or_default();
-        blocking(move || attachments::store(&personal::data_dir(), paths, Vec::new()))
+        blocking(move || attachments::store(&jelli::data_dir(), paths, Vec::new()))
             .await.map_err(|e| e.to_string())?
     }
     /// Import local file URLs and encoded clipboard images into the attachment store.
     pub async fn attach_pasted_files(uris: Vec<String>, images: Vec<Vec<u8>>) -> Result<String, String> {
         blocking(move || {
             let paths = attachments::local_paths(uris)?;
-            attachments::store(&personal::data_dir(), paths, images)
+            attachments::store(&jelli::data_dir(), paths, images)
         }).await.map_err(|e| e.to_string())?
     }
     /// Resolve attachment previews from a saved input draft.
@@ -327,13 +327,13 @@ impl Personal {
     }
     /// Restore a draft from the private data directory.
     pub fn draft(key: String) -> String {
-        std::fs::read_to_string(personal::data_dir().join(format!("draft-{}.txt", safe_key(&key))))
+        std::fs::read_to_string(jelli::data_dir().join(format!("draft-{}.txt", safe_key(&key))))
             .unwrap_or_default()
     }
     /// Persist a draft without submitting it.
     pub fn save_draft(key: String, text: String) -> Result<(), String> {
         std::fs::write(
-            personal::data_dir().join(format!("draft-{}.txt", safe_key(&key))),
+            jelli::data_dir().join(format!("draft-{}.txt", safe_key(&key))),
             text,
         )
         .map_err(|e| e.to_string())
@@ -341,7 +341,7 @@ impl Personal {
 }
 fn stored_media(path: &str) -> Result<std::path::PathBuf, String> {
     let path = std::path::Path::new(path).canonicalize().map_err(|_| "找不到此文件，可能已移走或删除")?;
-    let root = personal::data_dir().canonicalize().map_err(|e| e.to_string())?;
+    let root = jelli::data_dir().canonicalize().map_err(|e| e.to_string())?;
     if !path.is_file() || !(path.starts_with(root.join("presentations")) || path.starts_with(root.join("attachments"))) {
         return Err("文件不在附件存储中".into());
     }
@@ -361,9 +361,9 @@ fn safe_key(key: &str) -> String {
         .take(64)
         .collect()
 }
-#[native_module("personal/native")]
+#[native_module("jelli/native")]
 fn native(registry: &mut Registry) {
-    registry.module::<Personal>();
+    registry.module::<Jelli>();
 }
 
 mod attachments;

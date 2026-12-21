@@ -1,16 +1,16 @@
 import { t, localizeError } from "./i18n";
 import { Canvas, Path2D, Scroll, Text, View, cleanup, signal } from "nsh";
 import { Button } from "nsh/base";
-import type { Personal } from "personal/native";
+import type { Jelli } from "jelli/native";
 import { EngineOption } from "./EngineOption";
 import { modelId } from "./AgentEngineEditor";
 import { kernelLabels } from "./engine-labels";
 import { c, dark, row } from "./palette";
 
-type Settings = Awaited<ReturnType<typeof Personal.snapshot>>["settings"];
-type Engine = Awaited<ReturnType<typeof Personal.localEngines>>[number];
-type Model = Awaited<ReturnType<typeof Personal.engineModels>>[number];
-export type AssistantChoice = Parameters<typeof Personal.createAssistant>[3];
+type Settings = Awaited<ReturnType<typeof Jelli.snapshot>>["settings"];
+type Engine = Awaited<ReturnType<typeof Jelli.localEngines>>[number];
+type Model = Awaited<ReturnType<typeof Jelli.engineModels>>[number];
+export type AssistantChoice = Parameters<typeof Jelli.createAssistant>[3];
 type Selection = AssistantChoice & { name: string; label: string };
 const muted = () => dark() ? "#b5b5be" : "#71737b";
 
@@ -23,7 +23,7 @@ function providerMark(provider: string) {
 }
 
 export function AssistantPicker(p: {
-  client: typeof Personal;
+  client: typeof Jelli;
   kernel: string; expanded: boolean; saving: boolean;
   expand: (open: boolean) => void; change: (choice: AssistantChoice) => void;
 }) {

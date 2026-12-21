@@ -3,9 +3,9 @@
 import json, os, pathlib, subprocess, time, urllib.request
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 HOME=ROOT/'.local'/('controls-'+time.strftime('%Y%m%d-%H%M%S'));HOME.mkdir(parents=True)
-env=dict(os.environ,PERSONAL_HOME=str(HOME),PERSONAL_EXTENSION=str(ROOT/'extensions/coordinator.mjs'))
-subprocess.check_call([str(ROOT/'target/debug/personal-daemon'), 'use-codex-login'],env=env)
-log=open(HOME/'daemon.log','w');process=subprocess.Popen([str(ROOT/'target/debug/personal-daemon')],env=env,stdout=log,stderr=log)
+env=dict(os.environ,JELLI_HOME=str(HOME),JELLI_EXTENSION=str(ROOT/'extensions/coordinator.mjs'))
+subprocess.check_call([str(ROOT/'target/debug/jelli-daemon'), 'use-codex-login'],env=env)
+log=open(HOME/'daemon.log','w');process=subprocess.Popen([str(ROOT/'target/debug/jelli-daemon')],env=env,stdout=log,stderr=log)
 def rpc(method,args=None):
  e=json.loads((HOME/'endpoint.json').read_text());r=urllib.request.Request('http://'+e['address']+'/rpc',data=json.dumps({'method':method,'args':args or {}}).encode(),headers={'Authorization':'Bearer '+e['token'],'Content-Type':'application/json'})
  v=json.load(urllib.request.urlopen(r,timeout=15))

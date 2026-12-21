@@ -6,7 +6,7 @@
 
 TypeScript 配合 Node.js 可以用异步流和 JSON 表达协议。独立分发还需要为每个支持的平台准备、签名和更新 Node 运行时。本机 Node 22.23.2 的 arm64 可执行文件为 112,937,728 字节，动态库来自系统。按后台的 8 个并发位置，分别启动 8 个 Node 行读取进程和 8 个 Rust 适配进程。写入一条 `get_state`，收到响应后用 `ps -o rss=` 取样。两组合计约 321 MiB 和 27 MiB。Node 端仅做行读取与 JSON 解析。数据包含共享页的重复计数，不含实际 Agent CLI，也不代表完整 TypeScript 实现或单进程复用方案的峰值。
 
-Rust 方案复用后台的工作区请求、权限与持久化逻辑。每轮独立进程隔离工作目录、环境和取消范围。探测和执行共享命令解析、传输及 ACP 握手。代价是要自行维护不同 CLI 的 JSON 字段、权限别名和取消时序。协议测试覆盖这些差异。外部 CLI 不继承后台的 `PERSONAL_*` 变量。Claude 和 ACP 只拿到单轮私有目录中的套接字，Codex 通过动态工具调用，Pi 扩展沿用本轮凭据。
+Rust 方案复用后台的工作区请求、权限与持久化逻辑。每轮独立进程隔离工作目录、环境和取消范围。探测和执行共享命令解析、传输及 ACP 握手。代价是要自行维护不同 CLI 的 JSON 字段、权限别名和取消时序。协议测试覆盖这些差异。外部 CLI 不继承后台的 `JELLI_*` 变量。Claude 和 ACP 只拿到单轮私有目录中的套接字，Codex 通过动态工具调用，Pi 扩展沿用本轮凭据。
 
 ## 升级与恢复
 
@@ -26,7 +26,7 @@ Rust 方案复用后台的工作区请求、权限与持久化逻辑。每轮独
 以下命令会使用所选 CLI 已登录的账号，发送三轮测试消息。测试驱动在沙箱外使用 Python，包内后台和内核在沙箱内运行。Pi 测试预置旧登录配置，可用 `TEST_PI_MODEL` 指定已启用的模型。
 
 ```sh
-export TEST_DAEMON="$PWD/build/Jelli.app/Contents/MacOS/personal-daemon"
+export TEST_DAEMON="$PWD/build/Jelli.app/Contents/MacOS/jelli-daemon"
 export TEST_SANDBOX="$PWD/tests/no-python.sb"
 for kernel in pi codex claude devin; do
   python3 tests/engine_live.py "$kernel" || exit 1

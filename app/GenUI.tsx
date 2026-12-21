@@ -2,11 +2,11 @@ import { t, localizeError } from "./i18n";
 import { c } from "./palette";
 import { cleanup, colorScheme, effect, platform, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import type { Personal } from "personal/native";
+import type { Jelli } from "jelli/native";
 import { GenUIWebView } from "./GenUIWebView";
 import { genuiPage, parsePageEvent, type Submission } from "./genui-page";
 
-type Presentation = Awaited<ReturnType<typeof Personal.snapshot>>["messages"][number]["content"][number];
+type Presentation = Awaited<ReturnType<typeof Jelli.snapshot>>["messages"][number]["content"][number];
 type Page = { title: string; html: string; state: unknown; revision: number; submitted: boolean };
 function parsePage(raw: string): Page | null {
   try {
@@ -24,7 +24,7 @@ const muted = () => colorScheme() === "dark" ? "#b5afb9" : "#68616c";
 const paper = () => colorScheme() === "dark" ? "#242428" : "#ffffff";
 const border = () => colorScheme() === "dark" ? "#48424d" : "#ded9e1";
 
-export function GenUI(p: { client: typeof Personal; content: () => Presentation }) {
+export function GenUI(p: { client: typeof Jelli; content: () => Presentation }) {
   if (platform.os !== "macos") return <Text>{t("此平台暂不支持隔离交互页面，请使用聊天摘要。", "Interactive pages are unavailable on this platform. See the chat summary.")}</Text>;
   const open = signal(false);
   const page = () => p.content().version === 1 ? parsePage(p.content().data) : null;
@@ -45,7 +45,7 @@ export function GenUI(p: { client: typeof Personal; content: () => Presentation 
   </View>;
 }
 
-function PagePanel(p: { client: typeof Personal; content: () => Presentation }) {
+function PagePanel(p: { client: typeof Jelli; content: () => Presentation }) {
   const content = p.content();
   const page = parsePage(content.data);
   if (!page) return <Text>{t("页面记录无法读取", "Cannot read saved page")}</Text>;

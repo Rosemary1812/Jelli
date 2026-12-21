@@ -26,7 +26,7 @@ def test():
         program = home / 'acp peer'
         profile = dict(id='', name='Local peer', command=str(program),
                        args=[str(ROOT / 'tests/acp.py'), 'fixture'], model='test')
-        with patch.dict(os.environ, {'TIDEPOOL_FIXTURE_USAGE': '1'}), running(home) as rpc:
+        with patch.dict(os.environ, {'FIXTURE_USAGE': '1'}), running(home) as rpc:
             original = rpc('snapshot')['settings']
             assert rpc('local_usage') == []
             rejected(rpc, 'save_local_engine', **{**profile, 'args': '--wrong'})

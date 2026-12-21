@@ -13,8 +13,8 @@ impl App {
     pub(super) fn machine_settings(&self) -> Settings {
         Settings {
             workspace: self.root.join("workspace").to_string_lossy().into_owned(),
-            pi_path: std::env::var("PERSONAL_PI").unwrap_or_else(|_| "pi".into()),
-            codex_path: std::env::var("PERSONAL_CODEX").unwrap_or_else(|_| "codex".into()),
+            pi_path: jelli::env_var("JELLI_PI").unwrap_or_else(|_| "pi".into()),
+            codex_path: jelli::env_var("JELLI_CODEX").unwrap_or_else(|_| "codex".into()),
             ..Default::default()
         }
     }

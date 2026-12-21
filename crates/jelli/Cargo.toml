@@ -1,5 +1,5 @@
 [package]
-name = "personal"
+name = "jelli"
 version = "0.1.0"
 edition = "2024"
 
@@ -22,5 +22,5 @@ fs2 = "0.4"
 nsh-core = { path = "../../toolchain/nsh/crates/nsh-core", optional = true }
 
 [[bin]]
-name = "personal-daemon"
+name = "jelli-daemon"
 path = "src/main.rs"

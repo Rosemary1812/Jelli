@@ -1,5 +1,5 @@
 // Each frame owns its data. No native calls, workspace reads or persisted settings.
-import { createSimulation } from "tidepool-simulation";
+import { createSimulation } from "jelli-simulation";
 const scene = window.board.id;
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let sequence = 1,
@@ -281,4 +281,4 @@ const fixture = {
 const simulation = { task: "已完成", approval: "三个审批", files: "文件" }[
   scene
 ];
-export const Personal = simulation ? createSimulation(simulation) : fixture;
+export const Jelli = simulation ? createSimulation(simulation) : fixture;

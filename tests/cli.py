@@ -7,7 +7,7 @@ import tempfile
 import time
 from agent_workspace import DAEMON, ROOT, until
 
-cli = os.getenv("TIDEPOOL_CLI", str(ROOT / "scripts/tidepool"))
+cli = os.getenv("JELLI_CLI", str(ROOT / "scripts/jelli"))
 
 
 def call(*args, code=0, **env):
@@ -27,8 +27,19 @@ def rpc(method, **data):
     )
 
 
+def exit_when_idle():
+    # Cancellation can settle after the session stops showing as busy.
+    def attempt():
+        result = subprocess.run([DAEMON, "rpc", "daemon_exit"], capture_output=True, text=True)
+        if result.returncode and "还有待处理回合" not in result.stderr:
+            raise AssertionError(result.stderr)
+        return result.returncode == 0
+
+    until(attempt, "daemon shutdown", 15)
+
+
 def run():
-    link = Path(os.environ["PERSONAL_HOME"]) / "relative tidepool"
+    link = Path(os.environ["JELLI_HOME"]) / "relative jelli"
     link.symlink_to(os.path.relpath(cli, link.parent.resolve()))
     config = json.loads(subprocess.check_output([link, "mcp-config"], cwd=ROOT))
     assert config == call("mcp-config")
@@ -52,6 +63,7 @@ def run():
     second = call("agents", "create", "--name", "助手", "--request-id", "agent")
     assert call("agents", "create", "--name", "助手", "--request-id", "agent") == second
     call("agents", "edit", second["id"], "--name", "阿青")
+    call("status", JELLI_ENGINE="1", code=1)
     call("status", TIDEPOOL_ENGINE="1", code=1)
     assert len(call("sessions", "list")) == 2
     sid = call("sessions", "start", "hello", "--request-id", "hello")["session_id"]
@@ -75,14 +87,15 @@ def run():
     assert call(*args)["id"] == once["id"]
     rid = once["id"]
     assert call("schedules", "test", rid)["mode"] == "heartbeat"
-    call("schedules", "pause", rid, code=1)
+    assert call("schedules", "pause", rid)["state"] == "paused"
+    assert call("schedules", "resume", rid)["state"] == "active"
     until(lambda: call("schedules", "history", rid), "delivery", 10)
     until(lambda: call("schedules", "show", rid)["last_result"] == "执行成功", "agent reply", 15)
     missed = call("schedules", "create", "--in", "5s", "--mode", "standalone", "--prompt", "  重新连接  ")
     assert missed["mode"] == "standalone" and missed["prompt"] == "  重新连接  "
     revoked = call("schedules", "create", "--in", "6s", "--prompt", "取消验证")
     call("schedules", "cancel", revoked["id"])
-    rpc("daemon_exit")
+    exit_when_idle()
     time.sleep(7)
     until(lambda: call("schedules", "history", missed["id"]), "catch-up", 10)
     assert not call("schedules", "history", revoked["id"])
@@ -107,7 +120,7 @@ def run():
     assert call("events", "list", "--task", task)
     rpc("shutdown")
     until(lambda: all(not r["busy"] for r in rpc("sessions")), "idle", 15)
-    rpc("daemon_exit")
+    exit_when_idle()
     time.sleep(0.6)
     assert len(call("schedules", "history", rid)) == 1
     assert call("schedules", "show", daily)["state"] == "cancelled"
@@ -118,10 +131,10 @@ def run():
 
 
 with tempfile.TemporaryDirectory() as home:
-    os.environ["PERSONAL_HOME"] = home
+    os.environ["JELLI_HOME"] = home
     try:
         run()
     finally:
         rpc("shutdown")
         time.sleep(1)
-        rpc("daemon_exit")
+        exit_when_idle()

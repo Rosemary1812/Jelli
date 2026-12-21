@@ -53,7 +53,7 @@ fn start(app: &App, member: &Member, token: &str) -> Result<Process, String> {
     if settings.kernel != "pi" {
         cmd.arg("adapter");
     } else {
-        let ext = std::env::var_os("PERSONAL_EXTENSION")
+        let ext = jelli::env_os("JELLI_EXTENSION")
             .map(PathBuf::from)
             .unwrap_or_else(|| repo().join("extensions/coordinator.mjs"));
         cmd.args([
@@ -88,27 +88,28 @@ fn start(app: &App, member: &Member, token: &str) -> Result<Process, String> {
         }
     }
     cmd.env_remove("PERSONAL_CHANNEL_PROMPT").env_remove("PERSONAL_CHANNEL_TOOLS");
+    cmd.env_remove("JELLI_CHANNEL_PROMPT").env_remove("JELLI_CHANNEL_TOOLS");
     if member.id == crate::channel::COORDINATOR {
-        cmd.env("PERSONAL_CHANNEL_PROMPT", include_str!("engine/channel.txt"));
+        cmd.env("JELLI_CHANNEL_PROMPT", include_str!("engine/channel.txt"));
         if settings.kernel == "pi" {
-            cmd.env("PERSONAL_CHANNEL_TOOLS", include_str!("../../../extensions/channel-tools.json"));
+            cmd.env("JELLI_CHANNEL_TOOLS", include_str!("../../../extensions/channel-tools.json"));
         }
     }
-    cmd.env("PERSONAL_KERNEL", &settings.kernel)
-        .env("PERSONAL_ENDPOINT", format!("http://{}/rpc", app.address))
-        .env("PERSONAL_ENGINE_TOKEN", token)
-        .env("PERSONAL_PERMISSION_MODE", member.permission.label())
-        .env("PERSONAL_AGENT_ID", member.identity())
-        .env("PERSONAL_AGENT_SESSION", &member.session)
-        .env("PERSONAL_AGENT_DIR", &dir)
-        .env("PERSONAL_AGENT_NAME", &settings.name)
-        .env("PERSONAL_ACP_COMMAND", &settings.acp_command)
-        .env("PERSONAL_ACP_ARGS", json!(&settings.acp_args).to_string())
-        .env("PERSONAL_ACP_MODEL", &settings.acp_model)
-        .env("PERSONAL_CODEX", &settings.codex_path)
-        .env("PERSONAL_CODEX_MODEL", &settings.codex_model)
-        .env("PERSONAL_CLAUDE_MODEL", &settings.model)
-        .env("PERSONAL_THINKING_EFFORT", &settings.thinking_effort)
+    cmd.env("JELLI_KERNEL", &settings.kernel)
+        .env("JELLI_ENDPOINT", format!("http://{}/rpc", app.address))
+        .env("JELLI_ENGINE_TOKEN", token)
+        .env("JELLI_PERMISSION_MODE", member.permission.label())
+        .env("JELLI_AGENT_ID", member.identity())
+        .env("JELLI_AGENT_SESSION", &member.session)
+        .env("JELLI_AGENT_DIR", &dir)
+        .env("JELLI_AGENT_NAME", &settings.name)
+        .env("JELLI_ACP_COMMAND", &settings.acp_command)
+        .env("JELLI_ACP_ARGS", json!(&settings.acp_args).to_string())
+        .env("JELLI_ACP_MODEL", &settings.acp_model)
+        .env("JELLI_CODEX", &settings.codex_path)
+        .env("JELLI_CODEX_MODEL", &settings.codex_model)
+        .env("JELLI_CLAUDE_MODEL", &settings.model)
+        .env("JELLI_THINKING_EFFORT", &settings.thinking_effort)
         .current_dir(&settings.workspace)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -119,6 +120,15 @@ fn start(app: &App, member: &Member, token: &str) -> Result<Process, String> {
                 .open(dir.join("engine.log"))
                 .map_err(|e| e.to_string())?,
         );
+    // Existing Pi extensions read the old names directly. Only the trusted
+    // Pi process gets the aliases, never external ACP or native CLI peers.
+    if settings.kernel == "pi" {
+        let aliases: Vec<_> = cmd.get_envs().filter_map(|(key, value)| {
+            let suffix = key.to_str()?.strip_prefix("JELLI_")?;
+            Some((format!("PERSONAL_{suffix}"), value?.to_owned()))
+        }).collect();
+        cmd.envs(aliases);
+    }
     let mut child = cmd.spawn().map_err(|e| {
         format!(
             "启动 {} 内核失败（{}）：{}",

@@ -1,6 +1,6 @@
-import type { Personal } from "personal/native";
+import type { Jelli } from "jelli/native";
 
-type Snapshot = Awaited<ReturnType<typeof Personal.snapshot>>;
+type Snapshot = Awaited<ReturnType<typeof Jelli.snapshot>>;
 export type AvatarSnapshot = Pick<Snapshot, "mainStatus" | "error" | "messages" | "tasks" | "approvals">;
 export type AvatarState = "idle" | "thinking" | "responding" | "sending" | "queued" | "waiting" | "failed" | "interrupted" | "working";
 export const avatarLabels: Record<AvatarState, string> = {

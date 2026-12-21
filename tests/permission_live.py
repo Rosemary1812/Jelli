@@ -1,6 +1,6 @@
 """Exercise real local engines in a disposable conversation and work directory.
 
-Run after building personal-daemon: python3 tests/permission_live.py devin codex
+Run after building jelli-daemon: python3 tests/permission_live.py devin codex
 The first argument supplies the connection; the second handles both test turns.
 """
 import argparse
@@ -15,10 +15,10 @@ from agent_workspace import DAEMON, connect_assistant, until
 
 
 def verify(source, target):
-    with tempfile.TemporaryDirectory(prefix="tidepool-permission-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="jelli-permission-") as tmp:
         project = Path(tmp) / "project"
         project.mkdir()
-        env = {**os.environ, "PERSONAL_HOME": tmp}
+        env = {**os.environ, "JELLI_HOME": tmp}
         daemon = subprocess.Popen([DAEMON], env=env, cwd=project)
         try:
             def rpc(method, **params):

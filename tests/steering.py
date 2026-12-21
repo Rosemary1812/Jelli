@@ -182,7 +182,7 @@ class Steering(unittest.TestCase):
         self.assertEqual([m["text"] for m in self.messages()], ["A", "FIRST", "B", "C", "LAST"])
 
     def test_claude(self):
-        with patch.dict(os.environ, PERSONAL_CLAUDE=str(self.p.program)):
+        with patch.dict(os.environ, JELLI_CLAUDE=str(self.p.program)):
             self.p.start("claude")
         self.rpc = self.p.rpc
         self.rpc("settings", **dict(self.rpc("snapshot")["settings"], kernel="claude"))

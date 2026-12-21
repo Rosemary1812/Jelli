@@ -11,23 +11,23 @@
 | 本次目的 | 操作 |
 | --- | --- |
 | 重新打开上次使用的版本 | 窗口还在就切回该窗口。已知目标应用包的位置时，直接打开它；例如在对应工作目录运行 `open "$PWD/build/Jelli.app"`。 |
-| 查看当前分支或 PR 的界面 | 从该工作目录运行 `./scripts/personal run`。已有同一目录的开发客户端时继续用它。改 TSX 后保存，确认目标窗口热更新，再操作一遍改动的控件。 |
-| 测试 Rust 后台或原生模块改动 | 后台改动由 `./scripts/personal run` 增量构建。改动 `app/native` 或 NSH 原生代码时，用匹配的 NSH 工具链启动，等相应宿主重建并重启。按下节核对实际运行的进程。 |
+| 查看当前分支或 PR 的界面 | 从该工作目录运行 `./scripts/dev run`。已有同一目录的开发客户端时继续用它。改 TSX 后保存，确认目标窗口热更新，再操作一遍改动的控件。 |
+| 测试 Rust 后台或原生模块改动 | 后台改动由 `./scripts/dev run` 增量构建。改动 `app/native` 或 NSH 原生代码时，用匹配的 NSH 工具链启动，等相应宿主重建并重启。按下节核对实际运行的进程。 |
 | 交付新的 macOS 应用包，或验证包内资源、签名、打包后的启动 | 运行 `./scripts/bundle-preview`，然后打开脚本输出的应用包。若旧版本仍在运行，先正常退出本任务的旧客户端，再打开新包并核对进程。 |
 
 ## 确认测到当前分支
 
 1. **确认源码。** 在目标工作目录运行 `git status --short --branch`、`git rev-parse --show-toplevel HEAD`。记录分支、目录、提交和参与测试的未提交改动。验证 PR 时，对照 PR 的最新提交。
 2. **确认窗口。** 从启动日志找到开发宿主，或从应用包找到 `Contents/MacOS/Jelli`。用 `ps -axo pid=,command=` 核对实际进程及路径，多个窗口并存时用 macOS 活动监视器或辅助功能工具核对窗口所属 PID。同一目录切过分支或重编过时，路径只能定位目录。要声称某个包对应当前代码，需要能追溯到该提交及工作树状态的构建记录；来源不明就从当前源码启动。最后在这个窗口操作一次能区分新旧版本的功能。
-3. **确认后台。** 关闭窗口后后台可能仍在运行。先确认客户端使用的 `PERSONAL_HOME`。开发脚本默认使用当前目录的 `.local/workspace-data`，查看已有聊天时沿用用户指定的数据目录。下面的命令从该目录的 `endpoint.json` 仅读取监听端口，以便找到实际提供服务的进程。将文件路径换成此次使用的数据目录。
+3. **确认后台。** 关闭窗口后后台可能仍在运行。先确认客户端使用的 `JELLI_HOME`。开发脚本默认使用当前目录的 `.local/workspace-data`，查看已有聊天时沿用用户指定的数据目录。下面的命令从该目录的 `endpoint.json` 仅读取监听端口，以便找到实际提供服务的进程。将文件路径换成此次使用的数据目录。
 
    ```sh
-   endpoint_file="${PERSONAL_HOME:-$PWD/.local/workspace-data}/endpoint.json"
+   endpoint_file="${JELLI_HOME:-$PWD/.local/workspace-data}/endpoint.json"
    port=$(plutil -extract address raw "$endpoint_file" | cut -d: -f2)
    lsof -nP -iTCP:"$port" -sTCP:LISTEN
    ```
 
-   用监听 PID 运行 `ps -p <PID> -o pid=,lstart=,command=`，核对后台可执行文件路径和启动时间。开发后台应来自目标工作目录的 `target/debug/personal-daemon`，打包后台应来自对应应用包。若后台早于本次重编或属于其他分支，界面检查仍可单独记录；验证后台改动需用本次构建的进程。保留其他任务正在使用的后台。
+   用监听 PID 运行 `ps -p <PID> -o pid=,lstart=,command=`，核对后台可执行文件路径和启动时间。开发后台应来自目标工作目录的 `target/debug/jelli-daemon`，打包后台应来自对应应用包。若后台早于本次重编或属于其他分支，界面检查仍可单独记录；验证后台改动需用本次构建的进程。保留其他任务正在使用的后台。
 
 ## 验收与交付
 

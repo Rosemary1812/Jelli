@@ -1,6 +1,6 @@
 import { expect, open, test } from "nsh/test";
 
-// Seed with tests/ui_fixture.py --exchange in an isolated PERSONAL_HOME.
+// Seed with tests/ui_fixture.py --exchange in an isolated JELLI_HOME.
 test("the English link counts sent and received messages together", async () => {
   const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["en-US"] }, width: 1000, height: 780, reducedMotion: true });
   await app.waitFor("2 messages with 阿青");

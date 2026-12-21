@@ -55,7 +55,7 @@ class GenUI(Recovery):
 
  def test_genui_engine_cannot_confirm(self):
   script=self.home/'fake-pi'
-  script.write_text(script.read_text().replace("mode=(home/'pi-mode').read_text()", "(home/'engine-token').write_text(os.environ['PERSONAL_ENGINE_TOKEN'])\nmode=(home/'pi-mode').read_text()"))
+  script.write_text(script.read_text().replace("mode=(home/'pi-mode').read_text()", "(home/'engine-token').write_text(os.environ['JELLI_ENGINE_TOKEN'])\nmode=(home/'pi-mode').read_text()"))
   self.start_workspace()
   view=self.snapshot()
   self.rpc('settings',dict(view['settings'],kernel='pi'))

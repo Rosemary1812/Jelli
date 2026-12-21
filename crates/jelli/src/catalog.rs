@@ -1,5 +1,5 @@
 use crate::connection;
-use personal::Settings;
+use jelli::Settings;
 use serde_json::Value;
 use std::{
     collections::HashMap,

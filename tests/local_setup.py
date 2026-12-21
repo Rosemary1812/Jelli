@@ -16,7 +16,9 @@ from agent_workspace import DAEMON, ROOT, until
 
 @contextmanager
 def running(home, binary=DAEMON, extra_path=None):
-    env = {**os.environ, 'PERSONAL_HOME': str(home)}
+    env = {**os.environ, 'JELLI_HOME': str(home)}
+    if binary != DAEMON:
+        env['PERSONAL_HOME'] = str(home)  # Older release under test.
     if extra_path:
         env['PATH'] = extra_path + os.pathsep + env['PATH']
     endpoint = home / 'endpoint.json'
@@ -84,7 +86,7 @@ def test_setup():
             assert rpc('snapshot')['setup'] == 'ready'
             second = rpc('agent_create', name='阿青', duty='帮忙核查', kernel='pi')['id']
 
-        database = home / 'personal.sqlite'
+        database = home / 'jelli.sqlite'
         with sqlite3.connect(database) as db:
             state = json.loads(db.execute('SELECT body FROM agents_workspace').fetchone()[0])
             old = state['members'][aid]
@@ -291,7 +293,7 @@ def test_engine_switch():
 def test_upgrade(previous_daemon):
     with tempfile.TemporaryDirectory() as folder:
         home = Path(folder)
-        env = {**os.environ, 'PERSONAL_HOME': folder}
+        env = {**os.environ, 'JELLI_HOME': folder}
 
         def ensure():
             return subprocess.run([DAEMON, 'ensure'], env=env, capture_output=True, text=True, timeout=15)

@@ -10,7 +10,7 @@ def main():
     fixture.setUp()
     try:
         before = fixture.blocked_thread()
-        env = dict(os.environ, PERSONAL_HOME=str(fixture.home), PERSONAL_DAEMON=str(BINARY))
+        env = dict(os.environ, JELLI_HOME=str(fixture.home), JELLI_DAEMON=str(BINARY))
         subprocess.run([env["NSH_BIN"], "test", "app/SessionRecovery.test.tsx", "--target", "macos"],
                        cwd=ROOT, env=env, check=True)
         after = fixture.rpc("snapshot")

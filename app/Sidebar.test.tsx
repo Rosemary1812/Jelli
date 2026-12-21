@@ -185,8 +185,8 @@ test("opening or clearing workspace search shows the roster without a search req
   const queries: string[] = [];
   const app = await open("./App.tsx", {
     platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 680, height: 460,
-    modules: { "personal/native": {
-      "Personal.workspaceSearch": (query: string) => { queries.push(query); return []; },
+    modules: { "jelli/native": {
+      "Jelli.workspaceSearch": (query: string) => { queries.push(query); return []; },
     } },
   });
   await app.waitFor("id:agent-阿青");

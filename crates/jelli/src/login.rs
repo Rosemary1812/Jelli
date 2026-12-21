@@ -32,7 +32,7 @@ fn managed(key: &Value) -> bool {
         && key
             .trim_end_matches(['\'', '"'])
             .ends_with("/codex-access.py"))
-        || (key.starts_with("!'") && key.ends_with("/personal-daemon' codex-access"))
+        || (key.starts_with("!'") && (key.ends_with("/personal-daemon' codex-access") || key.ends_with("/jelli-daemon' codex-access")))
 }
 
 fn save(path: &Path, value: &Value) -> Result<()> {

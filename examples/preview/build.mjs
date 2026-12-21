@@ -25,15 +25,15 @@ const result = await build({
   nodePaths: [join(here, "node_modules")],
   plugins: [
     {
-      name: "tidepool",
+      name: "jelli",
       setup(b) {
-        b.onResolve({ filter: /^tidepool-simulation$/ }, () => ({
+        b.onResolve({ filter: /^jelli-simulation$/ }, () => ({
           path: join(app, "simulation.ts"),
         }));
         b.onResolve({ filter: /^nsh(\/(desktop|base))?$/ }, () => ({
           path: join(here, "bridge.tsx"),
         }));
-        b.onResolve({ filter: /^personal\/native$/ }, () => ({
+        b.onResolve({ filter: /^jelli\/native$/ }, () => ({
           path: join(here, "fixture.tsx"),
         }));
         b.onLoad({ filter: /\.tsx$/ }, (args) => ({
@@ -126,7 +126,7 @@ const frames = scenes.map(([id, title, action, width = 1100]) => ({
   title,
   width,
   height: 780,
-  html: `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'"><title>水族馆 · ${title} · 示例数据</title><style>*{box-sizing:border-box;min-width:0;min-height:0}body{margin:0;font:14px -apple-system,BlinkMacSystemFont,system-ui}button,input,textarea{background:transparent;font:inherit;border:none;padding:0;text-align:inherit;resize:none}button:enabled{cursor:pointer}button:focus-visible{outline:2px solid #3566f0}input,textarea{outline:none}#app{height:100vh;display:flex;flex-direction:column}::-webkit-scrollbar{width:0}</style><div id="app"></div><script>window.board=${JSON.stringify({ id, action, width })};${js}</script>`,
+  html: `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'"><title>水母 · ${title} · 示例数据</title><style>*{box-sizing:border-box;min-width:0;min-height:0}body{margin:0;font:14px -apple-system,BlinkMacSystemFont,system-ui}button,input,textarea{background:transparent;font:inherit;border:none;padding:0;text-align:inherit;resize:none}button:enabled{cursor:pointer}button:focus-visible{outline:2px solid #3566f0}input,textarea{outline:none}#app{height:100vh;display:flex;flex-direction:column}::-webkit-scrollbar{width:0}</style><div id="app"></div><script>window.board=${JSON.stringify({ id, action, width })};${js}</script>`,
 }));
 const revision = createHash("sha256")
   .update(JSON.stringify(frames))
@@ -134,7 +134,7 @@ const revision = createHash("sha256")
   .slice(0, 10);
 mkdirSync(out, { recursive: true });
 const manifest = {
-  title: ["水族馆", "前端画布", commit].filter(Boolean).join(" · "),
+  title: ["水母", "前端画布", commit].filter(Boolean).join(" · "),
   revision,
   description:
     "设计预览 · 真实前端组件 · 示例数据 · 浏览器适配，操作仅在画板内模拟",
