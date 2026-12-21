@@ -17,7 +17,7 @@ export function createChannel(client: PersonalModule, saveDraft = (key: string, 
   const active = signal(false), state = signal<ChannelState | null>(null);
   const draft = signal(empty()), sending = signal(false);
   const readError = signal(""), sendError = signal("");
-  let loaded = false, reading = false;
+  let loaded = false, reading: Promise<void> | undefined;
   function apply(raw: string) {
     const next = JSON.parse(raw) as ChannelState;
     if (state() && next.sequence < state()!.sequence) return;
@@ -27,13 +27,19 @@ export function createChannel(client: PersonalModule, saveDraft = (key: string, 
     state.set(next);
   }
   async function refresh(sequence?: number) {
-    if (!active() || reading || (sequence === state()?.sequence && state() && !readError())) return;
-    reading = true;
+    if (!active()) return;
+    // A workspace revision may arrive while the previous read is still in flight.
+    // Recheck it against the settled channel state: there may be no further wakeup.
+    while (reading) await reading;
+    if (!active() || (sequence !== undefined && sequence <= (state()?.sequence ?? -1) && !readError())) return;
+    reading = read().finally(() => { reading = undefined; });
+    await reading;
+  }
+  async function read() {
     try {
       apply(await client.channelRead());
       readError.set("");
     } catch (e) { readError.set(String(e)); }
-    finally { reading = false; }
   }
   async function open() {
     if (!loaded) {
