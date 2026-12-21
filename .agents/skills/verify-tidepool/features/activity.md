@@ -1,10 +1,10 @@
 # Agent profile and library
 
-Click the avatar labelled `打开事项面板`. Confirm the assistant’s name, engine summary and library are visible without an activity tab or task history. Scheduled tasks appear when configured.
+Click the avatar labelled `打开助手面板`. Confirm the assistant’s name, engine summary and library are visible without an activity tab or task history. Scheduled tasks appear when configured.
 
 ## Tasks
 
-Open a task from its chat message or workspace search, expand `查看执行记录 ›`, then close the panel. Leave any real pending approvals untouched.
+Check the assignee, title and status on a chat task card. Click it with the panel closed and again with the library selected. Neither click should change the panel. Search for its title and confirm the chat scrolls to the card. Leave any real pending approvals untouched.
 
 ## Library
 

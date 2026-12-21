@@ -110,7 +110,7 @@ test("dragging either divider can fold the panel and both can reopen", async () 
   await app.waitFor("id:task-panel", { state: "gone" });
   await app.press("id:avatar");
   await app.waitFor("id:task-panel");
-  await app.press("关闭事项面板");
+  await app.press("关闭助手面板");
   await app.waitFor("收起侧栏");
 });
 
@@ -122,7 +122,7 @@ test("713pt window temporarily uses the rail while tasks are open", async () => 
   await app.setViewport(713, 680);
   await app.waitFor("展开侧栏");
   expect(app.shows("id:task-panel")).toBe(true);
-  await app.press("关闭事项面板");
+  await app.press("关闭助手面板");
   await app.waitFor("收起侧栏");
 });
 
@@ -179,4 +179,27 @@ test("new agent respects composition and dialogs and preserves drafts", async ()
   await app.keyboard.press("escape");
   await app.waitFor("id:identity-name", { state: "gone" });
   expect(app.value("id:composer")).toBe("保留草稿");
+});
+
+test("opening or clearing workspace search shows the roster without a search request", async () => {
+  const queries: string[] = [];
+  const app = await open("./App.tsx", {
+    platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 680, height: 460,
+    modules: { "personal/native": {
+      "Personal.workspaceSearch": (query: string) => { queries.push(query); return []; },
+    } },
+  });
+  await app.waitFor("id:agent-阿青");
+  await app.press("搜索工作区");
+  await app.waitFor("id:search-agent-阿青");
+  await app.type("id:agent-search-input", "xyz");
+  await app.waitFor("没有找到匹配的结果");
+  await app.clear("id:agent-search-input");
+  await app.waitFor("id:search-agent-小满");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:agent-search", { state: "gone" });
+  await app.keyboard.press("mod+k");
+  await app.waitFor("id:search-agent-阿青");
+  expect(queries.includes("xyz")).toBe(true);
+  expect(queries.some(query => !query.trim())).toBe(false);
 });
