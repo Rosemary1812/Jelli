@@ -15,7 +15,7 @@ for (const width of [1000, 480]) {
     await app.press("编辑助手");
     expect(app.value("id:identity-name")).toBe(original);
     const animal = width === 480 ? "章鱼" : "鳐鱼";
-    const color = width === 480 ? "珊瑚" : "海蓝";
+    const color = width === 480 ? "橙色" : "海蓝";
     await app.press(color);
     await app.press(animal);
     await app.press("保存");

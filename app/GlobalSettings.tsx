@@ -101,7 +101,7 @@ export function GlobalSettings(p: { channelEnabled: boolean; setChannelEnabled: 
     finally { savingChannel.set(false); }
   }
   const width = () => Math.min(764, p.viewport.width - 24);
-  const height = () => Math.min(480, p.viewport.height - 28);
+  const height = () => Math.min(s.section() === "engines" ? 640 : 480, p.viewport.height - 28);
   const segments = () => ({ ...row, flexWrap: "wrap" as const, alignSelf: "flex-start" as const, backgroundColor: c.well, borderRadius: 11, padding: 3, gap: 0 });
   const compact = () => width() < 580;
   return <Dialog testID="app-settings" accessibilityLabel={t("水母设置", "Jelli settings")} onOpenChange={e => { if (!e.open) s.close(); }}

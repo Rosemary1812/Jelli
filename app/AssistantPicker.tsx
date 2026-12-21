@@ -30,6 +30,7 @@ export function AssistantPicker(p: {
   const initial: Selection = { engine: "", kernel: p.kernel, name: kernelLabels[p.kernel] ?? p.kernel,
     model: "", provider: "", label: "", overrideModel: false };
   const chosen = signal(initial), engines = signal<Engine[]>([]), models = signal<Model[]>([]);
+  const mainDisabled = signal(false);
   const loading = signal(false), problem = signal(""), scanFailed = signal(false);
   let active = true, generation = 0;
   cleanup(() => { active = false; });
@@ -46,10 +47,12 @@ export function AssistantPicker(p: {
     try {
       const list = await p.client.localEngines();
       const settings = await main;
-      if (active) engines.set(list.filter(e => e.kernel === "custom"
-        ? !(p.kernel === "custom" && e.command === settings?.acpCommand && e.name === settings.acpName
-          && JSON.stringify(e.args) === JSON.stringify(settings.acpArgs))
-        : e.detected && e.kernel !== p.kernel));
+      if (!active) return;
+      const isMain = (e: Engine) => e.kernel === p.kernel && (e.kernel !== "custom" ||
+        (e.command === settings?.acpCommand && e.name === settings.acpName &&
+          JSON.stringify(e.args) === JSON.stringify(settings.acpArgs)));
+      mainDisabled.set(list.some(e => isMain(e) && !e.enabled));
+      engines.set(list.filter(e => e.enabled && (e.kernel === "custom" || e.detected) && !isMain(e)));
     } catch { if (active) scanFailed.set(true); }
   }
   void discover();
@@ -89,7 +92,8 @@ export function AssistantPicker(p: {
     select({ ...chosen(), overrideModel: true, model: m?.id ?? "", label: m?.label ?? "", provider: m?.provider ?? "" });
     p.expand(false);
   }
-  const summary = () => chosen().label || chosen().model || t("默认模型", "Default model");
+  const disabled = () => mainDisabled() && !chosen().engine;
+  const summary = () => disabled() ? t("已停用", "Disabled") : chosen().label || chosen().model || t("默认模型", "Default model");
   return <If when={p.expanded} else={
     <Button testID="create-engine" accessibilityLabel={chosen().name + " · " + summary()} disabled={p.saving}
       onPress={() => { p.expand(true); void load(); }}
@@ -111,7 +115,7 @@ export function AssistantPicker(p: {
       </View>
       <View style={{ ...row, flex: 1, alignItems: "stretch" }}>
         <Scroll style={{ width: "45%" }}>
-          <EngineOption id="create-main" brand={p.kernel} label={chosen().engine ? initial.name : chosen().name}
+          <EngineOption id="create-main" brand={p.kernel} label={mainDisabled() ? initial.name + t(" · 已停用", " · Disabled") : (chosen().engine ? initial.name : chosen().name)} disabled={mainDisabled()}
             selected={!chosen().engine} press={() => switchTo()} />
           <Each of={engines()} key={e => e.id}>{e =>
             <EngineOption id={"create-kernel-" + e().id} brand={e().kernel} label={e().name}
@@ -120,7 +124,7 @@ export function AssistantPicker(p: {
           <If when={scanFailed()}><Text style={{ fontSize: 12, color: muted() }}>{t("其他内核读取失败", "Could not load other engines")}</Text></If>
         </Scroll>
         <Scroll style={{ flex: 1 }}>
-          <EngineOption id="create-default" label={t("默认模型", "Default model")} selected={!chosen().model} press={() => choose()} />
+          <EngineOption id="create-default" disabled={disabled()} label={t("默认模型", "Default model")} selected={!chosen().model} press={() => choose()} />
           <If when={loading()}><Text style={{ fontSize: 12, color: muted() }}>{t("正在读取模型…", "Loading models…")}</Text></If>
           <If when={problem()}>
             <Text style={{ fontSize: 12, color: muted(), numberOfLines: 3 }}>{localizeError(problem())}</Text>

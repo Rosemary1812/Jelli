@@ -76,8 +76,15 @@ impl Personal {
         blocking(move || serde_json::from_value(request("workspace_search", json!({"query": query}))?)
             .map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?
     }
+    pub async fn set_engine_enabled(id: String, enabled: bool) -> Result<(), String> {
+        call("set_engine_enabled", json!({"id": id, "enabled": enabled})).await
+    }
     pub async fn local_engines() -> Result<Vec<LocalEngine>, String> {
         blocking(|| serde_json::from_value(request("local_engines", json!({}))?).map_err(|e| e.to_string()))
+            .await.map_err(|e| e.to_string())?
+    }
+    pub async fn engine_metadata(id: String) -> Result<personal::EngineMetadata, String> {
+        blocking(move || serde_json::from_value(request("engine_metadata", json!({"id": id}))?).map_err(|e| e.to_string()))
             .await.map_err(|e| e.to_string())?
     }
     pub async fn diagnose_local_engine(id: String) -> Result<(), String> {

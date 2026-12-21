@@ -82,6 +82,16 @@ class ConnectionTest(unittest.TestCase):
         self.assertEqual(json.loads(proc.stdout), ['codex', 'claude', 'pi'])
         self.assertFalse(self.pid.exists())
 
+    def test_metadata_distinguishes_authentication_from_installation(self):
+        for kernel, mode, auth in [('codex', 'codex', 'authenticated'), ('codex', 'no-login', 'required'),
+                                   ('claude', 'claude', 'authenticated'), ('pi', 'pi', '')]:
+            with self.subTest(kernel=kernel, mode=mode):
+                info = json.loads(self.check(kernel, mode=mode, action='metadata').stdout)
+                self.assertEqual(info, dict(account='', plan='', auth=auth, version=''))
+        self.pid.unlink(missing_ok=True)
+        self.assertNotEqual(self.check('custom', action='metadata').returncode, 0)
+        self.assertFalse(self.pid.exists())
+
     def test_supported_handshakes(self):
         for kernel in ('codex', 'claude', 'pi', 'custom'):
             with self.subTest(kernel=kernel):

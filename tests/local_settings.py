@@ -9,10 +9,13 @@ from agent_workspace import ROOT, connect_assistant, until
 from local_setup import rejected, running
 
 
-def turn(rpc, turn_id):
+def turn(rpc, turn_id, disable=None):
     rpc('chat', id=turn_id, text='permission check')
     approval = until(lambda: next((p for p in rpc('snapshot')['approvals'] if p['status'] == 'pending'), None),
                      'ACP permission', 10)
+    if disable:
+        rpc('set_engine_enabled', id=disable, enabled=False)
+        rejected(rpc, 'diagnose_local_engine', id=disable)
     rpc('approval', id=approval['id'], decision='decline')
     until(lambda: rpc('snapshot')['main_status'] == 'idle', 'finished turn', 10)
 
@@ -45,13 +48,20 @@ def test():
             turn(rpc, 'reported')
             first, = rpc('local_usage')
             assert (first['engine'], first['input'], first['output'], first['total'], first['scope']) == ('自定义 ACP · Local peer', '15', '0', '15', 'turn')
-            turn(rpc, 'resumed')
+            turn(rpc, 'resumed', disable=key)
+            assert not lookup()['enabled']
+            rejected(rpc, 'engine_models', **cfg)
+            rejected(rpc, 'engine_metadata', id=key)
             usage = rpc('local_usage')
             assert sorted((r['total'], r['scope']) for r in usage) == [('15', 'turn'), ('15', 'unconfirmed')]
         with running(home) as rpc:
             saved, = (p for p in rpc('local_engines') if p['kernel'] == 'custom')
             assert (saved['id'], saved['args'], saved['model']) == (key, profile['args'], 'test')
             assert rpc('local_usage') == usage
+            assert not saved['enabled']
+            rejected(rpc, 'connect_agent', **cfg)
+            rpc('set_engine_enabled', id=key, enabled=True)
+            rpc('diagnose_local_engine', id=key)
             rpc('save_local_engine', **{**profile, 'id': key, 'name': 'Updated'})
             assert rpc('snapshot')['settings']['acp_name'] == 'Local peer'
             turn(rpc, 'unreported')

@@ -38,6 +38,10 @@ pub fn discover(settings: &Settings) -> Result<Vec<String>, String> {
     serde_json::from_value(run("discover", settings, &serde_json::json!(settings))?).map_err(|e| e.to_string())
 }
 
+pub fn metadata(settings: &Settings) -> Result<Value, String> {
+    run("metadata", settings, &serde_json::json!(settings))
+}
+
 pub fn probe(settings: &Settings) -> Result<(), String> {
     run("probe", settings, &serde_json::json!(settings)).map(|_| ())
 }

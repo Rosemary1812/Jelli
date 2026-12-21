@@ -33,3 +33,31 @@ test("switch engines, save a model and its effort, then cancel a draft change", 
   await app.press("id:engine-cancel");
   await app.waitFor("id:engine-dialog", { state: "gone" });
 }, 30000);
+
+test("manage installed engines without erasing a successful test on rescan", async () => {
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, reducedMotion: true });
+  await app.waitFor("id:agent-roster");
+  await app.press("设置");
+  await app.press("本机引擎");
+  await app.waitFor("id:engine-row-pi");
+  await app.press("id:engine-toggle-pi");
+  await app.waitFor("id:engine-row-pi >> 已停用");
+  await app.press("关闭应用设置");
+  await app.press("设置");
+  await app.press("本机引擎");
+  await app.waitFor("id:engine-row-pi >> 已停用");
+  await app.press("id:engine-toggle-pi");
+  await app.waitFor("id:engine-row-pi >> 已安装");
+  await app.press("id:engine-row-pi");
+  await app.press("id:engine-test");
+  await app.waitFor("连接可用");
+  await app.press("重新扫描");
+  await app.waitFor("扫描中…", { state: "gone" });
+  await app.waitFor("id:engine-row-pi >> 连接可用");
+  await app.press("id:engine-add");
+  await app.press("添加自定义 ACP 引擎");
+  await app.waitFor("保存连接");
+  await app.press("取消编辑");
+  await app.press("返回引擎列表");
+  await app.waitFor("id:engine-row-pi");
+}, 30000);
