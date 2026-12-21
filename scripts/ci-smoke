@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Requires cargo build -p jelli and the pinned NSH CLI.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+# Resolve Rust paths before replacing HOME for the test client and daemon.
+source scripts/rust-env
+python3 -B - <<'PY'
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path("tests").resolve()))
+from agent_workspace import connect_assistant
+from local_setup import custom, running
+
+with tempfile.TemporaryDirectory(prefix="jelli-smoke-") as folder:
+    workspace = Path(folder) / "workspace"
+    workspace.mkdir()
+    os.environ.update(HOME=folder, JELLI_HOME=str(workspace), PERSONAL_HOME=str(workspace),
+                      JELLI_EXTENSION=str(Path("extensions/coordinator.mjs").resolve()))
+    with running(workspace) as rpc:
+        fresh = rpc("snapshot")
+        if fresh["setup"] != "new":
+            raise RuntimeError("Expected an empty CI workspace")
+        connect_assistant(rpc, custom(fresh["settings"]), "Jelli CI")
+        if rpc("snapshot")["setup"] != "ready":
+            raise RuntimeError("Local ACP fixture setup failed")
+        subprocess.run([".agents/skills/verify-jelli/scripts/smoke-macos"],
+                       stdin=subprocess.DEVNULL, check=True)
+PY
