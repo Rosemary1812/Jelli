@@ -352,9 +352,20 @@ function App(Personal: typeof native = native) {
     }
   }
   // One outstanding long poll per window. A direct action never queues behind it.
+  const hidden = computed(() => {
+    const win = window.state();
+    return !!win && (!win.visible || win.minimized);
+  });
   let wake: ReturnType<typeof setTimeout> | undefined;
   async function watch() {
+    wake = undefined;
     if (!mounted) return;
+    if (hidden()) {
+      // A notification click can still bring this window back to a specific message.
+      wake = setTimeout(watch, 5000);
+      void checkRoute();
+      return;
+    }
     let delay = 32;
     // The next wait uses the installed page's revision. Any changes during
     // navigation wake it immediately, including after cancellation or failure.
@@ -367,7 +378,7 @@ function App(Personal: typeof native = native) {
       } else {
         const revision = await Personal.waitForChange(current.sequence);
         if (mounted && !deferPolling()) {
-          if (revision !== state()?.sequence) await refresh();
+          if (revision !== state()?.sequence && !hidden()) await refresh();
           else void checkRoute();
         }
       }
@@ -391,6 +402,11 @@ function App(Personal: typeof native = native) {
     cleanup(() => clearInterval(timer));
   } else {
     cleanup(() => { if (wake !== undefined) clearTimeout(wake); });
+    effect(() => {
+      if (hidden() || wake === undefined) return;
+      clearTimeout(wake);
+      wake = setTimeout(watch, 0);
+    });
     const focused = computed(() => window.state()?.focused);
     effect(() => { if (focused()) void checkRoute(); });
   }
