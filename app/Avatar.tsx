@@ -1,5 +1,5 @@
 import { marinePaint } from "./marine-paint";
-import { Canvas, Image, computed, effect, Path2D, reduceMotion, signal, View } from "nsh";
+import { Canvas, Image, computed, effect, linkedSignal, Path2D, reduceMotion, signal, View } from "nsh";
 import { currentWindow } from "nsh/desktop";
 import { avatarLabels, type AvatarState } from "./avatar-state";
 import { createAvatarMotion } from "./avatar-art";
@@ -62,18 +62,22 @@ export function photoPose(state: AvatarState, ms: number) {
 function PhotoAvatar(props: { avatar: AvatarProps; fail: (path: string) => void }) {
   const p = props.avatar;
   const window = currentWindow();
-  const elapsed = signal(0);
   const live = computed(() => !p.static && !reduceMotion() && (window.state()?.visible ?? true) && !(window.state()?.minimized ?? false));
-  let started = Date.now(), previous = p.state;
+  const state = computed(() => p.state);
+  const gesture = computed(() => {
+    const kind = state();
+    const limit = kind === "failed" ? shakeDuration : kind === "waiting" ? 320 :
+      kind === "thinking" || kind === "responding" || kind === "working" ? Infinity : 0;
+    return { started: Date.now(), limit };
+  });
+  // Resume at the current pose. A finished gesture never restarts its clock.
+  const elapsed = linkedSignal(() => {
+    const { started, limit } = gesture();
+    return live() ? Math.min(Date.now() - started, limit) : 0;
+  });
   effect(() => {
-    const state = p.state;
-    if (previous !== state) { previous = state; started = Date.now(); }
-    if (!live()) { elapsed.set(0); return; }
-    const limit = state === "failed" ? shakeDuration : state === "waiting" ? 320 :
-      state === "thinking" || state === "responding" || state === "working" ? Infinity : 0;
-    const age = Date.now() - started;
-    elapsed.set(Math.min(age, limit));
-    if (age >= limit) return;
+    const { started, limit } = gesture();
+    if (!live() || Date.now() - started >= limit) return;
     const stop = subscribe(now => {
       elapsed.set(Math.min(now - started, limit));
       if (now - started >= limit) stop();
@@ -103,17 +107,15 @@ function MarineAvatar(props: { avatar: AvatarProps }) {
   const p = props.avatar;
   const pointer = signal<Point | undefined>(undefined), window = currentWindow();
   const target = () => p.pauseIdle ? p.rosterPointer : pointer() ?? (p.engaged ? { x: .6, y: -.5 } : undefined);
-  const gaze = signal({ x: 0, y: 0, attention: 0 });
+  const enabled = computed(() => !p.static && !reduceMotion() && (window.state()?.visible ?? true) && !(window.state()?.minimized ?? false));
+  // A resting gaze lets an idle avatar sleep, so only external pauses reset the gaze.
+  const gaze = linkedSignal(() => { enabled(); return { x: 0, y: 0, attention: 0 }; });
   const awake = computed(() => !p.pauseIdle || p.state !== "idle" || !!target() || gaze().attention > 0);
-  const live = computed(() => !p.static && awake() && !reduceMotion() && (window.state()?.visible ?? true) && !(window.state()?.minimized ?? false));
-  const elapsed = signal(0);
+  const live = computed(() => enabled() && awake());
+  const elapsed = linkedSignal(() => { live(); return 0; });
   const motion = createAvatarMotion(p.state);
   effect(() => {
-    if (!live()) {
-      elapsed.set(0);
-      gaze.set({ x: 0, y: 0, attention: 0 });
-      return;
-    }
+    if (!live()) return;
     let previous = Date.now();
     return subscribe(now => {
       const dt = Math.max(0, now - previous);

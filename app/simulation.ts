@@ -121,9 +121,12 @@ export function createSimulation(scene: string): PersonalModule {
       if (scene === "审批断线" && sequence === 1) { offline = true; sequence++; }
       return result;
     },
+    desktopSnapshot: unsupported, threadPage: unsupported, waitForChange: unsupported,
     async notificationRoute() { return ""; },
     draft: key => drafts.get(key) ?? "",
     saveDraft(key, text) { drafts.set(key, text); },
+    async flushDrafts() {},
+    flushDraftsSync() {},
     async setDefaultAgentPermission(mode) { defaultAgentPermission = mode; sequence++; },
     async setPermission(id, mode) { permissions.set(id, mode); sequence++; },
     approveForSession: unsupported,

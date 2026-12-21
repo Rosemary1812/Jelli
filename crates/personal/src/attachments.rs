@@ -131,7 +131,7 @@ impl Workspace {
                 .get(owner_id)
                 .map(|m| m.settings.name.clone())
                 .unwrap_or_default();
-            for msg in &member.messages {
+            for msg in member.messages.iter() {
                 // A cross-agent file delivery also appears in the owner's conversation.
                 // Prefer the task's original record for workspace and task searches.
                 if member.owner_id.is_empty() && session_filter.is_none()

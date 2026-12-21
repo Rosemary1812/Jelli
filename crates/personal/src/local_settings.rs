@@ -228,7 +228,7 @@ impl Workspace {
         let mut rows = vec![];
         for member in self.members.values() {
             rows.extend(member.usage.values().map(TurnUsage::row));
-            for message in &member.messages {
+            for message in member.messages.iter() {
                 if message.role == "assistant"
                     && message
                         .id

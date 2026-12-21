@@ -2,17 +2,10 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
-if ! command -v cargo >/dev/null; then
-  export CARGO_HOME="${PERSONAL_CARGO_HOME:-/Users/lulingxi/Coding/ContactSheet/.tools/cargo}"
-  export RUSTUP_HOME="${PERSONAL_RUSTUP_HOME:-/Users/lulingxi/Coding/ContactSheet/.tools/rustup}"
-  export PATH="$CARGO_HOME/bin:$PATH"
-fi
-export RUSTUP_TOOLCHAIN=stable
-export MACOSX_DEPLOYMENT_TARGET=14.0
+source "$root/scripts/rust-env"
 export PERSONAL_HOME="${PERSONAL_HOME:-$root/.local/workspace-data}"
 export PERSONAL_EXTENSION="$root/extensions/coordinator.mjs"
-export PATH="/Users/lulingxi/.local/share/fnm/node-versions/v22.23.2/installation/bin:$PATH"
-cli="${NSH_BIN:-/Users/lulingxi/Coding/ContactSheet/toolchain/nsh/target/debug/nsh}"
+cli="${NSH_BIN:-$root/toolchain/nsh/target/debug/nsh}"
 action="${1:-run}"
 shift $(( $# > 0 ? 1 : 0 ))
 case "$action" in

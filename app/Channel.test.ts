@@ -62,3 +62,27 @@ test("channel confirms the exact pending workspace request using its original ow
   expect(received).toEqual(["main-channel", "approve-1", "false"]);
   expect(ch.state()!.approvals).toEqual([]);
 });
+
+test("a newer revision during a pending channel read gets applied without an extra poll", async () => {
+  const client = createSimulation("会话");
+  let release!: (value: string) => void;
+  let calls = 0;
+  client.channelRead = () => ++calls === 1 ? new Promise(resolve => { release = resolve; }) : Promise.resolve(data(8));
+  const ch = createChannel(client);
+  const pending = ch.open();
+  const refresh = ch.refresh(8);
+  release(data(7));
+  await Promise.all([pending, refresh]);
+  expect(ch.state()?.sequence).toBe(8);
+  expect(calls).toBe(2);
+});
+
+test("a pending read covering all queued workspace changes is reused", async () => {
+  const client = createSimulation("会话");
+  let calls = 0;
+  client.channelRead = async () => { calls++; return data(9); };
+  const ch = createChannel(client);
+  await Promise.all([ch.open(), ch.refresh(7), ch.refresh(8), ch.refresh(9)]);
+  expect(ch.state()?.sequence).toBe(9);
+  expect(calls).toBe(1);
+});

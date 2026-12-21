@@ -1,3 +1,5 @@
+mod drafts;
+use drafts::DRAFTS;
 use nsh_core::prelude::*;
 use personal::{EngineModel, LocalEngine, Settings, Snapshot, UsageRow, request};
 use serde_json::{Value, json};
@@ -15,6 +17,14 @@ pub struct AssistantEngine {
     pub provider: String,
 }
 
+#[derive(JsObject)]
+pub struct HistoryCursor {
+    pub sequence: u32,
+    pub start: u32,
+    pub end: u32,
+    pub epoch: u32,
+}
+
 /// Native access to the local Personal coordinator.
 #[module]
 pub struct Personal;
@@ -26,7 +36,7 @@ impl Personal {
             let executable = std::env::current_exe().map_err(|e| e.to_string())?;
             let bin = executable.parent().ok_or("找不到客户端目录")?;
             let daemon = bin.join("personal-daemon");
-            if request("snapshot", json!({})).is_ok_and(|state| personal::compatible_daemon(&state)) {
+            if request("snapshot", json!({"probe":true})).is_ok_and(|state| personal::compatible_daemon(&state)) {
                 return Ok(());
             }
             if let Some(dev_daemon) = std::env::var_os("PERSONAL_DAEMON") {
@@ -58,6 +68,38 @@ impl Personal {
         .await
         .map_err(|e| e.to_string())?
     }
+    /// Wait on the workspace version, independently of user-initiated reads.
+    pub async fn wait_for_change(sequence: u32) -> Result<u32, String> {
+        blocking(move || {
+            serde_json::from_value(request("snapshot_wait", json!({"knownSequence": sequence}))?)
+                .map_err(|e| e.to_string())
+        }).await.map_err(|e| e.to_string())?
+    }
+
+    /// Retrieve one older page of a quoted conversation at the same history revision.
+    pub async fn thread_page(
+        agent_id: String, root: String, epoch: u32, before: u32,
+    ) -> Result<Option<personal::ThreadPage>, String> {
+        blocking(move || {
+            let args = json!({"agentId": agent_id, "root": root, "epoch": epoch, "before": before});
+            serde_json::from_value(request("thread_page", args)?).map_err(|e| e.to_string())
+        }).await.map_err(|e| e.to_string())?
+    }
+
+    /// Return only changes since the cursor or a page of earlier messages.
+    pub async fn desktop_snapshot(
+        agent_id: String, older: bool, anchor: String, cursor: Option<HistoryCursor>,
+    ) -> Result<Option<personal::DesktopPage>, String> {
+        blocking(move || {
+            let mut args = json!({"agentId": agent_id, "includeExchanges": true, "desktop": true, "older": older, "anchor": anchor});
+            if let Some(c) = cursor {
+                args["knownSequence"] = json!(c.sequence);
+                args["cursor"] = json!({"start":c.start, "end":c.end, "epoch":c.epoch});
+            }
+            serde_json::from_value(request("snapshot", args)?).map_err(|e| e.to_string())
+        }).await.map_err(|e| e.to_string())?
+    }
+
     /// Enable or disable the experimental decision channel in this workspace.
     pub async fn channel_set_enabled(enabled: bool) -> Result<(), String> {
         call("channel_set_enabled", json!({"enabled": enabled})).await
@@ -199,19 +241,11 @@ impl Personal {
         call(method, args).await
     }
 
-    /// Consume a local notification once its chat message is available.
-    pub async fn notification_route() -> Result<String, String> {
-        blocking(|| {
-            let path = personal::data_dir().join("notification-route.json");
-            let Ok(data) = std::fs::read_to_string(&path) else {return Ok(String::new())};
-            let route: Value = serde_json::from_str(&data).map_err(|e|e.to_string())?;
-            let state = request("snapshot",json!({"agentId":route["agent"]}))?;
-            if !state["messages"].as_array().is_some_and(|messages| messages.iter().any(|m|m["id"]==route["message"])) {
-                return Ok(String::new());
-            }
-            std::fs::remove_file(path).map_err(|e|e.to_string())?;
-            Ok(data)
-        }).await.map_err(|e|e.to_string())?
+    /// Claim the file atomically. A new click can arrive during the snapshot
+    /// read and must not be removed when the first navigation completes.
+    pub async fn notification_route(acknowledged: String) -> Result<String, String> {
+        blocking(move || notification_route(&personal::data_dir(), &acknowledged))
+            .await.map_err(|e| e.to_string())?
     }
     /// Resolve a stored avatar ID under the local data directory.
     pub fn avatar_path(id: String) -> String {
@@ -365,17 +399,23 @@ impl Personal {
     }
     /// Restore a draft from the private data directory.
     pub fn draft(key: String) -> String {
-        std::fs::read_to_string(personal::data_dir().join(format!("draft-{}.txt", safe_key(&key))))
-            .unwrap_or_default()
+        DRAFTS.read(draft_path(&key))
     }
-    /// Persist a draft without submitting it.
-    pub fn save_draft(key: String, text: String) -> Result<(), String> {
-        std::fs::write(
-            personal::data_dir().join(format!("draft-{}.txt", safe_key(&key))),
-            text,
-        )
-        .map_err(|e| e.to_string())
+    /// Stage an edit for the next background flush. Reads see it immediately.
+    pub fn save_draft(key: String, text: String) {
+        DRAFTS.stage(draft_path(&key), text);
     }
+    /// Persist pending edits without blocking the input handler.
+    pub async fn flush_drafts() -> Result<(), String> {
+        blocking(|| DRAFTS.flush()).await.map_err(|e| e.to_string())?
+    }
+    /// Drain pending edits before the window runtime is disposed.
+    pub fn flush_drafts_sync() -> Result<(), String> {
+        DRAFTS.flush()
+    }
+}
+fn draft_path(key: &str) -> std::path::PathBuf {
+    personal::data_dir().join(format!("draft-{}.txt", safe_key(key)))
 }
 fn stored_media(path: &str) -> Result<std::path::PathBuf, String> {
     let path = std::path::Path::new(path).canonicalize().map_err(|_| "找不到此文件，可能已移走或删除")?;
@@ -393,6 +433,28 @@ fn ensure(mut command: std::process::Command) -> Result<(), String> {
         Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
     }
 }
+fn notification_route(root: &std::path::Path, acknowledged: &str) -> Result<String, String> {
+    use std::fs;
+    let pending = root.join("notification-route.pending");
+    if !acknowledged.is_empty() {
+        if fs::read_to_string(&pending).as_deref().ok() == Some(acknowledged) {
+            fs::remove_file(pending).map_err(|e| e.to_string())?;
+        }
+        return Ok(String::new());
+    }
+    // A newer click supersedes a pending destination that never became available.
+    if let Err(error) = fs::rename(root.join("notification-route.json"), &pending)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(error.to_string());
+    }
+    match fs::read_to_string(pending) {
+        Ok(data) => Ok(data),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 fn safe_key(key: &str) -> String {
     key.chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
@@ -411,4 +473,20 @@ mod genui;
 #[native_components(macos)]
 fn components(components: &nsh_platform_macos::Components) {
     genui::register(components);
+}
+
+#[test]
+fn a_new_notification_survives_acknowledging_the_previous_click() {
+    let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir(&root).unwrap();
+    let file = root.join("notification-route.json");
+    std::fs::write(&file, "first").unwrap();
+    assert_eq!(notification_route(&root, "").unwrap(), "first");
+    assert_eq!(notification_route(&root, "").unwrap(), "first");
+    std::fs::write(&file, "second").unwrap();
+    notification_route(&root, "first").unwrap();
+    assert_eq!(notification_route(&root, "").unwrap(), "second");
+    notification_route(&root, "second").unwrap();
+    assert_eq!(notification_route(&root, "").unwrap(), "");
+    std::fs::remove_dir(root).unwrap();
 }

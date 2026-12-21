@@ -1,0 +1,17 @@
+# Sourced by the development and preview scripts.
+if [[ -n "${PERSONAL_CARGO_HOME:-}" ]]; then export CARGO_HOME="$PERSONAL_CARGO_HOME"; fi
+if [[ -n "${PERSONAL_RUSTUP_HOME:-}" ]]; then export RUSTUP_HOME="$PERSONAL_RUSTUP_HOME"; fi
+
+if [[ -n "${CARGO_HOME:-}" && -x "$CARGO_HOME/bin/cargo" ]]; then
+  export PATH="$CARGO_HOME/bin:$PATH"
+elif ! command -v cargo >/dev/null; then
+  if [[ -x "$HOME/.cargo/bin/cargo" ]]; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+  elif [[ -x "$HOME/Coding/ContactSheet/.tools/cargo/bin/cargo" ]]; then
+    # Older checkouts shared a local rustup installation with ContactSheet.
+    legacy_tools="$HOME/Coding/ContactSheet/.tools"
+    export CARGO_HOME="${CARGO_HOME:-$legacy_tools/cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$legacy_tools/rustup}"
+    export PATH="$legacy_tools/cargo/bin:$PATH"
+  fi
+fi
+export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-stable}" MACOSX_DEPLOYMENT_TARGET=14.0

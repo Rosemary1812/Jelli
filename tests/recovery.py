@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the real daemon with deterministic protocol faults, without model calls."""
+from legacy_workspace import write_legacy_workspace
 import hashlib
 import json
 import os
@@ -356,7 +357,7 @@ class ProtocolFaults(unittest.TestCase):
         with sqlite3.connect(self.home / "personal.sqlite") as db:
             data = json.loads(db.execute("select body from agents_workspace").fetchone()[0])
             data.pop("uncertain_dirs", None)
-            db.execute("update agents_workspace set body=?", (json.dumps(data),))
+            write_legacy_workspace(db, data)
         self.start("complete")
         self.check_unknown(tid)
 

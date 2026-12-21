@@ -1,5 +1,6 @@
 """Exercise migration, compatibility clients, revisions and forgetting through the real daemon."""
 from contextlib import contextmanager
+from legacy_workspace import write_legacy_workspace
 import json
 import os
 from pathlib import Path
@@ -49,7 +50,7 @@ def test(root):
         member = state['members'][owner]
         member['settings'].update(name='摄影助手', duty=old_duty, kernel='pi')
         member['memories'] = [{'id':'imported-id', 'text':old_memory, 'source':'archived source'}]
-        db.execute('UPDATE agents_workspace SET body=?',[json.dumps(state)])
+        write_legacy_workspace(db, state)
     directory = root/'agents'/owner
     directory.mkdir(parents=True,exist_ok=True)
     profile = directory/'PROFILE.md'

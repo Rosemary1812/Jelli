@@ -6,6 +6,7 @@ mod events;
 mod exchange;
 mod cli;
 mod debug;
+mod desktop;
 mod messaging;
 mod engine;
 mod login;
@@ -22,6 +23,8 @@ mod presentation;
 mod roster;
 mod routines;
 mod runtime;
+mod storage;
+mod history;
 mod search;
 mod guidance;
 use fs2::FileExt;
@@ -76,6 +79,7 @@ struct ConnectionCheck {
 struct App {
     catalogs: Arc<catalog::Catalogs>,
     db: Arc<Mutex<Database>>,
+    changes: Arc<std::sync::Condvar>,
     root: PathBuf,
     address: String,
     tokens: Arc<Mutex<HashMap<String, String>>>,
@@ -86,25 +90,27 @@ struct App {
 }
 impl App {
     fn edit<T>(&self, f: impl FnOnce(&mut Workspace) -> Result<T, String>) -> Result<T, String> {
-        let mut db = self.db.lock().unwrap();
+        self.edit_locked(&mut self.db.lock().unwrap(), f)
+    }
+    fn edit_locked<T>(
+        &self,
+        db: &mut Database,
+        f: impl FnOnce(&mut Workspace) -> Result<T, String>,
+    ) -> Result<T, String> {
         let mut next = db.state.clone();
         let result = f(&mut next)?;
         next.reconcile_consultations();
         next.sequence = next.sequence.wrapping_add(1);
-        let bytes = serde_json::to_string(&next).map_err(|e| e.to_string())?;
         let mut pending = db.trace.pending();
         let tx=db.conn.unchecked_transaction().map_err(|e|e.to_string())?;
         operations::record(&tx,&db.state,&next,&mut pending).map_err(|e|e.to_string())?;
-        tx.execute(
-                "INSERT OR REPLACE INTO agents_workspace VALUES(1,?1)",
-                [bytes],
-            )
-            .map_err(|e| e.to_string())?;
+        storage::save(&tx, Some(&db.state), &mut next).map_err(|e| e.to_string())?;
         tx.commit().map_err(|e|e.to_string())?;
         db.trace.commit(pending);
         // Both sidebar and tool deletions commit here. Never unlink a file before commit.
         self.cleanup_replaced_avatars(&db.state, &next);
         db.state = next;
+        self.changes.notify_all();
         Ok(result)
     }
     fn approve_workspace(&self, aid: &str, token: &str, method: &str, args: &Value) -> Result<Option<model::Permission>, String> {
@@ -305,7 +311,7 @@ impl App {
             "setup_receipt" => {
                 let key = format!("false:{aid}:{}", required(args, "request_id")?);
                 let db = self.db.lock().unwrap();
-                if let Some(receipt) = db.state.receipts.get(&key)
+                if let Some(receipt) = storage::receipt(&db.conn, &key)?
                     && receipt["method"] == "complete_setup" {
                     if receipt["input"]["initial_args"] != args["initial_args"] {
                         return Err("请求编号已用于其他操作".into());
@@ -335,24 +341,8 @@ impl App {
                 }
                 Ok(json!(true))
             }),
-            "snapshot" => {
-                let db = self.db.lock().unwrap();
-                let mut view = db.state.view(&aid)?;
-                if args["includeExchanges"] == true && engine.is_none() {
-                    db.state.add_exchanges(&mut view);
-                }
-                view.attention = db.state.attention();
-                match documents::legacy_view(&self.root, db.state.member(&aid)?) {
-                    Ok(rows) => view.memories = rows,
-                    Err(error) => {
-                        view.memories.clear();
-                        if view.error.is_empty() { view.error = error; }
-                    }
-                }
-                let mut snapshot = json!(view);
-                snapshot["daemon_protocol"] = json!(personal::DAEMON_PROTOCOL);
-                Ok(snapshot)
-            }
+            "snapshot" => self.read_snapshot(&aid, args),
+            "thread_page" => self.read_thread(&aid, args),
             "present_ui" => self.present_ui(&aid, args),
             "ui_submit" => self.ui_submit(&aid, args),
             "present_pull_request" => self.present_pull_request(&aid, args),
@@ -612,7 +602,7 @@ impl App {
                         .is_some_and(|f| !f.is_empty())
                     {
                         let session = member.session.clone();
-                        if let Some(message) = member.messages.iter_mut().find(|m| m.id == mid) {
+                        if let Some(message) = member.messages.by_id_mut(&mid) {
                             if message.content.is_empty() {
                                 message.content.push(Presentation {
                                     id: id(),
@@ -1026,16 +1016,31 @@ impl App {
             "memory_update" => {
                 let revision = args["revision"].as_str().ok_or("请先调用 memory_read 获取当前 revision")?;
                 let content = args["content"].as_str().ok_or("缺少新的记忆文档")?;
-                let db = self.db.lock().unwrap();
+                let mut db = self.db.lock().unwrap();
                 if engine.is_some() && !db.state.member(&aid)?.owner_id.is_empty() {
                     return Err("独立后台任务不能修改主身份的长期记忆".into());
                 }
-                documents::update_memory(&self.root, db.state.identity_member(&aid)?, revision, content)?;
+                let member = db.state.identity_member(&aid)?;
+                let sequence = db.state.sequence.wrapping_add(1);
+                // Reserve the version first so a rejected DB write cannot leave
+                // a changed document hidden behind an unchanged desktop cursor.
+                let tx = db.conn.unchecked_transaction().map_err(|e| e.to_string())?;
+                storage::write_sequence(&tx, sequence)?;
+                documents::update_memory(&self.root, member, revision, content)?;
+                // The file is authoritative once replaced. Even a failed SQLite
+                // commit must invalidate the live cursor and tell waiters to read.
+                let result = tx.commit();
+                db.state.sequence = sequence;
+                self.changes.notify_all();
+                result.map_err(|e| format!("记忆已保存，工作区版本提交失败：{e}"))?;
                 Ok(json!(true))
             }
             "memory_list" => {
                 let db = self.db.lock().unwrap();
-                Ok(json!(documents::legacy_view(&self.root, db.state.identity_member(&aid)?)?))
+                let member = db.state.identity_member(&aid)?;
+                let (id, memories) = (member.id.clone(), member.memories.clone());
+                drop(db);
+                Ok(json!(documents::legacy_view(&self.root, &id, memories)?))
             }
             "memory_save" | "memory_delete" => Err(
                 "旧版记忆写入接口已停用。请用 memory_read 获取当前文档和 revision，再用 memory_update 保存修改。".into(),
@@ -1215,7 +1220,7 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
         if let Ok(raw) = fs::read(root.join("endpoint.json"))
             && let Ok(endpoint) = serde_json::from_slice::<Endpoint>(&raw)
             && exiting.as_ref() != Some(&endpoint.token)
-            && let Ok(snapshot) = call(&endpoint, "snapshot", json!({}))
+            && let Ok(snapshot) = call(&endpoint, "snapshot", json!({"probe":true}))
         {
             if personal::compatible_daemon(&snapshot) {
                 return Ok(());
@@ -1244,7 +1249,7 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
         .spawn()?;
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {
-        if request("snapshot", json!({})).is_ok_and(|state| personal::compatible_daemon(&state)) {
+        if request("snapshot", json!({"probe":true})).is_ok_and(|state| personal::compatible_daemon(&state)) {
             return Ok(());
         }
         if child.try_wait()?.is_some() || Instant::now() >= deadline {
@@ -1312,16 +1317,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("Pi 登录配置升级失败：{error}");
     }
     let conn = Connection::open(root.join("personal.sqlite"))?;
-    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,session TEXT,task TEXT,schedule TEXT,body TEXT); CREATE TABLE IF NOT EXISTS agents_workspace(id INTEGER PRIMARY KEY, body TEXT NOT NULL);")?;
-    let mut state = match conn.query_row("SELECT body FROM agents_workspace WHERE id=1", [], |r| {
-        r.get::<_, String>(0)
-    }) {
-        Ok(raw) => serde_json::from_str(&raw)?,
-        Err(rusqlite::Error::QueryReturnedNoRows) => Workspace::new(&root),
-        Err(e) => return Err(e.into()),
-    };
-    presentation::restore_legacy_attachments(&root, &mut state);
-    state.recover();
+    let state = storage::open(&conn, &root)?;
     let server = Server::http("127.0.0.1:0").map_err(|e| e.to_string())?;
     let endpoint = Endpoint {
         address: server.server_addr().to_string(),
@@ -1329,6 +1325,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let (scheduler, jobs) = mpsc::sync_channel(1);
     let app = App {
+        changes: Default::default(),
         catalogs: Default::default(),
         scheduler,
         db: Arc::new(Mutex::new(Database { conn, state, trace: debug::Trace::default() })),
@@ -1339,7 +1336,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         controls: Default::default(),
         connections: Default::default(),
     };
-    app.edit(|_| Ok(()))?;
     let tmp = root.join("endpoint.tmp");
     let mut ep = File::create(&tmp)?;
     ep.set_permissions(fs::Permissions::from_mode(0o600))?;
@@ -1386,6 +1382,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .and_then(|approved_creation_mode| app.api(&method, args, Some(&aid), approved_creation_mode));
                 respond(req, result);
             });
+        } else if method == "snapshot_wait" && engine.is_none() {
+            // Never block the incoming request loop while the desktop waits.
+            let app = app.clone();
+            std::thread::spawn(move || respond(req, app.wait_for_change(&request["args"])));
         } else if matches!(method.as_str(),"routine_create"|"routine_set_enabled"|"routine_edit"|"routine_cancel"|"status") {
             let app=app.clone();
             std::thread::spawn(move || {

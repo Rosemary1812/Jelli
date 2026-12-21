@@ -261,18 +261,18 @@ pub fn load(root: &Path, member: &Member) -> Result<Documents, String> {
 
 // Compatibility for old snapshot/list clients. SQLite contributes imported IDs only;
 // a removed Markdown entry can never return through its archived text or source quote.
-pub fn legacy_view(root: &Path, member: &Member) -> Result<Vec<Memory>, String> {
-    let dir = root.join("agents").join(&member.id);
+pub fn legacy_view(root: &Path, id: &str, memories: Vec<Memory>) -> Result<Vec<Memory>, String> {
+    let dir = root.join("agents").join(id);
     let memory = dir.join("MEMORY.md");
     if !memory.exists() {
         return Ok(if dir.join(".initialized").exists() {
             vec![]
         } else {
-            member.memories.clone()
+            memories
         });
     }
     let mut ids = HashMap::new();
-    for item in member.memories.iter().rev() {
+    for item in memories.iter().rev() {
         ids.entry(item.text.replace('\n', " "))
             .or_insert_with(Vec::new)
             .push(&item.id);

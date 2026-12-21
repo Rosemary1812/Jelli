@@ -1,21 +1,25 @@
 import { ActionTip, bindings, Keycaps, keys } from "./Shortcuts";
 import { createSidePanels } from "./SidePanels";
 import { AgentConfirmation, AgentMenu, AgentActions, type AgentChange } from "./AgentMenu";
-import { manualUnread, sidebarAgents, restorePins, restoreReadState, rosterMarker, updateReadState, type ReadState } from "./roster-read";
+import { manualUnread, sidebarAgents, restorePins, restoreReadState, rosterMarker, createReadTracker, type ReadState } from "./roster-read";
 import { createApprovalQueue } from "./approval";
 import { ApprovalQueue, type Decision } from "./ApprovalCard";
 import { permissionChoices } from "./permissions";
 import { t, localizeError } from "./i18n";
 import { Channel } from "./Channel";
+import { scheduleSearch } from "./search-refresh";
+import { createNavigation } from "./navigation";
+import { createThreadHistory } from "./thread-history";
+import { createDraftWriter } from "./draft-writer";
 import { createChannel } from "./channel-state";
-import { groupExchanges, peerOf } from "./exchange-groups";
+import { exchangeTimeline, groupExchanges, peerOf } from "./exchange-groups";
 import { Exchange, ExchangeLink, type ExchangeTarget } from "./Exchange";
 import { sessionProblem } from "./session-problem";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
 import { Storage, Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
 import { Button, Dialog, Input, Popover, Scrollbar, Tooltip } from "nsh/base";
-import { currentWindow, Tray } from "nsh/desktop";
+import { Application, currentWindow, Tray } from "nsh/desktop";
 import { Personal as native } from "personal/native";
 import { MessageRetry } from "./MessageRetry";
 import { AttachmentPreview, Media } from "./Media";
@@ -35,7 +39,7 @@ import { timestamp } from "./sidebar-dates";
 import { AgentLibrary, LibraryFilter, type Filter } from "./AgentLibrary";
 import { avatarState, type AvatarState } from "./avatar-state";
 
-type State = Awaited<ReturnType<typeof native.snapshot>>;
+import { mergePage, recoverRemovedAgent, withContext, type DesktopState as State } from "./desktop-state";
 type Agent = State["agents"][number];
 type Message = State["messages"][number];
 type Settings = State["settings"];
@@ -161,7 +165,6 @@ const lightScrollbar = {
 } as const;
 
 function App(Personal: typeof native = native) {
-  const channel = createChannel(Personal);
   const simulated = Personal !== native;
   const mainAgentId = signal("");
   const appSettings = createGlobalSettings(simulated);
@@ -173,13 +176,15 @@ function App(Personal: typeof native = native) {
   const exchange = signal<ExchangeTarget | null>(null);
   const agentId = signal(""), rosterOpen = signal(false), roster = signal<State["agents"]>([]);
   const state = signal<State | null>(null), notice = signal(""), connectionError = signal(""), panel = signal<Panel>("closed");
+  const drafts = createDraftWriter(Personal, message => notice.set(message));
+  const channel = createChannel(Personal, drafts.save);
   const draft = signal(""), reply = signal<Message | null>(null), replyDraft = signal(""), sending = signal(false);
   const viewport = signal({ width: 1000, height: 780 }), composing = signal(false), avatarFocused = signal(false);
   const { layout, compact, toggleRosterSize, Divider } =
     createSidePanels(() => viewport().width, () => panel() === "profile", rosterOpen, closePanel);
 
   const avatarActivity = computed(() => avatarState(state(), sending(), Boolean(connectionError())));
-  let list: ListRef | undefined, replyList: ScrollRef | undefined, mainInput: InputRef | undefined, replyInput: InputRef | undefined;
+  let list: ListRef | undefined, replyList: ScrollRef | ListRef | undefined, mainInput: InputRef | undefined, replyInput: InputRef | undefined;
   // A virtualized row mounted later while browsing history should appear at rest.
   const arrivals = new Map<string, number>();
   const startupError = signal("");
@@ -187,11 +192,14 @@ function App(Personal: typeof native = native) {
   const developer = createDeveloperTools(state, simulated ? undefined : App);
   const window = currentWindow();
   effect(() => { window.set({ title: simulated ? t("水族馆 · 模拟数据", "Jelli · Sample data") : "Jelli", titleBar: { style: "hidden", height: 42 } }); });
-  if (!simulated) window.on("closePress", () => window.hide());
+  if (!simulated) {
+    window.on("closePress", () => { void drafts.flush(); window.hide(); });
+    cleanup(Application.on("quit", drafts.finish));
+    cleanup(drafts.finish);
+  }
   window.focus();
   if (!simulated) effect(() => { Tray.set({ icon: avatar, tooltip: "Jelli", onClick: () => window.focus(), menu: [{ label: t("打开 Jelli", "Open Jelli"), onSelect: () => window.focus() }, { label: t("停止当前 Agent", "Stop current agent"), onSelect: () => { void act(() => Personal.stop(agentId())); } }, { label: t("退出客户端（后台继续）", "Quit Jelli (keep service running)"), role: "quit" }] }); });
   cleanup(() => { mounted = false; if (!simulated) Tray.set(null); });
-  const read = signal<ReadState | null>(null);
   const pins = signal<string[]>([]);
   const primary = computed(() => roster().find(a => a.id === mainAgentId()));
   const others = computed(() => sidebarAgents(roster(), mainAgentId(), pins()));
@@ -204,10 +212,6 @@ function App(Personal: typeof native = native) {
     if (!simulated) saving = saving.then(() => Storage.setItem(key, JSON.stringify(value)))
       .catch(() => { notice.set(t("侧栏设置未能保存", "Could not save sidebar settings")); });
   }
-  function setRead(next: ReadState) {
-    read.set(next);
-    persist("roster.read.v1.", next);
-  }
   function setPins(next: string[]) {
     pins.set(next);
     persist("roster.pins.v1.", next);
@@ -216,19 +220,14 @@ function App(Personal: typeof native = native) {
     const target = appearance(id);
     if (target && read()?.[id] === manualUnread) setRead({ ...read(), [id]: target.lastIncomingId || "" });
   }
-  effect(() => {
+  const { read, mark: setRead, restore: restoreRead } = createReadTracker(() => {
     const current = state();
-    if (!current?.mainAgentId || current.setup !== "ready") return;
-    if (owner !== (current.rosterId || current.mainAgentId)) return;
-    const previous = read();
-    if (!previous) return;
+    if (!current?.mainAgentId || current.setup !== "ready" || owner !== (current.rosterId || current.mainAgentId)) return;
     const win = window.state();
     const visible = (simulated || (win?.focused && win.visible && !win.minimized)) && !channel.active() && !exchange() && !reply() &&
       !appSettings.section() && !editing() && !change() && panel() === "closed" && !searchOpen() ? current.selectedAgentId : "";
-    const next = updateReadState(previous, current.agents, visible);
-    if (next === previous) return;
-    setRead(next);
-  });
+    return { agents: current.agents, visible };
+  }, value => persist("roster.read.v1.", value));
   // Only reuse snapshots at the current workspace revision (including permissions).
   const recent = new Map<string, State>();
   const positions = new Map<string, { id: string; offset: number }>();
@@ -236,7 +235,7 @@ function App(Personal: typeof native = native) {
     const key = next.rosterId || next.mainAgentId;
     if (key && key !== owner) {
       owner = key;
-      read.set(simulated ? {} : null);
+      restoreRead(simulated ? {} : null);
       pins.set([]);
       if (!simulated) void Promise.all([
         Storage.getItem("roster.read.v1." + key),
@@ -246,7 +245,7 @@ function App(Personal: typeof native = native) {
         const saved = restorePins(savedPins, mainAgentId());
         if (savedPins === JSON.stringify(saved)) pins.set(saved);
         else setPins(saved);
-        read.set(restoreReadState(seen));
+        restoreRead(restoreReadState(seen));
       }).catch(() => { if (mounted && owner === key) notice.set(t("无法读取侧栏设置", "Could not load sidebar settings")); });
     }
     if (next.mainAgentId !== mainAgentId() && pins().includes(next.mainAgentId)) {
@@ -262,62 +261,135 @@ function App(Personal: typeof native = native) {
   async function refresh() {
     if (!started) return;
     if (polling) return polling;
-    const request = readSnapshot().finally(() => { if (polling === request) polling = undefined; });
+    return load(false);
+  }
+  async function loadOlder() {
+    const version = conversationVersion;
+    await polling;
+    if (!mounted || version !== conversationVersion || !state()?.history?.start || polling) return;
+    await load(true);
+  }
+  function load(older: boolean) {
+    const request = readSnapshot(older).finally(() => { if (polling === request) polling = undefined; });
     polling = request;
     return request;
   }
-  async function readSnapshot() {
-    const requested = agentId(), version = conversationVersion;
+  async function readPage(id: string, previous?: State | null, older = false, anchor = ""): Promise<State | null> {
+    if (simulated) return Personal.snapshot(id);
+    const h = previous?.history;
+    const cursor = previous && previous.selectedAgentId === id
+      ? { sequence: previous.sequence, start: h?.start ?? 0, end: h?.end ?? 0, epoch: h?.epoch ?? 0 }
+      : undefined;
+    const page = await Personal.desktopSnapshot(id, older, anchor, cursor);
+    return page ? mergePage(previous, page) : null;
+  }
+  const { visitDestination, deferPolling } = createNavigation();
+  const revision = () => state()?.sequence ?? 0;
+  let routing = false;
+  async function checkRoute() {
+    if (!started || routing) return;
+    const ticket = navigation;
+    const current = () => mounted && !sending() && !searchOpen() && ticket === navigation;
+    if (!current()) return;
+    routing = true;
     try {
-      const next = await Personal.snapshot(requested);
-      if (mounted && version === conversationVersion && requested === agentId() && !(state()?.selectedAgentId === requested && next.sequence < (state()?.sequence ?? 0))) {
-        if (next.channelEnabled) void channel.refresh(next.sequence);
-        else channel.active.set(false);
-        updateRoster(next);
-        if (next.selectedAgentId !== state()?.selectedAgentId) {
-          agentId.set(next.selectedAgentId); draft.set(Personal.draft(next.selectedAgentId));
-        }
-        const previous = state();
-        if (next.sequence !== previous?.sequence || next.selectedAgentId !== previous?.selectedAgentId || next.runningSessionCount !== previous?.runningSessionCount) {
-          if (previous?.selectedAgentId !== next.selectedAgentId || reduceMotion()) arrivals.clear();
-          else {
-            // A second snapshot can arrive before the list has mounted the first send.
-            const now = Date.now();
-            for (const [id, expires] of arrivals) if (expires <= now) arrivals.delete(id);
-            const existing = new Set(previous.messages.map(m => m.id));
-            for (const m of next.messages) {
-              if (!existing.has(m.id) && (!m.replyTo || m.replyTo === reply()?.id)) arrivals.set(m.id, now + 350);
-            }
+      const route = await Personal.notificationRoute("");
+      if (!route || !current()) return;
+      const target = JSON.parse(route) as { agent: string; message: string };
+      const opened = await visitDestination(
+        () => readPage(target.agent, null, false, target.message), revision, current,
+        snapshot => {
+          if (snapshot.selectedAgentId !== target.agent || !snapshot.messages.some(m => m.id === target.message)) return false;
+          openAgent(target.agent, snapshot);
+          window.focus();
+          return revealMessage(target.agent, target.message);
+        },
+      );
+      if (opened) await Personal.notificationRoute(route);
+    } catch (error) { if (mounted) notice.set(String(error)); }
+    finally { routing = false; }
+  }
+  async function readSnapshot(older = false) {
+    const requested = agentId(), version = conversationVersion, previous = state();
+    try {
+      const next = await readPage(requested, previous, older);
+      if (!mounted || version !== conversationVersion || requested !== agentId() || previous !== state()) return;
+      connectionError.set("");
+      if (!next) return;
+      if (next.channelEnabled) void channel.refresh(next.sequence);
+      else channel.active.set(false);
+      updateRoster(next);
+      if (next.selectedAgentId !== previous?.selectedAgentId) {
+        agentId.set(next.selectedAgentId); draft.set(Personal.draft(next.selectedAgentId));
+      }
+      if (older || next.sequence !== previous?.sequence || next.selectedAgentId !== previous?.selectedAgentId || next.runningSessionCount !== previous?.runningSessionCount) {
+        if (older || previous?.selectedAgentId !== next.selectedAgentId || reduceMotion()) arrivals.clear();
+        else if (previous.messages !== next.messages) {
+          // The next update may arrive before the preceding send has mounted.
+          const now = Date.now();
+          for (const [id, expires] of arrivals) if (expires <= now) arrivals.delete(id);
+          const existing = new Set(previous.messages.map(m => m.id));
+          for (const m of next.messages) {
+            if (!existing.has(m.id) && (!m.replyTo || m.replyTo === reply()?.id)) arrivals.set(m.id, now + 350);
           }
-          state.set(next);
         }
-        connectionError.set("");
-        if (!sending()) {
-          const ticket = navigation;
-          const route = await Personal.notificationRoute();
-          if (route && mounted) {
-            const target = JSON.parse(route) as { agent: string; message: string };
-            const snapshot = await Personal.snapshot(target.agent);
-            if (!mounted || sending() || ticket !== navigation) return;
-            openAgent(target.agent, snapshot);
-            revealMessage(target.agent, target.message);
-            window.focus();
-          }
+        state.set(next);
+      }
+      void checkRoute();
+    } catch (e) {
+      const current = () => mounted && version === conversationVersion && requested === agentId() && previous === state();
+      if (!current()) return;
+      const main = requested && previous && await recoverRemovedAgent(previous, e, () => readPage(""));
+      if (!current()) return;
+      if (!main) { connectionError.set(String(e)); return; }
+      navigation++;
+      switchConversation(main);
+      forgetAgent(requested);
+    }
+  }
+  // One outstanding long poll per window. A direct action never queues behind it.
+  let wake: ReturnType<typeof setTimeout> | undefined;
+  async function watch() {
+    if (!mounted) return;
+    let delay = 32;
+    // The next wait uses the installed page's revision. Any changes during
+    // navigation wake it immediately, including after cancellation or failure.
+    if (deferPolling()) { wake = setTimeout(watch, delay); return; }
+    try {
+      const current = state();
+      if (!current || connectionError()) {
+        await refresh();
+        if (!state() || connectionError()) delay = 1000;
+      } else {
+        const revision = await Personal.waitForChange(current.sequence);
+        if (mounted && !deferPolling()) {
+          if (revision !== state()?.sequence) await refresh();
+          else void checkRoute();
         }
       }
+    } catch (e) {
+      if (mounted) connectionError.set(String(e));
+      delay = 1000;
     }
-    catch (e) { if (mounted && version === conversationVersion && requested === agentId()) connectionError.set(String(e)); }
+    if (mounted) wake = setTimeout(watch, delay);
   }
   async function act(work: () => Promise<void>) { notice.set(""); try { await work(); await refresh(); } catch (e) { notice.set(String(e)); } }
   async function start() {
     if (starting) return;
     starting = true; startupError.set("");
-    try { await Personal.start(); if (mounted) { started = true; await refresh(); } }
+    try { await Personal.start(); if (mounted) { started = true; await refresh(); if (!simulated) void watch(); } }
     catch (e) { if (mounted) startupError.set(String(e)); }
     finally { starting = false; }
   }
   void start();
-  const timer = setInterval(() => { void refresh(); }, 350); cleanup(() => clearInterval(timer));
+  if (simulated) {
+    const timer = setInterval(() => { if (!deferPolling()) void refresh(); }, 350);
+    cleanup(() => clearInterval(timer));
+  } else {
+    cleanup(() => { if (wake !== undefined) clearTimeout(wake); });
+    const focused = computed(() => window.state()?.focused);
+    effect(() => { if (focused()) void checkRoute(); });
+  }
   const workspaceBlocked = () => change() || creating() || editing() || engineOpen() || appSettings.section() || composing() || migrating();
   effect(() => {
     if (workspaceBlocked() || (!searchOpen() && !exchange() && !reply() && panel() === "closed")) return;
@@ -344,20 +416,29 @@ function App(Personal: typeof native = native) {
   const chatColumn = signal({ x: 0, width: 640 });
   const width = () => viewport().width >= 1024 ? 768 : 640;
   const busy = () => ["running", "stopping"].includes(state()?.mainStatus ?? "");
-  const cards = computed(() => taskCards(state()));
-  const timeline = computed(() => {
-    const rows = state()?.messages ?? [];
-    if (!rows.some(m => m.exchangeFrom)) return rows;
-    // Remote rows arrive after the local transcript. Keep insertion order for ties.
-    return rows.map(m => ({ m, time: timestamp(m.at) ?? 0 }))
-      .sort((a, b) => a.time - b.time).map(entry => entry.m);
+  const indexed = computed(() => withContext(state()));
+  const cards = computed(() => taskCards(indexed()));
+  const localMessages = computed(() => state()?.messages ?? []);
+  const localWindow = computed(() => {
+    const h = state()?.history;
+    return h?.start ? h.localCount : 0;
   });
-  const transcript = computed(() => timeline().filter(m =>
-    m.text || m.content?.length || (m.role === "user" && ["paused", "unconfirmed", "failed", "interrupted"].includes(m.status)) || cards().has(m.id)
-  ));
-  const grouped = computed(() => groupExchanges(transcript(), agentId()));
+  const timeline = computed(() => exchangeTimeline(localMessages(), localWindow(), m => timestamp(m.at) ?? 0));
+  const visibleMessage = (m: Message) =>
+    m.text || m.content?.length || (m.role === "user" && ["paused", "unconfirmed", "failed", "interrupted"].includes(m.status)) || cards().has(m.id);
+  const exchangeMessages = computed(() => {
+    const older = state()?.history?.context.filter(m => peerOf(m, agentId())) ?? [];
+    const rows = timeline().all.filter(visibleMessage);
+    if (!older.length) return rows;
+    return [...older, ...rows].sort((a, b) => (timestamp(a.at) ?? 0) - (timestamp(b.at) ?? 0));
+  });
+  const grouped = computed(() => groupExchanges(timeline().page.filter(visibleMessage), agentId()));
   const messages = () => grouped().rows;
-  const byId = computed(() => new Map(messages().filter(m => !peerOf(m, agentId())).map(m => [m.id, m])));
+  const threadMessages = computed(() => {
+    const prior = state()?.history?.context ?? [];
+    return prior.length ? [...prior.filter(m => m.text || m.content?.length || cards().has(m.id)), ...messages()] : messages();
+  });
+  const byId = computed(() => new Map(threadMessages().filter(m => !peerOf(m, agentId())).map(m => [m.id, m])));
   // Consecutive replies to one message share the same inline excerpt.
   const excerpts = computed(() => {
     const timeline = messages(), roots = byId();
@@ -366,7 +447,36 @@ function App(Personal: typeof native = native) {
       return original?.text && timeline[i - 1]?.replyTo !== m.replyTo ? [[m.id, original] as const] : [];
     }));
   });
-  const replies = () => messages().filter(m => !peerOf(m, agentId()) && m.replyTo === reply()?.id);
+  const repliesByRoot = computed(() => {
+    const index = new Map<string, Message[]>();
+    const me = agentId();
+    for (const m of messages()) {
+      if (!m.replyTo || peerOf(m, me)) continue;
+      const group = index.get(m.replyTo);
+      if (group) group.push(m);
+      else index.set(m.replyTo, [m]);
+    }
+    return index;
+  });
+  const earlier = createThreadHistory(() => {
+    const root = reply(), h = state()?.history;
+    if (!root || !h?.start || !h.context.some(m => m.id === root.id)) return;
+    return { agent: agentId(), root: root.id, epoch: h.epoch, boundary: h.start,
+      lazy: (repliesByRoot().get(root.id)?.length ?? 0) > 24 };
+  }, Personal.threadPage, () => { void refresh(); }, error => notice.set(error));
+  const threadRows = computed(() => {
+    const root = reply();
+    if (!root) return [];
+    const page = earlier.page();
+    const prior = page?.messages.filter(m => m.text || m.content?.length || cards().has(m.id) ||
+      (m.role === "user" && ["paused", "unconfirmed", "failed", "interrupted"].includes(m.status))) ?? [];
+    const replies = repliesByRoot().get(root.id) ?? [];
+    const first = byId().get(root.id) ?? root;
+    const more = page ? page.start > 0 : earlier.current()?.lazy;
+    return more ? [...prior, ...replies] : [first, ...prior, ...replies];
+  });
+  // Short threads shrink to fit between the dismissal targets. Lists need a bounded viewport.
+  const longThread = computed(() => threadRows().length > 24);
   const tasks = () => [...(state()?.tasks ?? [])].reverse();
   const runningTasks = computed(() => connectionError() ? [] : tasks().filter(t =>
     t.assigneeId === agentId() && canStopTask(t.status) && t.title.trim()
@@ -423,11 +533,17 @@ function App(Personal: typeof native = native) {
     } else {
       // Leave the current conversation intact until its replacement is ready.
       // This request must not queue behind the previous agent's periodic poll.
-      void Personal.snapshot(id).then(next => {
-        if (!mounted || ticket !== navigation || sending()) return;
-        if (next.selectedAgentId !== id) { notice.set("找不到这位助手"); return; }
-        switchConversation(next);
-      }).catch(e => { if (mounted && ticket === navigation) notice.set(String(e)); });
+      const current = () => mounted && ticket === navigation && !sending();
+      void visitDestination(
+        async () => (await readPage(id, cached, false, positions.get(id)?.id)) ?? cached ?? null,
+        revision, current, next => {
+          if (next.selectedAgentId !== id) return false;
+          switchConversation(next);
+          return true;
+        },
+      ).then(opened => {
+        if (!opened && current()) notice.set("找不到这位助手");
+      }).catch(e => { if (current()) notice.set(String(e)); });
     }
   }
   function switchConversation(next: State) {
@@ -451,13 +567,14 @@ function App(Personal: typeof native = native) {
   let searchButton: ViewRef | undefined;
   const searchAnchor = signal<{ x: number; y: number } | null>(null);
   async function openSearch(fromSidebar = false) {
-    const ticket = ++searchNavigation;
+    const owner = ++navigation, ticket = ++searchNavigation;
     const button = fromSidebar ? await searchButton?.measure() : null;
-    if (ticket !== searchNavigation || workspaceBlocked()) return;
+    if (owner !== navigation || ticket !== searchNavigation || workspaceBlocked()) return;
     searchAnchor.set(button ? {
       x: button.pagePosition.x + button.bounds.size.width / 2,
       y: button.pagePosition.y + button.bounds.size.height + 8,
     } : null);
+    prepareSearch(searchQuery());
     searchOpen.set(true);
   }
   const searchFrame = computed(() => {
@@ -483,7 +600,10 @@ function App(Personal: typeof native = native) {
   const searchGroups = () => [
     ["agent", "Agent"], ["message", t("历史消息", "Messages")], ["task", t("事项", "Tasks")], ["file", t("文件", "Files")],
   ] as const;
-  const results = signal<Hit[]>([]), searchError = signal(""), loadingSearch = signal(false);
+  const hits = signal<Hit[]>([]), searchError = signal(""), loadingSearch = signal(false);
+  // Opening or clearing search uses the roster without a desktop round trip.
+  const results = computed<Hit[]>(() => searchQuery().trim() ? hits() :
+    roster().map(a => ({ kind: "agent", agentId: a.id, id: a.id, title: a.name, context: a.name })));
   const selectedHit = signal(""), highlightedMessage = signal("");
   const hitKey = (h: Hit) => JSON.stringify([h.kind, h.agentId, h.id]);
   const searchRowHeight = 46, searchHeadingHeight = 30;
@@ -496,29 +616,30 @@ function App(Personal: typeof native = native) {
   const searchRevision = computed(() => state()?.sequence);
   let searchList: ListRef | undefined, searchNavigation = 0;
   let lastQuery: string | undefined;
+  function prepareSearch(query: string) {
+    if (searchOpen() && query === searchQuery()) return;
+    if (lastQuery !== query) { hits.set([]); selectedHit.set(""); searchNavigation++; }
+    lastQuery = query;
+    loadingSearch.set(Boolean(query.trim())); searchError.set("");
+    searchQuery.set(query);
+  }
+  let refreshSearch: (() => void) | undefined;
   effect(() => {
     if (!searchOpen()) return;
     const query = searchQuery();
-    searchRevision();
-    let live = true;
-    if (lastQuery !== query) { results.set([]); selectedHit.set(""); }
-    lastQuery = query;
-    loadingSearch.set(true); searchError.set("");
-    // Empty searches contain just the roster, already available in the snapshot.
-    if (!query.trim()) {
-      results.set(roster().map(a => ({ kind: "agent", agentId: a.id, id: a.id, title: a.name, context: a.name })));
-      loadingSearch.set(false);
-      return;
-    }
-    const timer = setTimeout(async () => {
-      try {
-        const found = await Personal.workspaceSearch(query);
-        if (live) results.set(searchGroups().flatMap(([kind]) => found.filter(h => h.kind === kind)));
-      } catch (e) { if (live) { results.set([]); searchError.set(String(e)); } }
-      finally { if (live) loadingSearch.set(false); }
-    }, 60);
-    return () => { live = false; clearTimeout(timer); };
+    if (!query.trim()) return;
+    const search = scheduleSearch(
+      () => Personal.workspaceSearch(query),
+      found => {
+        hits.set(searchGroups().flatMap(([kind]) => found.filter(h => h.kind === kind)));
+        searchError.set(""); loadingSearch.set(false);
+      },
+      error => { hits.set([]); searchError.set(String(error)); loadingSearch.set(false); },
+    );
+    refreshSearch = search.refresh;
+    return () => { search.stop(); refreshSearch = undefined; };
   });
+  effect(() => { if (searchOpen()) { searchRevision(); refreshSearch?.(); } });
   function restoreSearchList(ref: ListRef) {
     searchList = ref;
     const index = hitIndex();
@@ -535,20 +656,45 @@ function App(Personal: typeof native = native) {
     const down = keymap.bind(bindings.down, () => moveHit(1), { when: "always" });
     return () => { up(); down(); };
   });
-  function revealMessage(owner: string, id: string) {
-    reply.set(null); panel.set("closed"); highlightedMessage.set(id);
-    const navigation = searchNavigation;
-    setTimeout(() => {
-      if (navigation !== searchNavigation || agentId() !== owner) return;
-      const index = messages().findIndex(m => m.id === id);
-      if (index >= 0) list?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
-    }, 0);
+  async function revealMessage(owner: string, id: string) {
+    reply.set(null); panel.set("closed");
+    const ticket = navigation;
+    // Switching agents or leaving the requests channel mounts a new list.
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    if (!mounted || ticket !== navigation || agentId() !== owner || !list) return false;
+    const index = grouped().indexOf(id);
+    if (index < 0) return false;
+    list.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+    highlightedMessage.set(id);
+    return true;
+  }
+  async function readTaskPage(agent: string, taskId: string, current: () => boolean) {
+    // A delegated task may only have an inline card in the requester's chat.
+    // An old card in the context index needs its own page before we can scroll.
+    const findCard = (page: State) =>
+      [...taskCards(withContext(page))].find(([, card]) => card.task.id === taskId)?.[0];
+    let page = await readPage(agent);
+    if (!current() || !page) return null;
+    let target = findCard(page);
+    if (!target) {
+      const requester = page.tasks.find(task => task.id === taskId)?.requesterId;
+      if (!requester || requester === agent) return null;
+      page = await readPage(requester);
+      if (!current() || !page) return null;
+      target = findCard(page);
+    }
+    if (!target) return null;
+    if (!page.messages.some(m => m.id === target)) {
+      page = await readPage(page.selectedAgentId, null, false, target);
+      if (!page || findCard(page) !== target) return null;
+    }
+    return { page, sequence: page.sequence, target };
   }
   async function openHit(hit: Hit | undefined) {
     if (!hit || composing() || sending()) return;
     selectedHit.set(hitKey(hit));
     const ticket = ++searchNavigation, query = searchQuery(), owner = agentId();
-    const current = () => ticket === searchNavigation && searchOpen() && query === searchQuery() && owner === agentId() && !sending();
+    const current = () => mounted && ticket === searchNavigation && searchOpen() && query === searchQuery() && owner === agentId() && !sending();
     try {
       if (hit.kind === "file") {
         const latest = await Personal.workspaceSearch(query);
@@ -557,27 +703,22 @@ function App(Personal: typeof native = native) {
         await Personal.previewMedia(hit.id);
         return;
       }
-      let next = await Personal.snapshot(hit.agentId);
-      if (!current()) return;
-      let anchor: string | undefined;
-      if (hit.kind === "task") {
-        const task = next.tasks.find(item => item.id === hit.id);
-        const findCard = (snapshot: State) => [...taskCards(snapshot)].find(([, card]) => card.task.id === hit.id)?.[0];
-        anchor = findCard(next);
-        // Delegated work may only have a card in the requester's conversation.
-        if (!anchor && task && task.requesterId !== hit.agentId) {
-          next = await Personal.snapshot(task.requesterId);
-          anchor = findCard(next);
-        }
-      }
-      if (!current()) return;
-      if (hit.kind === "message" && !next.messages.some(m => m.id === hit.id)
-        || hit.kind === "task" && !anchor) throw new Error(t("这条结果已移除", "This result was removed"));
-      openAgent(next.selectedAgentId, next);
-      searchQuery.set(query);
-      if (hit.kind === "agent") { reply.set(null); panel.set("closed"); }
-      if (anchor) revealMessage(next.selectedAgentId, anchor);
-      if (hit.kind === "message") revealMessage(hit.agentId, hit.id);
+      const opened = await visitDestination(async () => {
+        if (hit.kind === "task") return readTaskPage(hit.agentId, hit.id, current);
+        const anchor = hit.kind === "message" ? hit.id : positions.get(hit.agentId)?.id;
+        const page = await readPage(hit.agentId, null, false, anchor);
+        if (!page || page.selectedAgentId !== hit.agentId) return null;
+        return { page, sequence: page.sequence, target: hit.kind === "message" ? hit.id : "" };
+      }, revision, current, ({ page, target }) => {
+        if (target && !page.messages.some(m => m.id === target)) return false;
+        openAgent(page.selectedAgentId, page);
+        searchQuery.set(query);
+        if (target) return revealMessage(page.selectedAgentId, target);
+        reply.set(null);
+        panel.set("closed");
+        return true;
+      });
+      if (!opened && current()) throw new Error(t("这条结果已移除", "This result was removed"));
     } catch (e) { if (current()) searchError.set(String(e)); }
   }
   function startCreating() {
@@ -636,6 +777,17 @@ function App(Personal: typeof native = native) {
       confirm: (value: AgentChange) => { if (valid(value.target)) change.set(value); },
     };
   }
+  function forgetAgent(id: string) {
+    recent.delete(id);
+    positions.delete(id);
+    if (pins().includes(id)) setPins(pins().filter(key => key !== id));
+    const seen = read();
+    if (seen && Object.hasOwn(seen, id)) {
+      const remaining = { ...seen };
+      delete remaining[id];
+      setRead(remaining);
+    }
+  }
   async function applyChange(value: AgentChange) {
     const id = value.target.id;
     if (mainAgentId() !== value.main.id || appearance(id)?.name !== value.target.name ||
@@ -646,21 +798,14 @@ function App(Personal: typeof native = native) {
     else {
       await Personal.deleteAgent(id);
       navigation++;
-      recent.delete(id);
-      positions.delete(id);
-      setPins(pins().filter(key => key !== id));
       if (agentId() === id) {
-        switchConversation(await Personal.snapshot(""));
-        recent.delete(id);
+        const main = await readPage("");
+        if (main && agentId() === id) switchConversation(main);
       }
     }
     await polling;
     await refresh();
-    if (value.kind === "delete" && !appearance(id) && read()) {
-      const remaining = { ...read() };
-      delete remaining[id];
-      setRead(remaining);
-    }
+    if (value.kind === "delete" && !appearance(id)) forgetAgent(id);
   }
   function AgentEntry(p: { agent: () => Agent; primary?: boolean; result?: boolean }) {
     const small = () => compact() && !p.result;
@@ -724,13 +869,13 @@ function App(Personal: typeof native = native) {
   }
   function Conversation(p: { owner: string }) {
     const owner = p.owner, anchor = positions.get(owner);
-    const index = anchor ? messages().findIndex(m => m.id === anchor.id) : -1;
+    const index = anchor ? grouped().indexOf(anchor.id) : -1;
     let measurement = 0;
     return (
       <List testID="messages" ref={ref => {
         list = ref;
         if (anchor && index >= 0) ref.scrollToIndex({ index, viewOffset: -anchor.offset, animated: false });
-      }} each={messages()} keyExtractor={m => m.id} estimatedItemSize={100} initialScrollAtEnd={index < 0}
+      }} onLoadMoreAtStart={() => { void loadOlder(); }} each={messages()} keyExtractor={m => m.id} estimatedItemSize={100} initialScrollAtEnd={index < 0}
       onScroll={e => {
         if (owner !== agentId() || !list) return;
         const token = ++measurement;
@@ -754,12 +899,25 @@ function App(Personal: typeof native = native) {
     const anchor = exchange()?.anchor;
     exchange.set(null);
     if (anchor) {
-      const index = messages().findIndex(m => m.id === anchor);
-      setTimeout(() => { if (index >= 0) list?.scrollToIndex({ index, viewPosition: 0.5, animated: false }); }, 0);
+      const ticket = navigation, owner = agentId();
+      setTimeout(() => {
+        if (!mounted || ticket !== navigation || owner !== agentId() || exchange()) return;
+        const index = grouped().indexOf(anchor);
+        if (index >= 0) list?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+      }, 0);
     }
   }
   function openProfile() { panel.set("profile"); }
   function closePanel() { panel.set("closed"); mainInput?.focus(); }
+  function animateThread(y: number) {
+    if (sourceTop === undefined) return;
+    const distance = sourceTop - transcriptTop() - y - 7;
+    sourceTop = undefined;
+    if (!reduceMotion()) {
+      threadOffset.set(distance);
+      threadOffset.timing(0, { duration: 280, easing: Easing.out(Easing.cubic) });
+    }
+  }
   function closeReply() { arrivals.clear(); reply.set(null); mainInput?.focus(); }
   async function quote(m: Message, anchor: ViewRef | undefined) {
     const root = byId().get(m.replyTo) ?? m, owner = agentId();
@@ -775,7 +933,7 @@ function App(Personal: typeof native = native) {
     const key = inReply ? reply()?.id : agentId();
     if (!key) return;
     if (inReply) replyDraft.set(value); else draft.set(value);
-    try { Personal.saveDraft(key, value); } catch (e) { notice.set(String(e)); }
+    try { drafts.save(key, value); } catch (e) { notice.set(String(e)); }
   }
   const savingPermission = signal(false);
   const importing = signal<string[]>([]);
@@ -786,12 +944,12 @@ function App(Personal: typeof native = native) {
     if (!key || !value || importing().includes(key) || savingPermission() || sending() || state()?.setup !== "ready") return;
     navigation++;
     sending.set(true); notice.set("");
+    const complete = drafts.beginSend(key);
     try {
       const aid = agentId();
       await appSettings.modeReady;
       await Personal.send(aid, Personal.newId(), value, inReply ? key : "", appSettings.sendMode());
-      if (Personal.draft(key) === original) {
-        Personal.saveDraft(key, "");
+      if (complete(true)) {
         if (!inReply && agentId() === aid) draft.set("");
         else if (inReply && reply()?.id === key) replyDraft.set("");
       }
@@ -801,7 +959,7 @@ function App(Personal: typeof native = native) {
       if (agentId() !== aid || (inReply ? reply()?.id !== key : reply())) return;
       if (inReply) { replyList?.scrollToEnd({ animated: !reduceMotion() }); replyInput?.focus(); }
       else { list?.scrollToEnd({ animated: !reduceMotion() }); mainInput?.focus(); }
-    } catch (e) { notice.set(String(e)); } finally { sending.set(false); }
+    } catch (e) { notice.set(String(e)); } finally { complete(false); sending.set(false); }
   }
   async function attach(inReply: boolean, load: () => Promise<string>) {
     const key = inReply ? reply()?.id : agentId();
@@ -815,7 +973,7 @@ function App(Personal: typeof native = native) {
       const all = [current.files, files].filter(Boolean).join("\n");
       if (all.split("\n").length > 10) throw new Error("一条消息最多添加 10 个文件");
       const value = packDraft(current.text, all);
-      Personal.saveDraft(key, value);
+      drafts.save(key, value);
       if (!inReply && key === agentId()) draft.set(value); else if (reply()?.id === key) replyDraft.set(value);
     } catch (e) {
       notice.set(String(e));
@@ -912,7 +1070,7 @@ function App(Personal: typeof native = native) {
     const hovered = signal(false);
     const user = () => p.message().role === "user";
     const narrowTable = () => !user() && chatColumn().width < 500 && /\n[ |:]*-{3,}.*\|/.test(p.message().text);
-    const count = () => messages().filter(m => !peerOf(m, agentId()) && m.replyTo === p.message().id).length;
+    const count = () => repliesByRoot().get(p.message().id)?.length ?? 0;
     const source = () => p.thread ? undefined : excerpts().get(p.message().id);
     const card = () => cards().get(p.message().id);
     const cardStatus = () => taskStatus(card()?.approvals.length ? "approval" : card()?.task.status ?? "");
@@ -1144,7 +1302,7 @@ function App(Personal: typeof native = native) {
         }}</Each>
       </View>
       <If when={tab() === "routines"} else={
-        <AgentLibrary filter={filter()} client={Personal} state={p.current} query={query()} onQuery={value => query.set(value)} />
+        <AgentLibrary filter={filter()} client={Personal} state={indexed() ?? p.current} query={query()} onQuery={value => query.set(value)} />
       }>
         <Scroll style={{ flex: 1 }}>
           <RoutinesSection client={Personal} viewport={viewport()} snapshot={state} refresh={refresh} />
@@ -1223,7 +1381,7 @@ function App(Personal: typeof native = native) {
       </View></If>
     </View>
     </View>
-    }>{target => <Exchange target={target} me={agentId()} messages={transcript} size={appSettings.fontSize()} client={Personal}
+    }>{target => <Exchange target={target} me={agentId()} messages={exchangeMessages} size={appSettings.fontSize()} client={Personal}
       identity={identity} close={closeExchange} open={id => { if (id === agentId()) closeExchange(); else if (appearance(id)) openAgent(id); }} />}</If>
     </View>
     </If>
@@ -1254,25 +1412,24 @@ function App(Personal: typeof native = native) {
     <If when={reply()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="reply-panel" accessibilityLabel={t("引用回复", "Reply in thread")} closeOnEscape={!searchOpen() && !composing()} onOpen={() => replyInput?.focus()} onClose={() => mainInput?.focus()} onOpenChange={e => { if (!e.open) closeReply(); }}
       backdropStyle={{ backgroundColor: "transparent" }} style={{ position: "absolute", top: transcriptTop(), bottom: 0, left: chatColumn().x, width: chatColumn().width, backgroundColor: "transparent" }}>
       <View style={{ flex: 1, justifyContent: "center" }}>
-        <Button accessibilityLabel={t("关闭引用回复", "Close thread")} onPress={closeReply} style={{ flex: 1, minHeight: 20 }} />
-        <Scroll ref={replyList} testID="reply-messages" onScroll={e => {
-          // Only tolerate fractional layout rounding. Even a short scroll up means the reader left the tail.
-          followThreadEnd = e.contentSize.height - e.size.height - e.offset.y <= 1;
-        }} onLayout={e => {
-          if (sourceTop === undefined) return;
-          const distance = sourceTop - transcriptTop() - e.bounds.origin.y - 7;
-          sourceTop = undefined;
-          if (!reduceMotion()) {
-            threadOffset.set(distance);
-            threadOffset.timing(0, { duration: 280, easing: Easing.out(Easing.cubic) });
-          }
-        }} style={{ flexShrink: 1, transform: [{ translateY: threadOffset }] }}>
-          <View onLayout={() => { if (followThreadEnd) replyList?.scrollToEnd({ animated: false }); }}>
-          <If when={reply()}>{root => <MessageRow message={root} thread />}</If>
-          <Each of={replies()} key={m => m.id}>{m => <MessageRow message={m} thread />}</Each>
-          </View>
-        </Scroll>
-        <Button accessibilityLabel={t("返回主对话", "Back to chat")} onPress={closeReply} style={{ flex: 1, minHeight: 20 }} />
+        <Button accessibilityLabel={t("关闭引用回复", "Close thread")} onPress={closeReply} style={{ flex: longThread() ? 0 : 1, minHeight: 20 }} />
+        <If when={longThread()} else={
+          <Scroll ref={ref => { replyList = ref; }} testID="reply-messages" onScroll={e => {
+            followThreadEnd = e.contentSize.height - e.size.height - e.offset.y <= 1;
+          }} onLayout={e => animateThread(e.bounds.origin.y)} style={{ flexShrink: 1, transform: [{ translateY: threadOffset }] }}>
+            <View onLayout={() => { if (followThreadEnd) replyList?.scrollToEnd({ animated: false }); }}>
+              <Each of={threadRows()} key={m => m.id}>{m => <MessageRow message={m} thread />}</Each>
+            </View>
+          </Scroll>
+        }>
+          <List ref={ref => { replyList = ref; }} testID="reply-messages" onLoadMoreAtStart={() => { void earlier.older(); }} each={threadRows()} keyExtractor={m => m.id}
+            onScroll={e => { followThreadEnd = e.contentSize.height - e.size.height - e.offset.y <= 1; }}
+            initialScrollAtEnd estimatedItemSize={100} maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 1 }}
+            onLayout={e => animateThread(e.bounds.origin.y)} style={{ flex: 1, transform: [{ translateY: threadOffset }] }}>
+            {m => <MessageRow message={m} thread />}
+          </List>
+        </If>
+        <Button accessibilityLabel={t("返回主对话", "Back to chat")} onPress={closeReply} style={{ flex: longThread() ? 0 : 1, minHeight: 20 }} />
       </View>
       <If when={state()?.setup === "ready"}><Composer inReply /></If>
     </Dialog></If>
@@ -1301,7 +1458,7 @@ function App(Personal: typeof native = native) {
           cx.stroke(new Path2D("M16 9.5a6.5 6.5 0 1 1-13 0a6.5 6.5 0 1 1 13 0M14 14L19 19"));
         }} />
         <Input testID="agent-search-input" accessibilityLabel={t("搜索工作区", "Search workspace")} autoFocus value={searchQuery()}
-          onChange={e => searchQuery.set(e.value)} onCompositionChange={e => composing.set(e.composing)}
+          onChange={e => prepareSearch(e.value)} onCompositionChange={e => composing.set(e.composing)}
           placeholder={viewport().width < 575 ? t("搜索工作区…", "Search workspace…") : t("搜索 Agent、消息、事项或文件名…", "Search agents, messages, tasks or filenames…")} onSubmit={() => { void openHit(results()[hitIndex()]); }}
           style={{ flex: 1, height: 42, fontSize: 17, color: c.text }} />
         <If when={results().length && !composing()}><View style={{ ...row, gap: 3 }}>

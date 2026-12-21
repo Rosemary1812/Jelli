@@ -34,13 +34,21 @@
 
 ## 从源码运行
 
-开发启动会构建 Rust 后台，再打开 NSH 原生客户端。
+macOS 源码开发需要 Rust stable 1.97 或更高版本和 Node。首次构建时，在工作树内检出 NSH 0.10.1 的固定提交并编译 CLI。已有共享目录或软链接时，请先确认它指向同一提交，避免切换其他项目的工具链。
 
-```sh
+```bash
+source ./scripts/rust-env
+git clone --filter=blob:none --no-checkout https://github.com/longbridge/nsh.git toolchain/nsh
+git -C toolchain/nsh checkout --detach b799cb02bf7b01ffec81b2d2df6b42fee56f9b74
+(cd toolchain/nsh && RUSTUP_TOOLCHAIN=stable cargo build --locked -p nsh-cli)
 ./scripts/personal run
 ```
 
-源码开发需要 Rust、Node 和 NSH 工具链。Python 3 仅用于部分测试与头像预览构建。打包客户端、后台与命令行不需要安装 Python 或 Node；所选 Agent CLI 自身的依赖仍按该 CLI 的要求安装。NSH 源码检出到 `toolchain/nsh`，版本为 `4a114852947a3ed486ad90b9d2dd22a0487a15f7`。本机脚本默认使用 ContactSheet 安装的工具链，其他环境通过 `NSH_BIN`、`PERSONAL_CARGO_HOME` 和 `PERSONAL_RUSTUP_HOME` 指定路径。请安装想要连接的本地 CLI，并按该 CLI 的说明完成登录或模型配置。
+开发启动会构建 Rust 后台，再打开 NSH 原生客户端。脚本与界面测试默认使用 `toolchain/nsh/target/debug/nsh`。也可以通过 `NSH_BIN` 指定同一检出版本编译的 CLI。
+
+开发和预览脚本沿用 `PATH`、`CARGO_HOME` 和 `RUSTUP_HOME`，默认选择 stable 工具链。需要为本项目单独指定 Rust 目录时，可设置 `PERSONAL_CARGO_HOME` 和 `PERSONAL_RUSTUP_HOME`，它们优先于对应的标准变量。
+
+Python 3 仅用于部分测试与头像预览构建。打包客户端、后台与命令行不需要安装 Python 或 Node。请按所选 Agent CLI 的要求安装依赖并完成登录或模型配置。
 
 开发数据默认保存在当前工作树的 `.local/workspace-data`，可用 `PERSONAL_HOME` 覆盖。不同数据目录可以分别运行。切换聊天保留独立草稿；切换内核保留 Agent 身份和事项，原生引擎会话按内核绑定。关闭客户端窗口后后台继续工作。停止任务、退出空闲后台可通过同一数据目录运行：
 
@@ -110,7 +118,7 @@ python3 tests/parallel_ui.py
 
 这些预设提供 ACP 启动配置，不代表每个 CLI 的全部功能都已支持或经过真实账号验证。需要客户端文件或终端 API 的功能暂不支持。
 
-首次设置测试使用临时数据库和本地 ACP 测试程序，覆盖连接、起名、查看旧聊天和迁移后的恢复。ACP 协议测试使用本地子进程替身。加 `--ui` 会用 NSH 操作自定义 ACP 设置和授权按钮。用已登录的 Devin、Claude 做桌面验收时，在独立的 `PERSONAL_HOME` 下启动后台，再用同一环境运行 `nsh test app/AcpLive.test.tsx --target macos`。
+首次设置测试使用临时数据库和本地 ACP 测试程序，覆盖连接、起名、查看旧聊天和迁移后的恢复。ACP 协议测试使用本地子进程替身。加 `--ui` 会用 NSH 操作自定义 ACP 设置和授权按钮。用已登录的 Devin、Claude 做桌面验收时，在独立的 `PERSONAL_HOME` 下启动后台，再用同一环境运行 `"${NSH_BIN:-./toolchain/nsh/target/debug/nsh}" test app/AcpLive.test.tsx --target macos`。
 
 真实引擎测试使用临时工作目录并消耗模型额度。委派测试核查执行者写出的文件、审阅结果、身份与重启后的事项。内核交接测试在执行者工作时切换委托方内核，核对投递次数。测试前运行一次开发启动，或运行 `cargo build -p personal` 构建后台。
 

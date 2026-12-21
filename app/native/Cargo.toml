@@ -4,12 +4,12 @@ version = "0.1.0"
 edition = "2024"
 [workspace]
 [dependencies]
-nsh-core = { path = "../../toolchain/nsh/crates/nsh-core" }
+nsh-core = { version = "=0.10.1", path = "../../toolchain/nsh/crates/nsh-core" }
 personal = { path = "../../crates/personal", features = ["native"] }
 serde_json = "1"
 uuid = { version = "1", features = ["v4"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-platform-macos = { path = "../../toolchain/nsh/crates/nsh-platform-macos", default-features = false }
+nsh-platform-macos = { version = "=0.10.1", path = "../../toolchain/nsh/crates/nsh-platform-macos", default-features = false }
 block2 = "0.6"

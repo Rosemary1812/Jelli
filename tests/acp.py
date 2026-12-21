@@ -84,7 +84,10 @@ def fixture():
         elif method == 'session/prompt':
             assert params['sessionId'] == 'fixture-session'
             prompt = params['prompt'][-1]['text']
-            if not loaded or prompt == 'after memory change' or (kernel == 'amp' and prompt == 'preset check full'):
+            # A cancelled first turn can leave a resumable session without
+            # a confirmed system prompt. Validate the replay when it arrives.
+            replay = (prompt == 'follow up' or prompt.startswith('【自动化到点事件')) and len(params['prompt']) == 2
+            if not loaded or replay or prompt == 'after memory change' or (kernel == 'amp' and prompt == 'preset check full'):
                 assert len(params['prompt']) == 2
                 assert '<tidepool_instructions>' in params['prompt'][0]['text']
                 assert '<agent_profile>' in params['prompt'][0]['text']
@@ -183,7 +186,7 @@ def test():
                 until(lambda: any(m['id'] == 'missing' and m['status'] == 'not_sent'
                                   for m in rpc('snapshot')['messages']), 'confirmed unsent', 10)
                 command.symlink_to(sys.executable)
-                cli = os.environ.get('NSH_BIN', '/Users/lulingxi/Coding/ContactSheet/toolchain/nsh/target/debug/nsh')
+                cli = os.environ.get('NSH_BIN', str(ROOT / 'toolchain/nsh/target/debug/nsh'))
                 subprocess.run([cli, 'test', 'app/MessageRetry.test.tsx', *sys.argv[2:]], cwd=ROOT, env=env, check=True)
                 pending = until(lambda: next((a for a in rpc('snapshot')['approvals']
                                               if a['status'] == 'pending'), None), 'retried prompt', 10)
@@ -195,7 +198,7 @@ def test():
             if sys.argv[1:2] == ['--ui']:
                 rpc('settings', **{**cfg, 'kernel':'codex', 'acp_name':''})
                 rpc('save_local_engine', id='', name='协议测试', command=cfg['acp_command'], args=cfg['acp_args'], model='test')
-                cli = os.environ.get('NSH_BIN', '/Users/lulingxi/Coding/ContactSheet/toolchain/nsh/target/debug/nsh')
+                cli = os.environ.get('NSH_BIN', str(ROOT / 'toolchain/nsh/target/debug/nsh'))
                 subprocess.run([cli, 'test', 'app/Acp.test.tsx', *sys.argv[2:]], cwd=ROOT, env=env, check=True)
                 saved = rpc('snapshot')['settings']
                 assert (saved['kernel'], saved['acp_name']) == ('custom', '协议测试')

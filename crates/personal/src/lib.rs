@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Presentation {
     pub id: String,
@@ -30,7 +30,7 @@ pub struct SearchHit {
     pub title: String,
     pub context: String,
 }
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
 pub struct MessageRevision {
     pub text: String,
@@ -38,7 +38,7 @@ pub struct MessageRevision {
     #[serde(default)]
     pub reason: String,
 }
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Message {
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -94,7 +94,7 @@ pub struct Routine {
     pub timezone: String,
     pub enabled: bool,
 }
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Task {
     #[serde(default)]
@@ -387,7 +387,29 @@ pub struct Endpoint {
     pub address: String,
     pub token: String,
 }
-pub const DAEMON_PROTOCOL: u64 = 19;
+// Protocol 19 supports creation permissions but lacks desktop pages and change waits.
+pub const DAEMON_PROTOCOL: u64 = 20;
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "native", derive(JsObject))]
+pub struct ThreadPage {
+    pub start: u32,
+    pub messages: Vec<Message>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "native", derive(JsObject))]
+pub struct DesktopPage {
+    pub snapshot: Snapshot,
+    pub start: u32,
+    pub end: u32,
+    pub epoch: u32,
+    pub local_count: u32,
+    pub mode: String,
+    pub context: Vec<Message>,
+    pub reuse_context: bool,
+    pub reuse_exchanges: bool,
+}
 
 pub fn compatible_daemon(snapshot: &serde_json::Value) -> bool {
     snapshot["daemon_protocol"].as_u64().is_some_and(|version| version >= DAEMON_PROTOCOL)
@@ -456,9 +478,9 @@ pub fn call_with_timeout(endpoint: &Endpoint, method: &str, args: serde_json::Va
         .read_to_string(&mut response)
         .map_err(|e| e.to_string())?;
     let (_, json) = response.split_once("\r\n\r\n").ok_or("无效的后台响应")?;
-    let value: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let mut value: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     if let Some(error) = value.get("error") {
         return Err(error.as_str().unwrap_or("后台请求失败").to_string());
     }
-    Ok(value["result"].clone())
+    Ok(value.get_mut("result").map(serde_json::Value::take).unwrap_or_default())
 }
