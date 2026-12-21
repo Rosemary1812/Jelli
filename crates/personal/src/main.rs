@@ -6,6 +6,7 @@ mod events;
 mod exchange;
 mod cli;
 mod debug;
+mod desktop;
 mod messaging;
 mod engine;
 mod login;
@@ -77,6 +78,7 @@ struct ConnectionCheck {
 struct App {
     catalogs: Arc<catalog::Catalogs>,
     db: Arc<Mutex<Database>>,
+    changes: Arc<std::sync::Condvar>,
     root: PathBuf,
     address: String,
     tokens: Arc<Mutex<HashMap<String, String>>>,
@@ -99,6 +101,7 @@ impl App {
         tx.commit().map_err(|e|e.to_string())?;
         db.trace.commit(pending);
         db.state = next;
+        self.changes.notify_all();
         Ok(result)
     }
     fn approve_workspace(&self, aid: &str, token: &str, method: &str, args: &Value) -> Result<(), String> {
@@ -306,24 +309,7 @@ impl App {
                 }
                 Ok(json!(true))
             }),
-            "snapshot" => {
-                let db = self.db.lock().unwrap();
-                let mut view = db.state.view(&aid)?;
-                if args["includeExchanges"] == true && engine.is_none() {
-                    db.state.add_exchanges(&mut view);
-                }
-                view.attention = db.state.attention();
-                match documents::legacy_view(&self.root, db.state.member(&aid)?) {
-                    Ok(rows) => view.memories = rows,
-                    Err(error) => {
-                        view.memories.clear();
-                        if view.error.is_empty() { view.error = error; }
-                    }
-                }
-                let mut snapshot = json!(view);
-                snapshot["daemon_protocol"] = json!(personal::DAEMON_PROTOCOL);
-                Ok(snapshot)
-            }
+            "snapshot" => self.read_snapshot(&aid, args),
             "present_ui" => self.present_ui(&aid, args),
             "ui_submit" => self.ui_submit(&aid, args),
             "present_files" => self.present_files(&aid, args),
@@ -1117,7 +1103,7 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
         if let Ok(raw) = fs::read(root.join("endpoint.json"))
             && let Ok(endpoint) = serde_json::from_slice::<Endpoint>(&raw)
             && exiting.as_ref() != Some(&endpoint.token)
-            && let Ok(snapshot) = call(&endpoint, "snapshot", json!({}))
+            && let Ok(snapshot) = call(&endpoint, "snapshot", json!({"probe":true}))
         {
             if personal::compatible_daemon(&snapshot) {
                 return Ok(());
@@ -1146,7 +1132,7 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
         .spawn()?;
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {
-        if request("snapshot", json!({})).is_ok_and(|state| personal::compatible_daemon(&state)) {
+        if request("snapshot", json!({"probe":true})).is_ok_and(|state| personal::compatible_daemon(&state)) {
             return Ok(());
         }
         if child.try_wait()?.is_some() || Instant::now() >= deadline {
@@ -1222,6 +1208,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let (scheduler, jobs) = mpsc::sync_channel(1);
     let app = App {
+        changes: Default::default(),
         catalogs: Default::default(),
         scheduler,
         db: Arc::new(Mutex::new(Database { conn, state, trace: debug::Trace::default() })),
@@ -1278,6 +1265,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .and_then(|_| app.api(&method, args, Some(&aid)));
                 respond(req, result);
             });
+        } else if method == "snapshot_wait" && engine.is_none() {
+            // Never block the incoming request loop while the desktop waits.
+            let app = app.clone();
+            std::thread::spawn(move || respond(req, app.wait_for_change(&request["args"])));
         } else if matches!(method.as_str(),"routine_create"|"routine_set_enabled"|"routine_edit"|"routine_cancel"|"status") {
             let app=app.clone();
             std::thread::spawn(move || {

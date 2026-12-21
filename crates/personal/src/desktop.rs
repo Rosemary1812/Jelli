@@ -1,0 +1,174 @@
+// Only desktop readers page the local transcript. The ordinary snapshot,
+// session readers and model context keep their existing projections.
+use super::*;
+use std::collections::HashSet;
+
+const PAGE_SIZE: usize = 100;
+
+fn page_start(member: &Member, end: usize) -> usize {
+    member
+        .messages
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(i, m)| {
+            *i < end
+                && Member::in_chat(m)
+                && m.exchange_from != member.id
+                && (!model::chat_text(m).is_empty()
+                    || !m.content.is_empty()
+                    || !m.related_task_id.is_empty())
+        })
+        .nth(PAGE_SIZE - 1)
+        .map_or(0, |(i, _)| i)
+}
+
+// Rows needed by the file library, cards, cross-agent conversations and
+// references that straddle a page boundary. They do not enter the main list.
+fn context(member: &Member, start: usize) -> Vec<Message> {
+    if start == 0 {
+        return vec![];
+    }
+    let roots: HashSet<_> = member
+        .chat_messages_from(start)
+        .filter(|m| !m.reply_to.is_empty())
+        .map(|m| m.reply_to.as_str())
+        .collect();
+    member
+        .messages
+        .iter()
+        .take(start)
+        .filter(|m| Member::in_chat(m))
+        .filter_map(|m| {
+            let private = exchange::private(m);
+            let quoted = roots.contains(m.id.as_str()) || roots.contains(m.reply_to.as_str());
+            let files = m.content.iter().any(|c| c.kind == "files");
+            if !private && !quoted && !files && m.related_task_id.is_empty() {
+                return None;
+            }
+            let mut row = if private || quoted {
+                model::chat_record(m)
+            } else {
+                Message {
+                    id: m.id.clone(),
+                    role: m.role.clone(),
+                    at: m.at.clone(),
+                    related_task_id: m.related_task_id.clone(),
+                    related_agent_id: m.related_agent_id.clone(),
+                    content: m
+                        .content
+                        .iter()
+                        .filter(|c| c.kind == "files")
+                        .cloned()
+                        .collect(),
+                    ..Default::default()
+                }
+            };
+            exchange::project(&mut row, &member.id);
+            Some(row)
+        })
+        .collect()
+}
+
+impl App {
+    pub fn wait_for_change(&self, args: &Value) -> Result<Value, String> {
+        let known = args["knownSequence"].as_u64().ok_or("缺少快照版本")?;
+        let (db, _) = self
+            .changes
+            .wait_timeout_while(self.db.lock().unwrap(), Duration::from_secs(5), |db| {
+                u64::from(db.state.sequence) == known
+            })
+            .unwrap();
+        Ok(json!(db.state.sequence))
+    }
+
+    pub fn read_snapshot(&self, aid: &str, args: &Value) -> Result<Value, String> {
+        let db = self.db.lock().unwrap();
+        let state = &db.state;
+        let member = state.member(aid)?;
+        let desktop = args["desktop"] == true;
+        let older = args["older"] == true;
+        let known = args["knownSequence"].as_u64();
+        let current = known == Some(u64::from(state.sequence)) && args["agentId"] == aid;
+        if desktop && current && !older {
+            return Ok(Value::Null);
+        }
+
+        let end = member.messages.len();
+        let cursor = &args["cursor"];
+        let bounds = cursor["start"]
+            .as_u64()
+            .zip(cursor["end"].as_u64())
+            .map(|(a, b)| (a as usize, b as usize))
+            .filter(|&(a, b)| a <= b && b <= end && args["agentId"] == aid);
+        let same_prefix = bounds.is_some() && cursor["epoch"] == member.history_epoch;
+        let (mode, start, range) = if args["probe"] == true {
+            ("replace", end, end..end)
+        } else if !desktop {
+            ("replace", 0, 0..end)
+        } else if let Some((start, previous_end)) = bounds {
+            if older {
+                let from = page_start(member, start);
+                if same_prefix && current && previous_end == end {
+                    ("prepend", from, from..start)
+                } else {
+                    ("replace", from, from..end)
+                }
+            } else if same_prefix {
+                ("append", start, previous_end..end)
+            } else {
+                let from = start.min(page_start(member, end));
+                ("replace", from, from..end)
+            }
+        } else {
+            let from = page_start(member, end);
+            ("replace", from, from..end)
+        };
+        let rows: Vec<_> = member
+            .messages
+            .iter()
+            .skip(range.start)
+            .take(range.len())
+            .filter(|m| Member::in_chat(m))
+            .map(model::chat_record)
+            .collect();
+        let local_count = rows.len() as u32;
+        let reuse_context = mode == "append" && rows.iter().all(|m| m.reply_to.is_empty());
+        let context = if desktop && !reuse_context {
+            context(member, start)
+        } else {
+            vec![]
+        };
+        let epoch = member.history_epoch;
+        let mut view = state.view_with_messages(aid, rows)?;
+        if args["includeExchanges"] == true {
+            state.add_exchanges(&mut view);
+        }
+        view.attention = state.attention();
+        match documents::legacy_view(&self.root, member) {
+            Ok(rows) => view.memories = rows,
+            Err(error) => {
+                view.memories.clear();
+                if view.error.is_empty() {
+                    view.error = error;
+                }
+            }
+        }
+        drop(db);
+        if desktop {
+            return Ok(json!(DesktopPage {
+                snapshot: view,
+                start: start as u32,
+                end: end as u32,
+                epoch,
+                mode: mode.into(),
+                local_count,
+                context,
+                reuse_context,
+            }));
+        }
+        let mut snapshot = json!(view);
+        snapshot["daemon_protocol"] = json!(personal::DAEMON_PROTOCOL);
+        Ok(snapshot)
+    }
+}

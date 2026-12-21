@@ -133,6 +133,8 @@ pub struct Member {
     pub last_active_at: String,
     pub error: String,
     pub messages: Vec<Message>,
+    #[serde(skip)]
+    pub history_epoch: u32,
     // Only inputs folded into another turn need an explicit association.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub agent_turns: BTreeMap<String, String>,
@@ -182,6 +184,7 @@ impl Member {
             last_active_at: String::new(),
             error: String::new(),
             messages: vec![],
+            history_epoch: 0,
             agent_turns: BTreeMap::new(),
             usage: Default::default(),
             memories: vec![],
@@ -293,10 +296,11 @@ impl Member {
         self.chat_messages_from(0)
     }
     pub fn chat_messages_from(&self, offset: usize) -> impl DoubleEndedIterator<Item = &Message> {
-        self.messages.iter().skip(offset).filter(|m| {
-            !m.id.starts_with("routine:") && (m.role != "user" || !m.id.starts_with("ui-event-")
-                || matches!(m.status.as_str(), "paused" | "unconfirmed" | "failed" | "interrupted"))
-        })
+        self.messages.iter().skip(offset).filter(|m| Self::in_chat(m))
+    }
+    pub fn in_chat(m: &Message) -> bool {
+        !m.id.starts_with("routine:") && (m.role != "user" || !m.id.starts_with("ui-event-")
+            || matches!(m.status.as_str(), "paused" | "unconfirmed" | "failed" | "interrupted"))
     }
     pub fn summary(&self) -> Agent {
         Agent {
@@ -544,6 +548,10 @@ impl Workspace {
         items
     }
     pub fn view(&self, aid: &str) -> Result<Snapshot, String> {
+        let messages = self.member(aid)?.chat_messages().map(chat_record).collect();
+        self.view_with_messages(aid, messages)
+    }
+    pub fn view_with_messages(&self, aid: &str, messages: Vec<Message>) -> Result<Snapshot, String> {
         let a = self.member(aid)?;
         let contexts = self.members.values().filter(|m| m.id == aid || m.owner_id == aid);
         let mut approvals = Vec::new();
@@ -600,7 +608,7 @@ impl Workspace {
             activity: a.activity.clone(),
             error: a.error.clone(),
             pi_session: a.session.clone(),
-            messages: a.chat_messages().map(chat_record).collect(),
+            messages,
             received_files: self.delegated_files(aid),
             routines: self.identity_member(aid)?.routines.iter().map(|r| r.view(self.identity_member(aid).unwrap())).collect(),
             tasks,

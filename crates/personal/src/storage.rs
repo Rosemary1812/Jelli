@@ -41,6 +41,9 @@ pub fn open(conn: &Connection, root: &Path) -> Result<Workspace> {
     state.sequence = state.sequence.wrapping_add(1);
     save(&tx, previous.as_ref(), &mut state)?;
     tx.commit()?;
+    for member in state.members.values_mut() {
+        member.history_epoch = state.sequence;
+    }
     Ok(state)
 }
 
@@ -158,6 +161,7 @@ pub fn save(
             .map(|m| m.messages.as_slice())
             .unwrap_or_default();
         if messages.len() < previous.len() {
+            member.history_epoch = sequence;
             tx.execute(
                 "DELETE FROM workspace_messages WHERE member=? AND position>=?",
                 (id, messages.len()),
@@ -165,6 +169,9 @@ pub fn save(
         }
         for (i, message) in messages.iter().enumerate() {
             if previous.get(i) != Some(message) {
+                if i < previous.len() {
+                    member.history_epoch = sequence;
+                }
                 put.execute((id, i, serde_json::to_string(message)?))?;
             }
         }
@@ -208,6 +215,7 @@ impl App {
         member.activity = label;
         member.last_active_at = at;
         state.sequence = seq;
+        self.changes.notify_all();
         Ok(())
     }
 }
@@ -247,6 +255,7 @@ mod tests {
         .unwrap();
         let state = open(&conn, root).unwrap();
         App {
+            changes: Default::default(),
             catalogs: Default::default(),
             scheduler: mpsc::sync_channel(1).0,
             db: Arc::new(Mutex::new(Database {

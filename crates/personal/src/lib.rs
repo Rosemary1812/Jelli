@@ -381,7 +381,20 @@ pub struct Endpoint {
     pub address: String,
     pub token: String,
 }
-pub const DAEMON_PROTOCOL: u64 = 14;
+pub const DAEMON_PROTOCOL: u64 = 15;
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "native", derive(JsObject))]
+pub struct DesktopPage {
+    pub snapshot: Snapshot,
+    pub start: u32,
+    pub end: u32,
+    pub epoch: u32,
+    pub local_count: u32,
+    pub mode: String,
+    pub context: Vec<Message>,
+    pub reuse_context: bool,
+}
 
 pub fn compatible_daemon(snapshot: &serde_json::Value) -> bool {
     snapshot["daemon_protocol"].as_u64().is_some_and(|version| version >= DAEMON_PROTOCOL)

@@ -92,14 +92,17 @@ def measure(binary, count, repeats):
                         samples[label].append((ms, size))
                     return value
                 page = sample("open", "snapshot", includeExchanges=True, desktop=True)
-                assert page["messages"][-1]["id"] == str(count-1)
-                since = dict(includeExchanges=True, desktop=True, knownSequence=page["sequence"])
+                state = page.get("snapshot", page)
+                assert state["messages"][-1]["id"] == str(count-1)
+                since = dict(includeExchanges=True, desktop=True, knownSequence=state["sequence"])
+                if "snapshot" in page:
+                    since["cursor"] = {field: page[field] for field in ("start", "end", "epoch")}
                 unchanged = sample("unchanged", "snapshot", **since)
-                assert unchanged is None or unchanged["sequence"] == page["sequence"]
+                assert unchanged is None or unchanged["sequence"] == state["sequence"]
                 name = f"Benchmark {i}"
                 sample("rename", "rename_agent", name=name)
                 changed = sample("refresh", "snapshot", **since)
-                assert changed["settings"]["name"] == name
+                assert changed.get("snapshot", changed)["settings"]["name"] == name
             return {name: summary(values) for name, values in samples.items()}
 
 

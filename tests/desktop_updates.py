@@ -1,0 +1,88 @@
+"""Real-daemon desktop protocol tests. Only synthetic data, no engine calls."""
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+import time
+import unittest
+from performance import ROOT, running, seed
+
+DAEMON = ROOT / "target/debug/personal-daemon"
+
+
+def cursor(page):
+    return dict(knownSequence=page["snapshot"]["sequence"],
+                cursor={field: page[field] for field in ("start", "end", "epoch")})
+
+
+class DesktopUpdates(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        self.agent = seed(DAEMON, self.home, 250)
+        self.args = dict(agentId=self.agent, desktop=True, includeExchanges=True)
+
+    def test_pages_conditional_updates_and_edits(self):
+        with running(DAEMON, self.home) as rpc:
+            full = rpc("snapshot", agentId=self.agent)[0]
+            page = rpc("snapshot", **self.args)[0]
+            self.assertEqual(page["snapshot"]["messages"], full["messages"][-100:])
+            self.assertEqual(page["start"], 150)
+            previous = rpc("snapshot", **self.args, **cursor(page), older=True)[0]
+            self.assertEqual(previous["mode"], "prepend")
+            self.assertEqual(previous["snapshot"]["messages"], full["messages"][50:150])
+            first = rpc("snapshot", **self.args, **cursor(previous), older=True)[0]
+            self.assertEqual(first["snapshot"]["messages"], full["messages"][:50])
+            self.assertIsNone(rpc("snapshot", **self.args, **cursor(page))[0])
+            rpc("rename_agent", name="Edited")
+            renamed = rpc("snapshot", **self.args, **cursor(page))[0]
+            self.assertEqual(renamed["mode"], "append")
+            self.assertEqual(renamed["snapshot"]["messages"], [])
+            self.assertEqual(renamed["snapshot"]["settings"]["name"], "Edited")
+            rpc("message_edit", message_id="211", text="edited reply")
+            changed = rpc("snapshot", **self.args, **cursor(renamed))[0]
+            self.assertEqual(changed["mode"], "replace")
+            self.assertEqual(changed["snapshot"]["messages"][61]["text"], "edited reply")
+            # Concurrent edits and pagination cannot resurrect stale rows.
+            more = rpc("snapshot", **self.args, **cursor(page), older=True)[0]
+            self.assertEqual(more["mode"], "replace")
+            self.assertEqual(more["snapshot"]["messages"][161]["text"], "edited reply")
+        with running(DAEMON, self.home) as rpc:
+            reloaded = rpc("snapshot", **self.args, **cursor(changed))[0]
+            self.assertEqual(reloaded["mode"], "replace")
+            self.assertEqual(reloaded["snapshot"]["messages"][61]["text"], "edited reply")
+
+    def test_history_context_and_hidden_messages(self):
+        with sqlite3.connect(self.home / "personal.sqlite") as db:
+            data = json.loads(db.execute("SELECT body FROM agents_workspace").fetchone()[0])
+            rows = data["members"][self.agent]["messages"]
+            rows[1].update(content=[dict(id="file", kind="files", version=1, data="{}")])
+            rows[2].update(reply_to="0")
+            rows[-1].update(reply_to="0")
+            rows[-2].update(id="routine:hidden")
+            db.execute("UPDATE agents_workspace SET body=?", (json.dumps(data),))
+        with running(DAEMON, self.home) as rpc:
+            page = rpc("snapshot", **self.args)[0]
+            self.assertEqual(len(page["snapshot"]["messages"]), 100)
+            self.assertEqual(page["start"], 149)
+            self.assertEqual([m["id"] for m in page["context"]], ["0", "1", "2"])
+            self.assertEqual(page["context"][1]["content"][0]["kind"], "files")
+            probe = rpc("snapshot", probe=True)[0]
+            self.assertFalse(probe["messages"])
+            self.assertTrue(probe["daemon_protocol"])
+
+    def test_wait_releases_lock_and_catches_already_committed_edits(self):
+        with running(DAEMON, self.home) as rpc, ThreadPoolExecutor(2) as pool:
+            known = rpc("snapshot", **self.args)[0]["snapshot"]["sequence"]
+            pending = pool.submit(rpc, "snapshot_wait", knownSequence=known)
+            time.sleep(.1)
+            self.assertFalse(pending.done())
+            rpc("rename_agent", name="Wake")
+            self.assertEqual(pending.result(timeout=2)[0], known + 1)
+            self.assertEqual(rpc("snapshot_wait", knownSequence=known)[0], known + 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
