@@ -1,7 +1,7 @@
 import { ActionTip, bindings, Keycaps, keys } from "./Shortcuts";
 import { createSidePanels } from "./SidePanels";
 import { AgentConfirmation, AgentMenu, AgentActions, type AgentChange } from "./AgentMenu";
-import { manualUnread, sidebarAgents, restorePins, restoreReadState, rosterMarker, updateReadState, type ReadState } from "./roster-read";
+import { manualUnread, sidebarAgents, restorePins, restoreReadState, rosterMarker, createReadTracker, type ReadState } from "./roster-read";
 import { createApprovalQueue } from "./approval";
 import { ApprovalQueue, type Decision } from "./ApprovalCard";
 import { t, localizeError } from "./i18n";
@@ -204,7 +204,6 @@ function App(Personal: typeof native = native) {
   window.focus();
   if (!simulated) effect(() => { Tray.set({ icon: avatar, tooltip: "Jelli", onClick: () => window.focus(), menu: [{ label: t("打开 Jelli", "Open Jelli"), onSelect: () => window.focus() }, { label: t("停止当前 Agent", "Stop current agent"), onSelect: () => { void act(() => Personal.stop(agentId())); } }, { label: t("退出客户端（后台继续）", "Quit Jelli (keep service running)"), role: "quit" }] }); });
   cleanup(() => { mounted = false; if (!simulated) Tray.set(null); });
-  const read = signal<ReadState | null>(null);
   const pins = signal<string[]>([]);
   const primary = computed(() => roster().find(a => a.id === mainAgentId()));
   const others = computed(() => sidebarAgents(roster(), mainAgentId(), pins()));
@@ -217,10 +216,6 @@ function App(Personal: typeof native = native) {
     if (!simulated) saving = saving.then(() => Storage.setItem(key, JSON.stringify(value)))
       .catch(() => { notice.set(t("侧栏设置未能保存", "Could not save sidebar settings")); });
   }
-  function setRead(next: ReadState) {
-    read.set(next);
-    persist("roster.read.v1.", next);
-  }
   function setPins(next: string[]) {
     pins.set(next);
     persist("roster.pins.v1.", next);
@@ -229,19 +224,14 @@ function App(Personal: typeof native = native) {
     const target = appearance(id);
     if (target && read()?.[id] === manualUnread) setRead({ ...read(), [id]: target.lastIncomingId || "" });
   }
-  effect(() => {
+  const { read, mark: setRead, restore: restoreRead } = createReadTracker(() => {
     const current = state();
-    if (!current?.mainAgentId || current.setup !== "ready") return;
-    if (owner !== (current.rosterId || current.mainAgentId)) return;
-    const previous = read();
-    if (!previous) return;
+    if (!current?.mainAgentId || current.setup !== "ready" || owner !== (current.rosterId || current.mainAgentId)) return;
     const win = window.state();
     const visible = (simulated || (win?.focused && win.visible && !win.minimized)) && !channel.active() && !exchange() && !reply() &&
       !appSettings.section() && !editing() && !change() && panel() === "closed" && !searchOpen() ? current.selectedAgentId : "";
-    const next = updateReadState(previous, current.agents, visible);
-    if (next === previous) return;
-    setRead(next);
-  });
+    return { agents: current.agents, visible };
+  }, value => persist("roster.read.v1.", value));
   // Only reuse snapshots at the current workspace revision (including permissions).
   const recent = new Map<string, State>();
   const positions = new Map<string, { id: string; offset: number }>();
@@ -249,7 +239,7 @@ function App(Personal: typeof native = native) {
     const key = next.rosterId || next.mainAgentId;
     if (key && key !== owner) {
       owner = key;
-      read.set(simulated ? {} : null);
+      restoreRead(simulated ? {} : null);
       pins.set([]);
       if (!simulated) void Promise.all([
         Storage.getItem("roster.read.v1." + key),
@@ -259,7 +249,7 @@ function App(Personal: typeof native = native) {
         const saved = restorePins(savedPins, mainAgentId());
         if (savedPins === JSON.stringify(saved)) pins.set(saved);
         else setPins(saved);
-        read.set(restoreReadState(seen));
+        restoreRead(restoreReadState(seen));
       }).catch(() => { if (mounted && owner === key) notice.set(t("无法读取侧栏设置", "Could not load sidebar settings")); });
     }
     if (next.mainAgentId !== mainAgentId() && pins().includes(next.mainAgentId)) {

@@ -62,18 +62,22 @@ export function photoPose(state: AvatarState, ms: number) {
 function PhotoAvatar(props: { avatar: AvatarProps; fail: (path: string) => void }) {
   const p = props.avatar;
   const window = currentWindow();
-  const elapsed = signal(0);
   const live = computed(() => !p.static && !reduceMotion() && (window.state()?.visible ?? true) && !(window.state()?.minimized ?? false));
-  let started = Date.now(), previous = p.state;
+  const state = computed(() => p.state);
+  const gesture = computed(() => {
+    const kind = state();
+    const limit = kind === "failed" ? shakeDuration : kind === "waiting" ? 320 :
+      kind === "thinking" || kind === "responding" || kind === "working" ? Infinity : 0;
+    return { started: Date.now(), limit };
+  });
+  // Resume at the current pose. A finished gesture never restarts its clock.
+  const elapsed = linkedSignal(() => {
+    const { started, limit } = gesture();
+    return live() ? Math.min(Date.now() - started, limit) : 0;
+  });
   effect(() => {
-    const state = p.state;
-    if (previous !== state) { previous = state; started = Date.now(); }
-    if (!live()) { elapsed.set(0); return; }
-    const limit = state === "failed" ? shakeDuration : state === "waiting" ? 320 :
-      state === "thinking" || state === "responding" || state === "working" ? Infinity : 0;
-    const age = Date.now() - started;
-    elapsed.set(Math.min(age, limit));
-    if (age >= limit) return;
+    const { started, limit } = gesture();
+    if (!live() || Date.now() - started >= limit) return;
     const stop = subscribe(now => {
       elapsed.set(Math.min(now - started, limit));
       if (now - started >= limit) stop();
