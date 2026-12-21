@@ -38,6 +38,14 @@ test("developer tools are opt-in and close when disabled", async () => {
   await app.waitFor("id:reconnect", { state: "gone" });
   await app.press("允许一次");
   await app.waitFor("已批准本次读取。");
+  await app.press("id:scene-任务委派");
+  await app.waitFor("id:task-card-demo-task >> 需要你确认");
+  expect(app.shows("查看审批 · 读取观测记录.csv")).toBe(false);
+  await app.press("id:task-card-demo-task");
+  await app.press("id:task-panel >> 阿青");
+  await app.waitFor("id:approval-card-approval-1");
+  await app.press("允许一次");
+  await app.waitFor("已获批准，正在汇总水温记录。");
   await app.press("id:scene-文件");
   await app.waitFor("水温汇总.pdf");
   await simulation.pressClose();
