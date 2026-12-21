@@ -11,7 +11,7 @@ import { Exchange, ExchangeLink, peerOf, type ExchangeTarget } from "./Exchange"
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
 import { Storage, Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
-import { Button, Dialog, Input, Popover, TextView, Tooltip } from "nsh/base";
+import { Button, Dialog, Input, Popover, Scrollbar, TextView, Tooltip } from "nsh/base";
 import { currentWindow, Tray } from "nsh/desktop";
 import { Personal as native } from "personal/native";
 import { MessageRetry } from "./MessageRetry";
@@ -157,11 +157,25 @@ function EngineSummary(p: { value: Settings; open: () => void }) {
     </Button>
   </View>;
 }
+const thumb = { borderRadius: 3, backgroundColor: "#bcbcbc" };
+const lightScrollbar = {
+  motion: { idle: 700, exit: 300 }, minThumbLength: 32,
+  vertical: {
+    style: { position: "absolute", top: 0, bottom: 0, right: 0, width: 12, padding: 2, alignItems: "flex-end" },
+    thumbStyle: { ...thumb, width: 6 },
+  },
+  horizontal: {
+    style: { position: "absolute", left: 0, right: 0, bottom: 0, height: 12, padding: 2, flexDirection: "row", alignItems: "flex-end" },
+    thumbStyle: { ...thumb, height: 6 },
+  },
+} as const;
+
 function App(Personal: typeof native = native) {
   const channel = createChannel(Personal);
   const simulated = Personal !== native;
   const mainAgentId = signal("");
   const appSettings = createGlobalSettings(simulated);
+  effect(() => Scrollbar.setTheme(dark() ? null : lightScrollbar));
   const engineOpen = signal(false);
   const searchOpen = signal(false), searchQuery = signal("");
   const migrating = signal(false);
@@ -569,13 +583,6 @@ function App(Personal: typeof native = native) {
   }
   const rosterBackground = () => dark() ? c.sidebar : compact() ? "#f5f5f5" : "#f7f7f7";
   const rosterFade = 24;
-  const rosterScrollbar = {
-    motion: { idle: 700, exit: 300 }, minThumbLength: 32,
-    vertical: {
-      style: { position: "absolute", top: 0, bottom: 0, right: 0, width: 12, padding: 2, alignItems: "flex-end" },
-      thumbStyle: { width: 6, borderRadius: 3, backgroundColor: "#bcbcbc" },
-    },
-  } as const;
   function SidebarIcon(p: { kind: "add" | "search" | "collapse" | "settings" | "github"; label: string; onPress: () => void }) {
     const paths = { add: "M5 11h12M11 5v12", search: "M14.5 9.5a5 5 0 1 1-10 0a5 5 0 0 1 10 0M13 13L17 17", collapse: "M5 6h12v10H5ZM8 6v10", settings: gear16, github: markGithub16 };
     const path = new Path2D(paths[p.kind]);
@@ -1107,7 +1114,7 @@ function App(Personal: typeof native = native) {
         <If when={state()?.setup === "ready"}><SidebarIcon kind="add" label={t("新建 Agent", "New agent")} onPress={startCreating} /></If>
       </View>
       <View style={{ flex: 1 }}>
-        <Scroll testID="agent-roster-scroll" scrollbar={dark() ? true : rosterScrollbar} style={{ flex: 1 }} contentStyle={{ gap: compact() ? 6 : 5, paddingBottom: rosterFade }}>
+        <Scroll testID="agent-roster-scroll" style={{ flex: 1 }} contentStyle={{ gap: compact() ? 6 : 5, paddingBottom: rosterFade }}>
           <If when={primary()}>{agent => <View testID="main-agent-slot" style={{ alignItems: "center", marginBottom: 8 }}>
             <AgentEntry agent={agent} primary />
           </View>}</If>
