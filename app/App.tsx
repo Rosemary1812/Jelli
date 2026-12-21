@@ -192,8 +192,7 @@ function App(Personal: typeof native = native) {
   const avatarActivity = computed(() => avatarState(state(), sending(), Boolean(connectionError())));
   let list: ListRef | undefined, replyList: ScrollRef | undefined, mainInput: InputRef | undefined, replyInput: InputRef | undefined;
   // A virtualized row mounted later while browsing history should appear at rest.
-  const arrivals = new Set<string>();
-  let arrivalTime = 0;
+  const arrivals = new Map<string, number>();
   const startupError = signal("");
   let mounted = true, started = false, starting = false;
   const developer = createDeveloperTools(state, simulated ? undefined : App);
@@ -291,12 +290,14 @@ function App(Personal: typeof native = native) {
         }
         const previous = state();
         if (next.sequence !== previous?.sequence || next.selectedAgentId !== previous?.selectedAgentId || next.runningSessionCount !== previous?.runningSessionCount) {
-          arrivals.clear();
-          if (previous?.selectedAgentId === next.selectedAgentId && !reduceMotion()) {
-            arrivalTime = Date.now();
+          if (previous?.selectedAgentId !== next.selectedAgentId || reduceMotion()) arrivals.clear();
+          else {
+            // A second snapshot can arrive before the list has mounted the first send.
+            const now = Date.now();
+            for (const [id, expires] of arrivals) if (expires <= now) arrivals.delete(id);
             const existing = new Set(previous.messages.map(m => m.id));
             for (const m of next.messages) {
-              if (!existing.has(m.id) && (!m.replyTo || m.replyTo === reply()?.id)) arrivals.add(m.id);
+              if (!existing.has(m.id) && (!m.replyTo || m.replyTo === reply()?.id)) arrivals.set(m.id, now + 350);
             }
           }
           state.set(next);
@@ -789,8 +790,15 @@ function App(Personal: typeof native = native) {
       const aid = agentId();
       await appSettings.modeReady;
       await Personal.send(aid, Personal.newId(), value, inReply ? key : "", appSettings.sendMode());
-      if (Personal.draft(key) === original) { Personal.saveDraft(key, ""); if (!inReply) draft.set(""); else if (reply()?.id === key) replyDraft.set(""); }
+      if (Personal.draft(key) === original) {
+        Personal.saveDraft(key, "");
+        if (!inReply && agentId() === aid) draft.set("");
+        else if (inReply && reply()?.id === key) replyDraft.set("");
+      }
+      // An in-flight poll may predate the send. Scroll only after a fresh snapshot.
+      if (polling) await polling;
       await refresh();
+      if (agentId() !== aid || (inReply ? reply()?.id !== key : reply())) return;
       if (inReply) { replyList?.scrollToEnd({ animated: !reduceMotion() }); replyInput?.focus(); }
       else { list?.scrollToEnd({ animated: !reduceMotion() }); mainInput?.focus(); }
     } catch (e) { notice.set(String(e)); } finally { sending.set(false); }
@@ -856,8 +864,10 @@ function App(Personal: typeof native = native) {
       try { await Personal.previewMedia(path); } catch (e) { previewError.set(String(e)); }
       finally { previewingFile.set(false); }
     }
-    const entering = arrivals.delete(p.message().id) && Date.now() - arrivalTime < 350;
-    const lift = entering ? createAnimatedValue(9) : undefined;
+    const expires = arrivals.get(p.message().id);
+    arrivals.delete(p.message().id);
+    const lift = expires && expires > Date.now() && !reduceMotion() ? createAnimatedValue(user() ? 18 : 9) : undefined;
+    const fade = user() ? lift?.interpolate({ inputRange: [0, 18], outputRange: [1, 0.45] }) : undefined;
     let started = false;
     const retryPending = () => retrying()?.agent === agentId() && retrying()?.id === p.message().id;
     const replyCount = () => t(`${count()} 条回复`, count() === 1 ? "1 reply" : `${count()} replies`);
@@ -879,7 +889,7 @@ function App(Personal: typeof native = native) {
         started = true;
         if (reduceMotion()) lift.set(0);
         else lift.timing(0, { duration: 220, easing: Easing.out(Easing.cubic) });
-      }} style={{ transform: lift ? [{ translateY: lift }] : undefined, ...bubbleStyle(user()), ...(narrowTable() ? { maxWidth: "100%", paddingHorizontal: 10 } : {}) }}>
+      }} style={{ opacity: fade, transform: lift ? [{ translateY: lift }] : undefined, ...bubbleStyle(user()), ...(narrowTable() ? { maxWidth: "100%", paddingHorizontal: 10 } : {}) }}>
         <BubbleBody user={user()} text={p.message().text} streaming={p.message().status === "streaming"} size={appSettings.fontSize()} />
       </View>
       <If when={!user() && showStatus()}><MessageStatus message={p.message} /></If>
@@ -934,7 +944,14 @@ function App(Personal: typeof native = native) {
   }
   function Composer(p: { inReply?: boolean }) {
     const expandedTasks = signal(false);
+    let composer: ViewRef | undefined;
     const height = signal(22);
+    function resize(contentHeight: number) {
+      const next = Math.max(22, Math.min(132, contentHeight));
+      if (next < height() && !current().text && !reduceMotion())
+        composer?.animateLayout({ type: "bezier", bezier: [0.2, 0, 0, 1], duration: 180 });
+      height.set(next);
+    }
     const menuFor = signal("");
     const toggleId = p.inReply ? "reply-permission" : "permission";
     const open = () => Boolean(agentId()) && menuFor() === agentId();
@@ -956,7 +973,7 @@ function App(Personal: typeof native = native) {
     const current = computed(() => unpackDraft(p.inReply ? replyDraft() : draft()));
     const hasDraft = () => Boolean(current().text.trim() || current().files);
     const stopping = () => state()?.mainStatus === "stopping";
-    return <View style={{ width: "100%", maxWidth: width(), alignSelf: "center", paddingHorizontal: 20, paddingBottom: 18, paddingTop: 8 }}>
+    return <View ref={ref => { composer = ref; }} style={{ width: "100%", maxWidth: width(), alignSelf: "center", paddingHorizontal: 20, paddingBottom: 18, paddingTop: 8 }}>
       <If when={state()?.setup === "ready" && panel() !== "profile" && Boolean(p.inReply) === Boolean(reply()) && runningTasks().length > 0}>
         <View testID="running-tasks" style={{ paddingHorizontal: 8, paddingBottom: 4 }}>
           <Scroll style={{ maxHeight: 140 }}>
@@ -1004,7 +1021,7 @@ function App(Personal: typeof native = native) {
                 return Personal.attachPastedFiles(uris, images);
               });
             }}
-            onCompositionChange={e => composing.set(e.composing)} multiline submitBehavior="submit" onSubmit={() => { void send(p.inReply); }} onContentSizeChange={e => height.set(Math.max(22, Math.min(132, e.size.height)))}
+            onCompositionChange={e => composing.set(e.composing)} multiline submitBehavior="submit" onSubmit={() => { void send(p.inReply); }} onContentSizeChange={e => resize(e.size.height)}
             style={{ flex: 1, height: Math.max(height(), appSettings.fontSize() + 6) + 10, paddingHorizontal: 4, paddingVertical: 5, fontSize: appSettings.fontSize(), lineHeight: appSettings.fontSize() + 6, color: c.text, placeholderColor: c.muted }} />
           <If when={state()?.setup === "ready"}>
             <Popover open={open()} onOpenChange={e => menuFor.set(e.open ? agentId() : "")}
