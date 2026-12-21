@@ -1,3 +1,4 @@
+import { peerOf } from "./exchange-groups";
 import { ActionTip, keys } from "./Shortcuts";
 import { t } from "./i18n";
 import { computed, List, Text, View, type ListRef } from "nsh";
@@ -14,21 +15,21 @@ type Message = Awaited<ReturnType<typeof Personal.snapshot>>["messages"][number]
 type Identity = { name: string; mascot: Mascot; tint: string };
 export type ExchangeTarget = { peer: string; anchor: string };
 
-export function peerOf(m: Message, me: string) {
-  return m.exchangeFrom === me ? m.exchangeTo : m.exchangeTo === me ? m.exchangeFrom : "";
-}
-
-export function ExchangeLink(p: { message: () => Message; identity: (id: string) => Identity; open: (target: ExchangeTarget) => void }) {
-  const peer = () => p.message().exchangeFrom;
+export function ExchangeLink(p: { me: string; count: number; message: () => Message; identity: (id: string) => Identity; open: (target: ExchangeTarget) => void }) {
+  const peer = () => peerOf(p.message(), p.me);
+  const english = () => p.count === 1 ? "1 message with" : `${p.count} messages with`;
+  const total = () => `交流了 ${p.count} 条消息`;
   const other = () => p.identity(peer());
   return <View style={{ width: "100%", maxWidth: 640, alignSelf: "center", paddingHorizontal: 24, paddingVertical: 4, alignItems: "center" }}>
-    <Button testID={`exchange-${p.message().id}`} accessibilityLabel={t(`消息来自 ${other().name}`, `Message from ${other().name}`)}
+    <Button testID={`exchange-${p.message().id}`} accessibilityLabel={t(`与 ${other().name} ${total()}`, `${english()} ${other().name}`)}
       onPress={() => p.open({ peer: peer(), anchor: p.message().id })}
       style={{ ...row, gap: 4, paddingHorizontal: 9, paddingVertical: 7, borderRadius: 14, maxWidth: "100%" }}
       hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ backgroundColor: c.selected }}>
-      <Text style={{ fontSize: 12, color: c.muted }}>{t("消息来自", "Message from")}</Text>
+      <Text style={{ fontSize: 12, color: c.muted }}>{t("与", english())}</Text>
       <Avatar size={18} state="idle" static mascot={other().mascot} tint={other().tint} />
       <Text style={{ fontSize: 12, color: c.muted, flexShrink: 1, numberOfLines: 1 }}>{other().name}</Text>
+      <If when={t("zh", "en") === "zh"}><Text style={{ fontSize: 12, color: c.muted }}>{total()}</Text></If>
+      <Text style={{ fontSize: 16, color: c.rosterMuted }}>›</Text>
     </Button>
   </View>;
 }

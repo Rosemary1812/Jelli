@@ -48,8 +48,11 @@ fn context(member: &Member, start: usize) -> Vec<Message> {
         .filter_map(|m| {
             let private = exchange::private(m);
             let quoted = roots.contains(m.id.as_str());
-            let files = m.content.iter().any(|c| c.kind == "files");
-            if !private && !quoted && !files && m.related_task_id.is_empty() {
+            let delivery = m
+                .content
+                .iter()
+                .any(|c| matches!(c.kind.as_str(), "files" | "pull_request"));
+            if !private && !quoted && !delivery && m.related_task_id.is_empty() {
                 return None;
             }
             let mut row = if private || quoted {
@@ -64,7 +67,7 @@ fn context(member: &Member, start: usize) -> Vec<Message> {
                     content: m
                         .content
                         .iter()
-                        .filter(|c| c.kind == "files")
+                        .filter(|c| matches!(c.kind.as_str(), "files" | "pull_request"))
                         .cloned()
                         .collect(),
                     ..Default::default()

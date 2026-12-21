@@ -63,6 +63,10 @@ class DesktopUpdates(unittest.TestCase):
             data = json.loads(db.execute("SELECT body FROM agents_workspace").fetchone()[0])
             rows = data["members"][self.agent]["messages"]
             rows[1].update(content=[dict(id="file", kind="files", version=1, data="{}")])
+            rows[3].update(content=[dict(id="pr", kind="pull_request", version=1,
+                                         agent_id=self.agent, data=json.dumps({
+                                             "title": "Add feature", "url": "https://github.com/example/demo/pull/5",
+                                         }))])
             rows[2].update(reply_to="0")
             rows[-1].update(reply_to="0")
             rows[-2].update(id="routine:hidden")
@@ -71,10 +75,13 @@ class DesktopUpdates(unittest.TestCase):
             page = rpc("snapshot", **self.args)[0]
             self.assertEqual(len(page["snapshot"]["messages"]), 100)
             self.assertEqual(page["start"], 149)
-            self.assertEqual([m["id"] for m in page["context"]], ["0", "1"])
+            self.assertEqual([m["id"] for m in page["context"]], ["0", "1", "3"])
             earlier = rpc("thread_page", agentId=self.agent, root="0", before=page["start"], epoch=page["epoch"])[0]
             self.assertEqual([m["id"] for m in earlier["messages"]], ["2"])
             self.assertEqual(page["context"][1]["content"][0]["kind"], "files")
+            self.assertEqual(page["context"][2]["content"],
+                             rpc("snapshot", agentId=self.agent)[0]["messages"][3]["content"])
+            self.assertEqual(page["context"][2]["text"], "")
             probe = rpc("snapshot", probe=True)[0]
             self.assertFalse(probe["messages"])
             self.assertTrue(probe["daemon_protocol"])

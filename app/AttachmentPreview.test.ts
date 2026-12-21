@@ -39,3 +39,35 @@ test("the old attachment response cannot replace the new draft", async () => {
   expect(preview.error()).toBe("");
   expect(preview.files()).toEqual([file]);
 });
+
+test("typing keeps the loaded preview, pasting retains it and removal wins over a late paste preview", async () => {
+  const draft = signal({ text: "", files: "- `/first`" });
+  const first = { id: "1", name: "first", path: "/first", kind: "image", size: 12 };
+  const second = { id: "2", name: "second", path: "/second", kind: "file", size: 8 };
+  let complete = (_data: string) => {};
+  const pending = new Promise<string>(resolve => { complete = resolve; });
+  let calls = 0;
+  const preview = createAttachmentPreview(() => draft().files, text => {
+    calls++;
+    if (text.includes("\n")) return pending;
+    return Promise.resolve(JSON.stringify({ files: [text.includes("first") ? first : second] }));
+  });
+  await Promise.resolve();
+  expect(preview.files()).toEqual([first]);
+  const original = preview.files();
+  for (let i = 0; i < 10; i++) draft.set({ ...draft(), text: String(i) });
+  expect(calls).toBe(1);
+  expect(preview.files()).toBe(original);
+  draft.set({ ...draft(), files: "- `/first`\n- `/second`" });
+  expect(preview.files()).toEqual([first]);
+  draft.set({ ...draft(), files: "- `/second`" });
+  expect(preview.files()).toEqual([]);
+  await Promise.resolve();
+  expect(preview.files()).toEqual([second]);
+  complete(JSON.stringify({ files: [first, second] }));
+  await Promise.resolve();
+  expect(preview.files()).toEqual([second]);
+  draft.set({ ...draft(), files: "" });
+  expect(preview.files()).toEqual([]);
+  expect(calls).toBe(3);
+});

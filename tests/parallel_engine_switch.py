@@ -32,11 +32,17 @@ def check(run):
 
     run.rpc("task_continue", id=first, goal="JOB-delivery")
     run.release("first")
-    run.wait(lambda s: s["received_files"] and run.marks("delivery"), "original engine delivered the revision")
+    delivered = run.wait(lambda s: len(s["received_files"]) == 2 and run.marks("delivery"),
+                         "original engine delivered the file and pull request")
     revision = run.marks("delivery")[0]
     assert revision == dict(first_turn, permission="ask")
     assert not (new_engine / "delivery.jsonl").exists()
-    delivery, = run.rpc("snapshot")["received_files"]
+    assert delivered["main_agent_id"] == owner
+    delivery, pr = delivered["received_files"]
+    assert (pr["related_task_id"], pr["related_agent_id"]) == (first, owner)
+    item, = pr["content"]
+    assert item["kind"] == "pull_request" and item["agent_id"] == owner
+    assert json.loads(item["data"]) == {"url": "https://github.com/example/demo/pull/5", "title": "Add feature"}
     assert (delivery["role"], delivery["related_task_id"], delivery["related_agent_id"]) == ("assistant", first, owner)
     content, = delivery["content"]
     file, = json.loads(content["data"])["files"]
@@ -53,7 +59,7 @@ def check(run):
     assert {"自定义 ACP · 受控引擎", "自定义 ACP · 新连接"} <= engines
     run.stop()
     run.start()
-    assert run.rpc("snapshot")["received_files"] == [delivery]
+    assert run.rpc("snapshot")["received_files"] == [delivery, pr]
     assert not run.rpc("snapshot", agentId=other)["received_files"]
 
 

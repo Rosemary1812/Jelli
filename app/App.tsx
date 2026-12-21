@@ -11,11 +11,12 @@ import { createNavigation } from "./navigation";
 import { createThreadHistory } from "./thread-history";
 import { createDraftWriter } from "./draft-writer";
 import { createChannel } from "./channel-state";
-import { Exchange, ExchangeLink, peerOf, type ExchangeTarget } from "./Exchange";
-import { BubbleBody, bubbleStyle } from "./ChatBubble";
+import { groupExchanges, peerOf } from "./exchange-groups";
+import { Exchange, ExchangeLink, type ExchangeTarget } from "./Exchange";
+import { AgentMarkdown, BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
 import { Storage, Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
-import { Button, Dialog, Input, Popover, TextView, Tooltip } from "nsh/base";
+import { Button, Dialog, Input, Popover, Scrollbar, Tooltip } from "nsh/base";
 import { Application, currentWindow, Tray } from "nsh/desktop";
 import { Personal as native } from "personal/native";
 import { MessageRetry } from "./MessageRetry";
@@ -33,7 +34,7 @@ import { Avatar } from "./Avatar";
 import { AgentEngineEditor, engineSummary } from "./AgentEngineEditor";
 import { taskCards } from "./task-cards";
 import { timestamp } from "./sidebar-dates";
-import { AgentLibrary } from "./AgentLibrary";
+import { AgentLibrary, LibraryFilter, type Filter } from "./AgentLibrary";
 import { avatarState, type AvatarState } from "./avatar-state";
 
 import { mergePage, recoverRemovedAgent, withContext, type DesktopState as State } from "./desktop-state";
@@ -69,7 +70,6 @@ function PermissionShield(p: { mode?: string; color: string; size?: number }) {
 }
 const statuses: Record<string, () => string> = {
   not_sent: () => t("未发出", "Not sent"),
-  paused: () => t("补充已保留，尚未生效", "Follow-up saved but not applied"),
   unconfirmed: () => t("接收未确认，请核查后再发送", "Delivery unconfirmed. Check before resending."),
   waiting: () => t("等待协作结果", "Waiting for collaborators"),
   idle: () => t("随时在这里", "Ready"),
@@ -103,16 +103,15 @@ function MessageStatus(p: { message: () => Message }) {
     </Tooltip>}>
     <Canvas style={{ width: 16, height: 16 }} draw={ctx => {
       const value = code();
-      const stopped = value === "cancelled", paused = value === "paused";
+      const stopped = value === "cancelled";
       const uncertain = value === "unknown" || value === "unconfirmed";
-      ctx.strokeStyle = stopped || paused ? c.muted : uncertain ? (dark() ? "#efb766" : "#a26a19") : (dark() ? "#ff958a" : "#bd5147");
+      ctx.strokeStyle = stopped ? c.muted : uncertain ? (dark() ? "#efb766" : "#a26a19") : (dark() ? "#ff958a" : "#bd5147");
       ctx.lineWidth = 1.45;
       ctx.lineCap = "round";
       ctx.beginPath();
       ctx.arc(8, 8, 6.35, 0, Math.PI * 2);
       ctx.stroke();
       if (stopped) ctx.stroke(new Path2D("M6 6 H10 V10 H6 Z"));
-      else if (paused) ctx.stroke(new Path2D("M6.4 5.8 V10.2 M9.6 5.8 V10.2"));
       else if (uncertain) ctx.stroke(new Path2D("M6.2 6 Q6.4 4.5 8 4.5 C10.2 4.5 10.5 6.8 9 7.6 Q8 8.2 8 9 M8 11.3 V11.4"));
       else ctx.stroke(new Path2D("M8 4.7 V8.8 M8 11.2 V11.3"));
     }} />
@@ -161,10 +160,24 @@ function EngineSummary(p: { value: Settings; open: () => void }) {
     </Button>
   </View>;
 }
+const thumb = { borderRadius: 3, backgroundColor: "#bcbcbc" };
+const lightScrollbar = {
+  motion: { idle: 700, exit: 300 }, minThumbLength: 32,
+  vertical: {
+    style: { position: "absolute", top: 0, bottom: 0, right: 0, width: 12, padding: 2, alignItems: "flex-end" },
+    thumbStyle: { ...thumb, width: 6 },
+  },
+  horizontal: {
+    style: { position: "absolute", left: 0, right: 0, bottom: 0, height: 12, padding: 2, flexDirection: "row", alignItems: "flex-end" },
+    thumbStyle: { ...thumb, height: 6 },
+  },
+} as const;
+
 function App(Personal: typeof native = native) {
   const simulated = Personal !== native;
   const mainAgentId = signal("");
   const appSettings = createGlobalSettings(simulated);
+  effect(() => Scrollbar.setTheme(dark() ? null : lightScrollbar));
   const engineOpen = signal(false);
   const searchOpen = signal(false), searchQuery = signal("");
   const migrating = signal(false);
@@ -182,8 +195,7 @@ function App(Personal: typeof native = native) {
   const avatarActivity = computed(() => avatarState(state(), sending(), Boolean(connectionError())));
   let list: ListRef | undefined, replyList: ScrollRef | ListRef | undefined, mainInput: InputRef | undefined, replyInput: InputRef | undefined;
   // A virtualized row mounted later while browsing history should appear at rest.
-  const arrivals = new Set<string>();
-  let arrivalTime = 0;
+  const arrivals = new Map<string, number>();
   const startupError = signal("");
   let mounted = true, started = false, starting = false;
   const developer = createDeveloperTools(state, simulated ? undefined : App);
@@ -330,12 +342,14 @@ function App(Personal: typeof native = native) {
         agentId.set(next.selectedAgentId); draft.set(Personal.draft(next.selectedAgentId));
       }
       if (older || next.sequence !== previous?.sequence || next.selectedAgentId !== previous?.selectedAgentId || next.runningSessionCount !== previous?.runningSessionCount) {
-        arrivals.clear();
-        if (!older && previous?.selectedAgentId === next.selectedAgentId && !reduceMotion() && previous.messages !== next.messages) {
-          arrivalTime = Date.now();
+        if (older || previous?.selectedAgentId !== next.selectedAgentId || reduceMotion()) arrivals.clear();
+        else if (previous.messages !== next.messages) {
+          // The next update may arrive before the preceding send has mounted.
+          const now = Date.now();
+          for (const [id, expires] of arrivals) if (expires <= now) arrivals.delete(id);
           const existing = new Set(previous.messages.map(m => m.id));
           for (const m of next.messages) {
-            if (!existing.has(m.id) && (!m.replyTo || m.replyTo === reply()?.id)) arrivals.add(m.id);
+            if (!existing.has(m.id) && (!m.replyTo || m.replyTo === reply()?.id)) arrivals.set(m.id, now + 350);
           }
         }
         state.set(next);
@@ -423,8 +437,9 @@ function App(Personal: typeof native = native) {
   const busy = () => ["running", "stopping"].includes(state()?.mainStatus ?? "");
   const indexed = computed(() => withContext(state()));
   const cards = computed(() => taskCards(indexed()));
+  const localMessages = computed(() => state()?.messages ?? []);
   const timeline = computed(() => {
-    const rows = state()?.messages ?? [];
+    const rows = localMessages();
     if (!rows.some(m => m.exchangeFrom)) return rows;
     // Remote rows arrive after the local transcript. Keep insertion order for ties.
     return rows.map(m => ({ m, time: timestamp(m.at) ?? 0 }))
@@ -438,7 +453,8 @@ function App(Personal: typeof native = native) {
     if (!older.length) return transcript();
     return [...older, ...transcript()].sort((a, b) => (timestamp(a.at) ?? 0) - (timestamp(b.at) ?? 0));
   });
-  const messages = computed(() => transcript().filter(m => !m.exchangeFrom || m.exchangeFrom !== agentId()));
+  const grouped = computed(() => groupExchanges(transcript(), agentId()));
+  const messages = () => grouped().rows;
   const threadMessages = computed(() => {
     const prior = state()?.history?.context ?? [];
     return prior.length ? [...prior.filter(m => m.text || m.content?.length || cards().has(m.id)), ...messages()] : messages();
@@ -566,7 +582,27 @@ function App(Personal: typeof native = native) {
       panel.set("closed"); selected.set(""); notice.set(""); connectionError.set("");
     });
   }
-  function openSearch() { navigation++; prepareSearch(searchQuery()); searchOpen.set(true); }
+  let searchButton: ViewRef | undefined;
+  const searchAnchor = signal<{ x: number; y: number } | null>(null);
+  async function openSearch(fromSidebar = false) {
+    const owner = ++navigation, ticket = ++searchNavigation;
+    const button = fromSidebar ? await searchButton?.measure() : null;
+    if (owner !== navigation || ticket !== searchNavigation || workspaceBlocked()) return;
+    searchAnchor.set(button ? {
+      x: button.pagePosition.x + button.bounds.size.width / 2,
+      y: button.pagePosition.y + button.bounds.size.height + 8,
+    } : null);
+    prepareSearch(searchQuery());
+    searchOpen.set(true);
+  }
+  const searchFrame = computed(() => {
+    const { width, height } = viewport(), anchor = searchAnchor();
+    const w = Math.min(560, width - 24);
+    // Align the magnifier with the toolbar button. Keyboard search stays centered.
+    const x = anchor ? anchor.x - 30 : (width - w) / 2;
+    return { left: Math.max(12, Math.min(x, width - w - 12)), width: w,
+      top: Math.max(16, Math.min(anchor?.y ?? height * 0.12, height - 160)) };
+  });
   function closeSearch() { searchNavigation++; searchOpen.set(false); }
   function rosterState(a: Agent): AvatarState {
     if (a.id === agentId()) return avatarActivity();
@@ -582,14 +618,17 @@ function App(Personal: typeof native = native) {
   const searchGroups = () => [
     ["agent", "Agent"], ["message", t("历史消息", "Messages")], ["task", t("事项", "Tasks")], ["file", t("文件", "Files")],
   ] as const;
-  const results = signal<Hit[]>([]), searchError = signal(""), loadingSearch = signal(false);
+  const hits = signal<Hit[]>([]), searchError = signal(""), loadingSearch = signal(false);
+  // Opening or clearing search uses the roster without a desktop round trip.
+  const results = computed<Hit[]>(() => searchQuery().trim() ? hits() :
+    roster().map(a => ({ kind: "agent", agentId: a.id, id: a.id, title: a.name, context: a.name })));
   const selectedHit = signal(""), highlightedMessage = signal("");
   const hitKey = (h: Hit) => JSON.stringify([h.kind, h.agentId, h.id]);
   const searchRowHeight = 46, searchHeadingHeight = 30;
   const searchListHeight = computed(() => {
     const hits = results();
     const headings = new Set(hits.map(hit => hit.kind)).size;
-    return Math.min(viewport().height * 0.62, hits.length * searchRowHeight + headings * searchHeadingHeight);
+    return Math.min(Math.max(0, viewport().height - searchFrame().top - 78), viewport().height * 0.62, hits.length * searchRowHeight + headings * searchHeadingHeight);
   });
   const hitIndex = () => Math.max(0, results().findIndex(h => hitKey(h) === selectedHit()));
   const searchRevision = computed(() => state()?.sequence);
@@ -597,22 +636,23 @@ function App(Personal: typeof native = native) {
   let lastQuery: string | undefined;
   function prepareSearch(query: string) {
     if (searchOpen() && query === searchQuery()) return;
-    if (lastQuery !== query) { results.set([]); selectedHit.set(""); searchNavigation++; }
+    if (lastQuery !== query) { hits.set([]); selectedHit.set(""); searchNavigation++; }
     lastQuery = query;
-    loadingSearch.set(true); searchError.set("");
+    loadingSearch.set(Boolean(query.trim())); searchError.set("");
     searchQuery.set(query);
   }
   let refreshSearch: (() => void) | undefined;
   effect(() => {
     if (!searchOpen()) return;
     const query = searchQuery();
+    if (!query.trim()) return;
     const search = scheduleSearch(
       () => Personal.workspaceSearch(query),
       found => {
-        results.set(searchGroups().flatMap(([kind]) => found.filter(h => h.kind === kind)));
+        hits.set(searchGroups().flatMap(([kind]) => found.filter(h => h.kind === kind)));
         searchError.set(""); loadingSearch.set(false);
       },
-      error => { results.set([]); searchError.set(String(error)); loadingSearch.set(false); },
+      error => { hits.set([]); searchError.set(String(error)); loadingSearch.set(false); },
     );
     refreshSearch = search.refresh;
     return () => { search.stop(); refreshSearch = undefined; };
@@ -687,20 +727,13 @@ function App(Personal: typeof native = native) {
   }
   const rosterBackground = () => dark() ? c.sidebar : compact() ? "#f5f5f5" : "#f7f7f7";
   const rosterFade = 24;
-  const rosterScrollbar = {
-    motion: { idle: 700, exit: 300 }, minThumbLength: 32,
-    vertical: {
-      style: { position: "absolute", top: 0, bottom: 0, right: 0, width: 12, padding: 2, alignItems: "flex-end" },
-      thumbStyle: { width: 6, borderRadius: 3, backgroundColor: "#bcbcbc" },
-    },
-  } as const;
   function SidebarIcon(p: { kind: "add" | "search" | "collapse" | "settings" | "github"; label: string; onPress: () => void }) {
     const paths = { add: "M5 11h12M11 5v12", search: "M14.5 9.5a5 5 0 1 1-10 0a5 5 0 0 1 10 0M13 13L17 17", collapse: "M5 6h12v10H5ZM8 6v10", settings: gear16, github: markGithub16 };
     const path = new Path2D(paths[p.kind]);
     const round = () => !compact() && (p.kind === "search" || p.kind === "add");
     const footer = p.kind === "settings" || p.kind === "github";
     const size = p.kind === "settings" ? 19 : p.kind === "github" ? 17 : 22;
-    return <Button accessibilityLabel={p.label} onPress={p.onPress}
+    return <Button ref={ref => { if (p.kind === "search") searchButton = ref; }} accessibilityLabel={p.label} onPress={p.onPress}
       tooltip={<ActionTip label={p.label} placement={compact() ? "right" : footer ? "top" : "bottom"}
         shortcut={p.kind === "add" ? keys.create : p.kind === "search" ? keys.search : undefined} />}
       hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }} style={{ width: compact() ? 38 : 36, height: compact() && !footer ? 38 : 36, borderRadius: compact() ? 10 : 18, alignItems: "center", justifyContent: "center",
@@ -853,7 +886,7 @@ function App(Personal: typeof native = native) {
         });
       }} maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 60 }} style={{ flex: 1, marginTop: -underlap() }} contentStyle={{ paddingTop: underlap() + 10, paddingBottom: 12 }}>{item =>
         <If when={peerOf(item(), agentId())} else={<MessageRow message={item} />}>
-          <ExchangeLink message={item} identity={identity} open={target => exchange.set(target)} />
+          <ExchangeLink message={item} me={agentId()} count={grouped().counts.get(item().id) ?? 1} identity={identity} open={target => exchange.set(target)} />
         </If>
       }</List>
     );
@@ -891,8 +924,8 @@ function App(Personal: typeof native = native) {
     threadOffset.set(0);
     panel.set("closed"); replyDraft.set(Personal.draft(root.id)); reply.set(root);
   }
-  function edit(text: string, inReply = false, clearFiles = false) {
-    const value = packDraft(text, clearFiles ? "" : unpackDraft(inReply ? replyDraft() : draft()).files);
+  function edit(text: string, inReply = false, files = unpackDraft(inReply ? replyDraft() : draft()).files) {
+    const value = packDraft(text, files);
     const key = inReply ? reply()?.id : agentId();
     if (!key) return;
     if (inReply) replyDraft.set(value); else draft.set(value);
@@ -916,7 +949,10 @@ function App(Personal: typeof native = native) {
         if (!inReply && agentId() === aid) draft.set("");
         else if (inReply && reply()?.id === key) replyDraft.set("");
       }
+      // An in-flight poll may predate the send. Scroll only after a fresh snapshot.
+      if (polling) await polling;
       await refresh();
+      if (agentId() !== aid || (inReply ? reply()?.id !== key : reply())) return;
       if (inReply) { replyList?.scrollToEnd({ animated: !reduceMotion() }); replyInput?.focus(); }
       else { list?.scrollToEnd({ animated: !reduceMotion() }); mainInput?.focus(); }
     } catch (e) { notice.set(String(e)); } finally { complete(false); sending.set(false); }
@@ -951,7 +987,7 @@ function App(Personal: typeof native = native) {
     return error;
   });
   async function retryMessage(message: Message) {
-    if (message.status !== "not_sent" || retrying() || busy() || sending() || connectionError()) return;
+    if (!["not_sent", "paused"].includes(message.status) || retrying() || busy() || sending() || connectionError()) return;
     const aid = agentId();
     retrying.set({ agent: aid, id: message.id });
     // Keep fast local acknowledgements visible and absorb a second click.
@@ -965,6 +1001,21 @@ function App(Personal: typeof native = native) {
       await feedback;
       retrying.set(null);
     }
+  }
+  function PausedResend(p: { message: () => Message }) {
+    const label = () => t("重新发送", "Resend");
+    return <Button testID={`resume-${p.message().id}`} accessibilityLabel={label()}
+      disabled={Boolean(retrying() || connectionError()) || busy() || sending()}
+      tooltip={<ActionTip label={label()} placement="bottom" />}
+      onPress={() => { void retryMessage(p.message()); }}
+      style={{ width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: c.bubble }}
+      hoverStyle={{ backgroundColor: c.card }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}>
+      <Canvas style={{ width: 16, height: 16 }} draw={ctx => {
+        ctx.strokeStyle = c.muted;
+        ctx.lineWidth = 1.5; ctx.lineCap = "round"; ctx.lineJoin = "round";
+        ctx.stroke(new Path2D("M14 8a6 6 0 1 1-2.5-4.87 M9 1l3 2.3-2.5 2.6"));
+      }} />
+    </Button>;
   }
   function MessageRow(p: { message: () => Message; thread?: boolean }) {
     let anchor: ViewRef | undefined;
@@ -982,12 +1033,14 @@ function App(Personal: typeof native = native) {
       try { await Personal.previewMedia(path); } catch (e) { previewError.set(String(e)); }
       finally { previewingFile.set(false); }
     }
-    const entering = arrivals.delete(p.message().id) && Date.now() - arrivalTime < 350;
-    const lift = entering ? createAnimatedValue(9) : undefined;
+    const expires = arrivals.get(p.message().id);
+    arrivals.delete(p.message().id);
+    const lift = expires && expires > Date.now() && !reduceMotion() ? createAnimatedValue(user() ? 18 : 9) : undefined;
+    const fade = user() ? lift?.interpolate({ inputRange: [0, 18], outputRange: [1, 0.45] }) : undefined;
     let started = false;
     const retryPending = () => retrying()?.agent === agentId() && retrying()?.id === p.message().id;
     const replyCount = () => t(`${count()} 条回复`, count() === 1 ? "1 reply" : `${count()} replies`);
-    const showStatus = () => ["failed", "error", "unknown", "interrupted", "cancelled", "unconfirmed", "paused"].includes(p.message().status);
+    const showStatus = () => ["failed", "error", "unknown", "interrupted", "cancelled", "unconfirmed"].includes(p.message().status);
     return <View testID={`message-${p.message().id}`} style={{ width: "100%", maxWidth: width(), alignSelf: "center", backgroundColor: highlightedMessage() === p.message().id ? c.card : "transparent", paddingHorizontal: narrowTable() ? 8 : 20, paddingVertical: 7, alignItems: user() ? "flex-end" : "flex-start" }}>
       <If when={source()}><View style={{ alignSelf: source()?.role === "user" ? "flex-end" : "flex-start", maxWidth: "88%" }}>
         <Button ref={ref => { anchor = ref; }} testID={`quote-${p.message().id}`} accessibilityLabel={t("查看引用对话", "View thread")} onPress={() => { void quote(p.message(), anchor); }}
@@ -997,15 +1050,17 @@ function App(Personal: typeof native = native) {
         <View style={{ alignSelf: source()?.role === "user" ? "flex-end" : "flex-start", width: 18, height: 11, marginHorizontal: 12, borderBottomWidth: 2, borderColor: c.line,
           ...(source()?.role === "user" ? { borderRightWidth: 2, borderBottomRightRadius: 10 } : { borderLeftWidth: 2, borderBottomLeftRadius: 10 }) }} />
       </View></If>
+      <If when={!p.message().text && user() && p.message().status === "paused"}><PausedResend message={p.message} /></If>
       <If when={!p.message().text && user() && showStatus()}><MessageStatus message={p.message} /></If>
       <If when={p.message().text}><View onMouseEnter={() => hovered.set(true)} onMouseLeave={() => hovered.set(false)} style={{ ...row, width: "100%", flexWrap: narrowTable() ? "wrap" : "nowrap", justifyContent: user() ? "flex-end" : "flex-start", gap: 8 }}>
+      <If when={user() && p.message().status === "paused"}><PausedResend message={p.message} /></If>
       <If when={user() && showStatus()}><MessageStatus message={p.message} /></If>
       <View ref={ref => { if (!source()) anchor = ref; }} onLayout={() => {
         if (!lift || started) return;
         started = true;
         if (reduceMotion()) lift.set(0);
         else lift.timing(0, { duration: 220, easing: Easing.out(Easing.cubic) });
-      }} style={{ transform: lift ? [{ translateY: lift }] : undefined, ...bubbleStyle(user()), ...(narrowTable() ? { maxWidth: "100%", paddingHorizontal: 10 } : {}) }}>
+      }} style={{ opacity: fade, transform: lift ? [{ translateY: lift }] : undefined, ...bubbleStyle(user()), ...(narrowTable() ? { maxWidth: "100%", paddingHorizontal: 10 } : {}) }}>
         <BubbleBody user={user()} text={p.message().text} streaming={p.message().status === "streaming"} size={appSettings.fontSize()} />
       </View>
       <If when={!user() && showStatus()}><MessageStatus message={p.message} /></If>
@@ -1045,22 +1100,25 @@ function App(Personal: typeof native = native) {
           <If when={previewError()}><Text style={{ color: c.muted, fontSize: 12 }}>{localizeError(previewError())}</Text></If>
         </View>
       }</If>
-      <If when={(!p.thread && count() > 0) || p.message().status === "paused"}><View style={{ ...row, gap: 6, marginTop: 5, paddingHorizontal: 4 }}>
-        <If when={!p.thread && count() > 0}><Button testID={`thread-${p.message().id}`} accessibilityLabel={replyCount()} onPress={() => { void quote(p.message(), anchor); }}
+      <If when={!p.thread && count() > 0}><View style={{ ...row, gap: 6, marginTop: 5, paddingHorizontal: 4 }}>
+        <Button testID={`thread-${p.message().id}`} accessibilityLabel={replyCount()} onPress={() => { void quote(p.message(), anchor); }}
           style={{ minHeight: 28, minWidth: 28, paddingHorizontal: 6, justifyContent: "center", alignItems: "center", borderRadius: 8 }}
           focusVisibleStyle={{ backgroundColor: c.bubble, borderWidth: 1, borderColor: c.accent }} hoverStyle={{ backgroundColor: c.bubble }}>
           <Text style={{ fontSize: 12, color: c.accent }}>{replyCount()}</Text>
-        </Button></If>
-        <If when={p.message().status === "paused"}>
-          <Action id={`resume-${p.message().id}`} label={t("继续补充", "Resume follow-up")} disabled={busy() || sending()}
-            onPress={() => { void act(() => Personal.resumeGuidance(agentId(), p.message().id)); }} />
-        </If>
+        </Button>
       </View></If>
     </View>;
   }
   function Composer(p: { inReply?: boolean }) {
     const expandedTasks = signal(false);
+    let composer: ViewRef | undefined;
     const height = signal(22);
+    function resize(contentHeight: number) {
+      const next = Math.max(22, Math.min(132, contentHeight));
+      if (next < height() && !current().text && !reduceMotion())
+        composer?.animateLayout({ type: "bezier", bezier: [0.2, 0, 0, 1], duration: 180 });
+      height.set(next);
+    }
     const menuFor = signal("");
     const toggleId = p.inReply ? "reply-permission" : "permission";
     const open = () => Boolean(agentId()) && menuFor() === agentId();
@@ -1082,11 +1140,7 @@ function App(Personal: typeof native = native) {
     const current = computed(() => unpackDraft(p.inReply ? replyDraft() : draft()));
     const hasDraft = () => Boolean(current().text.trim() || current().files);
     const stopping = () => state()?.mainStatus === "stopping";
-    return <View style={{ width: "100%", maxWidth: width(), alignSelf: "center", paddingHorizontal: 20, paddingBottom: 18, paddingTop: 8 }}>
-      <Scroll style={{ maxHeight: 180 }}><AttachmentPreview client={Personal} text={current().files} /></Scroll>
-      <If when={current().files}><View style={{ alignSelf: "flex-end" }}>
-        <Action id={p.inReply ? "reply-clear-files" : "clear-files"} label={t("移除全部附件", "Remove all attachments")} onPress={() => edit(current().text, p.inReply, true)} />
-      </View></If>
+    return <View ref={ref => { composer = ref; }} style={{ width: "100%", maxWidth: width(), alignSelf: "center", paddingHorizontal: 20, paddingBottom: 18, paddingTop: 8 }}>
       <If when={state()?.setup === "ready" && panel() !== "profile" && Boolean(p.inReply) === Boolean(reply()) && runningTasks().length > 0}>
         <View testID="running-tasks" style={{ paddingHorizontal: 8, paddingBottom: 4 }}>
           <Scroll style={{ maxHeight: 140 }}>
@@ -1104,77 +1158,94 @@ function App(Personal: typeof native = native) {
           <If when={runningTasks().length > 2}><Action label={expandedTasks() ? t("收起事项", "Show less") : t("查看全部事项", "View all tasks")} onPress={() => expandedTasks.set(!expandedTasks())} /></If>
         </View>
       </If>
-      <View style={{ ...row, gap: 4, padding: 7, borderWidth: 1, borderColor: c.line, borderRadius: 27, backgroundColor: c.card, alignItems: "flex-end" }}>
-        <Action label={t("添加文件", "Attach files")} icon="＋" onPress={() => { void attach(Boolean(p.inReply), () => Personal.attachFiles()); }} />
-        <Input ref={ref => { if (p.inReply) replyInput = ref; else mainInput = ref; }} autoFocus accessibilityLabel={p.inReply ? t("引用回复内容", "Thread reply") : t(`给${state()?.settings.name ?? ""}发消息`, `Message ${state()?.settings.name ?? ""}`)}
-          testID={p.inReply ? "reply-input" : "composer"} value={current().text} onChange={e => edit(e.value, p.inReply)} placeholder={p.inReply ? t("回复这条消息…", "Reply to this message…") : t("发消息…", "Message…")}
-          pasteBehavior="report" onPaste={({ text, files, uris }) => {
-            if (!files.length && !uris.length) {
-              if (text) (p.inReply ? replyInput : mainInput)?.insertText(text);
-              return;
-            }
-            void attach(Boolean(p.inReply), async () => {
-              if (files.length + uris.length > 10) throw new Error(t("一次最多添加 10 个文件", "Attach up to 10 files at a time"));
-              if (files.some(file => file.size > 20 * 1024 * 1024)) throw new Error(t("请粘贴不超过 20 MB 的图片", "Paste images up to 20 MB each"));
-              const images = await Promise.all(files.map(async file => new Uint8Array(await file.arrayBuffer())));
-              return Personal.attachPastedFiles(uris, images);
-            });
-          }}
-          onCompositionChange={e => composing.set(e.composing)} multiline submitBehavior="submit" onSubmit={() => { void send(p.inReply); }} onContentSizeChange={e => height.set(Math.max(22, Math.min(132, e.size.height)))}
-          style={{ flex: 1, height: Math.max(height(), appSettings.fontSize() + 6) + 10, paddingHorizontal: 4, paddingVertical: 5, fontSize: appSettings.fontSize(), lineHeight: appSettings.fontSize() + 6, color: c.text, placeholderColor: c.muted }} />
-        <If when={state()?.setup === "ready"}>
-          <Popover open={open()} onOpenChange={e => menuFor.set(e.open ? agentId() : "")}
-            placement="top" align="end" offset={8} margin={8}
-            trigger={<Button testID={toggleId} accessibilityLabel={t(`对话权限，${permissionLabel(activeMode())}`, `Chat permissions, ${permissionLabel(activeMode())}`)}
-              tooltip={<ActionTip label={permissionLabel(activeMode())} />}
-              focusVisibleStyle={{ borderColor: c.accent, borderWidth: 1 }}
-              hoverStyle={{ backgroundColor: selectedTint() }}
-              style={{ ...row, gap: 4, height: 32, paddingHorizontal: 8, borderRadius: 16, backgroundColor: open() ? selectedTint() : "transparent" }}>
-              <PermissionShield size={14} mode={activeMode()} color={permissionColor()} />
-              <Text style={{ fontSize: 10, color: permissionColor() }}>▾</Text>
-            </Button>}>
-            <View style={{ width: showPermissionNote() ? 218 : 152, padding: 4, borderRadius: 11, borderWidth: 1, borderColor: c.line, backgroundColor: c.card }}>
-              <Each of={permissionChoices().slice()}>{choice => {
-                const selected = () => state()?.permissionMode === choice().mode;
-                return <Button testID={`${toggleId}-${choice().mode}`} accessibilityLabel={choice().label}
-                  selected={selected()} disabled={savingPermission()} onPress={() => { void selectPermission(choice().mode); }}
-                  tooltip={<Tooltip placement="left" style={{ maxWidth: 200, padding: 7, borderRadius: 7, backgroundColor: c.text }}>
-                    <Text style={{ color: c.paper, fontSize: 12 }}>{choice().detail}</Text>
-                  </Tooltip>}
-                  hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
-                  style={{ ...row, height: 30, paddingHorizontal: 9, borderRadius: 7 }}>
-                  <PermissionShield size={14} mode={choice().mode} color={c.text} />
-                  <Text style={{ flex: 1, color: c.text, fontSize: 13 }}>{choice().label}</Text>
-                  <If when={selected()}><Text style={{ color: c.text, fontSize: 13 }}>✓</Text></If>
-                </Button>;
-              }}</Each>
-              <If when={showPermissionNote()}>
-                <View style={{ borderTopWidth: 1, borderColor: c.line, padding: 7, gap: 4 }}>
-                  <If when={busy()}><Text style={{ color: c.muted, fontSize: 12 }}>{t("更改从下一轮对话生效", "Changes apply next turn")}</Text></If>
-                  <If when={activeMode() !== state()?.permissionMode}>
-                    <Text style={{ color: c.text, fontSize: 12 }}>{t("已选", "Selected: ")}{permissionLabel(state()?.permissionMode)}{t("，实际使用", ", active: ")}{permissionLabel(activeMode())}</Text>
-                  </If>
-                  <If when={state()?.permissionDetail}><Text style={{ color: c.muted, fontSize: 12 }}>{localizeError(state()?.permissionDetail ?? "")}</Text></If>
-                </View>
-              </If>
-            </View>
-          </Popover>
-        </If>
-        <If when={!busy() || hasDraft()}>
-          <Action id={p.inReply ? "reply-send" : "send"} label={t("发送消息", "Send message")} icon="↑" shortcut="send" primary disabled={savingPermission() || sending() || importing().includes(p.inReply ? reply()?.id ?? "" : agentId()) || !hasDraft()} onPress={() => { void send(p.inReply); }} />
-        </If>
-        <If when={busy()}>
-          <Action id={p.inReply ? "reply-stop" : "stop"} label={stopping() ? t("正在停止回复", "Stopping reply") : t("停止回复", "Stop reply")} icon="■" disabled={stopping()} onPress={() => { void act(() => Personal.stop(agentId())); }} />
-        </If>
+      <View style={{ padding: 7, borderWidth: 1, borderColor: c.line, borderRadius: 27, backgroundColor: c.card }}>
+        <AttachmentPreview client={Personal} text={current().files} beforeExpand={() => {
+          // Preserve the bottom anchor only for readers already following new messages.
+          const target = p.inReply ? (followThreadEnd ? replyList : undefined)
+            : positions.has(agentId()) ? undefined : list;
+          return () => {
+            if (target) setTimeout(() => {
+              if (target === (p.inReply ? replyList : list)) target.scrollToEnd({ animated: !reduceMotion() });
+            }, reduceMotion() ? 0 : 180);
+          };
+        }} onRemove={path => {
+          const { text, files } = current();
+          edit(text, p.inReply, files.split("\n").filter(line => line !== "- `" + path + "`").join("\n"));
+        }} />
+        <View style={{ ...row, gap: 4, alignItems: "flex-end" }}>
+          <Action label={t("添加文件", "Attach files")} icon="＋" onPress={() => { void attach(Boolean(p.inReply), () => Personal.attachFiles()); }} />
+          <Input ref={ref => { if (p.inReply) replyInput = ref; else mainInput = ref; }} autoFocus accessibilityLabel={p.inReply ? t("引用回复内容", "Thread reply") : t(`给${state()?.settings.name ?? ""}发消息`, `Message ${state()?.settings.name ?? ""}`)}
+            testID={p.inReply ? "reply-input" : "composer"} value={current().text} onChange={e => edit(e.value, p.inReply)} placeholder={p.inReply ? t("回复这条消息…", "Reply to this message…") : t("发消息…", "Message…")}
+            pasteBehavior="report" onPaste={({ text, files, uris }) => {
+              if (!files.length && !uris.length) {
+                if (text) (p.inReply ? replyInput : mainInput)?.insertText(text);
+                return;
+              }
+              void attach(Boolean(p.inReply), async () => {
+                if (files.length + uris.length > 10) throw new Error(t("一次最多添加 10 个文件", "Attach up to 10 files at a time"));
+                if (files.some(file => file.size > 20 * 1024 * 1024)) throw new Error(t("请粘贴不超过 20 MB 的图片", "Paste images up to 20 MB each"));
+                const images = await Promise.all(files.map(async file => new Uint8Array(await file.arrayBuffer())));
+                return Personal.attachPastedFiles(uris, images);
+              });
+            }}
+            onCompositionChange={e => composing.set(e.composing)} multiline submitBehavior="submit" onSubmit={() => { void send(p.inReply); }} onContentSizeChange={e => resize(e.size.height)}
+            style={{ flex: 1, height: Math.max(height(), appSettings.fontSize() + 6) + 10, paddingHorizontal: 4, paddingVertical: 5, fontSize: appSettings.fontSize(), lineHeight: appSettings.fontSize() + 6, color: c.text, placeholderColor: c.muted }} />
+          <If when={state()?.setup === "ready"}>
+            <Popover open={open()} onOpenChange={e => menuFor.set(e.open ? agentId() : "")}
+              placement="top" align="end" offset={8} margin={8}
+              trigger={<Button testID={toggleId} accessibilityLabel={t(`对话权限，${permissionLabel(activeMode())}`, `Chat permissions, ${permissionLabel(activeMode())}`)}
+                tooltip={<ActionTip label={permissionLabel(activeMode())} />}
+                focusVisibleStyle={{ borderColor: c.accent, borderWidth: 1 }}
+                hoverStyle={{ backgroundColor: selectedTint() }}
+                style={{ ...row, gap: 4, height: 32, paddingHorizontal: 8, borderRadius: 16, backgroundColor: open() ? selectedTint() : "transparent" }}>
+                <PermissionShield size={14} mode={activeMode()} color={permissionColor()} />
+                <Text style={{ fontSize: 10, color: permissionColor() }}>▾</Text>
+              </Button>}>
+              <View style={{ width: showPermissionNote() ? 218 : 152, padding: 4, borderRadius: 11, borderWidth: 1, borderColor: c.line, backgroundColor: c.card }}>
+                <Each of={permissionChoices().slice()}>{choice => {
+                  const selected = () => state()?.permissionMode === choice().mode;
+                  return <Button testID={`${toggleId}-${choice().mode}`} accessibilityLabel={choice().label}
+                    selected={selected()} disabled={savingPermission()} onPress={() => { void selectPermission(choice().mode); }}
+                    tooltip={<Tooltip placement="left" style={{ maxWidth: 200, padding: 7, borderRadius: 7, backgroundColor: c.text }}>
+                      <Text style={{ color: c.paper, fontSize: 12 }}>{choice().detail}</Text>
+                    </Tooltip>}
+                    hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
+                    style={{ ...row, height: 30, paddingHorizontal: 9, borderRadius: 7 }}>
+                    <PermissionShield size={14} mode={choice().mode} color={c.text} />
+                    <Text style={{ flex: 1, color: c.text, fontSize: 13 }}>{choice().label}</Text>
+                    <If when={selected()}><Text style={{ color: c.text, fontSize: 13 }}>✓</Text></If>
+                  </Button>;
+                }}</Each>
+                <If when={showPermissionNote()}>
+                  <View style={{ borderTopWidth: 1, borderColor: c.line, padding: 7, gap: 4 }}>
+                    <If when={busy()}><Text style={{ color: c.muted, fontSize: 12 }}>{t("更改从下一轮对话生效", "Changes apply next turn")}</Text></If>
+                    <If when={activeMode() !== state()?.permissionMode}>
+                      <Text style={{ color: c.text, fontSize: 12 }}>{t("已选", "Selected: ")}{permissionLabel(state()?.permissionMode)}{t("，实际使用", ", active: ")}{permissionLabel(activeMode())}</Text>
+                    </If>
+                    <If when={state()?.permissionDetail}><Text style={{ color: c.muted, fontSize: 12 }}>{localizeError(state()?.permissionDetail ?? "")}</Text></If>
+                  </View>
+                </If>
+              </View>
+            </Popover>
+          </If>
+          <If when={!busy() || hasDraft()}>
+            <Action id={p.inReply ? "reply-send" : "send"} label={t("发送消息", "Send message")} icon="↑" shortcut="send" primary disabled={savingPermission() || sending() || importing().includes(p.inReply ? reply()?.id ?? "" : agentId()) || !hasDraft()} onPress={() => { void send(p.inReply); }} />
+          </If>
+          <If when={busy()}>
+            <Action id={p.inReply ? "reply-stop" : "stop"} label={stopping() ? t("正在停止回复", "Stopping reply") : t("停止回复", "Stop reply")} icon="■" disabled={stopping()} onPress={() => { void act(() => Personal.stop(agentId())); }} />
+          </If>
+        </View>
       </View>
     </View>;
   }
   function ProfileContent(p: { current: State }) {
     const tab = signal<"routines" | "library">("routines");
     const query = signal("");
+    const filter = signal<Filter>("all");
     const tabs = () => [{ id: "routines", label: t("定时任务", "Schedules") }, { id: "library", label: t("资料库", "Library") }] as const;
-    return <View style={{ flex: 1, minHeight: 0, paddingHorizontal: 24, paddingBottom: 18, gap: 18 }}>
+    return <View style={{ flex: 1, minHeight: 0, paddingHorizontal: tab() === "library" ? 16 : 24, paddingBottom: 18, gap: 18 }}>
       <View style={{ ...row, justifyContent: "center", gap: 2 }}>
+        <If when={tab() === "library"}><LibraryFilter value={filter()} onChange={value => filter.set(value)} /></If>
         <Each of={tabs()}>{item => {
           const active = () => tab() === item().id;
           return <Button testID={`profile-${item().id}`} accessibilityLabel={item().label} selected={active()}
@@ -1186,7 +1257,7 @@ function App(Personal: typeof native = native) {
         }}</Each>
       </View>
       <If when={tab() === "routines"} else={
-        <AgentLibrary client={Personal} state={indexed() ?? p.current} query={query()} onQuery={value => query.set(value)} />
+        <AgentLibrary filter={filter()} client={Personal} state={indexed() ?? p.current} query={query()} onQuery={value => query.set(value)} />
       }>
         <Scroll style={{ flex: 1 }}>
           <RoutinesSection client={Personal} viewport={viewport()} snapshot={state} refresh={refresh} />
@@ -1215,10 +1286,10 @@ function App(Personal: typeof native = native) {
       <Text style={{ fontSize: 18, fontWeight: "600", color: c.text }}>{p.task()?.title}</Text>
       <Text style={{ fontSize: 12, color: c.muted }}>{status(p.task()?.status ?? "")} · {t(`第 ${p.task()?.revision} 轮`, `Round ${p.task()?.revision}`)}</Text>
       <View style={row}><Each of={[p.task()?.requesterId, p.task()?.assigneeId].filter((id): id is string => Boolean(id))}>{id => <Action label={agentName(id()) ?? id()} onPress={() => openAgent(id())} />}</Each></View>
-      <TextView markdown={p.task()?.goal ?? ""} selectable styles={{ root: { fontSize: 14, color: c.text } }} />
+      <AgentMarkdown text={p.task()?.goal ?? ""} size={14} />
       <If when={p.task()?.error}><Text style={{ fontSize: 13, color: "#b45147" }}>{localizeError(p.task()?.error ?? "")}</Text></If>
-      <If when={p.task()?.result}><Text style={{ fontSize: 12, color: c.muted }}>{t("执行结果", "Result")}</Text><TextView markdown={p.task()?.result ?? ""} selectable styles={{ root: { fontSize: 14, color: c.text } }} /></If>
-      <If when={p.task()?.review}><Text style={{ fontSize: 12, color: c.muted }}>{t("助手检查", "Agent review")}</Text><TextView markdown={p.task()?.review ?? ""} selectable styles={{ root: { fontSize: 14, color: c.text } }} /></If>
+      <If when={p.task()?.result}><Text style={{ fontSize: 12, color: c.muted }}>{t("执行结果", "Result")}</Text><AgentMarkdown text={p.task()?.result ?? ""} size={14} /></If>
+      <If when={p.task()?.review}><Text style={{ fontSize: 12, color: c.muted }}>{t("助手检查", "Agent review")}</Text><AgentMarkdown text={p.task()?.review ?? ""} size={14} /></If>
       <If when={canContinue()}><View style={{ gap: 8 }}>
         <Field id="task-followup-input" focus={takingInput()} label={takingInput() ? t("补充要求", "Instructions") : t("继续这件事", "Continue task")} value={followup()} onChange={v => { followup.set(v); const t = p.task(); if (t) drafts.save(`task-${t.id}`, v); }} placeholder={t("补充要求…", "Add instructions…")} />
         <Action label={takingInput() ? t("发送补充", "Send update") : t("继续执行", "Continue")} disabled={!followup().trim() || submitting()} onPress={() => { void submitFollowup(); }} />
@@ -1235,11 +1306,11 @@ function App(Personal: typeof native = native) {
     <If when={layout().left > 0}><View testID="agent-roster" style={{ width: layout().left, paddingTop: compact() ? 42 : 44, paddingHorizontal: compact() ? 9 : 10, paddingBottom: 14, borderRightWidth: 1, borderColor: c.line, backgroundColor: rosterBackground() }}>
       <View style={{ flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "flex-end", gap: compact() ? 5 : 10, marginBottom: 18 }}>
         <SidebarIcon kind="collapse" label={compact() ? t("展开侧栏", "Expand sidebar") : t("收起侧栏", "Collapse sidebar")} onPress={toggleRosterSize} />
-        <SidebarIcon kind="search" label={t("搜索工作区", "Search workspace")} onPress={openSearch} />
+        <SidebarIcon kind="search" label={t("搜索工作区", "Search workspace")} onPress={() => { void openSearch(true); }} />
         <If when={state()?.setup === "ready"}><SidebarIcon kind="add" label={t("新建 Agent", "New agent")} onPress={startCreating} /></If>
       </View>
       <View style={{ flex: 1 }}>
-        <Scroll testID="agent-roster-scroll" scrollbar={dark() ? true : rosterScrollbar} style={{ flex: 1 }} contentStyle={{ gap: compact() ? 6 : 5, paddingBottom: rosterFade }}>
+        <Scroll testID="agent-roster-scroll" style={{ flex: 1 }} contentStyle={{ gap: compact() ? 6 : 5, paddingBottom: rosterFade }}>
           <If when={primary()}>{agent => <View testID="main-agent-slot" style={{ alignItems: "center", marginBottom: 8 }}>
             <AgentEntry agent={agent} primary />
           </View>}</If>
@@ -1304,7 +1375,7 @@ function App(Personal: typeof native = native) {
     </If>
     <If when={panel() === "profile" ? state() : null}>{current =>
       <View testID="task-panel" style={{ width: layout().right, ...(layout().fullProfile ? { position: "absolute", top: 0, right: 0, bottom: 0 } : {}),
-        borderLeftWidth: 1, borderColor: profile.line, backgroundColor: profile.background }}>
+        borderLeftWidth: 1, borderColor: profile.line, backgroundColor: dark() ? profile.background : "#fbfbfb" }}>
         <View style={{ alignItems: "center", paddingTop: 24, paddingHorizontal: 24, paddingBottom: 16, borderBottomWidth: selected() ? 1 : 0, borderColor: profile.line }}>
           <View style={{ position: "absolute", top: 44, right: 14 }}><Action label={t("关闭事项面板", "Close tasks")} icon="×" shortcut="close" onPress={closePanel} /></View>
           <Avatar mascot={agentMascot(agentId())} tint={agentTint(agentId())} size={60} state={avatarActivity()} />
@@ -1331,7 +1402,7 @@ function App(Personal: typeof native = native) {
         <Button accessibilityLabel={t("关闭引用回复", "Close thread")} onPress={closeReply} style={{ flex: longThread() ? 0 : 1, minHeight: 20 }} />
         <If when={longThread()} else={
           <Scroll ref={ref => { replyList = ref; }} testID="reply-messages" onScroll={e => {
-            followThreadEnd = e.contentSize.height - e.size.height - e.offset.y <= 60;
+            followThreadEnd = e.contentSize.height - e.size.height - e.offset.y <= 1;
           }} onLayout={e => animateThread(e.bounds.origin.y)} style={{ flexShrink: 1, transform: [{ translateY: threadOffset }] }}>
             <View onLayout={() => { if (followThreadEnd) replyList?.scrollToEnd({ animated: false }); }}>
               <Each of={threadRows()} key={m => m.id}>{m => <MessageRow message={m} thread />}</Each>
@@ -1339,7 +1410,8 @@ function App(Personal: typeof native = native) {
           </Scroll>
         }>
           <List ref={ref => { replyList = ref; }} testID="reply-messages" onLoadMoreAtStart={() => { void earlier.older(); }} each={threadRows()} keyExtractor={m => m.id}
-            initialScrollAtEnd estimatedItemSize={100} maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 60 }}
+            onScroll={e => { followThreadEnd = e.contentSize.height - e.size.height - e.offset.y <= 1; }}
+            initialScrollAtEnd estimatedItemSize={100} maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 1 }}
             onLayout={e => animateThread(e.bounds.origin.y)} style={{ flex: 1, transform: [{ translateY: threadOffset }] }}>
             {m => <MessageRow message={m} thread />}
           </List>
@@ -1364,8 +1436,8 @@ function App(Personal: typeof native = native) {
       }} close={() => editing.set(null)} />}</If>
     <If when={change()}>{value => <AgentConfirmation change={value()} viewport={viewport()} close={() => change.set(null)}
       apply={() => applyChange(value())} inspect={() => { const id = value().target.id; change.set(null); openAgent(id); }} />}</If>
-    <If when={searchOpen()}><Dialog testID="agent-search" accessibilityLabel={t("搜索工作区", "Search workspace")} closeOnEscape={!composing()} onOpenChange={e => { if (!e.open) closeSearch(); }}
-      backdropStyle={{ backgroundColor: "#0000002b" }} style={{ position: "absolute", top: Math.max(16, viewport().height * 0.12), left: Math.max(12, (viewport().width - 560) / 2), width: Math.min(560, viewport().width - 24), padding: 9, borderRadius: 24, backgroundColor: c.card, boxShadow: "0 12px 44px rgba(0,0,0,0.14)" }}>
+    <If when={searchOpen()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="agent-search" accessibilityLabel={t("搜索工作区", "Search workspace")} closeOnEscape={!composing()} onOpenChange={e => { if (!e.open) closeSearch(); }}
+      backdropStyle={{ backgroundColor: "#0000002b" }} style={{ position: "absolute", ...searchFrame(), padding: 9, borderRadius: 24, backgroundColor: c.card, boxShadow: "0 12px 44px rgba(0,0,0,0.14)" }}>
       <View style={{ ...row, height: 48, paddingHorizontal: 11, gap: 11 }}>
         <Canvas style={{ width: 21, height: 21 }} draw={cx => {
           cx.strokeStyle = c.muted;
