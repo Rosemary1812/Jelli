@@ -32,12 +32,20 @@ impl App {
         Ok(())
     }
 
-    // Recheck references after commit under the same lock used when accepting new IDs.
-    fn remove_unused_avatar(&self, id: &str) {
+    // The caller holds the database lock so another member cannot claim the file mid-cleanup.
+    fn remove_unused_avatar(&self, state: &Workspace, id: &str) {
         if let Some(path) = self.avatar_path(id) {
-            let db = self.db.lock().unwrap();
-            if !db.state.members.values().any(|m| m.avatar_id == id) {
+            if !state.members.values().any(|m| m.avatar_id == id) {
                 let _ = fs::remove_file(path);
+            }
+        }
+    }
+
+    pub(super) fn cleanup_replaced_avatars(&self, before: &Workspace, after: &Workspace) {
+        for (key, member) in &before.members {
+            let id = &member.avatar_id;
+            if !id.is_empty() && after.members.get(key).is_none_or(|m| m.avatar_id != *id) {
+                self.remove_unused_avatar(after, id);
             }
         }
     }
@@ -50,11 +58,7 @@ impl App {
         engine: Option<&str>,
         f: impl FnOnce(&mut Workspace) -> Result<T, String>,
     ) -> Result<T, String> {
-        let mut old_avatar = None;
         let result = self.edit(|w| {
-            if method == "delete_agent" || (method == "rename_agent" && args.get("avatarId").is_some()) {
-                old_avatar = w.members.get(aid).map(|m| m.avatar_id.clone());
-            }
             if let Some(session) = args.get("session_id") {
                 let a = w.member(aid)?;
                 if *session != a.session || !a.owner_id.is_empty() {
@@ -88,13 +92,10 @@ impl App {
                 .insert(key, json!({"method":method,"input":input,"result":result}));
             Ok(result)
         });
-        if result.is_ok() {
-            if let Some(id) = old_avatar {
-                self.remove_unused_avatar(&id);
-            }
-        } else if matches!(method, "create_assistant" | "rename_agent") {
+        if result.is_err() && matches!(method, "create_assistant" | "rename_agent") {
             if let Some(id) = args["avatarId"].as_str() {
-                self.remove_unused_avatar(id);
+                let db = self.db.lock().unwrap();
+                self.remove_unused_avatar(&db.state, id);
             }
         }
         result

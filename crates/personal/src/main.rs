@@ -102,6 +102,8 @@ impl App {
             .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e|e.to_string())?;
         db.trace.commit(pending);
+        // Both sidebar and tool deletions commit here. Never unlink a file before commit.
+        self.cleanup_replaced_avatars(&db.state, &next);
         db.state = next;
         Ok(result)
     }
