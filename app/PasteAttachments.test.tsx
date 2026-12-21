@@ -28,10 +28,12 @@ test("main and reply independently accept text, image bytes and local file URLs"
   expect(app.value("id:reply-input")).toBe(reply);
   await app.waitFor("id:reply-panel >> SystemVersion.plist");
   expect(app.shows("id:reply-clear-files")).toBe(false);
+  await app.hover("id:reply-panel >> 打开 SystemVersion.plist");
   await app.press("id:reply-panel >> 移除 SystemVersion.plist");
   await app.waitUntil(() => !app.shows("id:reply-panel >> SystemVersion.plist"));
   await app.waitFor("id:reply-panel >> 预览 image.png");
   expect(app.value("id:reply-input")).toBe(reply);
+  await app.hover("id:reply-panel >> 预览 image.png");
   await app.press("id:reply-panel >> 移除 image.png");
   await app.waitUntil(() => !app.shows("id:reply-panel >> 预览 image.png"));
   expect(app.value("id:reply-input")).toBe(reply);
@@ -42,10 +44,15 @@ test("main and reply independently accept text, image bytes and local file URLs"
   await app.press("关闭图库");
   await app.waitFor("关闭图库", { state: "gone" });
   expect(app.value("id:composer")).toBe(main);
+  await app.hover("id:composer");
+  expect(app.shows("移除 image.png")).toBe(false);
+  await app.hover("预览 image.png");
+  expect(app.shows("移除 SystemVersion.plist")).toBe(false);
   await app.press("移除 image.png");
   await app.waitUntil(() => !app.shows("预览 image.png"));
   await app.waitFor("SystemVersion.plist");
   expect(app.value("id:composer")).toBe(main);
+  await app.hover("打开 SystemVersion.plist");
   await app.press("移除 SystemVersion.plist");
   await app.waitUntil(() => !app.shows("SystemVersion.plist"));
   expect(app.value("id:composer")).toBe(main);
