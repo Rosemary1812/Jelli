@@ -30,6 +30,16 @@ impl Workspace {
         Ok(())
     }
 
+    pub fn deletion_target(&self, caller: &str, target: &str) -> Result<&str, String> {
+        if caller != self.main {
+            return Err("只有当前主 Agent 可以删除其他 Agent".into());
+        }
+        if target == caller {
+            return Err("主 Agent 不能删除自己".into());
+        }
+        Ok(&self.roster_member(target)?.settings.name)
+    }
+
     pub fn delete_agent(&mut self, target: &str) -> Result<(), String> {
         self.roster_member(target)?;
         if target == self.main {
