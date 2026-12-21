@@ -92,7 +92,7 @@ test("workspace, settings and onboarding", async (t) => {
   await scene(2);
   for (const [key, text] of Object.entries({
     engines: "Claude Code",
-    shortcuts: "Return",
+    shortcuts: "↩",
     about: "Jelli · 水母",
     general: "聊天字号",
   })) {

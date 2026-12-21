@@ -141,6 +141,12 @@ export const Menu = {
     });
   },
 };
+// The preview shows the roster buttons at the preset panel width.
+// Native agent menus and divider drags are only available in the desktop app.
+export const ContextMenu = (p) => p.trigger;
+export const MenuItem = () => null, MenuSeparator = MenuItem, Submenu = MenuItem;
+export const PanResponder = { create: () => ({ panHandlers: {} }) };
+
 function contextMenu(p, event) {
   if (!p.onContextMenu || p.disabled) return;
   event.preventDefault();
@@ -308,6 +314,13 @@ export function Canvas(p) {
   );
 }
 
+export const Application = {
+  on(event, listener) {
+    if (event !== "quit") return () => {};
+    window.addEventListener("pagehide", listener);
+    return () => window.removeEventListener("pagehide", listener);
+  },
+};
 export const Tray = { set() {} },
   platform = { os: "browser" },
   Easing = {},

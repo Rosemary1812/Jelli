@@ -53,6 +53,7 @@ const engines = ["codex", "claude", "pi"].map((kernel, i) => ({
   id: kernel,
   name: ["Codex", "Claude Code", "Pi"][i],
   detected: i < 2,
+  enabled: true,
   command: kernel,
   args: [],
   model: "",
@@ -127,6 +128,8 @@ const fixture = {
   },
   draft: (key) => drafts.get(key) || "",
   saveDraft: (k, v) => drafts.set(k, v),
+  async flushDrafts() {},
+  flushDraftsSync() {},
   newId: () => String(++serial),
   async send(id, _, text, replyTo) {
     histories.get(id).push(message(text, "user", replyTo));
@@ -172,6 +175,7 @@ const fixture = {
       args,
       model,
       detected: true,
+      enabled: true,
       kernel: "custom",
     };
     const old = engines.find((e) => e.id === id);
@@ -281,4 +285,21 @@ const fixture = {
 const simulation = { task: "已完成", approval: "三个审批", files: "文件" }[
   scene
 ];
-export const Personal = simulation ? createSimulation(simulation) : fixture;
+const client = simulation ? createSimulation(simulation) : fixture;
+export const Personal = {
+  ...client,
+  // Each preview scene fits on one page, including searches and references.
+  async desktopSnapshot(id, older, anchor, cursor) {
+    const snapshot = await client.snapshot(id);
+    if (!older && !anchor && cursor?.sequence === snapshot.sequence) return null;
+    const count = snapshot.messages.length;
+    return {
+      snapshot, mode: "replace", start: 0, end: count, epoch: snapshot.sequence,
+      localCount: count, context: [], reuseContext: false,
+    };
+  },
+  async waitForChange() {
+    await delay(5000);
+    return (await client.snapshot("")).sequence;
+  },
+};
