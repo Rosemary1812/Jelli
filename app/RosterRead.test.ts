@@ -1,5 +1,6 @@
+import { signal } from "nsh";
 import { expect, test } from "nsh/test";
-import { manualUnread, sidebarAgents, restorePins, restoreReadState, rosterMarker, updateReadState } from "./roster-read";
+import { createReadTracker, manualUnread, sidebarAgents, restorePins, restoreReadState, rosterMarker, updateReadState } from "./roster-read";
 
 test("existing history starts read, new replies survive restart until viewed", () => {
   const main = { id: "main", lastIncomingId: "a" };
@@ -52,4 +53,32 @@ test("only non-main agents appear in the list, pins first even after a main swit
   const pins = ["d", "gone", "c", "d"];
   expect(sidebarAgents(agents, "a", pins).map(a => a.id)).toEqual(["d", "c", "b"]);
   expect(sidebarAgents(agents, "d", pins).map(a => a.id)).toEqual(["c", "a", "b"]);
+});
+
+test("read tracking persists once per change and resets at the workspace boundary", () => {
+  const visible = signal("a");
+  const incoming = signal("first");
+  const writes: string[] = [];
+  let scans = 0;
+  const tracker = createReadTracker(() => {
+    scans++;
+    return { agents: [{ id: "a", lastIncomingId: incoming() }], visible: visible() };
+  }, state => writes.push(state.a));
+  tracker.restore({});
+  expect(tracker.read()?.a).toBe("first");
+  expect(scans).toBe(1);
+  visible.set("");
+  incoming.set("hidden");
+  expect(tracker.read()?.a).toBe("first");
+  visible.set("a");
+  expect(tracker.read()?.a).toBe("hidden");
+  tracker.mark({ a: manualUnread });
+  incoming.set("later");
+  expect(tracker.read()?.a).toBe(manualUnread);
+  tracker.restore(null);
+  incoming.set("other");
+  expect(tracker.read()).toBe(null);
+  tracker.restore({ a: "other" });
+  expect(tracker.read()?.a).toBe("other");
+  expect(writes).toEqual(["first", "hidden", manualUnread]);
 });

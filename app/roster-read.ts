@@ -1,3 +1,5 @@
+import { computed, effect, signal } from "nsh";
+
 type Summary = { id: string; lastIncomingId: string };
 export type ReadState = Record<string, string>;
 
@@ -22,6 +24,32 @@ export function updateReadState(previous: ReadState, agents: Summary[], visible:
     next[agent.id] = incoming;
   }
   return next;
+}
+
+// Only explicit edits and restoring a workspace replace the baseline.
+// Focus and incoming messages advance it without writing back into an effect.
+export function createReadTracker(
+  current: () => { agents: Summary[]; visible: string } | undefined,
+  persist: (value: ReadState) => void,
+) {
+  type Source = { value: ReadState | null; manual: boolean };
+  const source = signal<Source>({ value: null, manual: false });
+  const snapshot = computed<{ source: Source; value: ReadState | null }>(last => {
+    const input = source();
+    const previous = last?.source === input ? last.value : input.value;
+    const view = previous && current();
+    const value = view && previous ? updateReadState(previous, view.agents, view.visible) : previous;
+    return last?.source === input && last.value === value ? last : { source: input, value };
+  });
+  effect(() => {
+    const { value, source } = snapshot();
+    if (value && (source.manual || value !== source.value)) persist(value);
+  });
+  return {
+    read: () => snapshot().value,
+    mark: (value: ReadState) => source.set({ value, manual: true }),
+    restore: (value: ReadState | null) => source.set({ value, manual: false }),
+  };
 }
 
 export function rosterMarker(agent: Summary, read: ReadState | null, pending: boolean) {
