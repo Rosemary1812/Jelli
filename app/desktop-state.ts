@@ -38,3 +38,15 @@ export function withContext(state: DesktopState | null) {
   if (!state?.history?.context.length) return state;
   return { ...state, messages: [...state.history.context, ...state.messages] };
 }
+
+// Another window may remove the selected assistant. An ordinary connection
+// failure must not switch the active conversation or replace its composer.
+export async function recoverRemovedAgent(
+  previous: DesktopState, error: unknown, readMain: () => Promise<DesktopState | null>,
+) {
+  if (!String(error).endsWith("Agent 不存在")) return null;
+  const main = await readMain().catch(() => null);
+  if (!main || main.selectedAgentId !== main.mainAgentId || main.rosterId !== previous.rosterId ||
+      main.sequence < previous.sequence || main.agents.some(agent => agent.id === previous.selectedAgentId)) return null;
+  return main;
+}

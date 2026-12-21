@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { mergePage, withContext } from "./desktop-state";
+import { mergePage, recoverRemovedAgent, withContext } from "./desktop-state";
 import { createSimulation } from "./simulation";
 
 test("paging separates the local window from remote exchanges and older context", async () => {
@@ -46,4 +46,17 @@ test("the remote suffix survives metadata, append and prepend without crossing a
   expect(removed.messages.map(m => m.id)).toEqual(["old", "new"]);
   const switched = mergePage(earlier, { ...current, snapshot: { ...snapshot, selectedAgentId: "other", messages: [] } });
   expect(switched.messages).toEqual([]);
+});
+
+test("only a confirmed deletion in this workspace replaces the active conversation", async () => {
+  const main = await createSimulation("会话").snapshot("");
+  const active = { ...main, selectedAgentId: "removed" };
+  const missing = new Error("Agent 不存在");
+  const probe = async () => main;
+  expect(await recoverRemovedAgent(active, missing, probe)).toBe(main);
+  expect(await recoverRemovedAgent(main, missing, probe)).toBe(null);
+  expect(await recoverRemovedAgent(active, new Error("offline"), probe)).toBe(null);
+  expect(await recoverRemovedAgent(active, missing, async () => { throw Error("offline"); })).toBe(null);
+  expect(await recoverRemovedAgent(active, missing, async () => ({ ...main, rosterId: "other" }))).toBe(null);
+  expect(await recoverRemovedAgent(active, missing, async () => ({ ...main, sequence: main.sequence - 1 }))).toBe(null);
 });

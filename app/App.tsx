@@ -36,7 +36,7 @@ import { timestamp } from "./sidebar-dates";
 import { AgentLibrary } from "./AgentLibrary";
 import { avatarState, type AvatarState } from "./avatar-state";
 
-import { mergePage, withContext, type DesktopState as State } from "./desktop-state";
+import { mergePage, recoverRemovedAgent, withContext, type DesktopState as State } from "./desktop-state";
 type Agent = State["agents"][number];
 type Message = State["messages"][number];
 type Task = State["tasks"][number];
@@ -341,7 +341,16 @@ function App(Personal: typeof native = native) {
         state.set(next);
       }
       void checkRoute();
-    } catch (e) { if (mounted && version === conversationVersion && requested === agentId()) connectionError.set(String(e)); }
+    } catch (e) {
+      const current = () => mounted && version === conversationVersion && requested === agentId() && previous === state();
+      if (!current()) return;
+      const main = requested && previous && await recoverRemovedAgent(previous, e, () => readPage(""));
+      if (!current()) return;
+      if (!main) { connectionError.set(String(e)); return; }
+      navigation++;
+      switchConversation(main);
+      forgetAgent(requested);
+    }
   }
   // One outstanding long poll per window. A direct action never queues behind it.
   let wake: ReturnType<typeof setTimeout> | undefined;
@@ -731,6 +740,17 @@ function App(Personal: typeof native = native) {
       confirm: (value: AgentChange) => { if (valid(value.target)) change.set(value); },
     };
   }
+  function forgetAgent(id: string) {
+    recent.delete(id);
+    positions.delete(id);
+    if (pins().includes(id)) setPins(pins().filter(key => key !== id));
+    const seen = read();
+    if (seen && Object.hasOwn(seen, id)) {
+      const remaining = { ...seen };
+      delete remaining[id];
+      setRead(remaining);
+    }
+  }
   async function applyChange(value: AgentChange) {
     const id = value.target.id;
     if (mainAgentId() !== value.main.id || appearance(id)?.name !== value.target.name ||
@@ -741,22 +761,14 @@ function App(Personal: typeof native = native) {
     else {
       await Personal.deleteAgent(id);
       navigation++;
-      recent.delete(id);
-      positions.delete(id);
-      setPins(pins().filter(key => key !== id));
       if (agentId() === id) {
         const main = await readPage("");
-        if (main) switchConversation(main);
-        recent.delete(id);
+        if (main && agentId() === id) switchConversation(main);
       }
     }
     await polling;
     await refresh();
-    if (value.kind === "delete" && !appearance(id) && read()) {
-      const remaining = { ...read() };
-      delete remaining[id];
-      setRead(remaining);
-    }
+    if (value.kind === "delete" && !appearance(id)) forgetAgent(id);
   }
   function AgentEntry(p: { agent: () => Agent; primary?: boolean; result?: boolean }) {
     const small = () => compact() && !p.result;
