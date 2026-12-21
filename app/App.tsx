@@ -616,12 +616,16 @@ function App(Personal: typeof native = native) {
   }
   function AgentEntry(p: { agent: () => Agent; primary?: boolean; result?: boolean }) {
     const small = () => compact() && !p.result;
+    // Keep the original layout slot so text and notification dots stay anchored.
+    const slot = () => p.primary && !small() ? 64 : 42;
+    const size = () => p.result ? slot() : small() ? 46 : p.primary ? 72 : 48;
+    const inset = () => (slot() - size()) / 2;
     const pointer = signal<{ x: number; y: number } | undefined>(undefined);
     function track({ position }: { position: { x: number; y: number } }) {
-      const radius = p.primary && !small() ? 32 : 21;
-      const center = radius + (small() ? 5 : 10);
-      pointer.set({ x: (position.x - (p.primary && !small() ? 54 : center)) / radius,
-        y: (position.y - center) / radius });
+      const radius = size() / 2;
+      const centerX = small() ? 26 : p.primary ? 54 : 31;
+      const centerY = small() ? 26 : p.primary ? 42 : 33;
+      pointer.set({ x: (position.x - centerX) / radius, y: (position.y - centerY) / radius });
     }
     const waiting = () => state()?.attention.find(item => item.agentId === p.agent().id);
     const marker = () => rosterMarker(p.agent(), read(), Boolean(waiting()));
@@ -649,8 +653,10 @@ function App(Personal: typeof native = native) {
       </Tooltip> : undefined}
       hoverStyle={{ backgroundColor: selected() ? c.rosterSelected : c.rosterHover }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }}
       style={{ flexDirection: p.primary || small() ? "column" : "row", alignItems: "center", gap: 9, padding: small() ? 5 : 10, minHeight: small() ? 52 : 66, borderRadius: small() ? 13 : 16, backgroundColor: selected() ? c.rosterSelected : "transparent", alignSelf: p.primary || small() ? "center" : "stretch", width: small() ? 52 : p.primary ? 108 : undefined }}>
-      <View>
-        <Avatar id={`roster-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={p.primary && !small() ? 64 : 42} state={rosterState(p.agent())} rosterPointer={pointer()} pauseIdle />
+      <View style={{ width: slot(), height: slot() }}>
+        <View style={{ position: "absolute", top: inset(), left: inset() }}>
+          <Avatar id={`roster-avatar-${p.agent().id}`} name={p.agent().name} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={size()} state={rosterState(p.agent())} rosterPointer={pointer()} pauseIdle />
+        </View>
         <If when={marker() && (small() || p.primary)}><View testID={`corner-${marker()}-${p.agent().id}`} style={{ position: "absolute", right: 1, bottom: 1, width: 12, height: 12, borderRadius: 6, borderWidth: 2, borderColor: selected() ? c.rosterSelected : rosterBackground(), backgroundColor: dotColor() }} /></If>
       </View>
       <If when={!small()}><View style={{ flex: p.primary ? undefined : 1, gap: 4 }}>
