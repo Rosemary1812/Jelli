@@ -19,16 +19,22 @@ test("agents keep their own composer and selected identity", async () => {
 });
 
 
-test("open the delegated task from its conversation", async () => {
+test("delegated tasks are status only and leave the library in place", async () => {
   const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, reducedMotion: true });
   await app.waitFor("id:task-card-task-6");
   expect(app.shows("id:task-card-task-6 >> 已完成")).toBe(true);
-  await app.press("id:task-card-task-6");
-  await app.waitFor("id:task-panel");
-  expect(app.shows("id:task-panel >> 整理项目进展 7")).toBe(true);
-  await app.press("id:task-panel >> 阿青");
-  await app.waitFor("给阿青发消息");
+  expect(app.shows("id:task-card-task-6 >> 阿青")).toBe(true);
+  expect(app.shows("id:task-card-task-6 >> 整理项目进展 7")).toBe(true);
+  expect(app.shows("role:button[/整理项目进展 7/]")).toBe(false);
+  expect(app.shows("查看事项")).toBe(false);
   expect(app.shows("id:task-panel")).toBe(false);
+  await app.press("id:avatar");
+  await app.press("id:profile-library");
+  await app.waitFor("id:agent-library");
+  await app.hover("id:task-card-task-6");
+  expect(app.shows("id:agent-library")).toBe(true);
+  expect(app.shows("id:task-panel >> 整理项目进展 7")).toBe(false);
+  expect(app.shows("整理项目进展，并给出下一步建议。")).toBe(false);
 });
 
 test("permission selection follows the active conversation", async () => {

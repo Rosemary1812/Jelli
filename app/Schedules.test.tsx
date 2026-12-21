@@ -35,7 +35,7 @@ test("Profile keeps unfinished reminders and switches scoped to the open assista
   await app.waitFor("id:routines-empty");
   expect(app.shows("查看已结束的任务")).toBe(false);
   expect(app.shows("收起已结束的任务")).toBe(false);
-  await app.press("关闭事项面板");
+  await app.press("关闭助手面板");
   await app.press("id:agent-阿青");
   await app.waitFor("给阿青发消息");
   await app.press("id:avatar");
@@ -67,7 +67,7 @@ test("Profile keeps unfinished reminders and switches scoped to the open assista
   expect(app.shows("查看已结束的任务")).toBe(false);
   await app.press("启用 每日新闻");
   await app.waitFor("暂停 每日新闻");
-  await app.press("关闭事项面板");
+  await app.press("关闭助手面板");
   await app.press("id:agent-小满");
   await app.waitFor("给小满发消息");
   await app.press("id:avatar");
