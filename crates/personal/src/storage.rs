@@ -192,6 +192,22 @@ pub fn save(
     Ok(())
 }
 
+pub fn write_sequence(
+    tx: &rusqlite::Transaction<'_>,
+    sequence: u32,
+) -> std::result::Result<(), String> {
+    let rows = tx
+        .execute(
+            "UPDATE workspace_sequence SET value=? WHERE id=1",
+            [sequence],
+        )
+        .map_err(|e| e.to_string())?;
+    if rows != 1 {
+        return Err("缺少工作区版本".into());
+    }
+    Ok(())
+}
+
 impl App {
     pub fn update_activity(
         &self,
@@ -214,8 +230,7 @@ impl App {
         if count != 1 {
             return Err("未找到持久化的 Agent".into());
         }
-        tx.execute("UPDATE workspace_sequence SET value=? WHERE id=1", [seq])
-            .map_err(|e| e.to_string())?;
+        write_sequence(&tx, seq)?;
         tx.commit().map_err(|e| e.to_string())?;
         member.in_flight |= started;
         member.activity = label;

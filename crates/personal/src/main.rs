@@ -916,11 +916,23 @@ impl App {
             "memory_update" => {
                 let revision = args["revision"].as_str().ok_or("请先调用 memory_read 获取当前 revision")?;
                 let content = args["content"].as_str().ok_or("缺少新的记忆文档")?;
-                let db = self.db.lock().unwrap();
+                let mut db = self.db.lock().unwrap();
                 if engine.is_some() && !db.state.member(&aid)?.owner_id.is_empty() {
                     return Err("独立后台任务不能修改主身份的长期记忆".into());
                 }
-                documents::update_memory(&self.root, db.state.identity_member(&aid)?, revision, content)?;
+                let member = db.state.identity_member(&aid)?;
+                let sequence = db.state.sequence.wrapping_add(1);
+                // Reserve the version first so a rejected DB write cannot leave
+                // a changed document hidden behind an unchanged desktop cursor.
+                let tx = db.conn.unchecked_transaction().map_err(|e| e.to_string())?;
+                storage::write_sequence(&tx, sequence)?;
+                documents::update_memory(&self.root, member, revision, content)?;
+                // The file is authoritative once replaced. Even a failed SQLite
+                // commit must invalidate the live cursor and tell waiters to read.
+                let result = tx.commit();
+                db.state.sequence = sequence;
+                self.changes.notify_all();
+                result.map_err(|e| format!("记忆已保存，工作区版本提交失败：{e}"))?;
                 Ok(json!(true))
             }
             "memory_list" => {

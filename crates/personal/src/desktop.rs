@@ -195,6 +195,9 @@ impl App {
         view.attention = state.attention();
         drop(db);
         match documents::legacy_view(&self.root, aid, std::mem::take(&mut view.memories)) {
+            // The desktop displays document errors, but only legacy consumers
+            // read memory rows. Keep them out of the desktop bridge.
+            Ok(_) if desktop => (),
             Ok(rows) => view.memories = rows,
             Err(error) => {
                 if view.error.is_empty() {
