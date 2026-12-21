@@ -122,6 +122,8 @@ export function createSimulation(scene: string): PersonalModule {
     async notificationRoute() { return ""; },
     draft: key => drafts.get(key) ?? "",
     saveDraft(key, text) { drafts.set(key, text); },
+    async flushDrafts() {},
+    flushDraftsSync() {},
     async setPermission(id, mode) { permissions.set(id, mode); sequence++; },
     approveForSession: unsupported,
     async approve(id, request, accept) {

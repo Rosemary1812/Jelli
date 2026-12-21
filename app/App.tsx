@@ -6,13 +6,14 @@ import { createApprovalQueue } from "./approval";
 import { ApprovalQueue, type Decision } from "./ApprovalCard";
 import { t, localizeError } from "./i18n";
 import { Channel } from "./Channel";
+import { createDraftWriter } from "./draft-writer";
 import { createChannel } from "./channel-state";
 import { Exchange, ExchangeLink, peerOf, type ExchangeTarget } from "./Exchange";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
 import { Storage, Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
 import { Button, Dialog, Input, Popover, TextView, Tooltip } from "nsh/base";
-import { currentWindow, Tray } from "nsh/desktop";
+import { Application, currentWindow, Tray } from "nsh/desktop";
 import { Personal as native } from "personal/native";
 import { MessageRetry } from "./MessageRetry";
 import { AttachmentPreview, Media } from "./Media";
@@ -158,7 +159,6 @@ function EngineSummary(p: { value: Settings; open: () => void }) {
   </View>;
 }
 function App(Personal: typeof native = native) {
-  const channel = createChannel(Personal);
   const simulated = Personal !== native;
   const mainAgentId = signal("");
   const appSettings = createGlobalSettings(simulated);
@@ -169,13 +169,15 @@ function App(Personal: typeof native = native) {
   const exchange = signal<ExchangeTarget | null>(null);
   const agentId = signal(""), rosterOpen = signal(false), roster = signal<State["agents"]>([]);
   const state = signal<State | null>(null), notice = signal(""), connectionError = signal(""), panel = signal<Panel>("closed"), selected = signal("");
+  const drafts = createDraftWriter(Personal, message => notice.set(message));
+  const channel = createChannel(Personal, drafts.save);
   const draft = signal(""), reply = signal<Message | null>(null), replyDraft = signal(""), sending = signal(false), followup = signal("");
   const viewport = signal({ width: 1000, height: 780 }), composing = signal(false), avatarFocused = signal(false);
   const { layout, compact, toggleRosterSize, Divider } =
     createSidePanels(() => viewport().width, () => panel() === "profile", rosterOpen, closePanel);
 
   const avatarActivity = computed(() => avatarState(state(), sending(), Boolean(connectionError())));
-  let list: ListRef | undefined, replyList: ScrollRef | undefined, mainInput: InputRef | undefined, replyInput: InputRef | undefined;
+  let list: ListRef | undefined, replyList: ScrollRef | ListRef | undefined, mainInput: InputRef | undefined, replyInput: InputRef | undefined;
   // A virtualized row mounted later while browsing history should appear at rest.
   const arrivals = new Set<string>();
   let arrivalTime = 0;
@@ -184,7 +186,11 @@ function App(Personal: typeof native = native) {
   const developer = createDeveloperTools(state, simulated ? undefined : App);
   const window = currentWindow();
   effect(() => { window.set({ title: simulated ? t("水族馆 · 模拟数据", "Jelli · Sample data") : "Jelli", titleBar: { style: "hidden", height: 42 } }); });
-  if (!simulated) window.on("closePress", () => window.hide());
+  if (!simulated) {
+    window.on("closePress", () => { void drafts.flush(); window.hide(); });
+    cleanup(Application.on("quit", drafts.finish));
+    cleanup(drafts.finish);
+  }
   window.focus();
   if (!simulated) effect(() => { Tray.set({ icon: avatar, tooltip: "Jelli", onClick: () => window.focus(), menu: [{ label: t("打开 Jelli", "Open Jelli"), onSelect: () => window.focus() }, { label: t("停止当前 Agent", "Stop current agent"), onSelect: () => { void act(() => Personal.stop(agentId())); } }, { label: t("退出客户端（后台继续）", "Quit Jelli (keep service running)"), role: "quit" }] }); });
   cleanup(() => { mounted = false; if (!simulated) Tray.set(null); });
@@ -360,7 +366,23 @@ function App(Personal: typeof native = native) {
       return original?.text && timeline[i - 1]?.replyTo !== m.replyTo ? [[m.id, original] as const] : [];
     }));
   });
-  const replies = () => messages().filter(m => !peerOf(m, agentId()) && m.replyTo === reply()?.id);
+  const repliesByRoot = computed(() => {
+    const index = new Map<string, Message[]>();
+    const me = agentId();
+    for (const m of messages()) {
+      if (!m.replyTo || peerOf(m, me)) continue;
+      const group = index.get(m.replyTo);
+      if (group) group.push(m);
+      else index.set(m.replyTo, [m]);
+    }
+    return index;
+  });
+  const threadRows = computed(() => {
+    const root = reply();
+    return root ? [root, ...(repliesByRoot().get(root.id) ?? [])] : [];
+  });
+  // Short threads shrink to fit between the dismissal targets. Lists need a bounded viewport.
+  const longThread = computed(() => threadRows().length > 24);
   const tasks = () => [...(state()?.tasks ?? [])].reverse();
   const runningTasks = computed(() => connectionError() ? [] : tasks().filter(t =>
     t.assigneeId === agentId() && t.status === "running" && t.title.trim()
@@ -724,6 +746,15 @@ function App(Personal: typeof native = native) {
     panel.set("profile");
   }
   function closePanel() { panel.set("closed"); selected.set(""); mainInput?.focus(); }
+  function animateThread(y: number) {
+    if (sourceTop === undefined) return;
+    const distance = sourceTop - transcriptTop() - y - 7;
+    sourceTop = undefined;
+    if (!reduceMotion()) {
+      threadOffset.set(distance);
+      threadOffset.timing(0, { duration: 280, easing: Easing.out(Easing.cubic) });
+    }
+  }
   function closeReply() { arrivals.clear(); reply.set(null); mainInput?.focus(); }
   async function quote(m: Message, anchor: ViewRef | undefined) {
     const root = byId().get(m.replyTo) ?? m, owner = agentId();
@@ -739,7 +770,7 @@ function App(Personal: typeof native = native) {
     const key = inReply ? reply()?.id : agentId();
     if (!key) return;
     if (inReply) replyDraft.set(value); else draft.set(value);
-    try { Personal.saveDraft(key, value); } catch (e) { notice.set(String(e)); }
+    try { drafts.save(key, value); } catch (e) { notice.set(String(e)); }
   }
   const savingPermission = signal(false);
   const importing = signal<string[]>([]);
@@ -750,15 +781,19 @@ function App(Personal: typeof native = native) {
     if (!key || !value || importing().includes(key) || savingPermission() || sending() || state()?.setup !== "ready") return;
     navigation++;
     sending.set(true); notice.set("");
+    const complete = drafts.beginSend(key);
     try {
       const aid = agentId();
       await appSettings.modeReady;
       await Personal.send(aid, Personal.newId(), value, inReply ? key : "", appSettings.sendMode());
-      if (Personal.draft(key) === original) { Personal.saveDraft(key, ""); if (!inReply) draft.set(""); else if (reply()?.id === key) replyDraft.set(""); }
+      if (complete(true)) {
+        if (!inReply && agentId() === aid) draft.set("");
+        else if (inReply && reply()?.id === key) replyDraft.set("");
+      }
       await refresh();
       if (inReply) { replyList?.scrollToEnd({ animated: !reduceMotion() }); replyInput?.focus(); }
       else { list?.scrollToEnd({ animated: !reduceMotion() }); mainInput?.focus(); }
-    } catch (e) { notice.set(String(e)); } finally { sending.set(false); }
+    } catch (e) { notice.set(String(e)); } finally { complete(false); sending.set(false); }
   }
   async function attach(inReply: boolean, load: () => Promise<string>) {
     const key = inReply ? reply()?.id : agentId();
@@ -772,7 +807,7 @@ function App(Personal: typeof native = native) {
       const all = [current.files, files].filter(Boolean).join("\n");
       if (all.split("\n").length > 10) throw new Error("一条消息最多添加 10 个文件");
       const value = packDraft(current.text, all);
-      Personal.saveDraft(key, value);
+      drafts.save(key, value);
       if (!inReply && key === agentId()) draft.set(value); else if (reply()?.id === key) replyDraft.set(value);
     } catch (e) {
       notice.set(String(e));
@@ -810,7 +845,7 @@ function App(Personal: typeof native = native) {
     const hovered = signal(false);
     const user = () => p.message().role === "user";
     const narrowTable = () => !user() && chatColumn().width < 500 && /\n[ |:]*-{3,}.*\|/.test(p.message().text);
-    const count = () => messages().filter(m => !peerOf(m, agentId()) && m.replyTo === p.message().id).length;
+    const count = () => repliesByRoot().get(p.message().id)?.length ?? 0;
     const source = () => p.thread ? undefined : excerpts().get(p.message().id);
     const card = () => cards().get(p.message().id);
     const cardStatus = () => status(card()?.approvals.length ? "approval" : card()?.task.status ?? "");
@@ -1042,16 +1077,13 @@ function App(Personal: typeof native = native) {
       const t = p.task(), owner = agentId(), text = followup();
       if (!t || !text.trim() || submitting() || !canContinue()) return;
       submitting.set(true);
+      const complete = drafts.beginSend(`task-${t.id}`);
       try {
         await act(async () => {
           await Personal.continueTask(owner, t.id, text);
-          const key = `task-${t.id}`;
-          if (Personal.draft(key) === text) {
-            Personal.saveDraft(key, "");
-            if (selected() === t.id && followup() === text) followup.set("");
-          }
+          if (complete(true) && selected() === t.id && followup() === text) followup.set("");
         });
-      } finally { submitting.set(false); }
+      } finally { complete(false); submitting.set(false); }
     }
     return <View style={{ gap: 14 }}>
       <Text style={{ fontSize: 18, fontWeight: "600", color: c.text }}>{p.task()?.title}</Text>
@@ -1062,7 +1094,7 @@ function App(Personal: typeof native = native) {
       <If when={p.task()?.result}><Text style={{ fontSize: 12, color: c.muted }}>{t("执行结果", "Result")}</Text><TextView markdown={p.task()?.result ?? ""} selectable styles={{ root: { fontSize: 14, color: c.text } }} /></If>
       <If when={p.task()?.review}><Text style={{ fontSize: 12, color: c.muted }}>{t("助手检查", "Agent review")}</Text><TextView markdown={p.task()?.review ?? ""} selectable styles={{ root: { fontSize: 14, color: c.text } }} /></If>
       <If when={canContinue()}><View style={{ gap: 8 }}>
-        <Field id="task-followup-input" focus={takingInput()} label={takingInput() ? t("补充要求", "Instructions") : t("继续这件事", "Continue task")} value={followup()} onChange={v => { followup.set(v); const t = p.task(); if (t) Personal.saveDraft(`task-${t.id}`, v); }} placeholder={t("补充要求…", "Add instructions…")} />
+        <Field id="task-followup-input" focus={takingInput()} label={takingInput() ? t("补充要求", "Instructions") : t("继续这件事", "Continue task")} value={followup()} onChange={v => { followup.set(v); const t = p.task(); if (t) drafts.save(`task-${t.id}`, v); }} placeholder={t("补充要求…", "Add instructions…")} />
         <Action label={takingInput() ? t("发送补充", "Send update") : t("继续执行", "Continue")} disabled={!followup().trim() || submitting()} onPress={() => { void submitFollowup(); }} />
       </View></If>
       <If when={canStopTask(currentStatus())}><Action label={t("停止这个事项", "Stop task")} disabled={submitting()} onPress={() => { const t = p.task(); if (t) void act(() => Personal.stopTask(agentId(), t.id)); }} /></If>
@@ -1170,24 +1202,23 @@ function App(Personal: typeof native = native) {
     <If when={reply()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="reply-panel" accessibilityLabel={t("引用回复", "Reply in thread")} closeOnEscape={!searchOpen() && !composing()} onOpen={() => replyInput?.focus()} onClose={() => mainInput?.focus()} onOpenChange={e => { if (!e.open) closeReply(); }}
       backdropStyle={{ backgroundColor: "transparent" }} style={{ position: "absolute", top: transcriptTop(), bottom: 0, left: chatColumn().x, width: chatColumn().width, backgroundColor: "transparent" }}>
       <View style={{ flex: 1, justifyContent: "center" }}>
-        <Button accessibilityLabel={t("关闭引用回复", "Close thread")} onPress={closeReply} style={{ flex: 1, minHeight: 20 }} />
-        <Scroll ref={replyList} testID="reply-messages" onScroll={e => {
-          followThreadEnd = e.contentSize.height - e.size.height - e.offset.y <= 60;
-        }} onLayout={e => {
-          if (sourceTop === undefined) return;
-          const distance = sourceTop - transcriptTop() - e.bounds.origin.y - 7;
-          sourceTop = undefined;
-          if (!reduceMotion()) {
-            threadOffset.set(distance);
-            threadOffset.timing(0, { duration: 280, easing: Easing.out(Easing.cubic) });
-          }
-        }} style={{ flexShrink: 1, transform: [{ translateY: threadOffset }] }}>
-          <View onLayout={() => { if (followThreadEnd) replyList?.scrollToEnd({ animated: false }); }}>
-          <If when={reply()}>{root => <MessageRow message={root} thread />}</If>
-          <Each of={replies()} key={m => m.id}>{m => <MessageRow message={m} thread />}</Each>
-          </View>
-        </Scroll>
-        <Button accessibilityLabel={t("返回主对话", "Back to chat")} onPress={closeReply} style={{ flex: 1, minHeight: 20 }} />
+        <Button accessibilityLabel={t("关闭引用回复", "Close thread")} onPress={closeReply} style={{ flex: longThread() ? 0 : 1, minHeight: 20 }} />
+        <If when={longThread()} else={
+          <Scroll ref={ref => { replyList = ref; }} testID="reply-messages" onScroll={e => {
+            followThreadEnd = e.contentSize.height - e.size.height - e.offset.y <= 60;
+          }} onLayout={e => animateThread(e.bounds.origin.y)} style={{ flexShrink: 1, transform: [{ translateY: threadOffset }] }}>
+            <View onLayout={() => { if (followThreadEnd) replyList?.scrollToEnd({ animated: false }); }}>
+              <Each of={threadRows()} key={m => m.id}>{m => <MessageRow message={m} thread />}</Each>
+            </View>
+          </Scroll>
+        }>
+          <List ref={ref => { replyList = ref; }} testID="reply-messages" each={threadRows()} keyExtractor={m => m.id}
+            initialScrollAtEnd estimatedItemSize={100} maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 60 }}
+            onLayout={e => animateThread(e.bounds.origin.y)} style={{ flex: 1, transform: [{ translateY: threadOffset }] }}>
+            {m => <MessageRow message={m} thread />}
+          </List>
+        </If>
+        <Button accessibilityLabel={t("返回主对话", "Back to chat")} onPress={closeReply} style={{ flex: longThread() ? 0 : 1, minHeight: 20 }} />
       </View>
       <If when={state()?.setup === "ready"}><Composer inReply /></If>
     </Dialog></If>

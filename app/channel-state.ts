@@ -13,7 +13,7 @@ type Draft = { text: string; quote: string; sequence: number; request: string };
 const draftKey = "decision-channel";
 const empty = (): Draft => ({ text: "", quote: "", sequence: 0, request: "" });
 
-export function createChannel(client: PersonalModule) {
+export function createChannel(client: PersonalModule, saveDraft = (key: string, text: string) => client.saveDraft(key, text)) {
   const active = signal(false), state = signal<ChannelState | null>(null);
   const draft = signal(empty()), sending = signal(false);
   const readError = signal(""), sendError = signal("");
@@ -48,7 +48,7 @@ export function createChannel(client: PersonalModule) {
   }
   function save(value: Draft) {
     draft.set(value);
-    try { client.saveDraft(draftKey, value.text || value.quote ? JSON.stringify(value) : ""); }
+    try { saveDraft(draftKey, value.text || value.quote ? JSON.stringify(value) : ""); }
     catch (e) { sendError.set(String(e)); }
   }
   function edit(text: string, quote = draft().quote) {

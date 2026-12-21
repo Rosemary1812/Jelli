@@ -1,3 +1,5 @@
+mod drafts;
+use drafts::DRAFTS;
 use nsh_core::prelude::*;
 use personal::{EngineModel, LocalEngine, Settings, Snapshot, UsageRow, request};
 use serde_json::{Value, json};
@@ -311,17 +313,21 @@ impl Personal {
     }
     /// Restore a draft from the private data directory.
     pub fn draft(key: String) -> String {
-        std::fs::read_to_string(personal::data_dir().join(format!("draft-{}.txt", safe_key(&key))))
-            .unwrap_or_default()
+        DRAFTS.read(draft_path(&key))
     }
-    /// Persist a draft without submitting it.
-    pub fn save_draft(key: String, text: String) -> Result<(), String> {
-        std::fs::write(
-            personal::data_dir().join(format!("draft-{}.txt", safe_key(&key))),
-            text,
-        )
-        .map_err(|e| e.to_string())
+    /// Stage an edit for the next background flush. Reads see it immediately.
+    pub fn save_draft(key: String, text: String) {
+        DRAFTS.stage(draft_path(&key), text);
     }
+    pub async fn flush_drafts() -> Result<(), String> {
+        blocking(|| DRAFTS.flush()).await.map_err(|e| e.to_string())?
+    }
+    pub fn flush_drafts_sync() -> Result<(), String> {
+        DRAFTS.flush()
+    }
+}
+fn draft_path(key: &str) -> std::path::PathBuf {
+    personal::data_dir().join(format!("draft-{}.txt", safe_key(key)))
 }
 fn stored_media(path: &str) -> Result<std::path::PathBuf, String> {
     let path = std::path::Path::new(path).canonicalize().map_err(|_| "找不到此文件，可能已移走或删除")?;
