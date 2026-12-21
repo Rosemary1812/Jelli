@@ -9,7 +9,7 @@ import urllib.request
 import uuid
 
 from agent_workspace import ROOT, until
-from local_setup import custom, running
+from local_setup import LOCAL_RPC, custom, running
 
 PI = """#!/usr/bin/env python3
 import json, os, pathlib, sys
@@ -42,7 +42,7 @@ def run():
                 request = urllib.request.Request('http://' + endpoint['address'] + '/rpc',
                     data=json.dumps(dict(method=method, args=args)).encode(),
                     headers={'Authorization': 'Bearer ' + (home / 'token').read_text()})
-                with urllib.request.urlopen(request, timeout=10) as response:
+                with LOCAL_RPC.open(request, timeout=10) as response:
                     return json.load(response)
 
             def begin(mode):
@@ -57,6 +57,23 @@ def run():
 
             begin('ask')
             assert 'error' in engine('set_permission', mode='full')
+            assert 'error' in engine('set_default_agent_permission', mode='full')
+            assert rpc('snapshot')['default_agent_permission'] == 'ask'
+            for invalid in ('unknown', '', None, 1):
+                assert 'error' in engine('agent_create', name='Invalid', permission=invalid)
+                assert pending() is None
+            assert all(a['name'] != 'Invalid' for a in rpc('snapshot')['agents'])
+            call = pool.submit(engine, 'agent_create', name='Changed')
+            approval = until(pending, 'creation approval', 4)
+            assert '需要确认' in approval['detail']
+            rpc('set_default_agent_permission', mode='full')
+            rpc('approval', id=approval['id'], decision='accept')
+            assert '默认权限已更改' in call.result()['error']
+            assert all(a['name'] != 'Changed' for a in rpc('snapshot')['agents'])
+            manual = rpc('create_assistant', name='Manual', mascot='star', tint='#20d6a5ff')
+            rpc('set_default_agent_permission', mode='auto')
+            assert rpc('snapshot', agentId=manual)['permission_mode'] == 'full'
+            assert rpc('snapshot')['permission_mode'] == 'ask'
             document = engine('memory_read')['result']
             memory_file = home / 'agents' / rpc('snapshot')['main_agent_id'] / 'MEMORY.md'
             original = memory_file.read_bytes()
@@ -99,14 +116,27 @@ def run():
             assert 'error' in pause.result()
             assert engine('routine_list')['result'][0]['enabled'] is True
 
-            for decision, name in [('decline', 'Denied'), ('accept', 'Accepted')]:
-                call = pool.submit(engine, 'agent_create', name=name, duty='fixture')
+            for decision, name in [('decline', 'Denied'), ('accept', 'Approved')]:
+                call = pool.submit(engine, 'agent_create', name=name, permission='full')
                 approval = until(pending, 'workspace approval', 4)
+                assert approval['method'] == 'workspace/agent_create'
+                assert '完全访问' in approval['detail']
+                assert 'error' in engine('approval_answer', id=approval['id'], decision='accept')
+                assert all(a['name'] != name for a in rpc('snapshot')['agents'])
+                if decision == 'accept':
+                    # A change to the fallback does not change an explicit request.
+                    rpc('set_default_agent_permission', mode='ask')
                 rpc('approval', id=approval['id'], decision=decision)
-                assert ('result' in call.result()) == (decision == 'accept')
+                result = call.result()
+                assert ('result' in result) == (decision == 'accept')
+                if decision == 'accept':
+                    approved = result['result']['id']
+                    assert rpc('snapshot', agentId=approved)['permission_mode'] == 'full'
+            assert rpc('snapshot')['default_agent_permission'] == 'ask'
             main = rpc('snapshot')['main_agent_id']
             successor = rpc('agent_create', name='Successor')['id']
-            target = next(a['id'] for a in rpc('agent_list') if a['name'] == 'Accepted')
+            # Keep the explicitly approved Agent for the persistence check after restart.
+            target = rpc('agent_create', name='Accepted')['id']
 
             avatars = home / 'avatars'
             avatars.mkdir(exist_ok=True)
@@ -164,6 +194,11 @@ def run():
             rpc('main_stop')
             until(lambda: rpc('snapshot')['main_status'] == 'idle', 'stopped', 5)
             begin('full')
+            assert 'error' in engine('set_default_agent_permission', mode='full')
+            for mode in ('ask', 'auto', 'full'):
+                child = engine('agent_create', name='Explicit-' + mode, permission=mode)['result']
+                assert rpc('snapshot', agentId=child['id'])['permission_mode'] == mode
+                assert pending() is None
             assert [a['id'] for a in engine('agent_list')['result'] if a['is_main']] == [main]
             assert 'error' in engine('agent_delete', agent_id=main)
             assert 'error' in engine('delete_agent', agent_id=successor, request_id=str(uuid.uuid4()))
@@ -173,6 +208,7 @@ def run():
             assert shared.read_bytes() == b'shared'
             assert 'result' in engine('agent_create', name='Full', duty='fixture')
             worker = next(a['id'] for a in rpc('snapshot')['agents'] if a['name'] == 'Full')
+            assert rpc('snapshot', agentId=worker)['permission_mode'] == 'ask'
             # Agent IDs supplied by a tool caller cannot switch the authenticated identity.
             assert rpc('routine_list', agentId=worker) == []
             assert engine('routine_list', agentId=worker)['result'][0]['id'] == routine_id
@@ -215,7 +251,11 @@ def run():
                   'delegated permission ceiling', 8)
             rpc('main_stop', agentId=worker_task)
             rpc('set_permission', mode='full')
+            rpc('set_default_agent_permission', mode='auto')
         with running(home) as rpc:
+            assert rpc('snapshot')['default_agent_permission'] == 'auto'
+            assert rpc('snapshot', agentId=manual)['permission_mode'] == 'full'
+            assert rpc('snapshot', agentId=approved)['permission_mode'] == 'full'
             assert roster().isdisjoint({successor, target})
             assert not private.exists()
             assert avatar_ids()[main] == shared.stem

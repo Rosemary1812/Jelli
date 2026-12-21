@@ -1,7 +1,7 @@
 import { ActionTip, keys } from "./Shortcuts";
 import { t, localizeError } from "./i18n";
 import { c } from "./palette";
-import { AudioPlayer, Canvas, createAnimatedValue, reduceMotion, Scroll, type ScrollRef, type ViewRef, cleanup, effect, colorScheme, Image, signal, Text, Video, View, type ContextMenuEvent } from "nsh";
+import { AudioPlayer, Canvas, createAnimatedValue, reduceMotion, Scroll, type ScrollRef, type ViewRef, cleanup, computed, effect, linkedSignal, colorScheme, Image, signal, Text, Video, View, type ContextMenuEvent } from "nsh";
 import { Menu } from "nsh/desktop";
 import { Button, Dialog, Tooltip } from "nsh/base";
 import type { Jelli } from "jelli/native";
@@ -261,29 +261,47 @@ export function Media(p: { client: typeof Jelli; content: Presentation; outgoing
   try { return <Files outgoing={p.outgoing} caption={p.caption} client={p.client} files={parseFiles(p.content.data)} />; }
   catch { return <Text style={{ color: "#b45147" }}>{t("展示记录损坏，文字历史仍可查看", "Content damaged. Text history is still available.")}</Text>; }
 }
+export function createAttachmentPreview(text: () => string, load: (value: string) => Promise<string>) {
+  // Draft edits replace the composer state even when the attachments are
+  // unchanged. Key preview work and its error state to the file list alone.
+  const source = computed(text);
+  // While a paste is being resolved keep existing cards mounted, but never
+  // show a removed file or a file belonging to a different draft.
+  const hasFiles = computed(() => source().includes("- `"));
+  const loaded = linkedSignal<MediaFile[]>(() => { hasFiles(); return []; });
+  const files = computed(() => {
+    const lines = source().split("\n");
+    return loaded().filter(file => lines.includes("- `" + file.path + "`"));
+  });
+  const error = linkedSignal(() => { source(); return ""; });
+  effect(() => {
+    const text = source();
+    if (!text.includes("- `")) return;
+    let current = true;
+    void load(text).then(data => {
+      if (current) loaded.set(parseFiles(data));
+    }).catch(e => { if (current) error.set(String(e)); });
+    return () => { current = false; };
+  });
+  return { files, error };
+}
+
 export function AttachmentPreview(p: { client: typeof Jelli; text: string; beforeExpand: () => () => void; onRemove: (path: string) => void }) {
-  const files = signal<MediaFile[]>([]), error = signal("");
+  const { files, error } = createAttachmentPreview(() => p.text, async text => p.client.attachmentPreview(text));
   let strip: ScrollRef | undefined, container: ViewRef | undefined;
-  const stripHeight = signal(0);
+  const stripHeight = computed(() => !files().length ? 0 : files().some(file => file.kind === "image") ? 92 : 54);
   let previous = 0, previousHeight = 0, revealLast = false;
   let afterExpand: (() => void) | undefined;
-  function update(next: MediaFile[]) {
-    const height = !next.length ? 0 : next.some(file => file.kind === "image") ? 92 : 54;
+  effect(() => {
+    const height = stripHeight(), count = files().length;
+    if (height === previousHeight && count === previous) return;
     if (height !== previousHeight && !reduceMotion())
       container?.animateLayout({ type: "bezier", bezier: [0.2, 0, 0, 1], duration: 170 });
     if (height > previousHeight) afterExpand = p.beforeExpand();
+    else if (height < previousHeight) afterExpand = undefined;
     previousHeight = height;
-    stripHeight.set(height);
-    revealLast = next.length > previous;
-    previous = next.length;
-    files.set(next);
-  }
-  effect(() => {
-    const text = p.text;
-    let current = true;
-    if (!text.includes("- `")) { update([]); error.set(""); return; }
-    void p.client.attachmentPreview(text).then(data => { if (current) { update(parseFiles(data)); error.set(""); } }).catch(e => { if (current) error.set(String(e)); });
-    cleanup(() => { current = false; });
+    revealLast = count > previous;
+    previous = count;
   });
   return <View ref={ref => { container = ref; }}>
     <If when={files().length}>

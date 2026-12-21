@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Start an isolated, real daemon with a long conversation for UI checks."""
+from legacy_workspace import write_legacy_workspace
 import json, os, pathlib, sqlite3, subprocess, sys, time, uuid
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 home = ROOT / '.local' / ('ui-polish-' + time.strftime('%Y%m%d-%H%M%S'))
@@ -37,6 +38,9 @@ with sqlite3.connect(home/'jelli.sqlite') as db:
     member = data['members'][main]
     messages[-1].update(related_agent_id=worker, related_task_id='task-6')
     messages.append(dict(id='quoted-followup', role='user', text='先看第二项。', reply_to='assistant-17', status='sent', at='2026-11-29T10:01:00Z'))
+    if "--long-thread" in sys.argv:
+        messages.extend(dict(id=f'followup-{i}', role='assistant', text=f'引用回复 {i}', reply_to='assistant-17',
+                             status='sent', at='2026-11-29T10:02:00Z') for i in range(200))
     # Seed the two ready assistants directly, keeping this UI fixture independent of installed CLIs.
     member['settings'].update(name='小满', kernel='codex')
     worker_member = json.loads(json.dumps(member))
@@ -62,7 +66,7 @@ with sqlite3.connect(home/'jelli.sqlite') as db:
             msg(7,'assistant','周六开放时间是 10:00 到 18:00。我已经告诉阿青了。'),
             msg(10,'user','好，帮我留出两个小时。'),
             msg(11,'assistant','已留出周六上午十点到十二点。')]
-    db.execute('update agents_workspace set body=? where id=1',(json.dumps(data),))
+    write_legacy_workspace(db, data)
 proc = boot()
 (home/'test-daemon.pid').write_text(str(proc.pid))
 (ROOT/'.local/ui-fixture-path').write_text(str(home))

@@ -58,21 +58,28 @@ impl App {
         engine: Option<&str>,
         f: impl FnOnce(&mut Workspace) -> Result<T, String>,
     ) -> Result<T, String> {
-        let result = self.edit(|w| {
+        // Check and commit under the same lock. Concurrent retries read
+        // the committed result without changing sequence or notifying the UI.
+        let mut db = self.db.lock().unwrap();
+        let result = (|| {
             if let Some(session) = args.get("session_id") {
-                let a = w.member(aid)?;
+                let a = db.state.member(aid)?;
                 if *session != a.session || !a.owner_id.is_empty() {
                     return Err("会话已切换或不属于此助手".into());
                 }
             }
             let Some(key) = args.get("request_id") else {
-                return f(w);
+                return self.edit_locked(&mut db, f);
             };
             let key = key
                 .as_str()
                 .filter(|s| !s.trim().is_empty() && s.len() <= 160)
                 .ok_or("无效请求编号")?;
-            let key = format!("{}:{aid}:{key}", engine.is_some());
+            let key = if method == "channel_send" {
+                storage::channel_receipt_id(&db.conn, key)?.unwrap_or_else(|| format!("channel:{key}"))
+            } else {
+                format!("{}:{aid}:{key}", engine.is_some())
+            };
             let mut input = args.clone();
             if method.starts_with("routine_") && input["implicit_version"] == true {
                 input.as_object_mut().unwrap().remove("version");
@@ -80,21 +87,21 @@ impl App {
             if method == "complete_setup" {
                 input.as_object_mut().unwrap().remove("connection");
             }
-            if let Some(receipt) = w.receipts.get(&key) {
+            if let Some(receipt) = storage::receipt(&db.conn, &key)? {
                 if receipt["method"] != method || receipt["input"] != input {
                     return Err("请求编号已用于其他操作".into());
                 }
-                return serde_json::from_value(receipt["result"].clone())
-                    .map_err(|e| e.to_string());
+                return serde_json::from_value(receipt["result"].clone()).map_err(|e| e.to_string());
             }
-            let result = f(w)?;
-            w.receipts
-                .insert(key, json!({"method":method,"input":input,"result":result}));
-            Ok(result)
-        });
+            self.edit_locked(&mut db, |w| {
+                let result = f(w)?;
+                w.pending_receipts
+                    .insert(key, json!({"method":method,"input":input,"result":result}));
+                Ok(result)
+            })
+        })();
         if result.is_err() && matches!(method, "create_assistant" | "rename_agent") {
             if let Some(id) = args["avatarId"].as_str() {
-                let db = self.db.lock().unwrap();
                 self.remove_unused_avatar(&db.state, id);
             }
         }
@@ -180,7 +187,7 @@ pub fn record(conn: &Connection, before: &Workspace, after: &Workspace, trace: &
                 }
             }
         }
-        for (i, m) in a.messages.iter().enumerate() {
+        for (i, m) in a.messages.candidates(old.map(|a| &a.messages)) {
             if old
                 .and_then(|a| a.messages.get(i))
                 .is_some_and(|p| p.id == m.id && p.status == m.status)

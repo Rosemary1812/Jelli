@@ -5,7 +5,8 @@ cd "$root"
 source scripts/toolchain.sh
 cargo build -p jelli
 "$cli" build app/App.tsx -o build/ui
-cargo build --manifest-path app/.nsh/rust/Cargo.toml -p nsh-app-jelli-native-macos-app --target-dir app/target
+# NSH 0.10 generates a separate workspace for check/build and run/test.
+cargo build --manifest-path app/.nsh/rust-describe/Cargo.toml -p nsh-app-jelli-native-macos-app --target-dir app/target
 host="$root/app/target/debug/nsh-app-jelli-native-macos-app"
 app="$root/build/Jelli.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/nsh"

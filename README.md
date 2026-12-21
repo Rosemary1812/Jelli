@@ -8,6 +8,8 @@
 
 点击侧栏的加号或按 `⌘N` 新建 Agent。点击侧栏的“搜索工作区”或按 `⌘K`，可以跨 Agent 搜索历史消息、事项标题和目标，以及聊天附件的文件名。文件内容不参与搜索。留空时只显示 Agent，输入名称、当前活动或最近一条消息摘要中的文字也能找到对应的 Agent。用方向键选择结果，按 Enter 打开，按 Esc 关闭搜索。聊天草稿会保留。
 
+在「设置 → 通用 → 新建 Agent 的默认权限」选择「需要确认」（初始值）、「自动审批」或「完全访问」。侧栏、命令行和 Agent 代建默认使用此设置。代建时可通过 `agent_create.permission` 单独指定 `ask`、`auto` 或 `full`，只对新身份生效，不改变全局设置、已有 Agent 或临时后台任务。代建时，只有发起方当前回合实际拥有完全访问权限才可免批，其余情况需要你本人确认。
+
 ### 让同一个 Agent 同时处理几件事
 
 在聊天里说“把检查引擎配置和核对设计稿分成两个独立后台任务”。Agent 可以调用两次 `task_start`，省略 `target_id` 就由它自己执行；给其他 Agent 委派时继续传对方的 ID。从聊天消息、输入框上方的进行中事项或工作区搜索打开任务，可以补充要求、停止该项或查看执行目录和回报。点击头像可查看定时任务和资料库。
@@ -32,13 +34,25 @@
 
 ## 从源码运行
 
-开发启动会构建 Rust 后台，再打开 NSH 原生客户端。
+**升级已有工作区前，请先备份整个数据目录。** 等任务结束，退出所有连接到该目录的客户端，在旧版代码目录中用原来的 `PERSONAL_HOME` 运行 `./scripts/personal rpc daemon_exit`，确认后台已退出后再复制目录。未设置该变量时，开发数据在当前工作树的 `.local/workspace-data`。
 
-```sh
+首次启动时，协议 21 的后台会在 SQLite 事务中把旧工作区按消息、成员、任务和请求回执分别保存。迁移中断可用同一版本重试。迁移后的旧格式视图只供读取。回退前先保留升级后的完整目录，再用旧版打开升级前备份的副本。回退的副本不会包含升级后的新消息。
+
+macOS 源码开发需要 Rust stable 1.97 或更高版本和 Node。首次构建时，在工作树内检出 NSH 0.10.1 的固定提交并编译 CLI。已有共享目录或软链接时，请先确认它指向同一提交，避免切换其他项目的工具链。
+
+```bash
+source ./scripts/rust-env
+git clone --filter=blob:none --no-checkout https://github.com/longbridge/nsh.git toolchain/nsh
+git -C toolchain/nsh checkout --detach b799cb02bf7b01ffec81b2d2df6b42fee56f9b74
+(cd toolchain/nsh && RUSTUP_TOOLCHAIN=stable cargo build --locked -p nsh-cli)
 ./scripts/dev run
 ```
 
-源码开发需要 Rust、Node 和 NSH 工具链。Python 3 仅用于部分测试与头像预览构建。打包客户端、后台与命令行不需要安装 Python 或 Node；所选 Agent CLI 自身的依赖仍按该 CLI 的要求安装。NSH 源码检出到 `toolchain/nsh`，版本为 `4a114852947a3ed486ad90b9d2dd22a0487a15f7`。脚本默认使用仓库内的 `toolchain/nsh/target/debug/nsh` 和当前环境的 Rust、Node。可通过 `NSH_BIN`、`JELLI_CARGO_HOME` 和 `JELLI_RUSTUP_HOME` 指定路径。请安装想要连接的本地 CLI，并按该 CLI 的说明完成登录或模型配置。
+开发启动会构建 Rust 后台，再打开 NSH 原生客户端。脚本与界面测试默认使用 `toolchain/nsh/target/debug/nsh`。也可以通过 `NSH_BIN` 指定同一检出版本编译的 CLI。
+
+开发和预览脚本沿用 `PATH`、`CARGO_HOME` 和 `RUSTUP_HOME`，默认选择 stable 工具链。需要为本项目单独指定 Rust 目录时，可设置 `JELLI_CARGO_HOME` 和 `JELLI_RUSTUP_HOME`，它们优先于对应的标准变量。
+
+Python 3 仅用于部分测试与头像预览构建。打包客户端、后台与命令行不需要安装 Python 或 Node。请按所选 Agent CLI 的要求安装依赖并完成登录或模型配置。
 
 新安装的桌面版和 CLI 使用 `~/Library/Application Support/Jelli/jelli.sqlite`。若新目录没有数据库而旧目录 `PersonalNSH` 中有数据库，会继续使用旧目录。每个工作区优先打开 `jelli.sqlite`，不存在时沿用 `personal.sqlite`。程序不会搬移或合并数据库。两边都有数据时，可用 `JELLI_HOME` 或 CLI 的 `--workspace` 选择目录。应用和提醒的 macOS 标识保持不变。
 
@@ -86,6 +100,18 @@ Pi 使用自己的 RPC、提供方配置与扩展。Claude Code 使用 stream-js
 
 ## 验证
 
+使用隔离数据库对照后台性能时，执行以下命令。使用同一份测试脚本并传入 `--daemon <旧版后台路径>` 就能测量旧版。测试通过本机接口读取和更新示例会话，不会请求模型。普通计时到响应体收完为止，启动测试还包括后台启动、兼容性探测、首屏请求及 JSON 解析。
+
+```sh
+source ./scripts/rust-env
+cargo build --locked --release -p jelli
+python3 tests/performance.py --counts 100 1000 10000 --repeats 31
+python3 tests/performance.py --startup --counts 100 10000 --repeats 10
+python3 tests/performance.py --thread --counts 10000 --repeats 31
+python3 tests/performance.py --agents 8 --exchanges --counts 1000 --repeats 31
+python3 tests/performance.py --receipts 5000 --counts 120 --repeats 31
+```
+
 浏览器里的 15 个交互场景见[水母预览工程](examples/preview/README.md)。它直接编译当前工作树的前端，用示例数据运行，无需启动原生后台或连接模型。
 
 ```sh
@@ -112,7 +138,7 @@ python3 tests/parallel_ui.py
 
 这些预设提供 ACP 启动配置，不代表每个 CLI 的全部功能都已支持或经过真实账号验证。需要客户端文件或终端 API 的功能暂不支持。
 
-首次设置测试使用临时数据库和本地 ACP 测试程序，覆盖连接、起名、查看旧聊天和迁移后的恢复。ACP 协议测试使用本地子进程替身。加 `--ui` 会用 NSH 操作自定义 ACP 设置和授权按钮。用已登录的 Devin、Claude 做桌面验收时，在独立的 `JELLI_HOME` 下启动后台，再用同一环境运行 `nsh test app/AcpLive.test.tsx --target macos`。
+首次设置测试使用临时数据库和本地 ACP 测试程序，覆盖连接、起名、查看旧聊天和迁移后的恢复。ACP 协议测试使用本地子进程替身。加 `--ui` 会用 NSH 操作自定义 ACP 设置和授权按钮。用已登录的 Devin、Claude 做桌面验收时，在独立的 `JELLI_HOME` 下启动后台，再用同一环境运行 `"${NSH_BIN:-./toolchain/nsh/target/debug/nsh}" test app/AcpLive.test.tsx --target macos`。
 
 真实引擎测试使用临时工作目录并消耗模型额度。委派测试核查执行者写出的文件、审阅结果、身份与重启后的事项。内核交接测试在执行者工作时切换委托方内核，核对投递次数。测试前运行一次开发启动，或运行 `cargo build -p jelli` 构建后台。
 

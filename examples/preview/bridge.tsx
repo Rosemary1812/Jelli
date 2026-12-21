@@ -26,6 +26,13 @@ export function signal(value) {
   const [read, set] = createSignal(value);
   return Object.assign(read, { set, update: set });
 }
+export function linkedSignal(fn) {
+  const current = createMemo(() => signal(fn()));
+  return Object.assign(() => current()(), {
+    set: (value) => current().set(value),
+    update: (change) => current().update(change),
+  });
+}
 export function If(p) {
   return (
     <Show when={p.when} fallback={p.else}>
@@ -141,11 +148,37 @@ export const Menu = {
     });
   },
 };
+// The preview shows the roster buttons at the preset panel width.
+// Native agent menus and divider drags are only available in the desktop app.
+export const ContextMenu = (p) => p.trigger;
+export const MenuItem = () => null, MenuSeparator = MenuItem, Submenu = MenuItem;
+export const PanResponder = { create: () => ({ panHandlers: {} }) };
+
 function contextMenu(p, event) {
   if (!p.onContextMenu || p.disabled) return;
   event.preventDefault();
   event.stopPropagation();
   p.onContextMenu({ pagePosition: { x: event.clientX, y: event.clientY } });
+}
+function mouseHandler(handler) {
+  if (!handler) return;
+  return (event) => {
+    const { left, top } = event.currentTarget.getBoundingClientRect();
+    handler({ position: { x: event.clientX - left, y: event.clientY - top } });
+  };
+}
+function viewRef(el) {
+  return {
+    focus: () => el.focus(),
+    blur: () => el.blur(),
+    async measure() {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return {
+        pagePosition: { x, y },
+        bounds: { origin: { x: el.offsetLeft, y: el.offsetTop }, size: { width, height } },
+      };
+    },
+  };
 }
 export function View(p) {
   let el;
@@ -166,10 +199,11 @@ export function View(p) {
     <div
       ref={(v) => {
         el = v;
-        p.ref?.(v);
+        p.ref?.(viewRef(v));
       }}
       onContextMenu={(e) => contextMenu(p, e)}
-      onMouseEnter={p.onMouseEnter}
+      onMouseEnter={mouseHandler(p.onMouseEnter)}
+      onMouseMove={mouseHandler(p.onMouseMove)}
       onMouseLeave={p.onMouseLeave}
       data-layer={p.role === "image" ? "Avatar" : "View"}
       data-id={p.testID}
@@ -227,7 +261,7 @@ export function Button(p) {
       data-id={p.testID}
       aria-label={p.accessibilityLabel}
       disabled={p.disabled}
-      ref={p.ref}
+      ref={(el) => p.ref?.(viewRef(el))}
       onContextMenu={(e) => contextMenu(p, e)}
       onClick={() => p.onPress?.()}
       onMouseEnter={() => set(true)}
@@ -308,6 +342,15 @@ export function Canvas(p) {
   );
 }
 
+export const Application = {
+  on(event, listener) {
+    if (event !== "quit") return () => {};
+    window.addEventListener("pagehide", listener);
+    return () => window.removeEventListener("pagehide", listener);
+  },
+};
+// The preview uses browser scrolling and hides the native scrollbar.
+export const Scrollbar = { setTheme() {} };
 export const Tray = { set() {} },
   platform = { os: "browser" },
   Easing = {},

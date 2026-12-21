@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the real daemon with deterministic protocol faults, without model calls."""
+from legacy_workspace import write_legacy_workspace
 import hashlib
 import json
 import os
@@ -13,11 +14,10 @@ import unittest
 import urllib.request
 
 from agent_workspace import connect_assistant, until
-from local_setup import running
+from local_setup import LOCAL_RPC, running
 
 ROOT = Path(__file__).resolve().parent.parent
 BINARY = ROOT / 'target/debug/jelli-daemon'
-LOCAL_RPC = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 FAKE_PI = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys
@@ -356,7 +356,7 @@ class ProtocolFaults(unittest.TestCase):
         with sqlite3.connect(self.home / "jelli.sqlite") as db:
             data = json.loads(db.execute("select body from agents_workspace").fetchone()[0])
             data.pop("uncertain_dirs", None)
-            db.execute("update agents_workspace set body=?", (json.dumps(data),))
+            write_legacy_workspace(db, data)
         self.start("complete")
         self.check_unknown(tid)
 

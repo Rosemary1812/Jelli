@@ -341,7 +341,7 @@ impl Member {
             if q.status != "queued" || !q.id.starts_with(&prefix) {
                 return true;
             }
-            if let Some(m) = self.messages.iter_mut().find(|m| m.id == q.id) {
+            if let Some(m) = self.messages.by_id_mut(&q.id) {
                 m.status = "cancelled".into()
             }
             false

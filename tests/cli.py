@@ -28,14 +28,15 @@ def rpc(method, **data):
 
 
 def exit_when_idle():
-    # Cancellation can settle after the session stops showing as busy.
+    # sessions lists the visible assistants. A cancelled background worker
+    # can still be completing its turn when those assistants are idle.
     def attempt():
-        result = subprocess.run([DAEMON, "rpc", "daemon_exit"], capture_output=True, text=True)
-        if result.returncode and "还有待处理回合" not in result.stderr:
-            raise AssertionError(result.stderr)
-        return result.returncode == 0
-
-    until(attempt, "daemon shutdown", 15)
+        proc = subprocess.run([DAEMON, "rpc", "daemon_exit"], capture_output=True, text=True)
+        if proc.returncode and "还有待处理回合" in proc.stderr:
+            return False
+        proc.check_returncode()
+        return json.loads(proc.stdout) is True
+    until(attempt, "background turns stopped", 15)
 
 
 def run():
@@ -67,6 +68,9 @@ def run():
     call("status", TIDEPOOL_ENGINE="1", code=1)
     assert len(call("sessions", "list")) == 2
     sid = call("sessions", "start", "hello", "--request-id", "hello")["session_id"]
+    # Exercise cancellation after the ACP session has actually been saved.
+    until(lambda: any(a["status"] == "pending" for a in rpc("snapshot")["approvals"]),
+          "first ACP permission request", 15)
     call("sessions", "send", sid, "follow up")
     call("sessions", "wait", sid, "--timeout", "0", code=124)
     call("sessions", "stop", sid)
@@ -77,7 +81,7 @@ def run():
         "schedules",
         "create",
         "--in",
-        "3s",
+        "6s",
         "--prompt",
         "晒衣服",
         "--request-id",
@@ -87,10 +91,13 @@ def run():
     assert call(*args)["id"] == once["id"]
     rid = once["id"]
     assert call("schedules", "test", rid)["mode"] == "heartbeat"
-    assert call("schedules", "pause", rid)["state"] == "paused"
-    assert call("schedules", "resume", rid)["state"] == "active"
+    paused = call("schedules", "pause", rid)
+    assert not paused["enabled"] and paused["state"] == "paused"
+    resumed = call("schedules", "resume", rid)
+    assert resumed["enabled"] and resumed["state"] == "active"
     until(lambda: call("schedules", "history", rid), "delivery", 10)
-    until(lambda: call("schedules", "show", rid)["last_result"] == "执行成功", "agent reply", 15)
+    result = until(lambda: call("schedules", "show", rid)["last_result"], "agent reply", 15)
+    assert result == "执行成功", (result, call("schedules", "history", rid))
     missed = call("schedules", "create", "--in", "5s", "--mode", "standalone", "--prompt", "  重新连接  ")
     assert missed["mode"] == "standalone" and missed["prompt"] == "  重新连接  "
     revoked = call("schedules", "create", "--in", "6s", "--prompt", "取消验证")
@@ -136,5 +143,4 @@ with tempfile.TemporaryDirectory() as home:
         run()
     finally:
         rpc("shutdown")
-        time.sleep(1)
         exit_when_idle()

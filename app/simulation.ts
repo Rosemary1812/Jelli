@@ -79,6 +79,7 @@ export function createSimulation(scene: string): JelliModule {
     [helper]: task ? [{ ...message("assignment", "assistant", task.result || task.error || task.goal), relatedTaskId: task.id }] : [],
   };
   const drafts = new Map<string, string>();
+  let defaultAgentPermission = "ask";
   const permissions = new Map<string, string>();
   let sequence = 1, serial = 0, offline = false;
   const newId = () => "demo-" + (++serial);
@@ -87,7 +88,7 @@ export function createSimulation(scene: string): JelliModule {
     const messages = chats[selected.id];
     const mode = permissions.get(selected.id) ?? "ask";
     return {
-      sequence, channelEnabled: false, channelPending: 0, setup: "ready", rosterId: main, mainAgentId, selectedAgentId: selected.id, messages,
+      sequence, defaultAgentPermission, channelEnabled: false, channelPending: 0, setup: "ready", rosterId: main, mainAgentId, selectedAgentId: selected.id, messages,
       agents: agents.map(a => ({ ...a,
         lastIncomingId: chats[a.id].findLast(m => m.role === "assistant" && m.status === "completed")?.id ?? "",
         lastMessage: chats[a.id].at(-1)?.text ?? "",
@@ -120,9 +121,13 @@ export function createSimulation(scene: string): JelliModule {
       if (scene === "审批断线" && sequence === 1) { offline = true; sequence++; }
       return result;
     },
+    desktopSnapshot: unsupported, threadPage: unsupported, waitForChange: unsupported,
     async notificationRoute() { return ""; },
     draft: key => drafts.get(key) ?? "",
     saveDraft(key, text) { drafts.set(key, text); },
+    async flushDrafts() {},
+    flushDraftsSync() {},
+    async setDefaultAgentPermission(mode) { defaultAgentPermission = mode; sequence++; },
     async setPermission(id, mode) { permissions.set(id, mode); sequence++; },
     approveForSession: unsupported,
     async approve(id, request, accept) {

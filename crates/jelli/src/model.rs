@@ -134,7 +134,9 @@ pub struct Member {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub last_active_at: String,
     pub error: String,
-    pub messages: Vec<Message>,
+    pub messages: history::History,
+    #[serde(skip)]
+    pub history_epoch: u32,
     // Only inputs folded into another turn need an explicit association.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub agent_turns: BTreeMap<String, String>,
@@ -184,7 +186,8 @@ impl Member {
             activity: String::new(),
             last_active_at: String::new(),
             error: String::new(),
-            messages: vec![],
+            messages: Default::default(),
+            history_epoch: 0,
             agent_turns: BTreeMap::new(),
             usage: Default::default(),
             memories: vec![],
@@ -296,10 +299,11 @@ impl Member {
         self.chat_messages_from(0)
     }
     pub fn chat_messages_from(&self, offset: usize) -> impl DoubleEndedIterator<Item = &Message> {
-        self.messages.iter().skip(offset).filter(|m| {
-            !m.id.starts_with("routine:") && (m.role != "user" || !m.id.starts_with("ui-event-")
-                || matches!(m.status.as_str(), "paused" | "unconfirmed" | "failed" | "interrupted"))
-        })
+        self.messages.iter().skip(offset).filter(|m| Self::in_chat(m))
+    }
+    pub fn in_chat(m: &Message) -> bool {
+        !m.id.starts_with("routine:") && (m.role != "user" || !m.id.starts_with("ui-event-")
+            || matches!(m.status.as_str(), "paused" | "unconfirmed" | "failed" | "interrupted"))
     }
     pub fn summary(&self) -> Agent {
         Agent {
@@ -328,7 +332,7 @@ impl Member {
         self.queue.retain(|q| {
             let retire = q.status == "queued" && q.assignment.as_deref() == Some(tid)
                 && (q.revision == 0 || q.revision == revision);
-            if retire && let Some(m) = self.messages.iter_mut().find(|m| m.id == q.id) {
+            if retire && let Some(m) = self.messages.by_id_mut(&q.id) {
                 m.status = "interrupted".into();
             }
             !retire
@@ -385,12 +389,19 @@ impl Member {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Workspace {
     #[serde(default)]
+    pub default_agent_permission: Permission,
+    #[serde(default)]
     pub channel_enabled: bool,
     #[serde(default)]
     pub channel: channel::Channel,
-    #[serde(default)]
-    pub receipts: BTreeMap<String,Value>,
+    // Imported once from a legacy workspace or staged by a new request.
+    // Committed receipts live only in SQLite, outside the copy on each edit.
+    #[serde(default, rename = "receipts")]
+    pub pending_receipts: BTreeMap<String, Value>,
     pub sequence: u32,
+    // Change watermark for remote private messages. Rebuilt on startup.
+    #[serde(skip)]
+    pub exchange_epoch: u32,
     pub main: String,
     #[serde(default)]
     pub roster_id: String,
@@ -417,12 +428,14 @@ impl Workspace {
             ..Default::default()
         });
         Self {
+            default_agent_permission: Permission::default(),
             channel_enabled: false,
             channel: Default::default(),
-            receipts: Default::default(),
+            pending_receipts: Default::default(),
             local_engines: vec![],
             disabled_engines: Default::default(),
             sequence: 0,
+            exchange_epoch: 0,
             main: main.id.clone(),
             roster_id: main.id.clone(),
             members: BTreeMap::from([(main.id.clone(), main)]),
@@ -549,6 +562,10 @@ impl Workspace {
         items
     }
     pub fn view(&self, aid: &str) -> Result<Snapshot, String> {
+        let messages = self.member(aid)?.chat_messages().map(chat_record).collect();
+        self.view_with_messages(aid, messages)
+    }
+    pub fn view_with_messages(&self, aid: &str, messages: Vec<Message>) -> Result<Snapshot, String> {
         let a = self.member(aid)?;
         let contexts = self.members.values().filter(|m| m.id == aid || m.owner_id == aid);
         let mut approvals = Vec::new();
@@ -585,6 +602,7 @@ impl Workspace {
             t
         }).collect();
         Ok(Snapshot {
+            default_agent_permission: self.default_agent_permission.label().into(),
             channel_enabled: self.channel_enabled,
             channel_pending: self.channel_pending(),
             attention: Vec::new(),
@@ -605,13 +623,20 @@ impl Workspace {
             activity: a.activity.clone(),
             error: a.error.clone(),
             pi_session: a.session.clone(),
-            messages: a.chat_messages().map(chat_record).collect(),
+            messages,
             received_files: self.delegated_files(aid),
             routines: self.identity_member(aid)?.routines.iter().map(|r| r.view(self.identity_member(aid).unwrap())).collect(),
             tasks,
             approvals,
             memories: a.memories.clone(),
         })
+    }
+    pub fn creation_permission(&self, args: &Value) -> Result<Permission, String> {
+        match args.get("permission") {
+            None => Ok(self.default_agent_permission),
+            Some(Value::String(mode)) => Permission::parse(mode),
+            Some(_) => Err("permission 必须为 ask、auto 或 full".into()),
+        }
     }
     pub fn create(&mut self, caller: &str, args: &Value) -> Result<Value, String> {
         self.member(caller)?.require_connection()?;
@@ -629,14 +654,18 @@ impl Workspace {
         settings.validate_acp()?;
         let member = Member::new(settings);
         let summary = member.summary();
-        self.insert_agent(member)?;
+        self.insert_agent_with_permission(member, self.creation_permission(args)?)?;
         self.member_mut(caller)?.link(String::new(), &summary.id, "");
         Ok(json!(summary))
     }
     pub fn insert_agent(&mut self, member: Member) -> Result<(), String> {
+        self.insert_agent_with_permission(member, self.default_agent_permission)
+    }
+    fn insert_agent_with_permission(&mut self, mut member: Member, mode: Permission) -> Result<(), String> {
         if self.members.values().any(|a| a.owner_id.is_empty() && a.settings.name == member.settings.name) {
             return Err("已有同名 Agent，请选择该身份或使用新名字".into());
         }
+        member.permission = mode;
         self.members.insert(member.id.clone(), member);
         Ok(())
     }
@@ -837,8 +866,8 @@ impl Workspace {
             }
             true
         });
-        for msg in &mut member.messages {
-            if superseded.contains(&msg.id) { msg.status = "superseded".into() }
+        for msg in member.messages.matching_mut(|m| superseded.contains(&m.id)) {
+            msg.status = "superseded".into();
         }
         let visible = if role == "user" { text } else { String::new() };
         member.enqueue(mid, instructions, visible, role, reply, Some(tid.clone()));
@@ -1298,7 +1327,7 @@ impl Workspace {
             a.activity.clear();
             a.error = if status == "cancelled" { String::new() } else { reason.into() };
         }
-        for m in a.messages.iter_mut().filter(|m| m.id == q.id || q.joined.contains(&m.id)) {
+        for m in a.messages.matching_mut(|m| m.id == q.id || q.joined.contains(&m.id)) {
             m.status_detail = reason.to_owned();
             m.status = match status {
                 "review" => "sent",
@@ -1319,7 +1348,7 @@ impl Workspace {
             };
         }
         let output_id = format!("reply:{}", q.id);
-        let streamed = a.messages.iter_mut().find(|m| m.id == output_id);
+        let streamed = a.messages.by_id_mut(&output_id);
         let reply_status = if status == "review" {
             "sent"
         } else {
@@ -1333,6 +1362,8 @@ impl Workspace {
                 existing.status_detail = reason.to_owned();
             }
         } else if !reply.is_empty() {
+            let reply_to = a.messages.iter().find(|m| m.id == q.id)
+                .map(|m| m.reply_to.clone()).unwrap_or_default();
             a.messages.push(Message {
                 id: output_id,
                 role: "assistant".into(),
@@ -1340,12 +1371,7 @@ impl Workspace {
                 status: reply_status.into(),
                 status_detail: reason.to_owned(),
                 at: now(),
-                reply_to: a
-                    .messages
-                    .iter()
-                    .find(|m| m.id == q.id)
-                    .map(|m| m.reply_to.clone())
-                    .unwrap_or_default(),
+                reply_to,
                 related_task_id: q.assignment.clone().unwrap_or_default(),
                 ..a.reply_envelope(q)
             });
@@ -1702,6 +1728,47 @@ mod tests {
         m.settings.kernel = "pi".into();
         w
     }
+    #[test]
+    fn explicit_creation_permission_is_local_to_one_agent() {
+        let mut w = configured_workspace();
+        let main = w.main.clone();
+        w.default_agent_permission = Permission::Auto;
+        for mode in [Permission::Ask, Permission::Auto, Permission::Full] {
+            let agent = w.create(&main, &json!({"name":mode.label(),"permission":mode})).unwrap();
+            assert_eq!(w.member(agent["id"].as_str().unwrap()).unwrap().permission, mode);
+            assert_eq!(w.default_agent_permission, Permission::Auto);
+        }
+        for invalid in [json!(null), json!(""), json!("admin"), json!(true)] {
+            assert!(w.create(&main, &json!({"name":"invalid","permission":invalid})).is_err());
+        }
+        assert_eq!(w.members.len(), 4);
+    }
+
+    #[test]
+    fn new_agent_permission_is_persistent_and_only_applies_at_insertion() {
+        let mut legacy = json!(configured_workspace());
+        legacy.as_object_mut().unwrap().remove("default_agent_permission");
+        let mut w: Workspace = serde_json::from_value(legacy).unwrap();
+        let main = w.main.clone();
+        w.member_mut(&main).unwrap().permission = Permission::Full;
+        assert_eq!(w.view(&main).unwrap().default_agent_permission, "ask");
+        let first = w.create(&main, &json!({"name":"A"})).unwrap();
+        let a = first["id"].as_str().unwrap();
+        w.default_agent_permission = Permission::Auto;
+        let mut w: Workspace = serde_json::from_value(json!(w)).unwrap();
+        assert_eq!(w.view(a).unwrap().default_agent_permission, "auto");
+        let b = create(&mut w, a, "B", "pi");
+        w.default_agent_permission = Permission::Full;
+        let c = Member::new(Settings { name: "C".into(), ..Default::default() });
+        let id = c.id.clone();
+        w.insert_agent(c).unwrap();
+        w.default_agent_permission = Permission::Ask;
+        assert_eq!(w.member(a).unwrap().permission, Permission::Ask);
+        assert_eq!(w.member(&b).unwrap().permission, Permission::Auto);
+        assert_eq!(w.member(&id).unwrap().permission, Permission::Full);
+        assert_eq!(w.member(&main).unwrap().permission, Permission::Full);
+    }
+
     fn create(w: &mut Workspace, owner: &str, name: &str, kernel: &str) -> String {
         text(
             &w.create(

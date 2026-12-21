@@ -19,7 +19,7 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 libc = "0.2"
 tiny_http = "0.12"
 fs2 = "0.4"
-nsh-core = { path = "../../toolchain/nsh/crates/nsh-core", optional = true }
+nsh-core = { version = "=0.10.1", path = "../../toolchain/nsh/crates/nsh-core", optional = true }
 
 [[bin]]
 name = "jelli-daemon"

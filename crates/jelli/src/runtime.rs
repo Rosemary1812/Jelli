@@ -473,13 +473,7 @@ fn run_turn(
                 "turn_started" | "agent_start" if sent => {
                     ready = true;
                     resumable = v["resumable"] == true;
-                    app.edit(|w| {
-                        let a = w.member_mut(aid)?;
-                        a.in_flight = true;
-                        a.activity = "正在回复".into();
-                        a.last_active_at = now();
-                        Ok(())
-                    })?;
+                    app.update_activity(aid, "正在回复".into(), true)?;
                 }
                 "response" if v["id"] == q.id && v["success"] == false => {
                     sent = false;
@@ -627,12 +621,7 @@ fn run_turn(
                     let tool_name = text(&v, "toolName");
                     let detail = text(&v, "detail");
                     let label = format_activity(&tool_name, &detail);
-                    app.edit(|w| {
-                        let a = w.member_mut(aid)?;
-                        a.activity = label;
-                        a.last_active_at = now();
-                        Ok(())
-                    })?;
+                    app.update_activity(aid, label, false)?;
                 }
                 "agent_settled" => {
                     if v["unsent"] == true && v["aborted"] != true

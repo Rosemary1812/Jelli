@@ -22,8 +22,9 @@ threading.Thread(target=server.serve_forever,daemon=True).start()
 try:
  assert urllib.request.urlopen('http://127.0.0.1:19991/control').read()==b'network tripwire'
  requests.clear()
- cli=os.environ.get('NSH_BIN','nsh')
- result=subprocess.run([cli,'test','app/GenUISecurity.test.tsx','--target','macos'],cwd=Path(__file__).resolve().parents[1])
+ root=Path(__file__).resolve().parents[1]
+ cli=os.environ.get('NSH_BIN',str(root/'toolchain/nsh/target/debug/nsh'))
+ result=subprocess.run([cli,'test','app/GenUISecurity.test.tsx','--target','macos'],cwd=root)
  if requests:
   print('FAILED: generated page reached network',requests)
   sys.exit(1)

@@ -10,7 +10,9 @@ def check(run):
     run.connect("custom")
     other = run.rpc("agent_create", name="旁观者")["id"]
     run.rpc("set_permission", mode="full")
+    owner = run.rpc("snapshot")["main_agent_id"]
     first = run.task("first")
+    assert len({owner, first, other}) == 3
     run.wait(lambda s: s["running_session_count"] == 1 and run.marks("first"), "old engine started")
     first_turn = run.marks("first")[0]
     assert first_turn["permission"] == "full-access"
@@ -30,12 +32,13 @@ def check(run):
 
     run.rpc("task_continue", id=first, goal="JOB-delivery")
     run.release("first")
-    run.wait(lambda s: s["received_files"] and run.marks("delivery"), "original engine delivered the revision")
+    delivered = run.wait(lambda s: len(s["received_files"]) == 2 and run.marks("delivery"),
+                         "original engine delivered the file and pull request")
     revision = run.marks("delivery")[0]
     assert revision == dict(first_turn, permission="ask")
     assert not (new_engine / "delivery.jsonl").exists()
-    delivery, pr = run.rpc("snapshot")["received_files"]
-    owner = run.rpc("snapshot")["main_agent_id"]
+    assert delivered["main_agent_id"] == owner
+    delivery, pr = delivered["received_files"]
     assert (pr["related_task_id"], pr["related_agent_id"]) == (first, owner)
     item, = pr["content"]
     assert item["kind"] == "pull_request" and item["agent_id"] == owner

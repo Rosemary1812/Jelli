@@ -18,7 +18,7 @@ fn legacy_incoming(m: &Message) -> bool {
         && m.related_task_id.is_empty()
 }
 
-fn project(m: &mut Message, owner: &str) {
+pub(crate) fn project(m: &mut Message, owner: &str) {
     if legacy_incoming(m) {
         m.exchange_from.clone_from(&m.related_agent_id);
         m.exchange_to = owner.to_owned();

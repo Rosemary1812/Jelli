@@ -92,7 +92,7 @@ test("workspace, settings and onboarding", async (t) => {
   await scene(2);
   for (const [key, text] of Object.entries({
     engines: "Claude Code",
-    shortcuts: "Return",
+    shortcuts: "↩",
     about: "Jelli · 水母",
     general: "聊天字号",
   })) {
@@ -131,6 +131,15 @@ test("workspace, settings and onboarding", async (t) => {
   await profile.getByLabel("思考强度，高").waitFor();
   await scene(5);
   await identity.getByText("自定义助手").waitFor();
+  await press(id(identity, "pick-avatar"));
+  const unavailable = identity.getByText("模拟会话不支持此操作。");
+  await unavailable.waitFor();
+  await press(identity.getByLabel("海星", { exact: true }));
+  await unavailable.waitFor({ state: "detached" });
+  await press(identity.getByLabel("保存", { exact: true }));
+  await id(identity, "settings-panel").waitFor({ state: "detached" });
+  await press(identity.getByLabel("编辑助手", { exact: true }));
+  await id(identity, "selected-海星").waitFor();
   await scene(6);
   await id(empty, "composer").waitFor();
   await scene(7);

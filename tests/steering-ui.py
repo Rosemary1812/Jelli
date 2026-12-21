@@ -12,7 +12,7 @@ try:
     (probe.home / "release").touch()
     probe.start("unsafe", "custom")
     probe.rpc("agent_create", name="阿青")
-    cli = os.environ.get("NSH_BIN", "nsh")
+    cli = os.environ.get("NSH_BIN", str(ROOT / "toolchain/nsh/target/debug/nsh"))
     subprocess.run([cli, "test", "app/Guidance.test.tsx", "--target", "macos"],
                    cwd=ROOT, check=True, env=dict(os.environ, JELLI_HOME=str(probe.home),
                                                   JELLI_DAEMON=str(DAEMON)))

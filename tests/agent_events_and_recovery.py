@@ -223,6 +223,10 @@ def test():
             rpc("task_start", agentId=star_id, target_id="小星", title="冒烟验证", goal="完成冒烟", handoff=True)
             until(lambda: any("自动复核任务" in e["text"] and "task_completed" in e["text"] for e in records("MUSH")), "mush triggered by task_completed", 20)
 
+            # The spy logs receipt before replying. Restarting mid-turn would
+            # lock the workspace for review and hold later events in the queue.
+            until(lambda: rpc("snapshot", agentId=mush_id)["main_status"] == "idle", "event review committed", 20)
+
             # 3. Full daemon restart recovery on the same JELLI_HOME
             proc.terminate()
             proc.wait(timeout=10)
