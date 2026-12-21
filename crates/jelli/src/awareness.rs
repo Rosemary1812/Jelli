@@ -227,6 +227,7 @@ impl Workspace {
             let visibility = activity_visibility(overall, &active_activity);
             out.push(json!({
                 "id": member.id,
+                "is_main": member.id == self.main,
                 "name": member.settings.name,
                 "duty": duty,
                 "bio": bio,

@@ -274,6 +274,21 @@
     }
   },
   {
+    "name": "agent_delete",
+    "description": "仅当前主 Agent 可在用户明确要求时删除其他 Agent 及其聊天和关联事项，保留工作区文件。先用 agent_list 核对名称、is_main 和 ID，逐个传入准确 ID。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": ["agent_id"],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "agent_create",
     "description": "创建命名 Agent，返回 id；如还要派发任务，随后调用 task_start",
     "inputSchema": {
