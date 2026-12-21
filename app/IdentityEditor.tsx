@@ -8,7 +8,7 @@ import { Avatar } from "./Avatar";
 import type { Mascot } from "./sea-mascots";
 import { c, row } from "./palette";
 
-const colorNames: Record<string, string> = { 樱粉: "Blush", 珊瑚: "Coral", 蜜糖: "Honey", 薄荷: "Mint", 海蓝: "Ocean", 香芋: "Lilac" };
+const colorNames: Record<string, string> = { 珊瑚红: "Coral red", 橙色: "Orange", 蜜糖: "Honey", 薄荷: "Mint", 海蓝: "Ocean", 靛蓝: "Indigo" };
 const animals = () => [
   ["octopus", t("章鱼", "Octopus")], ["ray", t("鳐鱼", "Ray")], ["star", t("海星", "Starfish")],
   ["moon", t("海月水母", "Moon jelly")], ["bell", t("钟形水母", "Bell jelly")], ["ribbon", t("丝带水母", "Ribbon jelly")],
@@ -64,7 +64,7 @@ export function IdentityEditor(p: { client: typeof Personal;
               style={{ padding: 3, borderWidth: 2, borderRadius: 24, borderColor: "transparent" }}>
               <Canvas style={{ width: compact() ? 28 : 36, height: compact() ? 28 : 36 }} draw={(cx, size) => {
                 const radius = size.width / 2;
-                cx.fillStyle = marinePaint(cx, color().tint, size.width);
+                cx.fillStyle = marinePaint(color().tint);
                 cx.beginPath();
                 cx.arc(radius, radius, radius, 0, Math.PI * 2);
                 cx.fill();

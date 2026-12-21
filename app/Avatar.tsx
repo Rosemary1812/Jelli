@@ -48,7 +48,7 @@ export function Avatar(p: { state: AvatarState; size: number; static?: boolean; 
       cx.rotate(pose.angle * Math.PI / 180);
       cx.scale(zoom, zoom);
       cx.translate(-53, -55);
-      cx.fillStyle = marinePaint(cx, p.tint ?? art.fill, 106);
+      cx.fillStyle = marinePaint(p.tint ?? art.fill);
       cx.fill(bodyPath(kind, time, moving));
       cx.fillStyle = "#292337";
       for (const [x, y] of art.eyes) {

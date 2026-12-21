@@ -1,12 +1,21 @@
 import { expect, open, test } from "nsh/test";
 import { avatarState, type AvatarSnapshot, type AvatarState } from "./avatar-state";
 import { createAvatarMotion } from "./avatar-art";
+import { marineColors, marinePaint } from "./marine-paint";
 import { mascots, mascotForAgent, mascotTint, swimmingPath } from "./sea-mascots";
 
 test("saved colors follow the new palette independently of the animal", () => {
   expect(mascotTint("star", "#83b9dd85")).toBe(mascots.ray.fill);
   expect(mascotTint("star", mascots.ray.fill)).toBe(mascots.ray.fill);
   expect(mascotTint("star", "")).toBe(mascots.star.fill);
+});
+
+test("saved tint IDs render as solid Coral Sea colors", () => {
+  expect(marineColors.map(color => marinePaint(color.tint))).toEqual([
+    "#ff585c", "#ff9350", "#ffce45", "#19c4ae", "#399cf5", "#6675ee",
+  ]);
+  expect(marinePaint(mascotTint("star", "#83b9dd85"))).toBe("#399cf5");
+  expect(marinePaint("#123456ff")).toBe("#123456ff");
 });
 
 test("the main agent and companions retain their marine identity", () => {
