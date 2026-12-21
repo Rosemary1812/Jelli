@@ -476,6 +476,7 @@ impl App {
                     settings.duty.clear();
                     let mut member = model::Member::new(settings);
                     member.set_appearance(args)?;
+                    self.update_avatar(&mut member, args)?;
                     let id = member.id.clone();
                     w.insert_agent(member)?;
                     Ok(json!(id))
@@ -627,6 +628,7 @@ impl App {
                     if args.get("mascot").is_some() || args.get("tint").is_some() {
                         member.set_appearance(args)?;
                     }
+                    self.update_avatar(member, args)?;
                     member.settings.name = name;
                     Ok(json!(true))
                 })

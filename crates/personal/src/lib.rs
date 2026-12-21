@@ -244,6 +244,8 @@ pub struct Agent {
     #[serde(default)]
     pub mascot: String,
     #[serde(default)]
+    pub avatar_id: String,
+    #[serde(default)]
     pub tint: String,
     #[serde(default)]
     pub last_message: String,

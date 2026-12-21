@@ -1,6 +1,38 @@
 use super::*;
 
 impl App {
+    fn avatar_path(&self, id: &str) -> Option<PathBuf> {
+        let dir = self.root.join("avatars");
+        if Uuid::parse_str(id).ok()?.to_string() != id || dir.is_symlink() {
+            return None;
+        }
+        Some(dir.join(format!("{id}.png")))
+    }
+
+    // Older clients omit avatarId. Only an explicit empty string restores the mascot.
+    pub fn update_avatar(&self, member: &mut Member, args: &Value) -> Result<(), String> {
+        let Some(value) = args.get("avatarId") else { return Ok(()) };
+        let id = value.as_str().ok_or("无效的头像编号")?;
+        if !id.is_empty() {
+            let path = self.avatar_path(id).ok_or("无效的头像编号")?;
+            if path.is_symlink() || !path.is_file() {
+                return Err("头像文件不可用，请重新选择图片".into());
+            }
+        }
+        id.clone_into(&mut member.avatar_id);
+        Ok(())
+    }
+
+    // Recheck references after commit under the same lock used when accepting new IDs.
+    fn remove_unused_avatar(&self, id: &str) {
+        if let Some(path) = self.avatar_path(id) {
+            let db = self.db.lock().unwrap();
+            if !db.state.members.values().any(|m| m.avatar_id == id) {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+
     pub fn mutate<T: Serialize + serde::de::DeserializeOwned>(
         &self,
         method: &str,
@@ -9,7 +41,11 @@ impl App {
         engine: Option<&str>,
         f: impl FnOnce(&mut Workspace) -> Result<T, String>,
     ) -> Result<T, String> {
-        self.edit(|w| {
+        let mut old_avatar = None;
+        let result = self.edit(|w| {
+            if method == "delete_agent" || (method == "rename_agent" && args.get("avatarId").is_some()) {
+                old_avatar = w.members.get(aid).map(|m| m.avatar_id.clone());
+            }
             if let Some(session) = args.get("session_id") {
                 let a = w.member(aid)?;
                 if *session != a.session || !a.owner_id.is_empty() {
@@ -42,7 +78,11 @@ impl App {
             w.receipts
                 .insert(key, json!({"method":method,"input":input,"result":result}));
             Ok(result)
-        })
+        })?;
+        if let Some(id) = old_avatar {
+            self.remove_unused_avatar(&id);
+        }
+        Ok(result)
     }
 
     pub fn sessions(&self, args: &Value) -> Result<Value, String> {
