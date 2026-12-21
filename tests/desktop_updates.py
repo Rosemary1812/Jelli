@@ -26,6 +26,21 @@ class DesktopUpdates(unittest.TestCase):
         self.agent = seed(DAEMON, self.home, 250)
         self.args = dict(agentId=self.agent, desktop=True, includeExchanges=True)
 
+    def test_creation_permission_survives_migration_and_restart(self):
+        with sqlite3.connect(self.home / "personal.sqlite") as db:
+            data = json.loads(db.execute("SELECT body FROM agents_workspace").fetchone()[0])
+            data["default_agent_permission"] = "auto"
+            write_legacy_workspace(db, data)
+        with running(DAEMON, self.home) as rpc:
+            page = rpc("snapshot", **self.args)[0]
+            self.assertEqual(page["snapshot"]["default_agent_permission"], "auto")
+            rpc("set_default_agent_permission", mode="full")
+            updated = rpc("snapshot", **self.args, **cursor(page))[0]["snapshot"]
+            self.assertEqual(updated["default_agent_permission"], "full")
+            self.assertEqual(updated["permission_mode"], page["snapshot"]["permission_mode"])
+        with running(DAEMON, self.home) as rpc:
+            self.assertEqual(rpc("snapshot")[0]["default_agent_permission"], "full")
+
     def test_pages_conditional_updates_and_edits(self):
         with running(DAEMON, self.home) as rpc:
             full = rpc("snapshot", agentId=self.agent)[0]

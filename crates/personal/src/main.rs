@@ -113,7 +113,8 @@ impl App {
         self.changes.notify_all();
         Ok(result)
     }
-    fn approve_workspace(&self, aid: &str, token: &str, method: &str, args: &Value) -> Result<(), String> {
+    fn approve_workspace(&self, aid: &str, token: &str, method: &str, args: &Value) -> Result<Option<model::Permission>, String> {
+        let mut approved_creation_mode = None;
         let live = || {
             self.tokens.lock().unwrap().contains_key(token)
                 && self.db.lock().unwrap().state.member(aid).is_ok_and(|a| a.status == "running")
@@ -138,6 +139,15 @@ impl App {
                 let depth = turn_depth.max(task_depth);
                 let detail = if aid == channel::COORDINATOR && method == "channel_commit" {
                     w.channel_approval_summary(args)?
+                } else if method == "agent_create" {
+                    let mode = w.creation_permission(args)?;
+                    approved_creation_mode = Some(mode);
+                    let label = match mode {
+                        model::Permission::Ask => "需要确认",
+                        model::Permission::Auto => "自动审批",
+                        model::Permission::Full => "完全访问",
+                    };
+                    format!("agent_create（4 分钟后过期）\n新 Agent 权限：{label}\n{args}")
                 } else if method == "agent_delete" {
                     let target = required(args, "agent_id")?;
                     let name = w.deletion_target(aid, &target)?;
@@ -187,9 +197,9 @@ impl App {
         if status != "accept" || !live() {
             return Err("用户未授权此操作或回合已结束".into());
         }
-        Ok(())
+        Ok(approved_creation_mode)
     }
-    fn api(&self, method: &str, args: &Value, engine: Option<&str>) -> Result<Value, String> {
+    fn api(&self, method: &str, args: &Value, engine: Option<&str>, approved_creation_mode: Option<model::Permission>) -> Result<Value, String> {
         let aid = engine
             .map(String::from)
             .or_else(|| {
@@ -269,7 +279,7 @@ impl App {
         } else {
             None
         };
-        let result = self.dispatch(method, args, engine, aid);
+        let result = self.dispatch(method, args, engine, aid, approved_creation_mode);
         if let Some((agent, task)) = tool {
             let status = if result.is_ok() { "completed" } else { "failed" };
             self.db.lock().unwrap().trace.push("tool", &agent, "", &task, status, method);
@@ -277,7 +287,7 @@ impl App {
         result
     }
 
-    fn dispatch(&self, method: &str, args: &Value, engine: Option<&str>, aid: String) -> Result<Value, String> {
+    fn dispatch(&self, method: &str, args: &Value, engine: Option<&str>, aid: String, approved_creation_mode: Option<model::Permission>) -> Result<Value, String> {
         let snapshot = || self.db.lock().unwrap().state.view(&aid);
         match method {
             "debug_events" => self.db.lock().unwrap().trace.command(&required(args,"action")?),
@@ -313,6 +323,13 @@ impl App {
             "sessions" => self.sessions(args),
             "events" => self.events(args),
             "status" => Ok(json!({"version":env!("CARGO_PKG_VERSION"),"protocol":DAEMON_PROTOCOL,"workspace":self.root,"notification":self.notification_status()})),
+            "set_default_agent_permission" => {
+                let mode = model::Permission::parse(&required(args, "mode")?)?;
+                self.edit(|w| {
+                    w.default_agent_permission = mode;
+                    Ok(json!(true))
+                })
+            }
             "set_permission" => self.mutate(method,args,&aid,engine,|w| {
                 let raw = args["mode"].as_str().ok_or("无效权限模式")?;
                 let mode = model::Permission::parse(raw)?;
@@ -543,7 +560,16 @@ impl App {
                 })
             }
             "agent_create" => {
-                let created = self.mutate(method, args, &aid, engine, |w| w.create(&aid, args))?;
+                let created = self.mutate(method, args, &aid, engine, |w| {
+                    if let Some(approved) = approved_creation_mode {
+                        if approved != w.creation_permission(args)? {
+                            return Err("新 Agent 的默认权限已更改，请重新请求创建".into());
+                        }
+                    } else if engine.is_some() && w.member(&aid)?.effective_permission != Some(model::Permission::Full) {
+                        return Err("当前回合权限已变化，请重新请求创建".into());
+                    }
+                    w.create(&aid, args)
+                })?;
                 if engine.is_some() {
                     let agent: Agent = serde_json::from_value(created).map_err(|e| e.to_string())?;
                     Ok(json!(ModelAgent::from(&agent)))
@@ -1100,7 +1126,7 @@ impl App {
                     .cloned()
                     .collect::<Vec<_>>();
                 for id in ids {
-                    self.api("main_stop", &json!({"agentId":id}), None)?;
+                    self.api("main_stop", &json!({"agentId":id}), None, None)?;
                 }
                 Ok(json!(true))
             }
@@ -1353,7 +1379,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::thread::spawn(move || {
                 let args = &request["args"];
                 let result = app.approve_workspace(&aid, &token, &method, args)
-                    .and_then(|_| app.api(&method, args, Some(&aid)));
+                    .and_then(|approved_creation_mode| app.api(&method, args, Some(&aid), approved_creation_mode));
                 respond(req, result);
             });
         } else if method == "snapshot_wait" && engine.is_none() {
@@ -1363,15 +1389,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else if matches!(method.as_str(),"routine_create"|"routine_set_enabled"|"routine_edit"|"routine_cancel"|"status") {
             let app=app.clone();
             std::thread::spawn(move || {
-                let result=app.api(&method,&request["args"],engine.as_deref());
+                let result=app.api(&method,&request["args"],engine.as_deref(),None);
                 respond(req,result);
             });
         } else if matches!(method.as_str(), "create_assistant" | "diagnose_local_engine" | "engine_metadata" | "local_engines" | "connect_agent" | "engine_models" | "switch_engine") && engine.is_none() {
             // A CLI handshake can take seconds. Keep snapshots and active engines responsive.
             let app = app.clone();
-            std::thread::spawn(move || respond(req, app.api(&method, &request["args"], None)));
+            std::thread::spawn(move || respond(req, app.api(&method, &request["args"], None, None)));
         } else {
-            respond(req, app.api(&method, &request["args"], engine.as_deref()));
+            respond(req, app.api(&method, &request["args"], engine.as_deref(), None));
         }
     }
     Ok(())
