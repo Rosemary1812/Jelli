@@ -9,6 +9,7 @@ import { t, localizeError } from "./i18n";
 import { Channel } from "./Channel";
 import { scheduleSearch } from "./search-refresh";
 import { createNavigation } from "./navigation";
+import { createWindowRefresh } from "./window-refresh";
 import { createThreadHistory } from "./thread-history";
 import { createDraftWriter } from "./draft-writer";
 import { createChannel } from "./channel-state";
@@ -261,6 +262,10 @@ function App(Personal: typeof native = native) {
     }
   }
   let conversationVersion = 0;
+  const windowRefresh = createWindowRefresh(() => {
+    const win = window.state();
+    return !!win && (!win.visible || win.minimized);
+  });
   let polling: Promise<void> | undefined;
   async function refresh() {
     if (!started) return;
@@ -314,12 +319,13 @@ function App(Personal: typeof native = native) {
     finally { routing = false; }
   }
   async function readSnapshot(older = false) {
+    const confirm = windowRefresh.beginRead();
     const requested = agentId(), version = conversationVersion, previous = state();
     try {
       const next = await readPage(requested, previous, older);
       if (!mounted || version !== conversationVersion || requested !== agentId() || previous !== state()) return;
       connectionError.set("");
-      if (!next) return;
+      if (!next) { confirm(); return; }
       if (next.channelEnabled) void channel.refresh(next.sequence);
       else channel.active.set(false);
       updateRoster(next);
@@ -339,6 +345,7 @@ function App(Personal: typeof native = native) {
         }
         state.set(next);
       }
+      confirm();
       void checkRoute();
     } catch (e) {
       const current = () => mounted && version === conversationVersion && requested === agentId() && previous === state();
@@ -352,10 +359,7 @@ function App(Personal: typeof native = native) {
     }
   }
   // One outstanding long poll per window. A direct action never queues behind it.
-  const hidden = computed(() => {
-    const win = window.state();
-    return !!win && (!win.visible || win.minimized);
-  });
+  const { hidden } = windowRefresh;
   let wake: ReturnType<typeof setTimeout> | undefined;
   async function watch() {
     wake = undefined;
@@ -372,7 +376,7 @@ function App(Personal: typeof native = native) {
     if (deferPolling()) { wake = setTimeout(watch, delay); return; }
     try {
       const current = state();
-      if (!current || connectionError()) {
+      if (!current || connectionError() || windowRefresh.pending()) {
         await refresh();
         if (!state() || connectionError()) delay = 1000;
       } else {
@@ -403,9 +407,17 @@ function App(Personal: typeof native = native) {
   } else {
     cleanup(() => { if (wake !== undefined) clearTimeout(wake); });
     effect(() => {
-      if (hidden() || wake === undefined) return;
-      clearTimeout(wake);
-      wake = setTimeout(watch, 0);
+      if (hidden() || !started || !windowRefresh.pending()) return;
+      // Navigation can replace the page while its permission check is in flight.
+      const page = state();
+      if (wake !== undefined) {
+        clearTimeout(wake);
+        wake = setTimeout(watch, 0);
+      }
+      // An outstanding wait may run for another five seconds even if nothing changed.
+      void Promise.resolve(polling).then(() => {
+        if (mounted && page === state() && !hidden() && windowRefresh.pending()) void refresh();
+      });
     });
     const focused = computed(() => window.state()?.focused);
     effect(() => { if (focused()) void checkRoute(); });
@@ -956,12 +968,13 @@ function App(Personal: typeof native = native) {
     try { drafts.save(key, value); } catch (e) { notice.set(String(e)); }
   }
   const savingPermission = signal(false);
+  const permissionPending = () => savingPermission() || windowRefresh.pending();
   const importing = signal<string[]>([]);
   async function send(inReply = false) {
     const original = inReply ? replyDraft() : draft(), key = inReply ? reply()?.id : agentId();
     const { text, files } = unpackDraft(original);
     const value = [text.trim(), files].filter(Boolean).join("\n\n");
-    if (!key || !value || importing().includes(key) || savingPermission() || sending() || state()?.setup !== "ready") return;
+    if (!key || !value || importing().includes(key) || permissionPending() || sending() || state()?.setup !== "ready") return;
     navigation++;
     sending.set(true); notice.set("");
     const complete = drafts.beginSend(key);
@@ -1055,7 +1068,7 @@ function App(Personal: typeof native = native) {
     return error;
   });
   async function retryMessage(message: Message) {
-    if (!["not_sent", "paused"].includes(message.status) || retrying() || busy() || sending() || connectionError()) return;
+    if (!["not_sent", "paused"].includes(message.status) || permissionPending() || retrying() || busy() || sending() || connectionError()) return;
     const aid = agentId();
     retrying.set({ agent: aid, id: message.id });
     // Keep fast local acknowledgements visible and absorb a second click.
@@ -1073,7 +1086,7 @@ function App(Personal: typeof native = native) {
   function PausedResend(p: { message: () => Message }) {
     const label = () => t("重新发送", "Resend");
     return <Button testID={`resume-${p.message().id}`} accessibilityLabel={label()}
-      disabled={Boolean(retrying() || connectionError()) || busy() || sending()}
+      disabled={Boolean(retrying() || connectionError()) || permissionPending() || busy() || sending()}
       tooltip={<ActionTip label={label()} placement="bottom" />}
       onPress={() => { void retryMessage(p.message()); }}
       style={{ width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: c.bubble }}
@@ -1140,7 +1153,7 @@ function App(Personal: typeof native = native) {
       </View></If>
       <If when={user() && (p.message().status === "not_sent" || (retryPending() && ["queued", "sending"].includes(p.message().status)))}>
         <MessageRetry id={p.message().id} reason={p.message().statusDetail ?? ""} pending={retryPending()}
-          disabled={Boolean(retrying() || connectionError()) || busy() || sending()} retry={() => { void retryMessage(p.message()); }} />
+          disabled={Boolean(retrying() || connectionError()) || permissionPending() || busy() || sending()} retry={() => { void retryMessage(p.message()); }} />
       </If>
       <Each of={p.message().content ?? []}>{content => <If when={content().kind === "ui"} else={<Media outgoing={user()} caption={Boolean(p.message().text)} client={Personal} content={content()} />}><GenUI client={Personal} content={content} /></If>}</Each>
       <If when={!p.message().text && !user() && !p.thread && p.message().content?.length}>
@@ -1191,7 +1204,7 @@ function App(Personal: typeof native = native) {
     const permissionColor = () => activeMode() === "full" ? (dark() ? "#ffad66" : "#af5316") : open() ? c.accent : c.text;
     const selectedTint = () => c.selected;
     async function selectPermission(mode: ReturnType<typeof permissionChoices>[number]["mode"]) {
-      if (savingPermission()) return;
+      if (permissionPending()) return;
       const id = agentId();
       savingPermission.set(true);
       try {
@@ -1270,7 +1283,7 @@ function App(Personal: typeof native = native) {
                 <Each of={permissionChoices().slice()}>{choice => {
                   const selected = () => state()?.permissionMode === choice().mode;
                   return <Button testID={`${toggleId}-${choice().mode}`} accessibilityLabel={choice().label}
-                    selected={selected()} disabled={savingPermission()} onPress={() => { void selectPermission(choice().mode); }}
+                    selected={selected()} disabled={permissionPending()} onPress={() => { void selectPermission(choice().mode); }}
                     tooltip={<Tooltip placement="left" style={{ maxWidth: 200, padding: 7, borderRadius: 7, backgroundColor: c.text }}>
                       <Text style={{ color: c.paper, fontSize: 12 }}>{choice().detail}</Text>
                     </Tooltip>}
@@ -1294,7 +1307,7 @@ function App(Personal: typeof native = native) {
             </Popover>
           </If>
           <If when={!busy() || hasDraft()}>
-            <Action id={p.inReply ? "reply-send" : "send"} label={t("发送消息", "Send message")} icon="↑" shortcut="send" primary disabled={savingPermission() || sending() || importing().includes(p.inReply ? reply()?.id ?? "" : agentId()) || !hasDraft()} onPress={() => { void send(p.inReply); }} />
+            <Action id={p.inReply ? "reply-send" : "send"} label={t("发送消息", "Send message")} icon="↑" shortcut="send" primary disabled={permissionPending() || sending() || importing().includes(p.inReply ? reply()?.id ?? "" : agentId()) || !hasDraft()} onPress={() => { void send(p.inReply); }} />
           </If>
           <If when={busy()}>
             <Action id={p.inReply ? "reply-stop" : "stop"} label={stopping() ? t("正在停止回复", "Stopping reply") : t("停止回复", "Stop reply")} icon="■" disabled={stopping()} onPress={() => { void act(() => Personal.stop(agentId())); }} />
