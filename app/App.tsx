@@ -33,7 +33,7 @@ import { timestamp } from "./sidebar-dates";
 import { AgentLibrary } from "./AgentLibrary";
 import { avatarState, type AvatarState } from "./avatar-state";
 
-type State = Awaited<ReturnType<typeof native.snapshot>>;
+import { mergePage, withContext, type DesktopState as State } from "./desktop-state";
 type Agent = State["agents"][number];
 type Message = State["messages"][number];
 type Task = State["tasks"][number];
@@ -265,60 +265,111 @@ function App(Personal: typeof native = native) {
   async function refresh() {
     if (!started) return;
     if (polling) return polling;
-    const request = readSnapshot().finally(() => { if (polling === request) polling = undefined; });
+    return load(false);
+  }
+  async function loadOlder() {
+    const version = conversationVersion;
+    await polling;
+    if (!mounted || version !== conversationVersion || !state()?.history?.start || polling) return;
+    await load(true);
+  }
+  function load(older: boolean) {
+    const request = readSnapshot(older).finally(() => { if (polling === request) polling = undefined; });
     polling = request;
     return request;
   }
-  async function readSnapshot() {
-    const requested = agentId(), version = conversationVersion;
+  async function readPage(id: string, previous?: State | null, older = false, anchor = ""): Promise<State | null> {
+    if (simulated) return Personal.snapshot(id);
+    const h = previous?.history;
+    const cursor = previous && previous.selectedAgentId === id
+      ? { sequence: previous.sequence, start: h?.start ?? 0, end: h?.end ?? 0, epoch: h?.epoch ?? 0 }
+      : undefined;
+    const page = await Personal.desktopSnapshot(id, older, anchor, cursor);
+    return page ? mergePage(previous, page) : null;
+  }
+  let routing = false;
+  async function checkRoute() {
+    if (!started || !mounted || sending() || routing) return;
+    routing = true;
+    const ticket = navigation;
     try {
-      const next = await Personal.snapshot(requested);
-      if (mounted && version === conversationVersion && requested === agentId() && !(state()?.selectedAgentId === requested && next.sequence < (state()?.sequence ?? 0))) {
-        if (next.channelEnabled) void channel.refresh(next.sequence);
-        else channel.active.set(false);
-        updateRoster(next);
-        if (next.selectedAgentId !== state()?.selectedAgentId) {
-          agentId.set(next.selectedAgentId); draft.set(Personal.draft(next.selectedAgentId));
-        }
-        const previous = state();
-        if (next.sequence !== previous?.sequence || next.selectedAgentId !== previous?.selectedAgentId || next.runningSessionCount !== previous?.runningSessionCount) {
-          arrivals.clear();
-          if (previous?.selectedAgentId === next.selectedAgentId && !reduceMotion()) {
-            arrivalTime = Date.now();
-            const existing = new Set(previous.messages.map(m => m.id));
-            for (const m of next.messages) {
-              if (!existing.has(m.id) && (!m.replyTo || m.replyTo === reply()?.id)) arrivals.add(m.id);
-            }
-          }
-          state.set(next);
-        }
-        connectionError.set("");
-        if (!sending()) {
-          const ticket = navigation;
-          const route = await Personal.notificationRoute();
-          if (route && mounted) {
-            const target = JSON.parse(route) as { agent: string; message: string };
-            const snapshot = await Personal.snapshot(target.agent);
-            if (!mounted || sending() || ticket !== navigation) return;
-            openAgent(target.agent, snapshot);
-            revealMessage(target.agent, target.message);
-            window.focus();
-          }
-        }
+      const route = await Personal.notificationRoute("");
+      if (!route || !mounted || sending() || ticket !== navigation) return;
+      const target = JSON.parse(route) as { agent: string; message: string };
+      const snapshot = await readPage(target.agent, null, false, target.message);
+      if (!mounted || sending() || ticket !== navigation || !snapshot?.messages.some(m => m.id === target.message)) return;
+      openAgent(target.agent, snapshot);
+      revealMessage(target.agent, target.message);
+      window.focus();
+      await Personal.notificationRoute(route);
+    } catch (error) { if (mounted) notice.set(String(error)); }
+    finally { routing = false; }
+  }
+  async function readSnapshot(older = false) {
+    const requested = agentId(), version = conversationVersion, previous = state();
+    try {
+      const next = await readPage(requested, previous, older);
+      if (!mounted || version !== conversationVersion || requested !== agentId() || previous !== state()) return;
+      connectionError.set("");
+      if (!next) return;
+      if (next.channelEnabled) void channel.refresh(next.sequence);
+      else channel.active.set(false);
+      updateRoster(next);
+      if (next.selectedAgentId !== previous?.selectedAgentId) {
+        agentId.set(next.selectedAgentId); draft.set(Personal.draft(next.selectedAgentId));
       }
+      if (older || next.sequence !== previous?.sequence || next.selectedAgentId !== previous?.selectedAgentId || next.runningSessionCount !== previous?.runningSessionCount) {
+        arrivals.clear();
+        if (!older && previous?.selectedAgentId === next.selectedAgentId && !reduceMotion() && previous.messages !== next.messages) {
+          arrivalTime = Date.now();
+          const existing = new Set(previous.messages.map(m => m.id));
+          for (const m of next.messages) {
+            if (!existing.has(m.id) && (!m.replyTo || m.replyTo === reply()?.id)) arrivals.add(m.id);
+          }
+        }
+        state.set(next);
+      }
+      void checkRoute();
+    } catch (e) { if (mounted && version === conversationVersion && requested === agentId()) connectionError.set(String(e)); }
+  }
+  // One outstanding long poll per window. A direct action never queues behind it.
+  let wake: ReturnType<typeof setTimeout> | undefined;
+  async function watch() {
+    if (!mounted) return;
+    let delay = 32;
+    try {
+      const current = state();
+      if (!current || connectionError()) {
+        await refresh();
+        if (!state() || connectionError()) delay = 1000;
+      } else {
+        const revision = await Personal.waitForChange(current.sequence);
+        if (mounted && revision !== state()?.sequence) await refresh();
+        else if (mounted) void checkRoute();
+      }
+    } catch (e) {
+      if (mounted) connectionError.set(String(e));
+      delay = 1000;
     }
-    catch (e) { if (mounted && version === conversationVersion && requested === agentId()) connectionError.set(String(e)); }
+    if (mounted) wake = setTimeout(watch, delay);
   }
   async function act(work: () => Promise<void>) { notice.set(""); try { await work(); await refresh(); } catch (e) { notice.set(String(e)); } }
   async function start() {
     if (starting) return;
     starting = true; startupError.set("");
-    try { await Personal.start(); if (mounted) { started = true; await refresh(); } }
+    try { await Personal.start(); if (mounted) { started = true; await refresh(); if (!simulated) void watch(); } }
     catch (e) { if (mounted) startupError.set(String(e)); }
     finally { starting = false; }
   }
   void start();
-  const timer = setInterval(() => { void refresh(); }, 350); cleanup(() => clearInterval(timer));
+  if (simulated) {
+    const timer = setInterval(() => { void refresh(); }, 350);
+    cleanup(() => clearInterval(timer));
+  } else {
+    cleanup(() => { if (wake !== undefined) clearTimeout(wake); });
+    const focused = computed(() => window.state()?.focused);
+    effect(() => { if (focused()) void checkRoute(); });
+  }
   const workspaceBlocked = () => change() || creating() || editing() || engineOpen() || appSettings.section() || composing() || migrating();
   effect(() => {
     if (workspaceBlocked() || (!searchOpen() && !exchange() && !reply() && panel() === "closed")) return;
@@ -345,7 +396,8 @@ function App(Personal: typeof native = native) {
   const chatColumn = signal({ x: 0, width: 640 });
   const width = () => viewport().width >= 1024 ? 768 : 640;
   const busy = () => ["running", "stopping"].includes(state()?.mainStatus ?? "");
-  const cards = computed(() => taskCards(state()));
+  const indexed = computed(() => withContext(state()));
+  const cards = computed(() => taskCards(indexed()));
   const timeline = computed(() => {
     const rows = state()?.messages ?? [];
     if (!rows.some(m => m.exchangeFrom)) return rows;
@@ -356,8 +408,17 @@ function App(Personal: typeof native = native) {
   const transcript = computed(() => timeline().filter(m =>
     m.text || m.content?.length || (m.role === "user" && ["paused", "unconfirmed", "failed", "interrupted"].includes(m.status)) || cards().has(m.id)
   ));
+  const exchangeMessages = computed(() => {
+    const older = state()?.history?.context.filter(m => peerOf(m, agentId())) ?? [];
+    if (!older.length) return transcript();
+    return [...older, ...transcript()].sort((a, b) => (timestamp(a.at) ?? 0) - (timestamp(b.at) ?? 0));
+  });
   const messages = computed(() => transcript().filter(m => !m.exchangeFrom || m.exchangeFrom !== agentId()));
-  const byId = computed(() => new Map(messages().filter(m => !peerOf(m, agentId())).map(m => [m.id, m])));
+  const threadMessages = computed(() => {
+    const prior = state()?.history?.context ?? [];
+    return prior.length ? [...prior.filter(m => m.text || m.content?.length || cards().has(m.id)), ...messages()] : messages();
+  });
+  const byId = computed(() => new Map(threadMessages().filter(m => !peerOf(m, agentId())).map(m => [m.id, m])));
   // Consecutive replies to one message share the same inline excerpt.
   const excerpts = computed(() => {
     const timeline = messages(), roots = byId();
@@ -369,7 +430,7 @@ function App(Personal: typeof native = native) {
   const repliesByRoot = computed(() => {
     const index = new Map<string, Message[]>();
     const me = agentId();
-    for (const m of messages()) {
+    for (const m of threadMessages()) {
       if (!m.replyTo || peerOf(m, me)) continue;
       const group = index.get(m.replyTo);
       if (group) group.push(m);
@@ -436,9 +497,10 @@ function App(Personal: typeof native = native) {
     } else {
       // Leave the current conversation intact until its replacement is ready.
       // This request must not queue behind the previous agent's periodic poll.
-      void Personal.snapshot(id).then(next => {
+      void readPage(id, cached, false, positions.get(id)?.id).then(page => {
+        const next = page ?? cached;
         if (!mounted || ticket !== navigation || sending()) return;
-        if (next.selectedAgentId !== id) { notice.set("找不到这位助手"); return; }
+        if (!next || next.selectedAgentId !== id) { notice.set("找不到这位助手"); return; }
         switchConversation(next);
       }).catch(e => { if (mounted && ticket === navigation) notice.set(String(e)); });
     }
@@ -544,9 +606,9 @@ function App(Personal: typeof native = native) {
         await Personal.previewMedia(hit.id);
         return;
       }
-      const next = await Personal.snapshot(hit.agentId);
+      const next = await readPage(hit.agentId, null, false, hit.kind === "message" ? hit.id : positions.get(hit.agentId)?.id);
       if (!current()) return;
-      if (hit.kind === "message" && !next.messages.some(m => m.id === hit.id)
+      if (!next || hit.kind === "message" && !next.messages.some(m => m.id === hit.id)
         || hit.kind === "task" && !next.tasks.some(t => t.id === hit.id)) throw new Error(t("这条结果已移除", "This result was removed"));
       openAgent(hit.agentId, next);
       searchQuery.set(query);
@@ -632,7 +694,8 @@ function App(Personal: typeof native = native) {
       positions.delete(id);
       setPins(pins().filter(key => key !== id));
       if (agentId() === id) {
-        switchConversation(await Personal.snapshot(""));
+        const main = await readPage("");
+        if (main) switchConversation(main);
         recent.delete(id);
       }
     }
@@ -712,7 +775,7 @@ function App(Personal: typeof native = native) {
       <List testID="messages" ref={ref => {
         list = ref;
         if (anchor && index >= 0) ref.scrollToIndex({ index, viewOffset: -anchor.offset, animated: false });
-      }} each={messages()} keyExtractor={m => m.id} estimatedItemSize={100} initialScrollAtEnd={index < 0}
+      }} onLoadMoreAtStart={() => { void loadOlder(); }} each={messages()} keyExtractor={m => m.id} estimatedItemSize={100} initialScrollAtEnd={index < 0}
       onScroll={e => {
         if (owner !== agentId() || !list) return;
         const token = ++measurement;
@@ -1060,7 +1123,7 @@ function App(Personal: typeof native = native) {
         }}</Each>
       </View>
       <If when={tab() === "routines"} else={
-        <AgentLibrary client={Personal} state={p.current} query={query()} onQuery={value => query.set(value)} />
+        <AgentLibrary client={Personal} state={indexed() ?? p.current} query={query()} onQuery={value => query.set(value)} />
       }>
         <Scroll style={{ flex: 1 }}>
           <RoutinesSection client={Personal} viewport={viewport()} snapshot={state} refresh={refresh} />
@@ -1172,7 +1235,7 @@ function App(Personal: typeof native = native) {
       </View></If>
     </View>
     </View>
-    }>{target => <Exchange target={target} me={agentId()} messages={transcript} size={appSettings.fontSize()} client={Personal}
+    }>{target => <Exchange target={target} me={agentId()} messages={exchangeMessages} size={appSettings.fontSize()} client={Personal}
       identity={identity} close={closeExchange} open={id => { if (id === agentId()) closeExchange(); else if (appearance(id)) openAgent(id); }} />}</If>
     </View>
     </If>
