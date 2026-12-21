@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { manualUnread, restorePins, restoreReadState, rosterMarker, updateReadState } from "./roster-read";
+import { manualUnread, sidebarAgents, restorePins, restoreReadState, rosterMarker, updateReadState } from "./roster-read";
 
 test("existing history starts read, new replies survive restart until viewed", () => {
   const main = { id: "main", lastIncomingId: "a" };
@@ -40,8 +40,16 @@ test("manual reminders survive focus and pending work, including empty chats", (
   expect(rosterMarker(reply, { a: "later" }, false)).toBe(null);
 });
 
-test("restoring pins preserves an empty list and never promotes a new main", () => {
-  expect(restorePins(null, "a")).toEqual(["a"]);
+test("legacy pins no longer control the main slot", () => {
+  expect(restorePins(null, "a")).toEqual([]);
+  expect(restorePins('["a","c","a"]', "a")).toEqual(["c"]);
   expect(restorePins("[]", "b")).toEqual([]);
   expect(restorePins('["c","a","c"]', "b")).toEqual(["c", "a"]);
+});
+
+test("only non-main agents appear in the list, pins first even after a main switch", () => {
+  const agents = ["a", "b", "c", "d"].map(id => ({ id }));
+  const pins = ["d", "gone", "c", "d"];
+  expect(sidebarAgents(agents, "a", pins).map(a => a.id)).toEqual(["d", "c", "b"]);
+  expect(sidebarAgents(agents, "d", pins).map(a => a.id)).toEqual(["c", "a", "b"]);
 });
