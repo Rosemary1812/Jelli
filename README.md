@@ -50,7 +50,7 @@ git -C toolchain/nsh checkout --detach b799cb02bf7b01ffec81b2d2df6b42fee56f9b74
 
 开发启动会构建 Rust 后台，再打开 NSH 原生客户端。脚本与界面测试默认使用 `toolchain/nsh/target/debug/nsh`。也可以通过 `NSH_BIN` 指定同一检出版本编译的 CLI。
 
-开发和预览脚本沿用 `PATH`、`CARGO_HOME` 和 `RUSTUP_HOME`，默认选择 stable 工具链。需要为本项目单独指定 Rust 目录时，可设置 `JELLI_CARGO_HOME` 和 `JELLI_RUSTUP_HOME`，它们优先于对应的标准变量。
+开发和预览脚本沿用 `PATH`、`CARGO_HOME` 和 `RUSTUP_HOME`，默认选择 stable 工具链。需要为本项目单独指定 Rust 目录时，可设置 `JELLI_CARGO_HOME` 和 `JELLI_RUSTUP_HOME`，它们优先于对应的标准变量。若系统找不到 Cargo，且共享目录下有 `cargo/bin/cargo` 和 `rustup/`，可用 `git config --local jelli.rustTools /path/to/tools` 让本仓库的各工作树复用它们。
 
 Python 3 仅用于部分测试与头像预览构建。打包客户端、后台与命令行不需要安装 Python 或 Node。请按所选 Agent CLI 的要求安装依赖并完成登录或模型配置。
 

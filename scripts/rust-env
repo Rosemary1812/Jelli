@@ -1,4 +1,12 @@
 # Sourced from the repository root by the development and packaging scripts.
+if [[ -z "${JELLI_CARGO_HOME:-}${PERSONAL_CARGO_HOME:-}${CARGO_HOME:-}" && ! -x "$HOME/.cargo/bin/cargo" ]] && ! command -v cargo >/dev/null; then
+  # Linked worktrees can share a nonstandard installation without tracking local paths.
+  if jelli_tools="$(git config --local --path --get jelli.rustTools 2>/dev/null)" &&
+     [[ -x "$jelli_tools/cargo/bin/cargo" && -d "$jelli_tools/rustup" ]]; then
+    export CARGO_HOME="$jelli_tools/cargo" RUSTUP_HOME="${RUSTUP_HOME:-$jelli_tools/rustup}"
+  fi
+  unset jelli_tools
+fi
 export CARGO_HOME="${JELLI_CARGO_HOME:-${PERSONAL_CARGO_HOME:-${CARGO_HOME:-$HOME/.cargo}}}"
 export RUSTUP_HOME="${JELLI_RUSTUP_HOME:-${PERSONAL_RUSTUP_HOME:-${RUSTUP_HOME:-$HOME/.rustup}}}"
 export PATH="$CARGO_HOME/bin:$PATH"
