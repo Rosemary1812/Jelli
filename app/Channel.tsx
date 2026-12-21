@@ -1,3 +1,4 @@
+import { ActionTip, keys } from "./Shortcuts";
 import { createApprovalQueue } from "./approval";
 import { ApprovalQueue } from "./ApprovalCard";
 import { t, localizeError } from "./i18n";
@@ -97,7 +98,7 @@ export function Channel(p: Props) {
           value={ch.draft().text} onChange={e => ch.edit(e.value)} placeholder={t("发消息…", "Message…")} onCompositionChange={e => p.composition(e.composing)}
           multiline submitBehavior="submit" onSubmit={() => { void ch.send(); }} onContentSizeChange={e => height.set(Math.max(22, Math.min(132, e.size.height)))}
           style={{ flex: 1, height: Math.max(height(), p.fontSize + 6) + 10, paddingHorizontal: 4, paddingVertical: 5, fontSize: p.fontSize, lineHeight: p.fontSize + 6, color: c.text, placeholderColor: c.muted }} />
-        <Button testID="channel-send" accessibilityLabel={t("发送到请示频道", "Send to requests channel")} disabled={!ch.state() || ch.sending() || !ch.draft().text.trim()} onPress={() => { void ch.send(); }}
+        <Button testID="channel-send" tooltip={<ActionTip label={t("发送到请示频道", "Send to requests channel")} shortcut={keys.send} showNewline />} accessibilityLabel={t("发送到请示频道", "Send to requests channel")} disabled={!ch.state() || ch.sending() || !ch.draft().text.trim()} onPress={() => { void ch.send(); }}
           style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: c.accent, opacity: !ch.state() || ch.sending() || !ch.draft().text.trim() ? 0.35 : 1, justifyContent: "center", alignItems: "center" }}>
           <Text style={{ fontSize: 20, color: c.onAccent }}>↑</Text>
         </Button>

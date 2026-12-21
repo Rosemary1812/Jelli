@@ -1,3 +1,4 @@
+import { ActionTip, keys } from "./Shortcuts";
 import { t, localizeError } from "./i18n";
 import type { Personal } from "personal/native";
 import { AssistantPicker, type AssistantChoice } from "./AssistantPicker";
@@ -28,9 +29,10 @@ export function IdentityEditor(p: { client: typeof Personal;
   const action = () => creating ? t("创建 Agent", "Create agent") : t("保存", "Save");
   const expanded = signal(false);
   const engine = signal<AssistantChoice>({ engine: "", kernel: p.mainKernel ?? "", model: "", provider: "", overrideModel: false });
-  if (creating) cleanup(keymap.bind("escape", () => {
+  function dismiss() {
     if (!saving()) expanded() ? expanded.set(false) : p.close();
-  }, { when: "always" }));
+  }
+  if (creating) cleanup(keymap.bind("escape", dismiss, { when: "always" }));
   const disabled = () => saving() || (creating && !name().trim());
   const compact = () => p.viewport.width < 660;
   const width = () => Math.min(compact() ? 380 : 708, p.viewport.width - 24);
@@ -116,12 +118,12 @@ export function IdentityEditor(p: { client: typeof Personal;
       <If when={creating}><AssistantPicker client={p.client} kernel={p.mainKernel ?? ""} expanded={expanded()} saving={saving()}
         expand={expanded.set} change={choice => { engine.set(choice); error.set(""); }} /></If>
       <If when={error()}><Text style={{ fontSize: 13, color: "#d45c54", marginBottom: 8 }}>{localizeError(error())}</Text></If>
-      <Button accessibilityLabel={action()} disabled={disabled()} onPress={() => { void save(); }}
+      <Button tooltip={creating ? <ActionTip label={action()} shortcut={keys.send} onEscape={dismiss} /> : undefined} accessibilityLabel={action()} disabled={disabled()} onPress={() => { void save(); }}
         style={{ alignItems: "center", justifyContent: "center", opacity: disabled() ? 0.4 : 1, backgroundColor: c.accent, borderRadius: 22, height: 40 }}>
         <Text style={{ color: c.onAccent, fontSize: 15, fontWeight: "500" }}>{saving() ? t("正在保存…", "Saving…") : action()}</Text>
       </Button>
     </View>
-    <Button accessibilityLabel={t("关闭设置", "Close settings")} disabled={saving()} onPress={p.close} hoverStyle={{ backgroundColor: c.bubble }}
+    <Button tooltip={<ActionTip label={t("关闭设置", "Close settings")} shortcut={keys.close} onEscape={dismiss} />} accessibilityLabel={t("关闭设置", "Close settings")} disabled={saving()} onPress={p.close} hoverStyle={{ backgroundColor: c.bubble }}
       style={{ position: "absolute", right: 10, top: 10, width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center" }}>
       <Text style={{ fontSize: 20, color: c.text }}>×</Text>
     </Button>

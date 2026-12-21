@@ -19,12 +19,10 @@ for (const scheme of ["light", "dark"] satisfies ("light" | "dark")[]) {
     await app.waitUntil(() => app.storage().chatSendMode === "queue");
     await app.press("快捷键");
     await app.waitFor("打开选中结果");
-    expect(app.shows("对话与面板")).toBe(true);
-    expect(app.shows("⌘K")).toBe(true);
-    expect(app.shows("↩")).toBe(true);
-    expect(app.shows("打开或关闭工作区搜索")).toBe(true);
-    expect(app.shows("↑")).toBe(true);
-    expect(app.shows("↓")).toBe(true);
+    for (const label of ["常用操作", "新建 Agent", "打开或关闭工作区搜索", "键盘操作", "发送消息", "换行", "关闭当前浮层或面板", "切换搜索结果",
+      "⌘", "N", "K", "↩", "⇧", "Esc", "↑", "↓"]) {
+      expect(app.shows(`id:app-settings >> ${label}`)).toBe(true);
+    }
     await app.press("关于");
     await app.waitFor("Jelli · 水母");
     await app.press("本机引擎");
@@ -32,7 +30,10 @@ for (const scheme of ["light", "dark"] satisfies ("light" | "dark")[]) {
     await app.press("id:engine-add");
     await app.waitFor("添加自定义 ACP 引擎");
     expect(app.shows("用量")).toBe(false);
-    await app.press("关闭应用设置");
+    await app.hover("关闭应用设置");
+    await app.waitFor("Esc");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:app-settings", { state: "gone" });
     await app.press("收起侧栏");
     await app.press("设置");
     await app.waitFor("id:app-settings");

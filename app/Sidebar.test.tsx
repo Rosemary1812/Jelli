@@ -87,6 +87,8 @@ test("sidebar icons show a single hint and dismiss it on pointer exit", async ()
       await app.hover(label);
       await app.wait(700);
       expect(app.texts().filter(text => labels.includes(text))).toEqual([label]);
+      const expected = label === "搜索工作区" ? ["⌘", "K"] : label === "新建 Agent" ? ["⌘", "N"] : [];
+      expect(app.texts().filter(text => ["⌘", "K", "N"].includes(text))).toEqual(expected);
     }
     await app.hover("id:composer");
     await app.wait(300);
@@ -143,4 +145,38 @@ test("resizing preserves the chat budget and restores preferred widths", () => {
   width.set(713);
   width.set(1200);
   expect(layout().left).toBe(72);
+});
+
+test("new agent respects composition and dialogs and preserves drafts", async () => {
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, reducedMotion: true });
+  await app.waitFor("id:composer");
+  await app.clear("id:composer");
+  await app.type("id:composer", "保留草稿");
+  await app.hover("id:send");
+  await app.waitFor("换行");
+  expect(app.texts().filter(text => ["⇧", "↩"].includes(text))).toEqual(["↩", "⇧", "↩"]);
+  await app.hover("id:composer");
+  await app.compose("id:composer", "中文候选");
+  await app.keyboard.press("mod+n");
+  expect(app.shows("id:identity-name")).toBe(false);
+  await app.compose("id:composer", "");
+  await app.keyboard.press("mod+k");
+  await app.waitFor("id:agent-search-input");
+  await app.waitFor("选择");
+  await app.keyboard.press("mod+n");
+  expect(app.shows("id:identity-name")).toBe(false);
+  await app.keyboard.press("escape");
+  await app.waitFor("id:agent-search", { state: "gone" });
+  await app.keyboard.press("mod+n");
+  await app.waitFor("id:identity-name");
+  await app.type("id:identity-name", "草稿助手");
+  await app.keyboard.press("mod+n");
+  await app.keyboard.press("mod+k");
+  expect(app.shows("id:agent-search")).toBe(false);
+  expect(app.value("id:identity-name")).toBe("草稿助手");
+  await app.hover("关闭设置");
+  await app.waitFor("Esc");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:identity-name", { state: "gone" });
+  expect(app.value("id:composer")).toBe("保留草稿");
 });

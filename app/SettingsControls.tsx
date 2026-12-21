@@ -1,5 +1,6 @@
 import { Text, View } from "nsh";
 import { Button, Input, Switch } from "nsh/base";
+import { ActionTip, keys } from "./Shortcuts";
 import { c, dark } from "./palette";
 
 export const selectionShadow = () => dark()
@@ -16,8 +17,9 @@ export function SettingSegment(p: { label: string; onPress: () => void; selected
   </Button>;
 }
 
-export function SettingButton(p: { label: string; onPress: () => void; selected?: boolean; disabled?: boolean; text?: string; id?: string }) {
+export function SettingButton(p: { label: string; onPress: () => void; selected?: boolean; disabled?: boolean; text?: string; id?: string; closesPanel?: boolean }) {
   return <Button testID={p.id} accessibilityLabel={p.label} disabled={p.disabled} onPress={p.onPress}
+    tooltip={p.closesPanel ? <ActionTip label={p.label} shortcut={keys.close} onEscape={p.onPress} /> : undefined}
     style={{ borderRadius: 7, paddingHorizontal: 10, paddingVertical: 7, backgroundColor: p.selected ? c.bubble : "transparent", opacity: p.disabled ? 0.55 : 1 }}
     hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderColor: c.accent, borderWidth: 1 }}>
     <Text style={{ fontSize: 13, fontWeight: p.selected ? "600" : "400", color: p.selected ? c.text : c.accent }}>{p.text ?? p.label}</Text>

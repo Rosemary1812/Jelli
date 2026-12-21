@@ -1,3 +1,4 @@
+import { ActionTip, keys } from "./Shortcuts";
 import { t, localizeError } from "./i18n";
 import { c } from "./palette";
 import { AudioPlayer, Canvas, cleanup, effect, colorScheme, Image, signal, Text, Video, View, type ContextMenuEvent, type VideoRef } from "nsh";
@@ -13,9 +14,9 @@ const muted = () => dark() ? "#aaa7b0" : "#716d77";
 const paper = () => dark() ? "#242428" : "#ffffff";
 const well = () => dark() ? "#1b1b1e" : "#f0efed";
 const line = () => dark() ? "#3b393f" : "#e6e3e7";
-function Control(p: { label: string; press: () => void; short?: string; disabled?: boolean }) {
+function Control(p: { label: string; closesPanel?: boolean; press: () => void; short?: string; disabled?: boolean }) {
   return <Button accessibilityLabel={p.label} disabled={p.disabled} onPress={p.press}
-    tooltip={<Tooltip style={{ padding: 7, backgroundColor: ink(), borderRadius: 7 }}><Text style={{ color: paper(), fontSize: 12 }}>{p.label}</Text></Tooltip>}
+    tooltip={<ActionTip label={p.label} shortcut={p.closesPanel ? keys.close : undefined} onEscape={p.closesPanel ? p.press : undefined} />}
     hoverStyle={{ backgroundColor: well() }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }}
     style={{ minHeight: 32, minWidth: 32, paddingHorizontal: 7, justifyContent: "center", alignItems: "center", borderRadius: 7, opacity: p.disabled ? 0.35 : 1 }}>
     <Text style={{ color: ink(), fontSize: 12 }}>{p.short ?? p.label}</Text>
@@ -125,7 +126,7 @@ export function Files(p: { client: typeof Personal; files: MediaFile[]; outgoing
       </Each>
     </View>
     <If when={selected()}>{file => <Dialog testID="media-gallery" accessibilityLabel={t("图片图库", "Gallery")} onOpenChange={e => { if (!e.open) selected.set(null); }} backdropStyle={{ backgroundColor: "#000000bb" }} style={{ position: "absolute", left: "6%", right: "6%", top: 60, bottom: 60, padding: 16, gap: 12, backgroundColor: paper(), borderRadius: 18 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}><View style={{ flex: 1, minWidth: 0, gap: 4 }}><Text style={{ color: ink(), fontSize: 14, numberOfLines: 2 }}>{file().name}</Text><Text style={{ color: muted(), fontSize: 12 }}>{images().findIndex(f => f.id === file().id) + 1} / {images().length} · {Math.round(scale() * 100)}%</Text></View><Control label={t("关闭图库", "Close gallery")} short={t("关闭", "Close")} press={() => selected.set(null)} /></View>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}><View style={{ flex: 1, minWidth: 0, gap: 4 }}><Text style={{ color: ink(), fontSize: 14, numberOfLines: 2 }}>{file().name}</Text><Text style={{ color: muted(), fontSize: 12 }}>{images().findIndex(f => f.id === file().id) + 1} / {images().length} · {Math.round(scale() * 100)}%</Text></View><Control closesPanel label={t("关闭图库", "Close gallery")} short={t("关闭", "Close")} press={() => selected.set(null)} /></View>
       <View style={{ flex: 1, overflow: "hidden", alignItems: "center", justifyContent: "center", backgroundColor: well(), borderRadius: 8 }}>
         <If when={!zoomError()} else={<Text style={{ color: muted() }}>{t("图片无法读取", "Cannot read image")}</Text>}><Image src={file().path} onError={() => zoomError.set(true)} style={{ width: "100%", height: "100%", objectFit: "contain", transform: [{ scale: scale() }] }} /></If>
       </View>

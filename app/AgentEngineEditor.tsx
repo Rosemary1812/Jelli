@@ -1,3 +1,4 @@
+import { ActionTip, keys } from "./Shortcuts";
 import { t, localizeError } from "./i18n";
 import { c } from "./palette";
 import { cleanup, colorScheme, effect, keymap, Scroll, signal, Text, View, type ViewStyle } from "nsh";
@@ -40,8 +41,9 @@ const color = {
 };
 const row: ViewStyle = { flexDirection: "row", alignItems: "center", gap: 10 };
 
-function Command(p: { id: string; label: string; title?: string; disabled?: boolean; primary?: boolean; link?: boolean; press: () => void }) {
+function Command(p: { id: string; closesPanel?: boolean; label: string; title?: string; disabled?: boolean; primary?: boolean; link?: boolean; press: () => void }) {
   return <Button testID={p.id} accessibilityLabel={p.label} disabled={p.disabled} onPress={p.press}
+    tooltip={p.closesPanel ? <ActionTip label={p.label} shortcut={keys.close} onEscape={p.press} /> : undefined}
     hoverStyle={{ backgroundColor: p.primary ? c.accentHover : color.selected }} focusVisibleStyle={{ borderWidth: 2, borderColor: color.link }}
     style={{ alignItems: "center", justifyContent: "center", minHeight: 34, paddingHorizontal: p.link ? 0 : 14,
       borderRadius: 17, backgroundColor: p.primary ? c.muted : "transparent", opacity: p.disabled ? 0.5 : 1 }}>
@@ -174,7 +176,7 @@ export function AgentEngineEditor(p: { client: typeof Personal; agentId: string;
         <Text style={{ fontSize: 12, color: color.error }}>{modelUnavailable() ? t("模型不可用", "Model unavailable") : t("连接失败", "Connection failed")}</Text>
       </If>
       <View style={{ flex: 1 }} />
-      <Command id="engine-close" label={t("关闭引擎编辑器", "Close engine editor")} title="×" link disabled={saving()} press={dismiss} />
+      <Command id="engine-close" closesPanel label={t("关闭引擎编辑器", "Close engine editor")} title="×" link disabled={saving()} press={dismiss} />
     </View>
     <View style={{ ...row, height: 30, borderBottomWidth: 1, borderColor: color.line }}>
       <Text style={{ width: "47%", fontSize: 12, color: color.muted }}>{t("引擎", "Engine")}</Text>
