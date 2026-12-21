@@ -1,7 +1,7 @@
 import { ActionTip, keys } from "./Shortcuts";
 import { t, localizeError } from "./i18n";
 import { c } from "./palette";
-import { AudioPlayer, Canvas, cleanup, effect, colorScheme, Image, signal, Text, Video, View, type ContextMenuEvent, type VideoRef } from "nsh";
+import { AudioPlayer, Canvas, createAnimatedValue, reduceMotion, Scroll, type ScrollRef, type ViewRef, cleanup, effect, colorScheme, Image, signal, Text, Video, View, type ContextMenuEvent, type VideoRef } from "nsh";
 import { Menu } from "nsh/desktop";
 import { Button, Dialog, Tooltip } from "nsh/base";
 import type { Personal } from "personal/native";
@@ -48,8 +48,8 @@ function FileCard(p: { client: typeof Personal; file: MediaFile; width: number; 
   const error = signal(""), imageState = signal<"loading" | "ready" | "failed">("loading"), ratio = signal(1.6);
   const paused = signal(true), videoTime = signal(0);
   let video: VideoRef | undefined;
-  const imageWidth = () => Math.min(p.width, p.compact ? 156 : 360, ratio() * (p.compact ? 104 : p.grouped ? 180 : 240));
-  const imageHeight = () => imageWidth() / ratio();
+  const imageWidth = () => p.compact ? 76 : Math.min(p.width, 360, ratio() * (p.grouped ? 180 : 240));
+  const imageHeight = () => p.compact ? 76 : imageWidth() / ratio();
   const extension = () => p.file.name.split(".").at(-1)?.toUpperCase().slice(0, 7) || "FILE";
   async function open(reveal: boolean) {
     error.set("");
@@ -62,7 +62,7 @@ function FileCard(p: { client: typeof Personal; file: MediaFile; width: number; 
       { label: t("在访达中显示", "Show in Finder"), onSelect: () => { void open(true); } },
     ], e.pagePosition).catch(reason => error.set(String(reason)));
   }
-  if (p.file.kind === "image" || p.file.kind === "file") {
+  if (p.compact || p.file.kind === "image" || p.file.kind === "file") {
     return <View onContextMenu={showMenu} style={{ maxWidth: "100%", gap: 4, alignItems: p.outgoing ? "flex-end" : "flex-start" }}>
       <Button testID={`media-${p.file.id}`}
         accessibilityLabel={p.file.kind === "image" ? t(`预览 ${p.file.name}`, `Preview ${p.file.name}`) : t(`打开 ${p.file.name}`, `Open ${p.file.name}`)}
@@ -82,8 +82,8 @@ function FileCard(p: { client: typeof Personal; file: MediaFile; width: number; 
           <Text style={{ flexShrink: 1, minWidth: 0, color: ink(), fontSize: 14, numberOfLines: 1 }}>{p.file.name}</Text>
         </>}>
           <If when={imageState() !== "failed"} else={<Text style={{ color: muted(), fontSize: 13 }}>{t("无法预览", "Preview unavailable")}</Text>}>
-            <Image src={p.file.path} onLoad={e => { if (e.size.width > 0 && e.size.height > 0) ratio.set(e.size.width / e.size.height); imageState.set("ready"); }} onError={imageError} style={{ width: "100%", height: "100%", objectFit: "contain" }} />
-            <If when={imageState() === "loading"}><Text style={{ position: "absolute", color: muted(), fontSize: 12 }}>{t("正在载入…", "Loading…")}</Text></If>
+            <Image src={p.file.path} onLoad={e => { if (!p.compact && e.size.width > 0 && e.size.height > 0) ratio.set(e.size.width / e.size.height); imageState.set("ready"); }} onError={imageError} style={{ width: "100%", height: "100%", objectFit: p.compact ? "cover" : "contain" }} />
+            <If when={!p.compact && imageState() === "loading"}><Text style={{ position: "absolute", color: muted(), fontSize: 12 }}>{t("正在载入…", "Loading…")}</Text></If>
           </If>
           <If when={extension() === "GIF"}><Text style={{ position: "absolute", top: 8, left: 8, paddingHorizontal: 5, paddingVertical: 2, backgroundColor: "#00000099", color: "#ffffff", fontSize: 10, borderRadius: 4 }}>GIF</Text></If>
         </If>
@@ -107,25 +107,77 @@ function FileCard(p: { client: typeof Personal; file: MediaFile; width: number; 
     </View>
   </View>;
 }
-export function Files(p: { client: typeof Personal; files: MediaFile[]; outgoing?: boolean; caption?: boolean; compact?: boolean }) {
+function GalleryButton(p: { label: string; icon: string; press: () => void; disabled?: boolean; plain?: boolean }) {
+  return <Button accessibilityLabel={p.label} onPress={p.press} disabled={p.disabled}
+    hoverStyle={{ backgroundColor: "#505053" }} focusVisibleStyle={{ borderColor: "#ffffff", borderWidth: 1 }}
+    style={{ width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center",
+      backgroundColor: p.plain ? "transparent" : "#29292be6", opacity: p.disabled ? 0.4 : 1 }}>
+    <Text style={{ color: "#ffffff", fontSize: 21 }}>{p.icon}</Text>
+  </Button>;
+}
+
+export function Files(p: { client: typeof Personal; files: MediaFile[]; outgoing?: boolean; caption?: boolean; compact?: boolean; onRemove?: (path: string) => void }) {
   const selected = signal<MediaFile | null>(null), scale = signal(1), width = signal(280), zoomError = signal(false);
   const images = () => p.files.filter(f => f.kind === "image");
   const columns = () => images().length > 1 && width() >= 330 ? 2 : 1;
-  const wrap = () => p.compact || columns() > 1;
+  const wrap = () => columns() > 1;
   const cardWidth = (file: MediaFile) => file.kind === "image" ? Math.floor((width() - (columns() - 1) * 10) / columns()) : width();
   function step(delta: number) {
     const all = images(), index = all.findIndex(f => f.id === selected()?.id);
     selected.set(all[(index + delta + all.length) % all.length] ?? null); scale.set(1); zoomError.set(false);
   }
-  return <View testID="media-group" onLayout={e => { if (e.bounds.size.width > 0) width.set(e.bounds.size.width); }} style={{ width: "100%", maxWidth: 560, marginTop: p.caption ? 10 : 0, gap: 10 }}>
-    <View style={{ width: "100%", gap: 10, flexDirection: wrap() ? "row" : "column", flexWrap: wrap() ? "wrap" : "nowrap",
+  return <View testID="media-group" onLayout={e => { if (e.bounds.size.width > 0) width.set(e.bounds.size.width); }} style={p.compact ? {} : { width: "100%", maxWidth: 560, marginTop: p.caption ? 10 : 0, gap: 10 }}>
+    <View style={p.compact ? { flexDirection: "row", alignItems: "center", gap: 8 } : { width: "100%", gap: 10, flexDirection: wrap() ? "row" : "column", flexWrap: wrap() ? "wrap" : "nowrap",
       alignItems: p.outgoing && !wrap() ? "flex-end" : "flex-start", justifyContent: p.outgoing && wrap() ? "flex-end" : "flex-start" }}>
-      <Each of={p.files} key={file => file.id}>{file =>
-        <FileCard outgoing={p.outgoing} compact={p.compact} client={p.client} file={file()} width={cardWidth(file())} grouped={columns() > 1}
-          zoom={() => { selected.set(file()); scale.set(1); zoomError.set(false); }} />}
-      </Each>
+      <Each of={p.files} key={file => file.id}>{file => {
+        const card = <FileCard outgoing={p.outgoing} compact={p.compact} client={p.client} file={file()} width={cardWidth(file())} grouped={columns() > 1}
+          zoom={() => { selected.set(file()); scale.set(1); zoomError.set(false); }} />;
+        if (!p.onRemove) return card;
+        const fade = createAnimatedValue(reduceMotion() ? 1 : 0);
+        if (!reduceMotion()) fade.timing(1, { duration: 140 });
+        const hovered = signal(false);
+        return <View onMouseEnter={() => hovered.set(true)} onMouseLeave={() => hovered.set(false)}
+          style={{ maxWidth: 212, paddingTop: 3, paddingRight: 3, opacity: fade }}>
+          {card}
+          <If when={hovered()}><Button accessibilityLabel={t(`移除 ${file().name}`, `Remove ${file().name}`)} onPress={() => p.onRemove?.(file().path)}
+            hoverStyle={{ backgroundColor: "#505153" }}
+            style={{ position: "absolute", right: 0, top: 0, width: 16, height: 16, borderRadius: 8, backgroundColor: "#6b6c6e", alignItems: "center", justifyContent: "center" }}>
+            <Canvas style={{ width: 8, height: 8 }} draw={ctx => {
+              ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 0.85; ctx.lineCap = "round"; ctx.beginPath();
+              ctx.moveTo(1.5, 1.5); ctx.lineTo(6.5, 6.5); ctx.moveTo(6.5, 1.5); ctx.lineTo(1.5, 6.5); ctx.stroke();
+            }} />
+          </Button></If>
+        </View>;
+      }}</Each>
     </View>
-    <If when={selected()}>{file => <Dialog testID="media-gallery" accessibilityLabel={t("图片图库", "Gallery")} onOpenChange={e => { if (!e.open) selected.set(null); }} backdropStyle={{ backgroundColor: "#000000bb" }} style={{ position: "absolute", left: "6%", right: "6%", top: 60, bottom: 60, padding: 16, gap: 12, backgroundColor: paper(), borderRadius: 18 }}>
+    <If when={selected()}>{file => p.compact ? <Dialog testID="media-gallery" animation={reduceMotion() ? "none" : "fade"}
+      accessibilityLabel={t("图片图库", "Gallery")} onOpenChange={e => { if (!e.open) selected.set(null); }}
+      backdropStyle={{ backgroundColor: "#111113e6" }}
+      style={{ position: "absolute", top: 32, bottom: 10, left: 10, right: 10, backgroundColor: "transparent" }}>
+      <View style={{ alignItems: "flex-end" }}>
+        <GalleryButton label={t("关闭图库", "Close gallery")} icon="×" press={() => selected.set(null)} />
+      </View>
+      <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <If when={images().length > 1}>
+          <GalleryButton label={t("上一张", "Previous")} icon="‹" press={() => step(-1)} />
+        </If>
+        <View style={{ flex: 1, height: "100%", overflow: "hidden", alignItems: "center", justifyContent: "center" }}>
+          <If when={!zoomError()} else={<Text style={{ color: "#ffffff" }}>{t("图片无法读取", "Cannot read image")}</Text>}>
+            <Image src={file().path} onError={() => zoomError.set(true)}
+              style={{ width: "100%", height: "100%", objectFit: "contain", transform: [{ scale: scale() }] }} />
+          </If>
+        </View>
+        <If when={images().length > 1}>
+          <GalleryButton label={t("下一张", "Next")} icon="›" press={() => step(1)} />
+        </If>
+      </View>
+      <View style={{ alignSelf: "center", marginTop: 10, flexDirection: "row", alignItems: "center",
+        borderRadius: 19, padding: 2, backgroundColor: "#29292be6" }}>
+        <GalleryButton plain label={t("缩小", "Zoom out")} icon="−" disabled={scale() <= 1 || zoomError()} press={() => scale.set(Math.max(1, scale() - 0.5))} />
+        <Text style={{ color: "#ffffff", fontSize: 13, width: 54, textAlign: "center" }}>{Math.round(scale() * 100)}%</Text>
+        <GalleryButton plain label={t("放大", "Zoom in")} icon="+" disabled={scale() >= 4 || zoomError()} press={() => scale.set(Math.min(4, scale() + 0.5))} />
+      </View>
+    </Dialog> : <Dialog testID="media-gallery" accessibilityLabel={t("图片图库", "Gallery")} onOpenChange={e => { if (!e.open) selected.set(null); }} backdropStyle={{ backgroundColor: "#000000bb" }} style={{ position: "absolute", left: "6%", right: "6%", top: 60, bottom: 60, padding: 16, gap: 12, backgroundColor: paper(), borderRadius: 18 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}><View style={{ flex: 1, minWidth: 0, gap: 4 }}><Text style={{ color: ink(), fontSize: 14, numberOfLines: 2 }}>{file().name}</Text><Text style={{ color: muted(), fontSize: 12 }}>{images().findIndex(f => f.id === file().id) + 1} / {images().length} · {Math.round(scale() * 100)}%</Text></View><Control closesPanel label={t("关闭图库", "Close gallery")} short={t("关闭", "Close")} press={() => selected.set(null)} /></View>
       <View style={{ flex: 1, overflow: "hidden", alignItems: "center", justifyContent: "center", backgroundColor: well(), borderRadius: 8 }}>
         <If when={!zoomError()} else={<Text style={{ color: muted() }}>{t("图片无法读取", "Cannot read image")}</Text>}><Image src={file().path} onError={() => zoomError.set(true)} style={{ width: "100%", height: "100%", objectFit: "contain", transform: [{ scale: scale() }] }} /></If>
@@ -135,19 +187,52 @@ export function Files(p: { client: typeof Personal; files: MediaFile[]; outgoing
   </View>;
 }
 export function Media(p: { client: typeof Personal; content: Presentation; outgoing?: boolean; caption?: boolean }) {
+  // The PR link is already in the message body.
+  if (p.content.kind === "pull_request" && p.content.version === 1 && p.caption) return null;
   if (p.content.kind !== "files") return <Text style={{ color: ink() }}>{t("此版本暂不支持该展示内容", "This version cannot display this content")}</Text>;
   if (p.content.version !== 1) return <Text style={{ color: ink() }}>{t("请更新客户端以查看此展示", "Update Jelli to view this content")}</Text>;
   try { return <Files outgoing={p.outgoing} caption={p.caption} client={p.client} files={parseFiles(p.content.data)} />; }
   catch { return <Text style={{ color: "#b45147" }}>{t("展示记录损坏，文字历史仍可查看", "Content damaged. Text history is still available.")}</Text>; }
 }
-export function AttachmentPreview(p: { client: typeof Personal; text: string }) {
+export function AttachmentPreview(p: { client: typeof Personal; text: string; beforeExpand: () => () => void; onRemove: (path: string) => void }) {
   const files = signal<MediaFile[]>([]), error = signal("");
+  let strip: ScrollRef | undefined, container: ViewRef | undefined;
+  const stripHeight = signal(0);
+  let previous = 0, previousHeight = 0, revealLast = false;
+  let afterExpand: (() => void) | undefined;
+  function update(next: MediaFile[]) {
+    const height = !next.length ? 0 : next.some(file => file.kind === "image") ? 92 : 54;
+    if (height !== previousHeight && !reduceMotion())
+      container?.animateLayout({ type: "bezier", bezier: [0.2, 0, 0, 1], duration: 170 });
+    if (height > previousHeight) afterExpand = p.beforeExpand();
+    previousHeight = height;
+    stripHeight.set(height);
+    revealLast = next.length > previous;
+    previous = next.length;
+    files.set(next);
+  }
   effect(() => {
     const text = p.text;
     let current = true;
-    if (!text.includes("- `")) { files.set([]); return; }
-    void p.client.attachmentPreview(text).then(data => { if (current) { files.set(parseFiles(data)); error.set(""); } }).catch(e => { if (current) error.set(String(e)); });
+    if (!text.includes("- `")) { update([]); error.set(""); return; }
+    void p.client.attachmentPreview(text).then(data => { if (current) { update(parseFiles(data)); error.set(""); } }).catch(e => { if (current) error.set(String(e)); });
     cleanup(() => { current = false; });
   });
-  return <View><If when={files().length}><Files compact client={p.client} files={files()} /></If><If when={error()}><Text style={{ color: "#b45147" }}>{localizeError(error())}</Text></If></View>;
+  return <View ref={ref => { container = ref; }}>
+    <If when={files().length}>
+      <Scroll horizontal ref={ref => { strip = ref; }} testID="draft-attachments" scrollbar={false}
+        style={{ height: stripHeight(), marginHorizontal: 5 }}>
+        <View style={{ paddingTop: 3, paddingHorizontal: 2 }} onLayout={() => {
+          afterExpand?.();
+          afterExpand = undefined;
+          if (!revealLast) return;
+          revealLast = false;
+          strip?.scrollToEnd({ animated: !reduceMotion() });
+        }}>
+          <Files compact onRemove={p.onRemove} client={p.client} files={files()} />
+        </View>
+      </Scroll>
+    </If>
+    <If when={error()}><Text style={{ color: "#b45147" }}>{localizeError(error())}</Text></If>
+  </View>;
 }
