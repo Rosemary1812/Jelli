@@ -26,6 +26,13 @@ export function signal(value) {
   const [read, set] = createSignal(value);
   return Object.assign(read, { set, update: set });
 }
+export function linkedSignal(fn) {
+  const current = createMemo(() => signal(fn()));
+  return Object.assign(() => current()(), {
+    set: (value) => current().set(value),
+    update: (change) => current().update(change),
+  });
+}
 export function If(p) {
   return (
     <Show when={p.when} fallback={p.else}>
@@ -153,6 +160,13 @@ function contextMenu(p, event) {
   event.stopPropagation();
   p.onContextMenu({ pagePosition: { x: event.clientX, y: event.clientY } });
 }
+function mouseHandler(handler) {
+  if (!handler) return;
+  return (event) => {
+    const { left, top } = event.currentTarget.getBoundingClientRect();
+    handler({ position: { x: event.clientX - left, y: event.clientY - top } });
+  };
+}
 export function View(p) {
   let el;
   if (p.onLayout)
@@ -175,7 +189,8 @@ export function View(p) {
         p.ref?.(v);
       }}
       onContextMenu={(e) => contextMenu(p, e)}
-      onMouseEnter={p.onMouseEnter}
+      onMouseEnter={mouseHandler(p.onMouseEnter)}
+      onMouseMove={mouseHandler(p.onMouseMove)}
       onMouseLeave={p.onMouseLeave}
       data-layer={p.role === "image" ? "Avatar" : "View"}
       data-id={p.testID}

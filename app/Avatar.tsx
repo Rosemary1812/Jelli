@@ -1,5 +1,5 @@
 import { marinePaint } from "./marine-paint";
-import { Canvas, computed, effect, Path2D, reduceMotion, signal, View } from "nsh";
+import { Canvas, computed, effect, linkedSignal, Path2D, reduceMotion, signal, View } from "nsh";
 import { currentWindow } from "nsh/desktop";
 import { avatarLabels, type AvatarState } from "./avatar-state";
 import { createAvatarMotion } from "./avatar-art";
@@ -41,17 +41,15 @@ function subscribe(read: (now: number) => void) {
 export function Avatar(p: { state: AvatarState; size: number; static?: boolean; pauseIdle?: boolean; rosterPointer?: Point; engaged?: boolean; id?: string; mascot?: Mascot; tint?: string; name?: string }) {
   const pointer = signal<Point | undefined>(undefined), window = currentWindow();
   const target = () => p.pauseIdle ? p.rosterPointer : pointer() ?? (p.engaged ? { x: .6, y: -.5 } : undefined);
-  const gaze = signal({ x: 0, y: 0, attention: 0 });
+  const enabled = computed(() => !p.static && !reduceMotion() && (window.state()?.visible ?? true) && !(window.state()?.minimized ?? false));
+  // A resting gaze lets an idle avatar sleep, so only external pauses reset the gaze.
+  const gaze = linkedSignal(() => { enabled(); return { x: 0, y: 0, attention: 0 }; });
   const awake = computed(() => !p.pauseIdle || p.state !== "idle" || !!target() || gaze().attention > 0);
-  const live = computed(() => !p.static && awake() && !reduceMotion() && (window.state()?.visible ?? true) && !(window.state()?.minimized ?? false));
-  const elapsed = signal(0);
+  const live = computed(() => enabled() && awake());
+  const elapsed = linkedSignal(() => { live(); return 0; });
   const motion = createAvatarMotion(p.state);
   effect(() => {
-    if (!live()) {
-      elapsed.set(0);
-      gaze.set({ x: 0, y: 0, attention: 0 });
-      return;
-    }
+    if (!live()) return;
     let previous = Date.now();
     return subscribe(now => {
       const dt = Math.max(0, now - previous);
