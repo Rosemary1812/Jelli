@@ -27,6 +27,18 @@ def rpc(method, **data):
     )
 
 
+def exit_when_idle():
+    # sessions lists the visible assistants. A cancelled background worker
+    # can still be completing its turn when those assistants are idle.
+    def attempt():
+        proc = subprocess.run([DAEMON, "rpc", "daemon_exit"], capture_output=True, text=True)
+        if proc.returncode and "还有待处理回合" in proc.stderr:
+            return False
+        proc.check_returncode()
+        return json.loads(proc.stdout) is True
+    until(attempt, "background turns stopped", 15)
+
+
 def run():
     link = Path(os.environ["PERSONAL_HOME"]) / "relative tidepool"
     link.symlink_to(os.path.relpath(cli, link.parent.resolve()))
@@ -108,7 +120,7 @@ def run():
     assert call("events", "list", "--task", task)
     rpc("shutdown")
     until(lambda: all(not r["busy"] for r in rpc("sessions")), "idle", 15)
-    rpc("daemon_exit")
+    exit_when_idle()
     time.sleep(0.6)
     assert len(call("schedules", "history", rid)) == 1
     assert call("schedules", "show", daily)["state"] == "cancelled"
@@ -124,5 +136,4 @@ with tempfile.TemporaryDirectory() as home:
         run()
     finally:
         rpc("shutdown")
-        time.sleep(1)
-        rpc("daemon_exit")
+        exit_when_idle()
