@@ -1,3 +1,4 @@
+import { photoPose } from "./Avatar";
 import { expect, open, test } from "nsh/test";
 import { avatarState, type AvatarSnapshot, type AvatarState } from "./avatar-state";
 import { createAvatarMotion } from "./avatar-art";
@@ -62,11 +63,27 @@ for (const reducedMotion of [false, true]) {
     const states: AvatarState[] = ["thinking", "responding", "waiting", "failed", "interrupted", "working", "queued", "sending", "idle"];
     for (const state of states) {
       await app.press(`id:select-${state}`);
+      await app.waitFor(`id:preview-custom-photo-${state}-${reducedMotion ? "still" : "animated"}`);
       await app.waitFor(`id:preview-avatar-${state}-${reducedMotion ? "still" : "animated"}`);
     }
     await app.press("id:toggle-motion");
     await app.waitFor("id:preview-avatar-idle-still");
+    await app.waitFor("id:preview-custom-photo-idle-still");
     await app.press("id:toggle-motion");
     await app.waitFor(`id:preview-avatar-idle-${reducedMotion ? "still" : "animated"}`);
   });
 }
+
+test("photo poses stay still at rest and one-shot gestures settle", () => {
+  const rest = { x: 0, y: 0, angle: 0, scale: 1 };
+  expect(photoPose("idle", 300)).toEqual(rest);
+  expect(photoPose("thinking", 800).angle).toBe(5);
+  expect(photoPose("thinking", 2400).angle).toBe(-5);
+  expect(photoPose("responding", 350).y < 0).toBe(true);
+  expect(photoPose("working", 875).y > 0).toBe(true);
+  expect(photoPose("waiting", 320)).toEqual({ ...rest, angle: 10, scale: 1.06 });
+  expect(photoPose("waiting", 3000)).toEqual(photoPose("waiting", 320));
+  expect(photoPose("failed", 40).x > 0).toBe(true);
+  expect(photoPose("failed", 120).x < 0).toBe(true);
+  expect(Math.abs(photoPose("failed", 5000).x)).toBe(0);
+});

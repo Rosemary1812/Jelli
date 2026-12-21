@@ -1,5 +1,5 @@
 import { marinePaint } from "./marine-paint";
-import { Canvas, computed, effect, Path2D, reduceMotion, signal, View } from "nsh";
+import { Canvas, Image, computed, effect, Path2D, reduceMotion, signal, View } from "nsh";
 import { currentWindow } from "nsh/desktop";
 import { avatarLabels, type AvatarState } from "./avatar-state";
 import { createAvatarMotion } from "./avatar-art";
@@ -38,7 +38,69 @@ function subscribe(read: (now: number) => void) {
   timer ??= setInterval(() => { const now = Date.now(); for (const reader of readers) reader(now); }, 1000 / 30);
   return () => { readers.delete(read); if (!readers.size) { if (timer !== undefined) clearInterval(timer); timer = undefined; } };
 }
-export function Avatar(p: { state: AvatarState; size: number; static?: boolean; pauseIdle?: boolean; rosterPointer?: Point; engaged?: boolean; id?: string; mascot?: Mascot; tint?: string; name?: string }) {
+type AvatarProps = { state: AvatarState; size: number; static?: boolean; pauseIdle?: boolean; rosterPointer?: Point; engaged?: boolean; id?: string; mascot?: Mascot; tint?: string; name?: string; photo?: string };
+
+const shakeDuration = 480;
+export function photoPose(state: AvatarState, ms: number) {
+  const wave = (period: number) => Math.sin(ms * 2 * Math.PI / period);
+  let x = 0, y = 0, angle = 0, scale = 1;
+  switch (state) {
+    case "thinking": angle = 5 * wave(3200); break;
+    case "responding": y = -.044 * wave(1450) ** 2; break;
+    case "working": y = .031 * wave(3500); break;
+    case "waiting": {
+      const enter = Math.sin(Math.min(ms / 320, 1) * Math.PI / 2);
+      angle = 10 * enter;
+      scale += .06 * enter;
+      break;
+    }
+    case "failed": x = .06 * wave(160) * Math.max(0, 1 - ms / shakeDuration); break;
+  }
+  return { x, y, angle, scale };
+}
+
+function PhotoAvatar(props: { avatar: AvatarProps; fail: (path: string) => void }) {
+  const p = props.avatar;
+  const window = currentWindow();
+  const elapsed = signal(0);
+  const live = computed(() => !p.static && !reduceMotion() && (window.state()?.visible ?? true) && !(window.state()?.minimized ?? false));
+  let started = Date.now(), previous = p.state;
+  effect(() => {
+    const state = p.state;
+    if (previous !== state) { previous = state; started = Date.now(); }
+    if (!live()) { elapsed.set(0); return; }
+    const limit = state === "failed" ? shakeDuration : state === "waiting" ? 320 :
+      state === "thinking" || state === "responding" || state === "working" ? Infinity : 0;
+    const age = Date.now() - started;
+    elapsed.set(Math.min(age, limit));
+    if (age >= limit) return;
+    const stop = subscribe(now => {
+      elapsed.set(Math.min(now - started, limit));
+      if (now - started >= limit) stop();
+    });
+    return stop;
+  });
+  const pose = computed(() => photoPose(p.state, elapsed()));
+  const diameter = () => Math.round(p.size * .82);
+  return <View testID={p.id} role="image" accessibilityLabel={`${p.name ?? "小满"}，${avatarLabels[p.state]}`}
+    style={{ width: p.size, height: p.size, alignItems: "center", justifyContent: "center" }}>
+    <View testID={`${p.id ?? "avatar"}-photo-${p.state}-${live() ? "animated" : "still"}`}
+      style={{ width: diameter(), height: diameter(), borderRadius: diameter() / 2, overflow: "hidden",
+        transform: [{ translateX: pose().x * p.size }, { translateY: pose().y * p.size }, { rotate: `${pose().angle}deg` }, { scale: pose().scale }] }}>
+      <Image src={p.photo!} onError={() => props.fail(p.photo!)} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+    </View>
+  </View>;
+}
+
+export function Avatar(p: AvatarProps) {
+  const failed = signal("");
+  return <If when={p.photo && p.photo !== failed()} else={<MarineAvatar avatar={p} />}>
+    <PhotoAvatar avatar={p} fail={failed.set} />
+  </If>;
+}
+
+function MarineAvatar(props: { avatar: AvatarProps }) {
+  const p = props.avatar;
   const pointer = signal<Point | undefined>(undefined), window = currentWindow();
   const target = () => p.pauseIdle ? p.rosterPointer : pointer() ?? (p.engaged ? { x: .6, y: -.5 } : undefined);
   const gaze = signal({ x: 0, y: 0, attention: 0 });
