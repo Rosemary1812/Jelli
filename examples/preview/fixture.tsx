@@ -256,6 +256,9 @@ const fixture = {
   async attachFiles() {
     return "";
   },
+  async pickAvatar() {
+    throw new Error("模拟会话不支持此操作。");
+  },
   async chooseExecutable() {
     return "";
   },
