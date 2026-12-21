@@ -182,7 +182,7 @@ test("workspace, settings and onboarding", async (t) => {
   const card = id(task, "task-card-demo-task");
   await card.getByText("汇总沿岸水温记录").waitFor();
   await card.getByText("阿青").waitFor();
-  await card.getByText("需要你确认").waitFor();
+  await card.getByText("已完成").waitFor();
   await press(card);
   assert.equal(await id(task, "task-panel").count(), 0);
   await press(id(task, "avatar"));

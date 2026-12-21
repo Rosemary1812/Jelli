@@ -31,7 +31,14 @@ test("delegated tasks are status only and leave the library in place", async () 
   await app.press("id:avatar");
   await app.press("id:profile-library");
   await app.waitFor("id:agent-library");
-  await app.hover("id:task-card-task-6");
+  let pressed = false;
+  try {
+    await app.press("id:task-card-task-6");
+    pressed = true;
+  } catch (error) {
+    if (!String(error).includes("no pressable view matches")) throw error;
+  }
+  expect(pressed).toBe(false);
   expect(app.shows("id:agent-library")).toBe(true);
   expect(app.shows("id:task-panel >> 整理项目进展 7")).toBe(false);
   expect(app.shows("整理项目进展，并给出下一步建议。")).toBe(false);
