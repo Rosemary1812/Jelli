@@ -167,6 +167,19 @@ function mouseHandler(handler) {
     handler({ position: { x: event.clientX - left, y: event.clientY - top } });
   };
 }
+function viewRef(el) {
+  return {
+    focus: () => el.focus(),
+    blur: () => el.blur(),
+    async measure() {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return {
+        pagePosition: { x, y },
+        bounds: { origin: { x: el.offsetLeft, y: el.offsetTop }, size: { width, height } },
+      };
+    },
+  };
+}
 export function View(p) {
   let el;
   if (p.onLayout)
@@ -186,7 +199,7 @@ export function View(p) {
     <div
       ref={(v) => {
         el = v;
-        p.ref?.(v);
+        p.ref?.(viewRef(v));
       }}
       onContextMenu={(e) => contextMenu(p, e)}
       onMouseEnter={mouseHandler(p.onMouseEnter)}
@@ -248,7 +261,7 @@ export function Button(p) {
       data-id={p.testID}
       aria-label={p.accessibilityLabel}
       disabled={p.disabled}
-      ref={p.ref}
+      ref={(el) => p.ref?.(viewRef(el))}
       onContextMenu={(e) => contextMenu(p, e)}
       onClick={() => p.onPress?.()}
       onMouseEnter={() => set(true)}
@@ -336,6 +349,8 @@ export const Application = {
     return () => window.removeEventListener("pagehide", listener);
   },
 };
+// The preview uses browser scrolling and hides the native scrollbar.
+export const Scrollbar = { setTheme() {} };
 export const Tray = { set() {} },
   platform = { os: "browser" },
   Easing = {},
