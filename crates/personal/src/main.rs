@@ -590,6 +590,7 @@ impl App {
             "engine_metadata" => {
                 let mut settings = self.machine_settings();
                 settings.kernel = required(args, "id")?;
+                self.require_engine_enabled(&settings)?;
                 connection::metadata(&settings)
             }
             "diagnose_local_engine" => self.diagnose_local_engine(&required(args, "id")?),
