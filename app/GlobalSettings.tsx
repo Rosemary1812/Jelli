@@ -162,8 +162,8 @@ export function GlobalSettings(p: { defaultAgentPermission: string; setDefaultAg
               onPress={() => { void choosePermission(choice().mode); }} />
           }</Each></View>
           <Note text={p.defaultAgentPermission === "full"
-            ? t("你和其他 Agent 新建的 Agent 都将获得完全访问权限。已有 Agent 不受影响。", "Agents you or other agents create will have full access. Existing agents are unaffected.")
-            : t("适用于你和其他 Agent 创建的新 Agent，不影响已有 Agent。", "Applies to agents created by you or other agents. Existing agents are unaffected.")} />
+            ? t("新 Agent 默认获得完全访问权限。代建时可单独指定权限，不影响已有 Agent。", "New agents get full access by default. A creating agent can request a different mode. Existing agents are unaffected.")
+            : t("代建时可单独指定权限，未指定时使用此设置。不影响已有 Agent。", "Agents can request a different mode when creating another agent. Existing agents are unaffected.")} />
         </View>
       </Scroll></If>
       <If when={s.section() === "experiments"}>

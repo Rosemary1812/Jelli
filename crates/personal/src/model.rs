@@ -612,6 +612,13 @@ impl Workspace {
             memories: a.memories.clone(),
         })
     }
+    pub fn creation_permission(&self, args: &Value) -> Result<Permission, String> {
+        match args.get("permission") {
+            None => Ok(self.default_agent_permission),
+            Some(Value::String(mode)) => Permission::parse(mode),
+            Some(_) => Err("permission 必须为 ask、auto 或 full".into()),
+        }
+    }
     pub fn create(&mut self, caller: &str, args: &Value) -> Result<Value, String> {
         self.member(caller)?.require_connection()?;
         let name = required(args, "name")?;
@@ -628,15 +635,18 @@ impl Workspace {
         settings.validate_acp()?;
         let member = Member::new(settings);
         let summary = member.summary();
-        self.insert_agent(member)?;
+        self.insert_agent_with_permission(member, self.creation_permission(args)?)?;
         self.member_mut(caller)?.link(String::new(), &summary.id, "");
         Ok(json!(summary))
     }
-    pub fn insert_agent(&mut self, mut member: Member) -> Result<(), String> {
+    pub fn insert_agent(&mut self, member: Member) -> Result<(), String> {
+        self.insert_agent_with_permission(member, self.default_agent_permission)
+    }
+    fn insert_agent_with_permission(&mut self, mut member: Member, mode: Permission) -> Result<(), String> {
         if self.members.values().any(|a| a.owner_id.is_empty() && a.settings.name == member.settings.name) {
             return Err("已有同名 Agent，请选择该身份或使用新名字".into());
         }
-        member.permission = self.default_agent_permission;
+        member.permission = mode;
         self.members.insert(member.id.clone(), member);
         Ok(())
     }
@@ -1703,6 +1713,22 @@ mod tests {
         w
     }
     #[test]
+    fn explicit_creation_permission_is_local_to_one_agent() {
+        let mut w = configured_workspace();
+        let main = w.main.clone();
+        w.default_agent_permission = Permission::Auto;
+        for mode in [Permission::Ask, Permission::Auto, Permission::Full] {
+            let agent = w.create(&main, &json!({"name":mode.label(),"permission":mode})).unwrap();
+            assert_eq!(w.member(agent["id"].as_str().unwrap()).unwrap().permission, mode);
+            assert_eq!(w.default_agent_permission, Permission::Auto);
+        }
+        for invalid in [json!(null), json!(""), json!("admin"), json!(true)] {
+            assert!(w.create(&main, &json!({"name":"invalid","permission":invalid})).is_err());
+        }
+        assert_eq!(w.members.len(), 4);
+    }
+
+    #[test]
     fn new_agent_permission_is_persistent_and_only_applies_at_insertion() {
         let mut legacy = json!(configured_workspace());
         legacy.as_object_mut().unwrap().remove("default_agent_permission");
@@ -1710,7 +1736,7 @@ mod tests {
         let main = w.main.clone();
         w.member_mut(&main).unwrap().permission = Permission::Full;
         assert_eq!(w.view(&main).unwrap().default_agent_permission, "ask");
-        let first = w.create(&main, &json!({"name":"A","permission":"full"})).unwrap();
+        let first = w.create(&main, &json!({"name":"A"})).unwrap();
         let a = first["id"].as_str().unwrap();
         w.default_agent_permission = Permission::Auto;
         let mut w: Workspace = serde_json::from_value(json!(w)).unwrap();

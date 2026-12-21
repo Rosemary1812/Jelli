@@ -106,7 +106,7 @@ impl App {
         Ok(result)
     }
     fn approve_workspace(&self, aid: &str, token: &str, method: &str, args: &Value) -> Result<Option<model::Permission>, String> {
-        let mut approved_default = None;
+        let mut approved_creation_mode = None;
         let live = || {
             self.tokens.lock().unwrap().contains_key(token)
                 && self.db.lock().unwrap().state.member(aid).is_ok_and(|a| a.status == "running")
@@ -132,8 +132,9 @@ impl App {
                 let detail = if aid == channel::COORDINATOR && method == "channel_commit" {
                     w.channel_approval_summary(args)?
                 } else if method == "agent_create" {
-                    approved_default = Some(w.default_agent_permission);
-                    let label = match w.default_agent_permission {
+                    let mode = w.creation_permission(args)?;
+                    approved_creation_mode = Some(mode);
+                    let label = match mode {
                         model::Permission::Ask => "需要确认",
                         model::Permission::Auto => "自动审批",
                         model::Permission::Full => "完全访问",
@@ -184,9 +185,9 @@ impl App {
         if status != "accept" || !live() {
             return Err("用户未授权此操作或回合已结束".into());
         }
-        Ok(approved_default)
+        Ok(approved_creation_mode)
     }
-    fn api(&self, method: &str, args: &Value, engine: Option<&str>, approved_default: Option<model::Permission>) -> Result<Value, String> {
+    fn api(&self, method: &str, args: &Value, engine: Option<&str>, approved_creation_mode: Option<model::Permission>) -> Result<Value, String> {
         let aid = engine
             .map(String::from)
             .or_else(|| {
@@ -264,7 +265,7 @@ impl App {
         } else {
             None
         };
-        let result = self.dispatch(method, args, engine, aid, approved_default);
+        let result = self.dispatch(method, args, engine, aid, approved_creation_mode);
         if let Some((agent, task)) = tool {
             let status = if result.is_ok() { "completed" } else { "failed" };
             self.db.lock().unwrap().trace.push("tool", &agent, "", &task, status, method);
@@ -272,7 +273,7 @@ impl App {
         result
     }
 
-    fn dispatch(&self, method: &str, args: &Value, engine: Option<&str>, aid: String, approved_default: Option<model::Permission>) -> Result<Value, String> {
+    fn dispatch(&self, method: &str, args: &Value, engine: Option<&str>, aid: String, approved_creation_mode: Option<model::Permission>) -> Result<Value, String> {
         let snapshot = || self.db.lock().unwrap().state.view(&aid);
         match method {
             "debug_events" => self.db.lock().unwrap().trace.command(&required(args,"action")?),
@@ -550,8 +551,12 @@ impl App {
             }
             "agent_create" => {
                 let created = self.mutate(method, args, &aid, engine, |w| {
-                    if approved_default.is_some_and(|mode| mode != w.default_agent_permission) {
-                        return Err("新 Agent 的默认权限已更改，请重新请求创建".into());
+                    if let Some(approved) = approved_creation_mode {
+                        if approved != w.creation_permission(args)? {
+                            return Err("新 Agent 的默认权限已更改，请重新请求创建".into());
+                        }
+                    } else if engine.is_some() && w.member(&aid)?.effective_permission != Some(model::Permission::Full) {
+                        return Err("当前回合权限已变化，请重新请求创建".into());
                     }
                     w.create(&aid, args)
                 })?;
@@ -1310,7 +1315,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::thread::spawn(move || {
                 let args = &request["args"];
                 let result = app.approve_workspace(&aid, &token, &method, args)
-                    .and_then(|approved_default| app.api(&method, args, Some(&aid), approved_default));
+                    .and_then(|approved_creation_mode| app.api(&method, args, Some(&aid), approved_creation_mode));
                 respond(req, result);
             });
         } else if matches!(method.as_str(),"routine_create"|"routine_set_enabled"|"routine_edit"|"routine_cancel"|"status") {

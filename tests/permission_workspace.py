@@ -59,6 +59,10 @@ def run():
             assert 'error' in engine('set_permission', mode='full')
             assert 'error' in engine('set_default_agent_permission', mode='full')
             assert rpc('snapshot')['default_agent_permission'] == 'ask'
+            for invalid in ('unknown', '', None, 1):
+                assert 'error' in engine('agent_create', name='Invalid', permission=invalid)
+                assert pending() is None
+            assert all(a['name'] != 'Invalid' for a in rpc('snapshot')['agents'])
             call = pool.submit(engine, 'agent_create', name='Changed')
             approval = until(pending, 'creation approval', 4)
             assert '需要确认' in approval['detail']
@@ -115,12 +119,20 @@ def run():
             for decision, name in [('decline', 'Denied'), ('accept', 'Accepted')]:
                 call = pool.submit(engine, 'agent_create', name=name, permission='full')
                 approval = until(pending, 'workspace approval', 4)
+                assert approval['method'] == 'workspace/agent_create'
+                assert '完全访问' in approval['detail']
+                assert 'error' in engine('approval_answer', id=approval['id'], decision='accept')
+                assert all(a['name'] != name for a in rpc('snapshot')['agents'])
+                if decision == 'accept':
+                    # A change to the fallback does not change an explicit request.
+                    rpc('set_default_agent_permission', mode='ask')
                 rpc('approval', id=approval['id'], decision=decision)
                 result = call.result()
                 assert ('result' in result) == (decision == 'accept')
                 if decision == 'accept':
-                    assert rpc('snapshot', agentId=result['result']['id'])['permission_mode'] == 'auto'
-            rpc('set_default_agent_permission', mode='ask')
+                    approved = result['result']['id']
+                    assert rpc('snapshot', agentId=approved)['permission_mode'] == 'full'
+            assert rpc('snapshot')['default_agent_permission'] == 'ask'
             call = pool.submit(engine, 'agent_create', name='Cancelled', duty='fixture')
             approval = until(pending, 'stop pending approval', 4)
             rpc('main_stop')
@@ -131,8 +143,14 @@ def run():
             rpc('main_stop')
             until(lambda: rpc('snapshot')['main_status'] == 'idle', 'stopped', 5)
             begin('full')
+            assert 'error' in engine('set_default_agent_permission', mode='full')
+            for mode in ('ask', 'auto', 'full'):
+                child = engine('agent_create', name='Explicit-' + mode, permission=mode)['result']
+                assert rpc('snapshot', agentId=child['id'])['permission_mode'] == mode
+                assert pending() is None
             assert 'result' in engine('agent_create', name='Full', duty='fixture')
             worker = next(a['id'] for a in rpc('snapshot')['agents'] if a['name'] == 'Full')
+            assert rpc('snapshot', agentId=worker)['permission_mode'] == 'ask'
             # Agent IDs supplied by a tool caller cannot switch the authenticated identity.
             assert rpc('routine_list', agentId=worker) == []
             assert engine('routine_list', agentId=worker)['result'][0]['id'] == routine_id
@@ -179,6 +197,7 @@ def run():
         with running(home) as rpc:
             assert rpc('snapshot')['default_agent_permission'] == 'auto'
             assert rpc('snapshot', agentId=manual)['permission_mode'] == 'full'
+            assert rpc('snapshot', agentId=approved)['permission_mode'] == 'full'
             restored, cancelled = rpc('routine_list')
             assert cancelled['state'] == 'cancelled'
             assert restored['id'] == routine_id and restored['enabled'] is False

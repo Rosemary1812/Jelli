@@ -275,12 +275,17 @@
   },
   {
     "name": "agent_create",
-    "description": "创建命名 Agent，权限由用户在设置中指定的默认值决定，不能自行指定。返回 id；如还要派发任务，随后调用 task_start",
+    "description": "创建命名 Agent 并返回 id。当前回合非完全访问时需用户本人批准。创建后可调用 task_start 派发任务。",
     "inputSchema": {
       "type": "object",
       "properties": {
         "name": {
           "type": "string"
+        },
+        "permission": {
+          "type": "string",
+          "enum": ["ask", "auto", "full"],
+          "description": "可选：新 Agent 的长期权限（需要确认、自动审批、完全访问）。省略时使用用户设置的默认值。"
         },
         "kernel": {
           "type": "string",
