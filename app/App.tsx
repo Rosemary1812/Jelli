@@ -7,7 +7,7 @@ import { ApprovalQueue, type Decision } from "./ApprovalCard";
 import { t, localizeError } from "./i18n";
 import { Channel } from "./Channel";
 import { scheduleSearch } from "./search-refresh";
-import { visitDestination } from "./navigation";
+import { createNavigation } from "./navigation";
 import { createThreadHistory } from "./thread-history";
 import { createDraftWriter } from "./draft-writer";
 import { createChannel } from "./channel-state";
@@ -290,6 +290,7 @@ function App(Personal: typeof native = native) {
     const page = await Personal.desktopSnapshot(id, older, anchor, cursor);
     return page ? mergePage(previous, page) : null;
   }
+  const { visitDestination, deferPolling } = createNavigation();
   const revision = () => state()?.sequence ?? 0;
   let routing = false;
   async function checkRoute() {
@@ -347,6 +348,9 @@ function App(Personal: typeof native = native) {
   async function watch() {
     if (!mounted) return;
     let delay = 32;
+    // The next wait uses the installed page's revision. Any changes during
+    // navigation wake it immediately, including after cancellation or failure.
+    if (deferPolling()) { wake = setTimeout(watch, delay); return; }
     try {
       const current = state();
       if (!current || connectionError()) {
@@ -354,8 +358,10 @@ function App(Personal: typeof native = native) {
         if (!state() || connectionError()) delay = 1000;
       } else {
         const revision = await Personal.waitForChange(current.sequence);
-        if (mounted && revision !== state()?.sequence) await refresh();
-        else if (mounted) void checkRoute();
+        if (mounted && !deferPolling()) {
+          if (revision !== state()?.sequence) await refresh();
+          else void checkRoute();
+        }
       }
     } catch (e) {
       if (mounted) connectionError.set(String(e));
@@ -373,7 +379,7 @@ function App(Personal: typeof native = native) {
   }
   void start();
   if (simulated) {
-    const timer = setInterval(() => { void refresh(); }, 350);
+    const timer = setInterval(() => { if (!deferPolling()) void refresh(); }, 350);
     cleanup(() => clearInterval(timer));
   } else {
     cleanup(() => { if (wake !== undefined) clearTimeout(wake); });
