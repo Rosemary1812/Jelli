@@ -35,7 +35,7 @@ macOS 源码开发需要 Rust stable 1.97 或更高版本和 Node。首次构建
 ```bash
 source ./scripts/rust-env
 git clone --filter=blob:none --no-checkout https://github.com/longbridge/nsh.git toolchain/nsh
-git -C toolchain/nsh checkout --detach 176d9d716c55a496c949b7ee0dac5c322fdeab71
+git -C toolchain/nsh checkout --detach 9ad495315aee23d0d1548a5e65e98abdfb9e6c23
 (cd toolchain/nsh && RUSTUP_TOOLCHAIN=stable cargo build --locked -p nsh-cli)
 ./scripts/personal run
 ```
