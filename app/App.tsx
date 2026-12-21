@@ -9,10 +9,10 @@ import { Channel } from "./Channel";
 import { createChannel } from "./channel-state";
 import { groupExchanges, peerOf } from "./exchange-groups";
 import { Exchange, ExchangeLink, type ExchangeTarget } from "./Exchange";
-import { BubbleBody, bubbleStyle } from "./ChatBubble";
+import { AgentMarkdown, BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
 import { Storage, Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
-import { Button, Dialog, Input, Popover, Scrollbar, TextView, Tooltip } from "nsh/base";
+import { Button, Dialog, Input, Popover, Scrollbar, Tooltip } from "nsh/base";
 import { currentWindow, Tray } from "nsh/desktop";
 import { Personal as native } from "personal/native";
 import { MessageRetry } from "./MessageRetry";
@@ -1105,10 +1105,10 @@ function App(Personal: typeof native = native) {
       <Text style={{ fontSize: 18, fontWeight: "600", color: c.text }}>{p.task()?.title}</Text>
       <Text style={{ fontSize: 12, color: c.muted }}>{status(p.task()?.status ?? "")} · {t(`第 ${p.task()?.revision} 轮`, `Round ${p.task()?.revision}`)}</Text>
       <View style={row}><Each of={[p.task()?.requesterId, p.task()?.assigneeId].filter((id): id is string => Boolean(id))}>{id => <Action label={agentName(id()) ?? id()} onPress={() => openAgent(id())} />}</Each></View>
-      <TextView markdown={p.task()?.goal ?? ""} selectable styles={{ root: { fontSize: 14, color: c.text } }} />
+      <AgentMarkdown text={p.task()?.goal ?? ""} size={14} />
       <If when={p.task()?.error}><Text style={{ fontSize: 13, color: "#b45147" }}>{localizeError(p.task()?.error ?? "")}</Text></If>
-      <If when={p.task()?.result}><Text style={{ fontSize: 12, color: c.muted }}>{t("执行结果", "Result")}</Text><TextView markdown={p.task()?.result ?? ""} selectable styles={{ root: { fontSize: 14, color: c.text } }} /></If>
-      <If when={p.task()?.review}><Text style={{ fontSize: 12, color: c.muted }}>{t("助手检查", "Agent review")}</Text><TextView markdown={p.task()?.review ?? ""} selectable styles={{ root: { fontSize: 14, color: c.text } }} /></If>
+      <If when={p.task()?.result}><Text style={{ fontSize: 12, color: c.muted }}>{t("执行结果", "Result")}</Text><AgentMarkdown text={p.task()?.result ?? ""} size={14} /></If>
+      <If when={p.task()?.review}><Text style={{ fontSize: 12, color: c.muted }}>{t("助手检查", "Agent review")}</Text><AgentMarkdown text={p.task()?.review ?? ""} size={14} /></If>
       <If when={canContinue()}><View style={{ gap: 8 }}>
         <Field id="task-followup-input" focus={takingInput()} label={takingInput() ? t("补充要求", "Instructions") : t("继续这件事", "Continue task")} value={followup()} onChange={v => { followup.set(v); const t = p.task(); if (t) Personal.saveDraft(`task-${t.id}`, v); }} placeholder={t("补充要求…", "Add instructions…")} />
         <Action label={takingInput() ? t("发送补充", "Send update") : t("继续执行", "Continue")} disabled={!followup().trim() || submitting()} onPress={() => { void submitFollowup(); }} />
