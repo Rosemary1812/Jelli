@@ -10,7 +10,9 @@ def check(run):
     run.connect("custom")
     other = run.rpc("agent_create", name="旁观者")["id"]
     run.rpc("set_permission", mode="full")
+    owner = run.rpc("snapshot")["main_agent_id"]
     first = run.task("first")
+    assert len({owner, first, other}) == 3
     run.wait(lambda s: s["running_session_count"] == 1 and run.marks("first"), "old engine started")
     first_turn = run.marks("first")[0]
     assert first_turn["permission"] == "full-access"
@@ -35,10 +37,10 @@ def check(run):
     assert revision == dict(first_turn, permission="ask")
     assert not (new_engine / "delivery.jsonl").exists()
     delivery, = run.rpc("snapshot")["received_files"]
-    assert (delivery["role"], delivery["related_task_id"], delivery["related_agent_id"]) == ("assistant", first, first)
+    assert (delivery["role"], delivery["related_task_id"], delivery["related_agent_id"]) == ("assistant", first, owner)
     content, = delivery["content"]
     file, = json.loads(content["data"])["files"]
-    assert content["agent_id"] == first and file["name"] == "交付说明.md"
+    assert content["agent_id"] == owner and file["name"] == "交付说明.md"
     assert Path(file["path"]).read_text() == "来自独立后台任务"
     assert not run.rpc("snapshot", agentId=other)["received_files"]
 
