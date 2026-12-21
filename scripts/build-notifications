@@ -6,4 +6,4 @@ swiftc "$(dirname "$0")/../notifications/main.swift" -o "$dest/Contents/MacOS/Re
 cat >"$dest/Contents/Info.plist" <<'PLIST'
 { CFBundleIdentifier="local.tidepool.reminders"; CFBundleName="Jelli Reminders"; CFBundleExecutable="Reminders"; CFBundlePackageType="APPL"; CFBundleVersion="1"; LSUIElement=1; }
 PLIST
-codesign --force --sign "${TIDEPOOL_SIGN_IDENTITY:--}" "$dest"
+codesign --force --sign "${JELLI_SIGN_IDENTITY:-${TIDEPOOL_SIGN_IDENTITY:--}}" "$dest"

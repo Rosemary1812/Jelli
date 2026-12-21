@@ -1,9 +1,9 @@
 import { t } from "./i18n";
-import type { Personal } from "personal/native";
+import type { Jelli } from "jelli/native";
 import { readFileGroup, type MediaFile } from "./media-data";
 import { timestamp } from "./sidebar-dates";
 
-export type LibraryState = Awaited<ReturnType<typeof Personal.snapshot>>;
+export type LibraryState = Awaited<ReturnType<typeof Jelli.snapshot>>;
 type Message = LibraryState["messages"][number];
 type Direction = "收到" | "交付";
 export type PullRequest = { url: string; title: string; repo: string; number: string };

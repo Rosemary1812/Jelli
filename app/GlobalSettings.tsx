@@ -1,6 +1,6 @@
 import { permissionChoices } from "./permissions";
 import { language, localizeError, t, type Language } from "./i18n";
-import type { Personal } from "personal/native";
+import type { Jelli } from "jelli/native";
 import { DeveloperSettings, type createDeveloperTools } from "./DeveloperTools";
 import { Scroll, setColorScheme, signal, Storage, Text, View } from "nsh";
 import { Button, Dialog } from "nsh/base";
@@ -90,7 +90,7 @@ export function createGlobalSettings(simulated = false) {
   };
 }
 
-export function GlobalSettings(p: { defaultAgentPermission: string; setDefaultAgentPermission: (mode: string) => Promise<void>; channelEnabled: boolean; setChannelEnabled: (enabled: boolean) => Promise<void>; client: typeof Personal; developer: ReturnType<typeof createDeveloperTools>; settings: ReturnType<typeof createGlobalSettings>; viewport: { width: number; height: number } }) {
+export function GlobalSettings(p: { defaultAgentPermission: string; setDefaultAgentPermission: (mode: string) => Promise<void>; channelEnabled: boolean; setChannelEnabled: (enabled: boolean) => Promise<void>; client: typeof Jelli; developer: ReturnType<typeof createDeveloperTools>; settings: ReturnType<typeof createGlobalSettings>; viewport: { width: number; height: number } }) {
   const s = p.settings;
   const savingPermission = signal(false);
   async function choosePermission(mode: string) {

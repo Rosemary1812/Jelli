@@ -2,16 +2,16 @@ import { t, localizeError } from "./i18n";
 import { cleanup, computed, reduceMotion, Scroll, type ScrollRef, signal, Text, View } from "nsh";
 import { AgentMark } from "./AgentMark";
 import { Button } from "nsh/base";
-import type { Personal } from "personal/native";
+import type { Jelli } from "jelli/native";
 import { c, row } from "./palette";
 import { Note, SettingButton, SettingField, SettingSwitch } from "./SettingsControls";
 
-type LocalEngine = Awaited<ReturnType<typeof Personal.localEngines>>[number];
+type LocalEngine = Awaited<ReturnType<typeof Jelli.localEngines>>[number];
 type Diagnosis = { kind: "running" } | { kind: "success" } | { kind: "failed"; reason: string };
-type Metadata = Awaited<ReturnType<typeof Personal.engineMetadata>>;
+type Metadata = Awaited<ReturnType<typeof Jelli.engineMetadata>>;
 type Page = { kind: "list" } | { kind: "add" } | { kind: "edit"; engine?: LocalEngine };
 
-function EngineForm(p: { client: typeof Personal; engine?: LocalEngine; cancel: () => void; saved: (id: string) => void }) {
+function EngineForm(p: { client: typeof Jelli; engine?: LocalEngine; cancel: () => void; saved: (id: string) => void }) {
   const name = signal(p.engine?.name ?? ""), command = signal(p.engine?.command ?? "");
   const args = signal(JSON.stringify(p.engine?.args ?? [])), model = signal(p.engine?.model ?? "");
   const error = signal(""), saving = signal(false);
@@ -42,7 +42,7 @@ function EngineForm(p: { client: typeof Personal; engine?: LocalEngine; cancel: 
   </Scroll>;
 }
 
-export function LocalEngines(p: { client: typeof Personal }) {
+export function LocalEngines(p: { client: typeof Jelli }) {
   const engines = signal<LocalEngine[]>([]), page = signal<Page>({ kind: "list" });
   const selectedId = signal(""), expanded = signal(false), error = signal("");
   const scanning = signal(false), changing = signal(""), metadata = signal<Record<string, Metadata>>({});

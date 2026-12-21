@@ -4,11 +4,10 @@ import json, os, pathlib, subprocess, time, urllib.request, uuid
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HOME = ROOT / '.local' / ('acceptance-' + time.strftime('%Y%m%d-%H%M%S'))
 HOME.mkdir(parents=True)
-env = dict(os.environ, PERSONAL_HOME=str(HOME), PERSONAL_EXTENSION=str(ROOT/'extensions/coordinator.mjs'))
-env['PATH'] = '/Users/lulingxi/.local/share/fnm/node-versions/v22.23.2/installation/bin:' + env['PATH']
-subprocess.check_call([str(ROOT/'target/debug/personal-daemon'), 'use-codex-login'],env=env)
+env = dict(os.environ, JELLI_HOME=str(HOME), JELLI_EXTENSION=str(ROOT/'extensions/coordinator.mjs'))
+subprocess.check_call([str(ROOT/'target/debug/jelli-daemon'), 'use-codex-login'],env=env)
 log = open(HOME/'daemon.log','w')
-process = subprocess.Popen([str(ROOT/'target/debug/personal-daemon')],env=env,stdout=log,stderr=log)
+process = subprocess.Popen([str(ROOT/'target/debug/jelli-daemon')],env=env,stdout=log,stderr=log)
 def rpc(method,args=None):
     endpoint=json.loads((HOME/'endpoint.json').read_text())
     req=urllib.request.Request('http://'+endpoint['address']+'/rpc',data=json.dumps({'method':method,'args':args or {}}).encode(),headers={'Authorization':'Bearer '+endpoint['token'],'Content-Type':'application/json'})
@@ -30,8 +29,8 @@ try:
         time.sleep(.1)
     state=rpc('snapshot');session=state['pi_session'];settings=state['settings'];settings.update(provider='openai-codex',model='gpt-6.1-terra');rpc('settings',settings)
     wait(lambda s:s['main_status']=='idle',30)
-    greeting=chat('只回复 PERSONAL_CONNECTED。')
-    state=wait(lambda s:any(m['role']=='assistant' and 'PERSONAL_CONNECTED' in m['text'] for m in s['messages']) and s['main_status']=='idle')
+    greeting=chat('只回复 JELLI_CONNECTED。')
+    state=wait(lambda s:any(m['role']=='assistant' and 'JELLI_CONNECTED' in m['text'] for m in s['messages']) and s['main_status']=='idle')
     print('PASS Pi real prompt and settled',flush=True)
     workspace=pathlib.Path(settings['workspace'])
     (workspace/'calculator.py').write_text('def add(a, b):\n    return a - b\n')
@@ -57,7 +56,7 @@ try:
     assert len([m for m in rpc('snapshot')['messages'] if m['id']==reply_id])==1
     print('PASS quote relation and send deduplication',flush=True)
     rpc('daemon_exit');process.wait(timeout=5)
-    process=subprocess.Popen([str(ROOT/'target/debug/personal-daemon')],env=env,stdout=log,stderr=log)
+    process=subprocess.Popen([str(ROOT/'target/debug/jelli-daemon')],env=env,stdout=log,stderr=log)
     time.sleep(1)
     state=wait(lambda s:s['main_status']=='idle',30)
     assert state['pi_session']==session and len(state['tasks'])==1 and len(state['memories'])==1

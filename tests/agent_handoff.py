@@ -11,7 +11,7 @@ from agent_workspace import DAEMON, ROOT, connect_assistant, until
 
 def main():
     home = Path(tempfile.mkdtemp(prefix="handoff-", dir=ROOT / ".local"))
-    env = dict(os.environ, PERSONAL_HOME=str(home))
+    env = dict(os.environ, JELLI_HOME=str(home))
     print(home, flush=True)
     with (home / "daemon.log").open("w") as log:
         daemon = subprocess.Popen([DAEMON], env=env, stdout=log, stderr=log)

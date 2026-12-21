@@ -47,7 +47,7 @@ const errors: Record<string, string> = {
   "内核连接中断，请检查启动参数和登录状态": "Connection lost. Check the launch options and sign-in status.",
   "内核未确认所选权限，本轮未发送": "The engine did not confirm permissions. Message not sent.",
   "后台尚未就绪，请稍后重试启动。": "The service is still starting. Try again shortly.",
-  "找不到本地后台，请使用 scripts/personal run 启动开发版。": "Local service missing. Use scripts/personal run to start the development build.",
+  "找不到本地后台，请使用 scripts/dev run 启动开发版。": "Local service missing. Use scripts/dev run to start the development build.",
   "Pi 未就绪，请检查本地模型配置": "Pi is not ready. Check your local model settings.",
   "不支持的内核": "Unsupported engine",
   "引擎已停用，请在「设置 → 本机引擎」中重新启用，或为此 Agent 切换引擎": "Engine disabled. Enable it under Settings → Local engines or switch this agent to another engine.",

@@ -2,24 +2,45 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 prefix="${PREFIX:-$HOME/.local}"
-dest="$prefix/lib/tidepool"
-bin="$prefix/bin/tidepool"
+dest="$prefix/lib/jelli"
+bin="$prefix/bin/jelli"
+legacy="$prefix/lib/tidepool"
+alias_bin="$prefix/bin/tidepool"
+
+# Only manage links created by this installer or its predecessor.
 if [[ -e "$bin" || -L "$bin" ]]; then
-  [[ "$(readlink "$bin" || true)" == "$dest/scripts/tidepool" ]] || { echo "Refusing to replace $bin" >&2; exit 1; }
+  [[ "$(readlink "$bin" || true)" == "$dest/scripts/jelli" ]] || { echo "Refusing to replace $bin" >&2; exit 1; }
 fi
-if [[ -e "$dest" && ! -f "$dest/.cli-install" ]]; then exit 1; fi
+if [[ -L "$dest" || ( -e "$dest" && ! -f "$dest/.cli-install" ) ]]; then
+  echo "Refusing to replace $dest" >&2
+  exit 1
+fi
+alias_target="$(readlink "$alias_bin" || true)"
 if [[ "${1:-}" == uninstall ]]; then
   rm -f "$bin"
   rm -rf "$dest"
+  if [[ "$alias_target" == "$dest/scripts/jelli" ]]; then rm -f "$alias_bin"; fi
+  if [[ -f "$legacy/.cli-install" && ! -L "$legacy" ]]; then
+    if [[ "$alias_target" == "$legacy/scripts/tidepool" ]]; then rm -f "$alias_bin"; fi
+    rm -rf "$legacy"
+  fi
   exit
 fi
-cargo build --locked -p personal --bin personal-daemon
+source scripts/toolchain.sh
+cargo build --locked -p jelli --bin jelli-daemon
 mkdir -p "$dest"/{scripts,extensions} "$prefix/bin"
 touch "$dest/.cli-install"
 if [[ "$(uname)" == Darwin ]]; then scripts/build-notifications "$dest"; fi
-install target/debug/personal-daemon "$dest/personal-daemon"
-install scripts/tidepool "$dest/scripts/tidepool"
+install target/debug/jelli-daemon "$dest/jelli-daemon"
+install scripts/jelli "$dest/scripts/jelli"
 cp extensions/{tools.json,coordinator.mjs} "$dest/extensions/"
-rm -rf "$dest/engines"
-rm -rf "$dest/rules"
-ln -sfn "$dest/scripts/tidepool" "$bin"
+ln -sfn "$dest/scripts/jelli" "$bin"
+if [[ "$alias_target" == "$legacy/scripts/tidepool" && -f "$legacy/.cli-install" && ! -L "$legacy" ]]; then
+  # Saved login commands may still call the old daemon by absolute path.
+  ln -sfn "$dest/jelli-daemon" "$legacy/personal-daemon"
+  ln -sfn "$dest/scripts/jelli" "$alias_bin"
+elif [[ ! -e "$alias_bin" && ! -L "$alias_bin" ]]; then
+  ln -s "$dest/scripts/jelli" "$alias_bin"
+elif [[ "$alias_target" != "$dest/scripts/jelli" ]]; then
+  echo "Leaving unrelated $alias_bin untouched" >&2
+fi

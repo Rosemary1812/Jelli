@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from local_setup import ROOT, rejected, running
 
-PRESETS = json.loads((ROOT / 'crates/personal/src/engine/presets.json').read_text())
+PRESETS = json.loads((ROOT / 'crates/jelli/src/engine/presets.json').read_text())
 
 
 def fixture(home, kernel, args):
@@ -58,7 +58,7 @@ def test_catalog():
             cmd = shlex.join([sys.executable, str(Path(__file__).resolve()), folder, kernel])
             cli.write_text('#!/bin/sh\nexec ' + cmd + ' "$@"\n')
             cli.chmod(0o700)
-            env['PERSONAL_' + kernel.upper()] = str(cli)
+            env['JELLI_' + kernel.upper()] = str(cli)
 
         def starts():
             return (home / 'starts').read_text().splitlines()

@@ -36,7 +36,7 @@
 
 **升级已有工作区前，请先备份整个数据目录。** 等任务结束，退出所有连接到该目录的客户端，在旧版代码目录中用原来的 `PERSONAL_HOME` 运行 `./scripts/personal rpc daemon_exit`，确认后台已退出后再复制目录。未设置该变量时，开发数据在当前工作树的 `.local/workspace-data`。
 
-首次启动时，协议 20 的后台会在 SQLite 事务中把旧工作区按消息、成员、任务和请求回执分别保存。迁移中断可用同一版本重试。迁移后的旧格式视图只供读取。回退前先保留升级后的完整目录，再用旧版打开升级前备份的副本。回退的副本不会包含升级后的新消息。
+首次启动时，协议 21 的后台会在 SQLite 事务中把旧工作区按消息、成员、任务和请求回执分别保存。迁移中断可用同一版本重试。迁移后的旧格式视图只供读取。回退前先保留升级后的完整目录，再用旧版打开升级前备份的副本。回退的副本不会包含升级后的新消息。
 
 macOS 源码开发需要 Rust stable 1.97 或更高版本和 Node。首次构建时，在工作树内检出 NSH 0.10.1 的固定提交并编译 CLI。已有共享目录或软链接时，请先确认它指向同一提交，避免切换其他项目的工具链。
 
@@ -45,27 +45,31 @@ source ./scripts/rust-env
 git clone --filter=blob:none --no-checkout https://github.com/longbridge/nsh.git toolchain/nsh
 git -C toolchain/nsh checkout --detach b799cb02bf7b01ffec81b2d2df6b42fee56f9b74
 (cd toolchain/nsh && RUSTUP_TOOLCHAIN=stable cargo build --locked -p nsh-cli)
-./scripts/personal run
+./scripts/dev run
 ```
 
 开发启动会构建 Rust 后台，再打开 NSH 原生客户端。脚本与界面测试默认使用 `toolchain/nsh/target/debug/nsh`。也可以通过 `NSH_BIN` 指定同一检出版本编译的 CLI。
 
-开发和预览脚本沿用 `PATH`、`CARGO_HOME` 和 `RUSTUP_HOME`，默认选择 stable 工具链。需要为本项目单独指定 Rust 目录时，可设置 `PERSONAL_CARGO_HOME` 和 `PERSONAL_RUSTUP_HOME`，它们优先于对应的标准变量。
+开发和预览脚本沿用 `PATH`、`CARGO_HOME` 和 `RUSTUP_HOME`，默认选择 stable 工具链。需要为本项目单独指定 Rust 目录时，可设置 `JELLI_CARGO_HOME` 和 `JELLI_RUSTUP_HOME`，它们优先于对应的标准变量。若系统找不到 Cargo，且共享目录下有 `cargo/bin/cargo` 和 `rustup/`，可用 `git config --local jelli.rustTools /path/to/tools` 让本仓库的各工作树复用它们。
 
 Python 3 仅用于部分测试与头像预览构建。打包客户端、后台与命令行不需要安装 Python 或 Node。请按所选 Agent CLI 的要求安装依赖并完成登录或模型配置。
 
-开发数据默认保存在当前工作树的 `.local/workspace-data`，可用 `PERSONAL_HOME` 覆盖。不同数据目录可以分别运行。切换聊天保留独立草稿；切换内核保留 Agent 身份和事项，原生引擎会话按内核绑定。关闭客户端窗口后后台继续工作。停止任务、退出空闲后台可通过同一数据目录运行：
+新安装的桌面版和 CLI 使用 `~/Library/Application Support/Jelli/jelli.sqlite`。若新目录没有数据库而旧目录 `PersonalNSH` 中有数据库，会继续使用旧目录。每个工作区优先打开 `jelli.sqlite`，不存在时沿用 `personal.sqlite`。程序不会搬移或合并数据库。两边都有数据时，可用 `JELLI_HOME` 或 CLI 的 `--workspace` 选择目录。应用和提醒的 macOS 标识保持不变。
+
+原有 `PERSONAL_HOME` 等配置仍生效，同名的 `JELLI_*` 优先。旧入口 `scripts/personal`、`scripts/tidepool` 分别转到 `scripts/dev`、`scripts/jelli`。重新安装 CLI 后可继续使用受安装器管理的 `tidepool` 命令。新 MCP 配置由 `jelli mcp-config` 生成，旧的绝对路径若指向已移除的构建产物，需要重新生成配置。
+
+开发数据默认保存在当前工作树的 `.local/workspace-data`，可用 `JELLI_HOME` 覆盖。不同数据目录可以分别运行。切换聊天保留独立草稿；切换内核保留 Agent 身份和事项，原生引擎会话按内核绑定。关闭客户端窗口后后台继续工作。停止任务、退出空闲后台可通过同一数据目录运行：
 
 ```sh
-./scripts/personal rpc shutdown
-./scripts/personal rpc daemon_exit
+./scripts/dev rpc shutdown
+./scripts/dev rpc daemon_exit
 ```
 
 ## 内核与登录
 
 Pi 使用自己的 RPC、提供方配置与扩展。Claude Code 使用 stream-json 和 MCP，Codex 使用 app-server 和动态工具。先在终端确认对应 CLI 能完成一次对话。
 
-使用已有 Codex 登录时，在目标数据目录执行 `PERSONAL_HOME="/path/to/data" ./scripts/personal use-codex-login`，然后在 Pi 里选择 `openai-codex`。该命令会为水母私有的 Pi 配置指定登录助手。令牌按需读取，过期前一分钟内会提示刷新。已有的水母 Python 登录命令会在新版后台启动时自动升级，保留其他提供方和自定义登录命令。详见[运行时与升级验收](docs/runtime.md)。
+使用已有 Codex 登录时，在目标数据目录执行 `JELLI_HOME="/path/to/data" ./scripts/dev use-codex-login`，然后在 Pi 里选择 `openai-codex`。该命令会为水母私有的 Pi 配置指定登录助手。令牌按需读取，过期前一分钟内会提示刷新。已有的水母 Python 登录命令会在新版后台启动时自动升级，保留其他提供方和自定义登录命令。详见[运行时与升级验收](docs/runtime.md)。
 
 以下命令使用 ACP v1 的标准输入输出。Jelli 将当前工作目录及委派工具的 MCP 服务传入会话。每个命令均可用自定义 ACP 配置覆盖，参数字段填写 JSON 字符串数组，例如 `["--acp"]`。自定义程序以当前用户身份运行。使用可信的本地程序。
 
@@ -100,7 +104,7 @@ Pi 使用自己的 RPC、提供方配置与扩展。Claude Code 使用 stream-js
 
 ```sh
 source ./scripts/rust-env
-cargo build --locked --release -p personal
+cargo build --locked --release -p jelli
 python3 tests/performance.py --counts 100 1000 10000 --repeats 31
 python3 tests/performance.py --startup --counts 100 10000 --repeats 10
 python3 tests/performance.py --thread --counts 10000 --repeats 31
@@ -108,12 +112,12 @@ python3 tests/performance.py --agents 8 --exchanges --counts 1000 --repeats 31
 python3 tests/performance.py --receipts 5000 --counts 120 --repeats 31
 ```
 
-浏览器里的 15 个交互场景见[水族馆预览工程](examples/preview/README.md)。它直接编译当前工作树的前端，用示例数据运行，无需启动原生后台或连接模型。
+浏览器里的 15 个交互场景见[水母预览工程](examples/preview/README.md)。它直接编译当前工作树的前端，用示例数据运行，无需启动原生后台或连接模型。
 
 ```sh
-./scripts/personal check
-./scripts/personal test
-cargo build -p personal
+./scripts/dev check
+./scripts/dev test
+cargo build -p jelli
 node --test rules/tests/records-review.mjs
 python3 tests/connection.py
 python3 tests/recovery.py
@@ -121,10 +125,10 @@ python3 tests/permission_workspace.py
 python3 tests/cli.py
 python3 tests/local_setup.py
 python3 tests/onboarding_ui.py
-./scripts/personal avatar-test
-./scripts/personal acp-test
-./scripts/personal acp-test --ui
-./scripts/personal acp-test --ui --target macos
+./scripts/dev avatar-test
+./scripts/dev acp-test
+./scripts/dev acp-test --ui
+./scripts/dev acp-test --ui --target macos
 python3 tests/agent_workspace.py --primary claude --worker codex
 python3 tests/agent_handoff.py
 python3 tests/agent_chain.py
@@ -134,9 +138,9 @@ python3 tests/parallel_ui.py
 
 这些预设提供 ACP 启动配置，不代表每个 CLI 的全部功能都已支持或经过真实账号验证。需要客户端文件或终端 API 的功能暂不支持。
 
-首次设置测试使用临时数据库和本地 ACP 测试程序，覆盖连接、起名、查看旧聊天和迁移后的恢复。ACP 协议测试使用本地子进程替身。加 `--ui` 会用 NSH 操作自定义 ACP 设置和授权按钮。用已登录的 Devin、Claude 做桌面验收时，在独立的 `PERSONAL_HOME` 下启动后台，再用同一环境运行 `"${NSH_BIN:-./toolchain/nsh/target/debug/nsh}" test app/AcpLive.test.tsx --target macos`。
+首次设置测试使用临时数据库和本地 ACP 测试程序，覆盖连接、起名、查看旧聊天和迁移后的恢复。ACP 协议测试使用本地子进程替身。加 `--ui` 会用 NSH 操作自定义 ACP 设置和授权按钮。用已登录的 Devin、Claude 做桌面验收时，在独立的 `JELLI_HOME` 下启动后台，再用同一环境运行 `"${NSH_BIN:-./toolchain/nsh/target/debug/nsh}" test app/AcpLive.test.tsx --target macos`。
 
-真实引擎测试使用临时工作目录并消耗模型额度。委派测试核查执行者写出的文件、审阅结果、身份与重启后的事项。内核交接测试在执行者工作时切换委托方内核，核对投递次数。测试前运行一次开发启动，或运行 `cargo build -p personal` 构建后台。
+真实引擎测试使用临时工作目录并消耗模型额度。委派测试核查执行者写出的文件、审阅结果、身份与重启后的事项。内核交接测试在执行者工作时切换委托方内核，核对投递次数。测试前运行一次开发启动，或运行 `cargo build -p jelli` 构建后台。
 
 早期 Pi 主助手预览的记录仍在 docs 中；当前分支使用新的工作空间数据结构。开发验收以本分支的代码和实测记录为准。
 
@@ -144,55 +148,55 @@ python3 tests/parallel_ui.py
 
 ## 命令行和定时任务
 
-按上文准备工具链后执行 `scripts/install-cli`，默认安装到 `~/.local/bin/tidepool`。可用 `PREFIX` 指定其他安装目录。卸载时用同一前缀执行 `scripts/install-cli uninstall`，工作区数据保留。macOS 需要 Swift 编译通知组件，可通过 `TIDEPOOL_SIGN_IDENTITY` 指定签名身份。
+按上文准备工具链后执行 `scripts/install-cli`，默认安装到 `~/.local/bin/jelli`。可用 `PREFIX` 指定其他安装目录。卸载时用同一前缀执行 `scripts/install-cli uninstall`，工作区数据保留。macOS 需要 Swift 编译通知组件，可通过 `JELLI_SIGN_IDENTITY` 指定签名身份。
 
-`--workspace` 选择后台数据目录，与桌面的 `PERSONAL_HOME` 一致。默认使用打包客户端的数据目录。开发版请显式指定。助手的项目目录用 `agents edit ID --directory PATH` 设置。CLI 会连接或启动对应后台。
+`--workspace` 选择后台数据目录，与桌面的 `JELLI_HOME` 一致。默认使用打包客户端的数据目录。开发版请显式指定。助手的项目目录用 `agents edit ID --directory PATH` 设置。CLI 会连接或启动对应后台。
 
 ```sh
-tidepool doctor --json
-tidepool agents create --name 小满 --kernel grok
-tidepool agents list
-tidepool agents show "$agent"
-tidepool agents edit "$agent" --name 小满
-tidepool sessions start --agent "$agent" '帮我列出今天的安排'
-tidepool sessions list
-tidepool sessions send "$session" '按时间排序'
-tidepool sessions read "$session" --after 0
-tidepool sessions wait "$session" --timeout 120
-tidepool sessions stop "$session"
+jelli doctor --json
+jelli agents create --name 小满 --kernel grok
+jelli agents list
+jelli agents show "$agent"
+jelli agents edit "$agent" --name 小满
+jelli sessions start --agent "$agent" '帮我列出今天的安排'
+jelli sessions list
+jelli sessions send "$session" '按时间排序'
+jelli sessions read "$session" --after 0
+jelli sessions wait "$session" --timeout 120
+jelli sessions stop "$session"
 ```
 
 首次创建会验证本地内核连接。每个助手使用当前聊天会话，`start` 返回其 `session_id`，可附首条消息。切换内核后请重新查询会话。读取返回的 `cursor` 可作为下次的 `--after`，仍在更新的消息会再次返回，可按消息 ID 覆盖。停止仅针对指定会话，委派使用以下独立指令。
 
 ```sh
-tidepool tasks start --agent "$agent" --target "$worker" --title 核对 --goal '列出计算过程'
-tidepool tasks list
-tidepool tasks continue "$task" --goal '保留两位小数'
-tidepool tasks read "$task"
-tidepool tasks review "$task" --revision "$revision" --turn "$turn" --accept --summary '已核对' --evidence "$evidence"
-tidepool tasks stop "$other_task"
-tidepool events list --task "$task" --after 0
-tidepool events watch --session "$session" --timeout 60 --json
+jelli tasks start --agent "$agent" --target "$worker" --title 核对 --goal '列出计算过程'
+jelli tasks list
+jelli tasks continue "$task" --goal '保留两位小数'
+jelli tasks read "$task"
+jelli tasks review "$task" --revision "$revision" --turn "$turn" --accept --summary '已核对' --evidence "$evidence"
+jelli tasks stop "$other_task"
+jelli events list --task "$task" --after 0
+jelli events watch --session "$session" --timeout 60 --json
 ```
 
 审阅需匹配报告的 `revision` 和 `turn`。有疑问可把 `--accept` 换为 `--question '待核查的问题'`。事件按游标分页，支持 `--session`、`--task`、`--schedule`。
 
 ```sh
-tidepool schedules create --in 30m --prompt 提醒我晒衣服 --request-id laundry-001
-tidepool schedules create --daily 09:00 --prompt 整理新闻
-tidepool schedules create --weekly 09:00 --weekdays 1,2,3,4,5 --timezone Asia/Shanghai --mode standalone --prompt 提醒我查看邮件
-tidepool schedules list --json
-tidepool schedules show "$id"
-tidepool schedules edit "$id" --at '2030-01-02T16:30:00+08:00' --version 1
-tidepool schedules test "$id"
-tidepool schedules pause "$recurring"
-tidepool schedules resume "$recurring"
-tidepool schedules history "$id"
-tidepool schedules cancel "$id"
+jelli schedules create --in 30m --prompt 提醒我晒衣服 --request-id laundry-001
+jelli schedules create --daily 09:00 --prompt 整理新闻
+jelli schedules create --weekly 09:00 --weekdays 1,2,3,4,5 --timezone Asia/Shanghai --mode standalone --prompt 提醒我查看邮件
+jelli schedules list --json
+jelli schedules show "$id"
+jelli schedules edit "$id" --at '2030-01-02T16:30:00+08:00' --version 1
+jelli schedules test "$id"
+jelli schedules pause "$recurring"
+jelli schedules resume "$recurring"
+jelli schedules history "$id"
+jelli schedules cancel "$id"
 ```
 
 `test` 只读取计划。所有计划均由助手到点执行。默认 `heartbeat` 在原对话排队，`--mode standalone` 每次新开内核上下文并把结果带回。CLI 原样保存 `--prompt`。后台离线时一次性任务在 24 小时内补跑一次，周期任务超过 60 秒的调度宽限期就跳过，按原时区继续。仅在确认未提交时最多重试两次。系统通知依赖打包的通知助手和用户授权，已投递通知无法撤回。
 
 写操作可用 `--request-id` 重试同一请求。按命令加 `--help` 查看选项，`--json` 输出紧凑 JSON。退出码 0 表示命令成功，1 表示操作失败，2 表示参数解析失败，124 表示等待超时。会话和任务的执行结果请以返回状态为准。
 
-`tidepool mcp-config` 输出 stdio 配置，需要从活动回合继承临时凭据。没有凭据会拒绝启动 MCP。受限内核调用 CLI 时沿用回合身份或拒绝调用。桌面和普通终端使用本机用户权限，同一操作系统账户内的任意程序仍可能读取本地数据。运行不可信程序需要另外隔离系统账户或文件访问权限。
+`jelli mcp-config` 输出 stdio 配置，需要从活动回合继承临时凭据。没有凭据会拒绝启动 MCP。受限内核调用 CLI 时沿用回合身份或拒绝调用。桌面和普通终端使用本机用户权限，同一操作系统账户内的任意程序仍可能读取本地数据。运行不可信程序需要另外隔离系统账户或文件访问权限。

@@ -76,7 +76,7 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         let client = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         if client.pathExtension == "app" {
             let config = NSWorkspace.OpenConfiguration()
-            config.environment = ["PERSONAL_HOME":home]
+            config.environment = ["JELLI_HOME":home]
             NSWorkspace.shared.openApplication(at: client, configuration: config)
         }
     }

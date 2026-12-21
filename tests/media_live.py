@@ -10,8 +10,8 @@ source=home/'sample.gif';source.write_bytes(base64.b64decode('R0lGODlhAQABAIAAAA
 with wave.open(str(home/'sample.wav'),'wb') as audio:
  audio.setparams((1,2,8000,0,'NONE','not compressed'));audio.writeframes(b'\0\0'*8000)
 (home/'report.txt').write_text('Jelli persistent presentation acceptance\n')
-env=dict(os.environ,PERSONAL_HOME=str(home),PERSONAL_EXTENSION=str(ROOT/'extensions/coordinator.mjs'))
-binary=str(ROOT/'target/debug/personal-daemon');log=(home/'daemon.log').open('a')
+env=dict(os.environ,JELLI_HOME=str(home),JELLI_EXTENSION=str(ROOT/'extensions/coordinator.mjs'))
+binary=str(ROOT/'target/debug/jelli-daemon');log=(home/'daemon.log').open('a')
 def boot():
  (home/'endpoint.json').unlink(missing_ok=True)
  p=subprocess.Popen([binary],env=env,stdout=log,stderr=log)

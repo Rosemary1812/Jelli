@@ -18,7 +18,7 @@ def test():
         connect_assistant(rpc, custom(rpc("snapshot")["settings"]), "例行验收")
         plan = rpc("routine_create", title="每周提醒", prompt="检查日程", frequency="weekly",
                    weekdays=[1], time="08:35", timezone="Asia/Shanghai")
-        env = {**os.environ, "PERSONAL_HOME": folder, "PERSONAL_DAEMON": str(DAEMON)}
+        env = {**os.environ, "JELLI_HOME": folder, "JELLI_DAEMON": str(DAEMON)}
         with ThreadPoolExecutor(max_workers=1) as pool:
             ui = pool.submit(subprocess.run, [cli, "test", "app/RoutineRecovery.test.tsx", "--target", "macos"],
                              cwd=ROOT, env=env, check=True, timeout=NATIVE_BUILD_AND_TEST_TIMEOUT)

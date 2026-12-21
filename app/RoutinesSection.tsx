@@ -1,11 +1,11 @@
 import { t, localizeError } from "./i18n";
 import { Canvas, Scroll, computed, Path2D, signal, Text, View } from "nsh";
 import { Button, Dialog, Input, Switch } from "nsh/base";
-import type { Personal } from "personal/native";
+import type { Jelli } from "jelli/native";
 import { c, dark, profile, row } from "./palette";
 import { dayLabel, clockTime } from "./sidebar-dates";
 
-type Snapshot = Awaited<ReturnType<typeof Personal.snapshot>>;
+type Snapshot = Awaited<ReturnType<typeof Jelli.snapshot>>;
 type Routine = Snapshot["routines"][number];
 const clock = new Path2D("M10 3a7 7 0 1 0 .01 0 M10 6.5V10H6.5");
 const weekdays = ["", "一", "二", "三", "四", "五", "六", "日"];
@@ -57,7 +57,7 @@ function Link(p: { label: string; press: () => void; danger?: boolean }) {
 
 type Size = { width: number; height: number };
 
-export function RoutinesSection(p: { client: typeof Personal; viewport: Size; snapshot: () => Snapshot | null; refresh: () => Promise<void> }) {
+export function RoutinesSection(p: { client: typeof Jelli; viewport: Size; snapshot: () => Snapshot | null; refresh: () => Promise<void> }) {
   const expanded = signal(false), selected = signal("");
   const routines = computed(() => (p.snapshot()?.routines ?? [])
     .filter(r => !ended(r))
@@ -83,7 +83,7 @@ export function RoutinesSection(p: { client: typeof Personal; viewport: Size; sn
   </View>;
 }
 
-function RoutineRow(p: { client: typeof Personal; viewport: Size; routine: () => Routine; refresh: () => Promise<void>; open: boolean; select: () => void }) {
+function RoutineRow(p: { client: typeof Jelli; viewport: Size; routine: () => Routine; refresh: () => Promise<void>; open: boolean; select: () => void }) {
   const r = p.routine;
   const editing = signal(false);
   const saving = signal(false), error = signal(""), draft = signal(""), version = signal(0), confirm = signal(false);

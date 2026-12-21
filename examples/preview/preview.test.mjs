@@ -210,7 +210,7 @@ test("workspace, settings and onboarding", async (t) => {
   await press(id(settings, "debug-switch"));
   await press(settings.getByLabel("打开开发者工具"));
   await id(settings, "developer-panel").waitFor();
-  await press(settings.getByText("× 关闭 水族馆 · 开发者工具"));
+  await press(settings.getByText("× 关闭 水母 · 开发者工具"));
   if (!p) return;
   await p.click("#compare");
   assert.equal(await p.locator("article:visible").count(), 15);
@@ -223,7 +223,7 @@ test("workspace, settings and onboarding", async (t) => {
   );
 });
 
-test("Tidepool attachment menu selects or dismisses inside the board", async (t) => {
+test("Jelli attachment menu selects or dismisses inside the board", async (t) => {
   const {
     page,
     scenes: [frame],

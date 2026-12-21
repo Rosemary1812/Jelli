@@ -1,6 +1,6 @@
-# Personal preview architecture
+# Jelli preview architecture
 
-The app keeps Wuu Personal's single conversation, centered identity, avatar task panel, bottom composer, and quote reply dialog. The design reference is Wuu `a8515b245`; the installed Wuu client was also inspected read-only. The avatar reuses Wuu’s default Personal identity and vendored blobatar geometry, with its motion and accessory drawing adapted to native NSH Canvas. This preview does not import Wuu’s React, Electron, Go runtime, data, or engine code.
+The app keeps Wuu Personal's single conversation, centered identity, avatar task panel, bottom composer, and quote reply dialog. The design reference is Wuu `a8515b245`; the installed Wuu client was also inspected read-only. The avatar reuses Wuu’s default Jelli identity and vendored blobatar geometry, with its motion and accessory drawing adapted to native NSH Canvas. This preview does not import Wuu’s React, Electron, Go runtime, data, or engine code.
 
 The CLI, generated bindings and native host share the NSH checkout at `toolchain/nsh`. See the [setup commands](../README.md#从源码运行) for the pinned revision.
 
@@ -8,7 +8,7 @@ The CLI, generated bindings and native host share the NSH checkout at `toolchain
 
 - `app/App.tsx` owns presentation, input focus, panels and drafts.
 - `app/native` exports typed functions to NSH. Rust generates the TypeScript declarations.
-- `personal-daemon` owns the persistent conversation, pending inputs, tasks, approval requests, and memory. SQLite uses WAL and synchronous FULL. Accepted input is persisted before it reaches an engine.
+- `jelli-daemon` owns the persistent conversation, pending inputs, tasks, approval requests, and memory. SQLite uses WAL and synchronous FULL. Accepted input is persisted before it reaches an engine.
 - `runtime.rs` implements Pi JSONL and Codex app-server JSON-RPC directly. Each execution is identified by an engine session and turn; PIDs are not session identities.
 - `extensions/coordinator.mjs` gives only the Pi coordinator dispatch/read/continue/stop/review/memory tools. It does not implement another model loop.
 
@@ -22,19 +22,19 @@ An interrupted daemon leaves unfinished tasks as unknown and pending approvals e
 
 Pi 1.5.2 and Codex CLI 0.170.0 are the observed local versions. Pi has no built-in filesystem, shell, discovered extensions, skills or MCP tools in the coordinator profile. Codex starts with workspace-write and on-request approvals, routed to the user. Command/file-change approval requests expose accept-once and decline; unsupported request types return a protocol error without granting permission.
 
-The user chose to reuse the existing ChatGPT login. Personal's private Pi profile resolves the current Codex access token through a local helper. It does not copy the token or refresh token into the repository or modify Codex authentication. Codex owns refresh. If its token expires, open Codex and reconnect Personal. Other providers continue to use the regular Pi configuration.
+The user chose to reuse the existing ChatGPT login. Jelli's private Pi profile resolves the current Codex access token through a local helper. It does not copy the token or refresh token into the repository or modify Codex authentication. Codex owns refresh. If its token expires, open Codex and reconnect Jelli. Other providers continue to use the regular Pi configuration.
 
 ## Preview limits
 
 The initial release targets macOS. Claude, reminders, automation, cloud sync, browser control, voice, and direct image understanding by the coordinator are not yet implemented. Full pixel equivalence, avatar customization, and complete dark/narrow-window coverage are not implied by preserving the layout. The task trace is capped in the UI snapshot; the engine's native session remains the authoritative complete record.
 
-Closing the window hides it and keeps work running. The tray can reopen it. Quitting the client also keeps the daemon running, stated in the tray menu. `rpc shutdown` requests all current turns to stop; `rpc daemon_exit` then closes an idle daemon. A local ad hoc signed `build/Personal.app` bundles the native development host, static UI bundle, daemon, extension and Codex credential resolver. It was launched and exercised directly. A production installer, automatic startup, notarized distribution, and cross-platform packaging are deferred.
+Closing the window hides it and keeps work running. The tray can reopen it. Quitting the client also keeps the daemon running, stated in the tray menu. `rpc shutdown` requests all current turns to stop; `rpc daemon_exit` then closes an idle daemon. A local ad hoc signed `build/Jelli.app` bundles the native development host, static UI bundle, daemon, extension and Codex credential resolver. It was launched and exercised directly. A production installer, automatic startup, notarized distribution, and cross-platform packaging are deferred.
 
 Attachments are copied locally and handed to the execution assistant through their saved paths. The coordinator does not itself inspect images.
 
 ## Agent documents
 
-Each Agent owns `agents/<id>/PROFILE.md` and `MEMORY.md` under `PERSONAL_HOME`. The same documents follow that Agent across projects, sessions and kernels. Jelli manages the Agent’s identity and personal memory. Project conventions stay in the project. The marked name in the profile follows the Agent’s name. The previous standalone duty remains in the original SQLite settings for recovery. It is excluded from active identity, including after a rename. User-authored profile prose stays in place.
+Each Agent owns `agents/<id>/PROFILE.md` and `MEMORY.md` under `JELLI_HOME`. The same documents follow that Agent across projects, sessions and kernels. Jelli manages the Agent’s identity and personal memory. Project conventions stay in the project. The marked name in the profile follows the Agent’s name. The previous standalone duty remains in the original SQLite settings for recovery. It is excluded from active identity, including after a rename. User-authored profile prose stays in place.
 
 Every turn receives the current documents as background. They grant no permission to act. Each document has a 64 KiB input limit. If an external editor or a legacy import produces a larger file, the turn receives a size notice. The original stays on disk and an oversized memory cannot be overwritten through the model tool.
 

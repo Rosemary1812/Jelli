@@ -82,7 +82,7 @@ class Presentation(unittest.TestCase):
   self.assertEqual(self.rpc('snapshot')['messages'],before)
   self.assertEqual(list((self.home/'presentations').iterdir()),[])
   self.stop()
-  with sqlite3.connect(self.home/'personal.sqlite') as db:
+  with sqlite3.connect(self.home/'jelli.sqlite') as db:
    state=json.loads(db.execute('select body from agents_workspace').fetchone()[0])
    member=state['members'][state['main']]
    member['messages'].append(dict(id='legacy',role='assistant',text='old readable text',reply_to='',status='sent',at='0'))
@@ -137,7 +137,7 @@ class Presentation(unittest.TestCase):
     self.assertEqual([f['path'] for c in m['content'] for f in json.loads(c['data'])['files']],list(map(str,paths)))
   verify()
   self.stop()
-  with sqlite3.connect(self.home/'personal.sqlite') as db:
+  with sqlite3.connect(self.home/'jelli.sqlite') as db:
    state=json.loads(db.execute('select body from agents_workspace').fetchone()[0])
    for member in state['members'].values():
     for m in member['messages']:
@@ -245,7 +245,7 @@ for line in sys.stdin:
   picked.write_text('old file')
   def legacy(ident, text):
    return dict(id=ident, role='user', text=text, at='100', status='sent', reply_to='')
-  with sqlite3.connect(self.home/'personal.sqlite') as db:
+  with sqlite3.connect(self.home/'jelli.sqlite') as db:
    data = json.loads(db.execute('select body from agents_workspace').fetchone()[0])
    data['members'][owner]['messages'] += [
     legacy('legacy-file', '请让执行助手读取这些附件：\n- `'+str(picked)+'`'),

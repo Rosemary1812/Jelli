@@ -21,7 +21,7 @@ define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[ivars = ComponentContext]
-    #[name = "TidepoolGenUIHandler"]
+    #[name = "JelliGenUIHandler"]
     struct Handler;
     unsafe impl NSObjectProtocol for Handler {}
     impl Handler {
@@ -164,7 +164,7 @@ impl Drop for PageView {
 }
 pub fn register(components: &nsh_platform_macos::Components) {
     components.register(
-        "tidepool.genui",
+        "jelli.genui",
         Rc::new(|context| Box::new(PageView::new(context))),
     );
 }

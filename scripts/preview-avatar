@@ -2,20 +2,20 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
-source "$root/scripts/rust-env"
-cli="${NSH_BIN:-$root/toolchain/nsh/target/debug/nsh}"
+source scripts/toolchain.sh
 "$cli" build app/AvatarPreview.tsx -o .local/avatar-preview-ui
 # NSH 0.10 generates a separate workspace for check/build and run/test.
-cargo build --manifest-path app/.nsh/rust-describe/Cargo.toml -p nsh-app-personal-native-macos-app --target-dir app/target
+cargo build --manifest-path app/.nsh/rust-describe/Cargo.toml -p nsh-app-jelli-native-macos-app --target-dir app/target
 python3 - <<'PY'
 from pathlib import Path
 import json, plistlib, shutil
 root = Path.cwd()
 app = root / '.local/Avatar Preview.app'
 (app/'Contents/MacOS').mkdir(parents=True, exist_ok=True)
-shutil.copy2(root/'app/target/debug/nsh-app-personal-native-macos-app', app/'Contents/MacOS/Personal')
+(app/'Contents/MacOS/Personal').unlink(missing_ok=True)
+shutil.copy2(root/'app/target/debug/nsh-app-jelli-native-macos-app', app/'Contents/MacOS/Jelli')
 shutil.copytree(root/'.local/avatar-preview-ui', app/'Contents/Resources/nsh', dirs_exist_ok=True)
 (app/'Contents/Resources/nsh/app.json').write_text(json.dumps(dict(id='local.personal.nsh.avatar-preview', name='Avatar Preview')))
-(app/'Contents/Info.plist').write_bytes(plistlib.dumps(dict(CFBundleIdentifier='local.personal.nsh.avatar-preview', CFBundleName='Avatar Preview', CFBundleExecutable='Personal', CFBundlePackageType='APPL', CFBundleVersion='1', NSHighResolutionCapable=True)))
+(app/'Contents/Info.plist').write_bytes(plistlib.dumps(dict(CFBundleIdentifier='local.personal.nsh.avatar-preview', CFBundleName='Avatar Preview', CFBundleExecutable='Jelli', CFBundlePackageType='APPL', CFBundleVersion='1', NSHighResolutionCapable=True)))
 PY
 codesign --force --deep --sign - '.local/Avatar Preview.app'

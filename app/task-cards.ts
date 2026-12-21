@@ -1,7 +1,7 @@
-import type { Personal } from "personal/native";
+import type { Jelli } from "jelli/native";
 import { readFileGroup, type MediaFile } from "./media-data";
 
-type Snapshot = Awaited<ReturnType<typeof Personal.snapshot>>;
+type Snapshot = Awaited<ReturnType<typeof Jelli.snapshot>>;
 type Task = Pick<Snapshot["tasks"][number], "id" | "title" | "assigneeId" | "revision" | "status">;
 type Message = Pick<Snapshot["messages"][number], "id" | "role" | "relatedTaskId">
   & Partial<Pick<Snapshot["messages"][number], "relatedAgentId" | "exchangeFrom">>

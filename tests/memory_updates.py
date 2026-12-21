@@ -6,9 +6,8 @@ import tempfile
 import time
 import unittest
 
-from performance import ROOT, running
-
-DAEMON = ROOT / "target/debug/personal-daemon"
+from agent_workspace import DAEMON
+from performance import running
 
 
 class MemoryUpdates(unittest.TestCase):
@@ -33,7 +32,7 @@ class MemoryUpdates(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     rpc("memory_update", revision=revision, content="stale")
                 self.assertIsNone(rpc("snapshot", **{**args, "knownSequence": known + 1})[0])
-                with sqlite3.connect(home / "personal.sqlite") as db:
+                with sqlite3.connect(home / "jelli.sqlite") as db:
                     self.assertEqual(db.execute("SELECT value FROM workspace_sequence").fetchone()[0], known + 1)
                     db.execute("CREATE TRIGGER reject BEFORE UPDATE ON workspace_sequence "
                                "BEGIN SELECT RAISE(ABORT, 'busy'); END")

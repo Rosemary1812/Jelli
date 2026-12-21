@@ -1,7 +1,7 @@
-import type { Personal } from "personal/native";
+import type { Jelli } from "jelli/native";
 
-type Snapshot = Awaited<ReturnType<typeof Personal.snapshot>>;
-type Page = NonNullable<Awaited<ReturnType<typeof Personal.desktopSnapshot>>>;
+type Snapshot = Awaited<ReturnType<typeof Jelli.snapshot>>;
+type Page = NonNullable<Awaited<ReturnType<typeof Jelli.desktopSnapshot>>>;
 export type DesktopState = Snapshot & {
   history?: Pick<Page, "start" | "end" | "epoch" | "localCount" | "context">;
 };

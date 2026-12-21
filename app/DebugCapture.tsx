@@ -1,11 +1,11 @@
 import { t } from "./i18n";
 import { signal, Storage, View } from "nsh";
-import type { Personal } from "personal/native";
+import type { Jelli } from "jelli/native";
 import { avatarLabels, avatarState } from "./avatar-state";
 import { Note, SettingButton } from "./SettingsControls";
 import { row } from "./palette";
 
-type Snapshot = Awaited<ReturnType<typeof Personal.snapshot>>;
+type Snapshot = Awaited<ReturnType<typeof Jelli.snapshot>>;
 const key = "debug.layout.v1";
 
 // Store only layout cues. Never serialize a snapshot, raw text, IDs, paths or engine errors.

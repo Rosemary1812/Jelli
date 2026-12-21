@@ -164,7 +164,7 @@ def acp_cfg(base, log, name, workspace, tag):
 
 
 def test():
-    with tempfile.TemporaryDirectory(prefix="tidepool-messaging-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="jelli-messaging-") as tmp:
         home = Path(tmp)
         log = home / "spy.jsonl"
         log.touch()
@@ -172,7 +172,7 @@ def test():
         ws_mush = home / "ws-mush"
         for d in (ws_star, ws_mush):
             d.mkdir()
-        env = {**os.environ, "PERSONAL_HOME": tmp, "PERSONAL_EXTENSION": str(ROOT / "extensions/coordinator.mjs")}
+        env = {**os.environ, "JELLI_HOME": tmp, "JELLI_EXTENSION": str(ROOT / "extensions/coordinator.mjs")}
         proc = subprocess.Popen(
             [DAEMON],
             env=env,

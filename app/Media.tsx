@@ -4,10 +4,10 @@ import { c } from "./palette";
 import { AudioPlayer, Canvas, createAnimatedValue, reduceMotion, Scroll, type ScrollRef, type ViewRef, cleanup, computed, effect, linkedSignal, colorScheme, Image, signal, Text, Video, View, type ContextMenuEvent } from "nsh";
 import { Menu } from "nsh/desktop";
 import { Button, Dialog, Tooltip } from "nsh/base";
-import type { Personal } from "personal/native";
+import type { Jelli } from "jelli/native";
 import { parseFiles, fileSize, type MediaFile } from "./media-data";
 
-type Presentation = Awaited<ReturnType<typeof Personal.snapshot>>["messages"][number]["content"][number];
+type Presentation = Awaited<ReturnType<typeof Jelli.snapshot>>["messages"][number]["content"][number];
 const dark = () => colorScheme() === "dark";
 const ink = () => dark() ? "#eeeeee" : "#262529";
 const muted = () => dark() ? "#aaa7b0" : "#716d77";
@@ -56,7 +56,7 @@ function MediaAction(p: { label: string; icon: "play" | "pause" | "open" | "fold
   </Button>;
 }
 
-function FileCard(p: { client: typeof Personal; file: MediaFile; width: number; grouped: boolean; outgoing?: boolean; compact?: boolean; zoom: () => void }) {
+function FileCard(p: { client: typeof Jelli; file: MediaFile; width: number; grouped: boolean; outgoing?: boolean; compact?: boolean; zoom: () => void }) {
   const error = signal(""), imageState = signal<"loading" | "ready" | "failed">("loading"), ratio = signal(1.6);
   const imageWidth = () => p.compact ? 76 : Math.min(p.width, 360, ratio() * (p.grouped ? 180 : 240));
   const imageHeight = () => p.compact ? 76 : imageWidth() / ratio();
@@ -183,7 +183,7 @@ function GalleryButton(p: { label: string; icon: string; press: () => void; disa
   </Button>;
 }
 
-export function Files(p: { client: typeof Personal; files: MediaFile[]; outgoing?: boolean; caption?: boolean; compact?: boolean; onRemove?: (path: string) => void }) {
+export function Files(p: { client: typeof Jelli; files: MediaFile[]; outgoing?: boolean; caption?: boolean; compact?: boolean; onRemove?: (path: string) => void }) {
   const selected = signal<MediaFile | null>(null), scale = signal(1), width = signal(280), zoomError = signal(false);
   const images = () => p.files.filter(f => f.kind === "image");
   const columns = () => images().length > 1 && width() >= 330 ? 2 : 1;
@@ -253,7 +253,7 @@ export function Files(p: { client: typeof Personal; files: MediaFile[]; outgoing
     </Dialog>}</If>
   </View>;
 }
-export function Media(p: { client: typeof Personal; content: Presentation; outgoing?: boolean; caption?: boolean }) {
+export function Media(p: { client: typeof Jelli; content: Presentation; outgoing?: boolean; caption?: boolean }) {
   // The PR link is already in the message body.
   if (p.content.kind === "pull_request" && p.content.version === 1 && p.caption) return null;
   if (p.content.kind !== "files") return <Text style={{ color: ink() }}>{t("此版本暂不支持该展示内容", "This version cannot display this content")}</Text>;
@@ -286,7 +286,7 @@ export function createAttachmentPreview(text: () => string, load: (value: string
   return { files, error };
 }
 
-export function AttachmentPreview(p: { client: typeof Personal; text: string; beforeExpand: () => () => void; onRemove: (path: string) => void }) {
+export function AttachmentPreview(p: { client: typeof Jelli; text: string; beforeExpand: () => () => void; onRemove: (path: string) => void }) {
   const { files, error } = createAttachmentPreview(() => p.text, async text => p.client.attachmentPreview(text));
   let strip: ScrollRef | undefined, container: ViewRef | undefined;
   const stripHeight = computed(() => !files().length ? 0 : files().some(file => file.kind === "image") ? 92 : 54);

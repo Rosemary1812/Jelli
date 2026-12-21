@@ -1,6 +1,6 @@
 import { expect, open, test } from "nsh/test";
 
-// Use an isolated PERSONAL_CODEX=/usr/bin/false python3 tests/ui_fixture.py --exchange workspace. This test never
+// Use an isolated JELLI_CODEX=/usr/bin/false python3 tests/ui_fixture.py --exchange workspace. This test never
 // confirms deletion or changes the main agent in the connected workspace.
 test("agent actions target the clicked row without navigating or consuming a draft", async () => {
   const options = { platform: "macos" as const, localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, reducedMotion: true };

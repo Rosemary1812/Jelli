@@ -1,5 +1,5 @@
 import { computed, signal } from "nsh";
-import type { PersonalModule } from "personal/native";
+import type { JelliModule } from "jelli/native";
 
 type Delivery = { agent_id: string; text: string; status: string };
 export type Message = {
@@ -13,7 +13,7 @@ type Draft = { text: string; quote: string; sequence: number; request: string };
 const draftKey = "decision-channel";
 const empty = (): Draft => ({ text: "", quote: "", sequence: 0, request: "" });
 
-export function createChannel(client: PersonalModule, saveDraft = (key: string, text: string) => client.saveDraft(key, text)) {
+export function createChannel(client: JelliModule, saveDraft = (key: string, text: string) => client.saveDraft(key, text)) {
   const active = signal(false), state = signal<ChannelState | null>(null);
   const draft = signal(empty()), sending = signal(false);
   const readError = signal(""), sendError = signal("");

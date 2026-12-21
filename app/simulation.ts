@@ -1,4 +1,4 @@
-import type { Agent, Message, PersonalModule, Snapshot, Task } from "personal/native";
+import type { Agent, Message, JelliModule, Snapshot, Task } from "jelli/native";
 
 const taskStates: Record<string, string> = {
   任务委派: "approval", 执行中: "running", 已完成: "completed", 执行失败: "failed", 已停止: "cancelled",
@@ -40,13 +40,13 @@ function conversation(scene: string, task: Task | undefined, pending: boolean): 
   if (scene === "交互页面") {
     answer.content.push({ id: "demo-page", kind: "ui", version: 1, agentId: main, session: "demo",
       data: JSON.stringify({ title: "沿岸观测 · 三站点水温", revision: 1, submitted_id: null, state: {},
-        html: '<h3>水温记录</h3><p>北岸　18.4 °C</p><p>东湾　19.2 °C</p><p>南港　18.2 °C</p><button onclick="window.tidepool.submit(\'confirm\',{})">确认数据</button>' }) });
+        html: '<h3>水温记录</h3><p>北岸　18.4 °C</p><p>东湾　19.2 °C</p><p>南港　18.2 °C</p><button onclick="window.jelli.submit(\'confirm\',{})">确认数据</button>' }) });
   }
   return [question, answer];
 }
 
 // Each window owns its data. The native module is imported only for types.
-export function createSimulation(scene: string): PersonalModule {
+export function createSimulation(scene: string): JelliModule {
   const agents: Agent[] = [
     { id: main, name: "小满", duty: "个人助手", kernel: "codex", avatarId: "", mascot: "octopus", tint: "", status: "idle", activity: "", error: "", lastIncomingId: "", lastMessage: "" },
     { id: helper, name: "阿青", duty: "整理观测记录", kernel: "codex", avatarId: "", mascot: "ray", tint: "", status: "idle", activity: "", error: "", lastIncomingId: "", lastMessage: "" },

@@ -1,7 +1,7 @@
-import type { PersonalModule } from "personal/native";
+import type { JelliModule } from "jelli/native";
 
 // Keep the native pending map authoritative across window switches and reloads.
-export function createDraftWriter(client: PersonalModule, report: (message: string) => void) {
+export function createDraftWriter(client: JelliModule, report: (message: string) => void) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let dirty = false, writing = false;
   const sending = new Map<string, symbol>();

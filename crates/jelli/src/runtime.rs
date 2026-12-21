@@ -1,0 +1,829 @@
+use super::*;
+use std::{
+    io::{BufRead, BufReader},
+    process::{Child, ChildStdin, Command, Stdio},
+    time::Instant,
+};
+
+pub enum Control {
+    Stop(String),
+    Approval(String, String),
+}
+struct Process {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    events: mpsc::Receiver<Value>,
+}
+impl Drop for Process {
+    fn drop(&mut self) {
+        if self.child.try_wait().ok().flatten().is_none() {
+            self.stdin.take();
+            for _ in 0..20 {
+                if self.child.try_wait().ok().flatten().is_some() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let _ = self.child.kill();
+        }
+        let _ = self.child.wait();
+    }
+}
+impl Process {
+    fn send(&mut self, msg: Value) -> Result<(), String> {
+        let stdin = self.stdin.as_mut().unwrap();
+        writeln!(stdin, "{msg}")
+            .and_then(|_| stdin.flush())
+            .map_err(|e| e.to_string())
+    }
+}
+fn repo() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+fn start(app: &App, member: &Member, token: &str) -> Result<Process, String> {
+    let settings = &member.settings;
+    let dir = app.root.join("agents").join(&member.id);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let command = match settings.kernel.as_str() {
+        "pi" => PathBuf::from(&settings.pi_path),
+        k if model::kernel(k).is_ok() => std::env::current_exe().map_err(|e|e.to_string())?,
+        _ => return Err("不支持的内核".into()),
+    };
+    let mut cmd = Command::new(&command);
+    if settings.kernel != "pi" {
+        cmd.arg("adapter");
+    } else {
+        let ext = jelli::env_os("JELLI_EXTENSION")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| repo().join("extensions/coordinator.mjs"));
+        cmd.args([
+            "--mode",
+            "rpc",
+            "--no-extensions",
+            "--no-skills",
+            "--no-mcp",
+            "--no-context-files",
+            "--no-builtin-tools",
+            "--no-prompt-templates",
+            "--no-themes",
+            "--offline",
+            "--session-id",
+            &member.session,
+            "--session-dir",
+        ])
+        .arg(&dir)
+        .arg("--extension")
+        .arg(ext);
+        if !settings.thinking_effort.is_empty() {
+            cmd.args(["--thinking", &settings.thinking_effort]);
+        }
+        if !settings.provider.is_empty() && !settings.model.is_empty() {
+            cmd.args(["--provider", &settings.provider, "--model", &settings.model]);
+        } else if !settings.model.is_empty() {
+            cmd.args(["--model", &settings.model]);
+        }
+        if settings.provider == "openai-codex" && app.root.join("pi-profile/models.json").is_file()
+        {
+            cmd.env("PI_CODING_AGENT_DIR", app.root.join("pi-profile"));
+        }
+    }
+    cmd.env_remove("PERSONAL_CHANNEL_PROMPT").env_remove("PERSONAL_CHANNEL_TOOLS");
+    cmd.env_remove("JELLI_CHANNEL_PROMPT").env_remove("JELLI_CHANNEL_TOOLS");
+    if member.id == crate::channel::COORDINATOR {
+        cmd.env("JELLI_CHANNEL_PROMPT", include_str!("engine/channel.txt"));
+        if settings.kernel == "pi" {
+            cmd.env("JELLI_CHANNEL_TOOLS", include_str!("../../../extensions/channel-tools.json"));
+        }
+    }
+    cmd.env("JELLI_KERNEL", &settings.kernel)
+        .env("JELLI_ENDPOINT", format!("http://{}/rpc", app.address))
+        .env("JELLI_ENGINE_TOKEN", token)
+        .env("JELLI_PERMISSION_MODE", member.permission.label())
+        .env("JELLI_AGENT_ID", member.identity())
+        .env("JELLI_AGENT_SESSION", &member.session)
+        .env("JELLI_AGENT_DIR", &dir)
+        .env("JELLI_AGENT_NAME", &settings.name)
+        .env("JELLI_ACP_COMMAND", &settings.acp_command)
+        .env("JELLI_ACP_ARGS", json!(&settings.acp_args).to_string())
+        .env("JELLI_ACP_MODEL", &settings.acp_model)
+        .env("JELLI_CODEX", &settings.codex_path)
+        .env("JELLI_CODEX_MODEL", &settings.codex_model)
+        .env("JELLI_CLAUDE_MODEL", &settings.model)
+        .env("JELLI_THINKING_EFFORT", &settings.thinking_effort)
+        .current_dir(&settings.workspace)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(
+            OpenOptions::new()
+                .append(true)
+                .create(true)
+                .open(dir.join("engine.log"))
+                .map_err(|e| e.to_string())?,
+        );
+    // Existing Pi extensions read the old names directly. Only the trusted
+    // Pi process gets the aliases, never external ACP or native CLI peers.
+    if settings.kernel == "pi" {
+        let aliases: Vec<_> = cmd.get_envs().filter_map(|(key, value)| {
+            let suffix = key.to_str()?.strip_prefix("JELLI_")?;
+            Some((format!("PERSONAL_{suffix}"), value?.to_owned()))
+        }).collect();
+        cmd.envs(aliases);
+    }
+    let mut child = cmd.spawn().map_err(|e| {
+        format!(
+            "启动 {} 内核失败（{}）：{}",
+            settings.kernel,
+            command.display(),
+            e
+        )
+    })?;
+    let stdout = child.stdout.take().unwrap();
+    let stdin = child.stdin.take().unwrap();
+    let (tx, events) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Ok(v) = serde_json::from_str(&line) {
+                if tx.send(v).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+    Ok(Process {
+        child,
+        stdin: Some(stdin),
+        events,
+    })
+}
+const BACKGROUND_LIMIT: usize = 3;
+const PROCESS_LIMIT: usize = 8;
+
+fn blocked(w: &Workspace, member: &Member) -> Option<String> {
+    let mut active = 0;
+    let mut background = 0;
+    for actor in w.members.values().filter(|a| a.sending()) {
+        active += 1;
+        if actor.id != crate::channel::COORDINATOR && !actor.owner_id.is_empty() && actor.owner_id == member.owner_id {
+            background += 1;
+        }
+    }
+    if active >= PROCESS_LIMIT || (member.id != crate::channel::COORDINATOR && !member.owner_id.is_empty() && background >= BACKGROUND_LIMIT) {
+        return Some("等待空闲执行位置".into());
+    }
+    w.writer_blocked(&member.id)
+}
+
+// Select and persist all admissions under the same lock. Only admitted contexts get
+// threads or processes. Waiting actors consume no runtime resources.
+fn admit(w: &mut Workspace) -> Result<Vec<(Member, Input)>, String> {
+    let mut jobs = Vec::new();
+    let mut candidates: Vec<_> = w.members.values()
+        .filter(|m| w.channel_enabled || m.id != crate::channel::COORDINATOR)
+        .filter(|m| m.setup() == "ready" && !m.sending() && m.queue.iter().any(|q| q.status == "queued"))
+        .map(|m| m.id.clone()).collect();
+    // Prefer the visible conversation, then older background tasks.
+    let order: HashMap<_, _> = w.tasks.iter().enumerate().map(|(i,t)| (t.id.clone(), i + 1)).collect();
+    candidates.sort_by_key(|aid| order.get(aid).copied().unwrap_or(0));
+    for aid in candidates {
+        // A suspended consultation must not block later chat messages.
+        let Some(queued) = w.members[&aid].queue.iter().find(|q| {
+            q.status == "queued" && (w.channel_enabled || !w.channel_inquiry(&q.id))
+        }) else { continue };
+        if let Some(reason) = blocked(w, &w.members[&aid]) {
+            let m = w.member_mut(&aid)?;
+            m.activity = reason;
+            m.status = "waiting".into();
+            continue;
+        }
+        let owner_permission = w.member(w.members[&aid].identity())?.permission;
+        let assigned_cap = queued.assignment.as_ref()
+            .and_then(|id| w.tasks.iter().find(|t| &t.id == id))
+            .map(model::task_ceiling).unwrap_or(model::Permission::Full);
+        let queued_id = queued.id.clone();
+        let use_handoff = w.members[&aid].engine_for(Some(queued)).1 == w.members[&aid].session;
+        let member = w.member_mut(&aid)?;
+        let handoff = if use_handoff {
+            member.queue.iter().position(|q| q.status == "handoff")
+                .map(|idx| member.queue.remove(idx).text)
+        } else { None };
+        let q = member.queue.iter_mut().find(|q| q.id == queued_id).unwrap();
+        if let Some(history) = handoff {
+            q.text = format!("{history}\n\n当前输入：\n{}", q.text);
+        }
+        let mode = q.permission_cap.unwrap_or(owner_permission)
+            .min(owner_permission).min(member.permission).min(assigned_cap);
+        let mode = if aid == crate::channel::COORDINATOR { model::Permission::Ask } else { mode };
+        // A manual retry must never gain permissions granted after this attempt.
+        if q.assignment.is_none() && q.parent.is_empty() && !q.id.starts_with("routine:") {
+            q.permission_cap = Some(mode);
+        }
+        q.status = "sending".into();
+        let q = q.clone();
+        member.status = "running".into();
+        member.error.clear();
+        member.activity = "正在连接内核".into();
+        member.last_active_at = now();
+        member.delivery(&q.id, "sending");
+        member.effective_permission = None;
+        member.permission_detail.clear();
+        let (engine, session) = member.engine_for(Some(&q));
+        let (engine, session) = (engine.clone(), session.to_owned());
+        if engine.kernel == "pi" {
+            member.effective_permission = Some(if mode == model::Permission::Auto {
+                member.permission_detail = "Pi 不提供自动审批，涉及更改的工具会询问你".into();
+                model::Permission::Ask
+            } else {
+                mode
+            });
+        }
+        member.usage.insert(q.id.clone(), local_settings::TurnUsage::start(&engine));
+        let mut member = member.clone();
+        member.settings = engine;
+        member.session = session;
+        member.permission = mode;
+        if !w.channel_inquiry(&q.id) && let Some(t) = w.tasks.iter_mut().find(|t| Some(&t.id) == q.assignment.as_ref()) {
+            t.status = "running".into();
+            t.session = member.session.clone();
+            t.turn = q.id.clone();
+        }
+        jobs.push((member, q));
+    }
+    Ok(jobs)
+}
+
+pub fn schedule(app: App, jobs: mpsc::Receiver<()>) {
+    while jobs.recv().is_ok() {
+        // Hold the control registry until every durably admitted input can receive a stop.
+        let mut controls = app.controls.lock().unwrap();
+        let turns = match app.edit(admit) {
+            Ok(turns) => turns,
+            Err(error) => {
+                drop(controls);
+                eprintln!("无法保存内核派发记录：{error}");
+                std::thread::sleep(Duration::from_secs(2));
+                app.wake_pending();
+                continue;
+            }
+        };
+        for (member, input) in turns {
+            let (tx, rx) = mpsc::channel();
+            controls.insert(member.id.clone(), tx);
+            let app = app.clone();
+            std::thread::spawn(move || {
+                let token = id();
+                app.tokens.lock().unwrap().insert(token.clone(), member.id.clone());
+                let mut outcome = run_turn(&app, &member, &input, &token, &rx);
+                // Only retry when the engine never received the prompt.
+                for delay in [2, 5] {
+                    if outcome.status != "unstarted" { break; }
+                    if rx.recv_timeout(Duration::from_secs(delay)).is_ok() {
+                        outcome.status = "cancelled";
+                        outcome.reason = "等待重试时已停止".into();
+                        break;
+                    }
+                    outcome = run_turn(&app, &member, &input, &token, &rx);
+                }
+                if outcome.status == "unstarted" {
+                    outcome.status = "failed";
+                }
+                if input.id.starts_with("routine:") && outcome.status == "review"
+                    && outcome.body.trim().is_empty()
+                {
+                    outcome.status = "failed";
+                    outcome.reason = "内核未返回结果".into();
+                }
+                app.tokens.lock().unwrap().remove(&token);
+                app.controls.lock().unwrap().remove(&member.id);
+                // Keep the durable sending reservation until the outcome and its report
+                // commit together. Retrying this write never reruns the engine.
+                while let Err(error) = app.edit(|w| {
+                    w.member_mut(&member.id)?.in_flight = false;
+                    w.finish(&member.id, &input, &outcome.body, outcome.status, &outcome.reason);
+                    Ok(())
+                }) {
+                    eprintln!("无法保存内核执行结果：{error}");
+                    std::thread::sleep(Duration::from_secs(2));
+                }
+                app.wake_pending();
+                if member.id != crate::channel::COORDINATOR && outcome.status == "review" && outcome.reason.is_empty()
+                    && !app.db.lock().unwrap().state.channel_inquiry(&input.id) {
+                    app.notify_result(&member.id, &input.id, &outcome.body);
+                }
+            });
+        }
+    }
+}
+struct Outcome {
+    body: String,
+    status: &'static str,
+    reason: String,
+}
+fn failure_status(member: &Member, q: &Input, submitted: bool, sent: bool) -> &'static str {
+    if !submitted && q.id.starts_with("routine:") {
+        "unstarted"
+    } else if !submitted && q.parent.is_empty() && q.assignment.is_none()
+        && q.joined.is_empty() && !q.standalone && !q.id.starts_with("ui-event-")
+        && member.messages.iter().any(|m| m.id == q.id && m.role == "user")
+    {
+        "not_sent"
+    } else if sent {
+        "unknown"
+    } else if !q.parent.is_empty() {
+        "unsent"
+    } else {
+        "failed"
+    }
+}
+
+fn run_turn(
+    app: &App,
+    member: &Member,
+    q: &Input,
+    token: &str,
+    rx: &mpsc::Receiver<Control>,
+) -> Outcome {
+    let mut sent = false;
+    // Process startup failures are safe to retry. Once a prompt is submitted,
+    // only a local adapter that never wrote it to its peer can attest non-delivery.
+    let mut submitted = false;
+    let mut body = String::new();
+    let mut failure = String::new();
+    let mut aborted = false;
+    let mut continuing = false;
+    let aid = &member.id;
+    let result = (|| -> Result<(), String> {
+        app.require_engine_enabled(&member.settings)?;
+        execution_dir::prepare(app, member)?;
+        let mut p = start(app, member, token)?;
+        p.send(json!({"id":"state","type":"get_state"}))?;
+        let mut deadline = Some(Instant::now() + Duration::from_secs(25));
+        let direct = matches!(member.settings.kernel.as_str(), "codex" | "pi");
+        let mut ready = false;
+        let mut reply_to = member.messages.iter().find(|m| m.id == q.id)
+            .map(|m| m.reply_to.clone()).unwrap_or_default();
+        let mut resumable = false;
+        let mut steering: Option<String> = None;
+        let mut stale = false;
+        let mut approval_ids = HashMap::new();
+        let mut stream = String::new();
+        let mut completed = std::collections::HashSet::new();
+        let mut last_anonymous = None;
+        loop {
+            for control in rx.try_iter() {
+                match control {
+                    Control::Stop(mid) if mid == q.id => {
+                        ready = false;
+                        if continuing { continue; }
+                        if !sent {
+                            aborted = true;
+                            return Ok(());
+                        }
+                        p.send(json!({"id":"stop","type":"abort"}))?;
+                        deadline = Some(Instant::now() + Duration::from_secs(12));
+                        app.edit(|w| {
+                            w.member_mut(aid)?.status = "stopping".into();
+                            Ok(())
+                        })?;
+                    }
+                    Control::Approval(key, decision) => {
+                        if let Some(original) = approval_ids.remove(&key) {
+                            let for_session = decision == "acceptForSession";
+                            let confirmed = decision == "accept" || for_session;
+                            let mut response = json!({"type":"extension_ui_response","id":original,"confirmed":confirmed,"cancelled":!confirmed});
+                            if for_session {
+                                response["forSession"] = json!(true);
+                            }
+                            p.send(response)?;
+                            app.edit(|w| {
+                                let a = w.member_mut(aid)?;
+                                if let Some(p) = a.approvals.iter_mut().find(|p| p.id == key) {
+                                    p.status = decision
+                                }
+                                Ok(())
+                            })?;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if ready && steering.is_none() && approval_ids.is_empty()
+                && let Some(input) = app.guidance(aid, q, member.permission, direct, resumable)? {
+                if direct {
+                    let key = format!("guide:{}", input.id);
+                    p.send(json!({"type":"steer","id":key,"message":input.text}))?;
+                    steering = Some(input.id);
+                    stale |= !stream.is_empty();
+                } else {
+                    ready = false;
+                    if resumable {
+                        continuing = true;
+                        p.send(json!({"id":"stop","type":"abort"}))?;
+                        deadline = Some(Instant::now() + Duration::from_secs(12));
+                    }
+                }
+            }
+            if deadline.is_some_and(|d| Instant::now() > d) {
+                return Err("内核连接或停止超时；请检查执行记录".into());
+            }
+            let v = match p.events.recv_timeout(Duration::from_millis(100)) {
+                Ok(v) => v,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(_) => return Err("内核连接中断；请检查执行记录".into()),
+            };
+            match v["type"].as_str().unwrap_or_default() {
+                "response" if v["id"] == "state" && !sent => {
+                    if v["success"] != true {
+                        return Err(text(&v, "error"));
+                    }
+                    deadline = None;
+                    sent = true;
+                    submitted = true;
+                    let mut prompt = json!({"type":"prompt","id":q.id,"message":q.text});
+                    if member.exchange_sender(q).is_some() {
+                        prompt["message"] = json!(format!(
+                            "[独立私信回合] 普通回复自动记入双方往来，发信方可查询，无需再调用 agent_message。若另需告知用户，请单独调用 message_user。\n{}",
+                            q.text
+                        ));
+                    }
+                    if q.require_resume { prompt["requireResume"] = json!(true); }
+                    p.send(prompt)?;
+                }
+                "response" if v["command"] == "steer" &&
+                    steering.as_ref().is_some_and(|mid| v["id"] == format!("guide:{mid}")) => {
+                    let mid = steering.take().unwrap();
+                    let accepted = v["success"] == true;
+                    app.edit(|w| {
+                        let a = w.member_mut(aid)?;
+                        if accepted {
+                            if let Some(m) = a.messages.iter().find(|m| m.id == mid) {
+                                reply_to = m.reply_to.clone();
+                            }
+                            if member.settings.kernel == "pi" && v["data"]["disposition"] == "queued" {
+                                a.delivery(&mid, "accepted");
+                            } else {
+                                a.delivery(&mid, "guided");
+                                a.queue.retain(|i| i.id != mid);
+                            }
+                        } else {
+                            a.delivery(&mid, "deferred");
+                        }
+                        Ok(())
+                    })?;
+                }
+                "turn_started" | "agent_start" if sent => {
+                    ready = true;
+                    resumable = v["resumable"] == true;
+                    app.update_activity(aid, "正在回复".into(), true)?;
+                }
+                "response" if v["id"] == q.id && v["success"] == false => {
+                    sent = false;
+                    return Err(text(&v, "error"));
+                }
+                "response" if v["command"] == "abort" && v["success"] == true && !sent => {
+                    aborted = true;
+                    return Ok(());
+                }
+                "message_end" if v["message"]["role"] == "user" && member.settings.kernel == "pi" => {
+                    let content = message_text(&v["message"]);
+                    app.edit(|w| {
+                        let a = w.member_mut(aid)?;
+                        if let Some(i) = a.queue.iter().position(|i| i.parent == q.id && i.status == "accepted" && i.text == content) {
+                            let mid = a.queue[i].id.clone();
+                            a.delivery(&mid, "guided");
+                            a.queue.remove(i);
+                        }
+                        Ok(())
+                    })?;
+                }
+                "message_start" if v["message"]["role"] == "assistant" => {
+                    last_anonymous = None;
+                    if sent && member.settings.kernel == "pi" { ready = true; }
+                    stream.clear();
+                }
+                "message_update" if v["assistantMessageEvent"]["type"] == "text_delta" => {
+                    last_anonymous = None;
+                    stale |= steering.is_some();
+                    stream.push_str(&text(&v["assistantMessageEvent"], "delta"));
+                }
+                "message_end" if v["message"]["role"] == "assistant" => {
+                    let key = text(&v["message"], "id");
+                    if key.is_empty() && member.settings.kernel == "pi" {
+                        if last_anonymous.as_ref() == Some(&v["message"]) { continue; }
+                        last_anonymous = Some(v["message"].clone());
+                    } else if !key.is_empty() && !completed.insert(key) {
+                        continue;
+                    }
+                    if member.settings.kernel == "pi" {
+                        record_usage(app, aid, &q.id, &v["message"]["usage"])?;
+                    }
+                    let mut txt = message_text(&v["message"]);
+                    if txt.is_empty() && v["message"].get("errorMessage").is_none() {
+                        txt = std::mem::take(&mut stream);
+                    }
+                    stream.clear();
+                    let previous = std::mem::take(&mut stale);
+                    if !txt.is_empty() && !q.standalone {
+                        app.edit(|w| {
+                            let a = w.member_mut(aid)?;
+                            let first = format!("reply:{}", q.id);
+                            let mid = if a.messages.iter().any(|m| m.id == first) {
+                                format!("reply:part:{}:{}", id(), q.id)
+                            } else {
+                                first
+                            };
+                            a.messages.push(Message {
+                                id: mid,
+                                role: "assistant".into(),
+                                text: txt.clone(),
+                                status_detail: text(&v["message"], "errorMessage"),
+                                status: if previous || a.queue.iter().any(|i| i.parent == q.id) {
+                                    "outdated"
+                                } else if v["message"]["errorMessage"].as_str().is_some_and(|s| !s.is_empty())
+                                    || a.status == "stopping" { "interrupted" } else { "sent" }.into(),
+                                at: now(),
+                                reply_to: reply_to.clone(),
+                                related_task_id: q.assignment.clone().unwrap_or_default(),
+                                ..a.reply_envelope(q)
+                            });
+                            Ok(())
+                        })?;
+                    }
+                    if !txt.is_empty() {
+                        if q.standalone { body.clear(); }
+                        if !body.is_empty() {
+                            body.push('\n')
+                        }
+                        body.push_str(&txt)
+                    }
+                    failure = text(&v["message"], "errorMessage");
+                }
+                "usage_report" => record_usage(app, aid, &q.id, &v["usage"])?,
+                "permission_mode" => {
+                    let mode: model::Permission = serde_json::from_value(v["mode"].clone())
+                        .map_err(|_| "内核报告了无效的权限模式")?;
+                    if mode > member.permission { return Err("内核权限超过对话授权".into()); }
+                    app.edit(|w| {
+                        let a = w.member_mut(aid)?;
+                        a.effective_permission = Some(mode);
+                        a.permission_detail = text(&v, "detail");
+                        Ok(())
+                    })?;
+                }
+                "extension_ui_request" => {
+                    let key = id();
+                    approval_ids.insert(key.clone(), v["id"].clone());
+                    let detail = v
+                        .get("message")
+                        .or(v.get("title"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("引擎请求确认")
+                        .to_string();
+                    app.edit(|w| {
+                        let source_identity = w.member(aid)?.identity().to_owned();
+                        let task_id = q.assignment.clone().unwrap_or_default();
+                        let method_name = text(&v, "method");
+                        let task_depth = w
+                            .tasks
+                            .iter()
+                            .find(|t| t.id == task_id)
+                            .map(|t| t.event_chain_depth.min(u8::MAX as u32) as u8)
+                            .unwrap_or(0);
+                        let depth = q.event_chain_depth.max(task_depth);
+                        w.member_mut(aid)?.approvals.push(Approval {
+                            id: key.clone(),
+                            task_id: task_id.clone(),
+                            method: method_name.clone(),
+                            options: if member.settings.kernel == "codex" {
+                                serde_json::from_value(v["options"].clone())
+                                    .map_err(|_| "无效的审批选项")?
+                            } else {
+                                Vec::new()
+                            },
+                            detail,
+                            status: "pending".into(),
+                            event_chain_depth: depth as u32,
+                            ..Default::default()
+                        });
+                        w.dispatch_event_internal(
+                            None,
+                            "approval_pending",
+                            &source_identity,
+                            &task_id,
+                            json!({"approval_id": key, "method": method_name}),
+                            &format!("approval_pending:{key}"),
+                            depth,
+                        );
+                        Ok(())
+                    })?;
+                    app.wake_pending();
+                }
+                "tool_execution_start" => {
+                    let tool_name = text(&v, "toolName");
+                    let detail = text(&v, "detail");
+                    let label = format_activity(&tool_name, &detail);
+                    app.update_activity(aid, label, false)?;
+                }
+                "agent_settled" => {
+                    if v["unsent"] == true && v["aborted"] != true
+                        && (q.id.starts_with("routine:") || (member.settings.kernel != "pi"
+                            && q.parent.is_empty() && !failure.is_empty() && body.is_empty()))
+                    {
+                        submitted = false;
+                        sent = false;
+                        return Err(failure.clone());
+                    }
+                    if v["unsent"] == true && !q.parent.is_empty() {
+                        sent = false;
+                        return Err(failure.clone());
+                    }
+                    aborted = v["aborted"] == true;
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+    })();
+    match result {
+        Err(reason) => Outcome {
+            status: failure_status(member, q, submitted, sent),
+            reason,
+            body,
+        },
+        Ok(()) if aborted && continuing => Outcome {
+            status: "continued",
+            reason: String::new(),
+            body,
+        },
+        Ok(()) if aborted => Outcome {
+            status: "cancelled",
+            reason: "执行已停止".into(),
+            body,
+        },
+        Ok(()) if !failure.is_empty() => Outcome {
+            status: "failed",
+            reason: failure,
+            body,
+        },
+        Ok(()) => Outcome {
+            status: "review",
+            reason: String::new(),
+            body,
+        },
+    }
+}
+
+
+fn message_text(message: &Value) -> String {
+    let content = &message["content"];
+    content.as_str().map(String::from).unwrap_or_else(|| {
+        content.as_array().into_iter().flatten()
+            .filter(|x| x["type"] == "text")
+            .filter_map(|x| x["text"].as_str()).collect()
+    })
+}
+
+fn format_activity(tool_name: &str, detail: &str) -> String {
+    let lower = tool_name.to_ascii_lowercase();
+    let detail_lower = detail.to_ascii_lowercase();
+    let base = if lower.contains("test") || detail_lower.contains("cargo test") || detail_lower.contains("pytest") {
+        "正在运行测试"
+    } else if matches!(lower.as_str(), "read" | "read_file" | "view" | "cat" | "open")
+        || lower.contains("read_file")
+    {
+        "正在阅读文件"
+    } else if matches!(lower.as_str(), "edit" | "write" | "patch" | "multiedit" | "filechange")
+        || lower.contains("edit")
+        || lower.contains("write")
+        || lower.contains("file_change")
+    {
+        "正在修改代码"
+    } else if matches!(lower.as_str(), "bash" | "exec" | "shell" | "terminal" | "commandexecution")
+        || lower.contains("command")
+    {
+        "正在执行命令"
+    } else if lower.contains("search") || lower.contains("grep") || lower.contains("find") || lower.contains("glob") {
+        "正在搜索资料"
+    } else if lower.starts_with("task_") {
+        "正在协作处理任务"
+    } else if !tool_name.is_empty() {
+        return if detail.is_empty() {
+            format!("正在调用 {tool_name}")
+        } else {
+            format!("正在调用 {tool_name}：{detail}")
+        };
+    } else {
+        "正在执行操作"
+    };
+    if detail.is_empty() {
+        base.into()
+    } else {
+        let short: String = detail.chars().take(80).collect();
+        format!("{base}（{short}）")
+    }
+}
+
+fn record_usage(app: &App, aid: &str, turn: &str, raw: &Value) -> Result<(), String> {
+    app.edit(|w| {
+        let usage = w.member_mut(aid)?.usage.get_mut(turn).ok_or("回合用量记录不存在")?;
+        usage.report(raw);
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+
+    fn setup() -> (Workspace, String, Member, Input) {
+        let mut w = Workspace::new(std::path::Path::new("/tmp"));
+        let aid = w.main.clone();
+        let a = w.member_mut(&aid).unwrap();
+        a.settings.name = "小满".into();
+        a.settings.kernel = "codex".into();
+        a.permission = model::Permission::Ask;
+        a.enqueue("m".into(), "引用原文和消息".into(), "消息".into(), "user", "source".into(), None);
+        let (member, q) = admit(&mut w).unwrap().pop().unwrap();
+        (w, aid, member, q)
+    }
+
+    #[test]
+    fn disabled_channel_holds_queued_coordinator_turns() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut w = Workspace::new(dir.path());
+        let main = w.main.clone();
+        let member = w.member_mut(&main).unwrap();
+        member.settings.name = "小满".into();
+        member.settings.kernel = "pi".into();
+        w.channel_enabled = true;
+        w.channel_send(dir.path(), &json!({"text":"请协调"})).unwrap();
+        w.channel_enabled = false;
+        assert!(admit(&mut w).unwrap().is_empty());
+        w.channel_enabled = true;
+        let jobs = admit(&mut w).unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].0.id, crate::channel::COORDINATOR);
+
+        w.channel_commit(dir.path(), &json!({"actions":[
+            {"kind":"consult", "target_id":main, "text":"现状？"}
+        ]})).unwrap();
+        w.finish(crate::channel::COORDINATOR, &jobs[0].1, "", "review", "");
+        w.channel_enabled = false;
+        assert!(admit(&mut w).unwrap().is_empty());
+        w.member_mut(&main).unwrap().enqueue(
+            "chat".into(), "你好".into(), "你好".into(), "user", String::new(), None,
+        );
+        let jobs = admit(&mut w).unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].1.id, "chat");
+    }
+
+    #[test]
+    fn retry_only_applies_to_confirmed_non_delivery_of_direct_messages() {
+        let (_, _, a, mut q) = setup();
+        assert_eq!(failure_status(&a, &q, false, false), "not_sent");
+        assert_eq!(failure_status(&a, &q, true, true), "unknown");
+        assert_eq!(failure_status(&a, &q, true, false), "failed");
+        q.assignment = Some("task".into());
+        assert_eq!(failure_status(&a, &q, false, false), "failed");
+        q.assignment = None;
+        q.parent = "original".into();
+        assert_eq!(failure_status(&a, &q, false, false), "unsent");
+        q.id = "routine:one:123".into();
+        assert_eq!(failure_status(&a, &q, false, false), "unstarted");
+    }
+
+    #[test]
+    fn retry_preserves_quote_and_permissions_without_automatic_or_duplicate_send() {
+        let (mut w, aid, _, mut input) = setup();
+        w.member_mut(&aid).unwrap().permission = model::Permission::Full;
+        for _ in 0..2 {
+            w.finish(&aid, &input, "", "not_sent", "会话已在别处打开");
+            w = serde_json::from_value(json!(w)).unwrap();
+            w.recover();
+            assert!(admit(&mut w).unwrap().is_empty());
+            let a = w.member_mut(&aid).unwrap();
+            assert_eq!(a.messages.len(), 1);
+            assert_eq!(a.messages[0].status, "not_sent");
+            assert_eq!(a.messages[0].status_detail, "会话已在别处打开");
+            assert!(!guidance::delivered(&a.messages[0]));
+            a.resume_input("m").unwrap();
+            a.resume_input("m").unwrap();
+            assert_eq!(a.queue.len(), 1);
+            assert_eq!(a.messages[0].status, "queued");
+            assert!(a.messages[0].status_detail.is_empty());
+            let (actor, next) = admit(&mut w).unwrap().pop().unwrap();
+            assert!(actor.permission == model::Permission::Ask);
+            assert_eq!(next.id, "m");
+            assert_eq!(next.text, "引用原文和消息");
+            assert_eq!(actor.messages[0].reply_to, "source");
+            assert!(admit(&mut w).unwrap().is_empty());
+            input = next;
+        }
+        w.finish(&aid, &input, "收到", "review", "");
+        let a = w.member_mut(&aid).unwrap();
+        assert_eq!(a.messages.len(), 2);
+        assert_eq!(a.messages[0].status, "sent");
+        a.resume_input("m").unwrap();
+        assert!(a.queue.is_empty());
+    }
+}

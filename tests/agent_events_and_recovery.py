@@ -161,7 +161,7 @@ def acp_cfg(base, log, name, workspace, tag):
 
 
 def test():
-    with tempfile.TemporaryDirectory(prefix="tidepool-pr6-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="jelli-pr6-") as tmp:
         home = Path(tmp)
         log = home / "spy.jsonl"
         log.touch()
@@ -169,7 +169,7 @@ def test():
         ws_mush = home / "ws-mush"
         ws_star.mkdir()
         ws_mush.mkdir()
-        env = {**os.environ, "PERSONAL_HOME": tmp, "PERSONAL_EXTENSION": str(ROOT / "extensions/coordinator.mjs")}
+        env = {**os.environ, "JELLI_HOME": tmp, "JELLI_EXTENSION": str(ROOT / "extensions/coordinator.mjs")}
 
         def start_daemon():
             ep = home / "endpoint.json"
@@ -227,7 +227,7 @@ def test():
             # lock the workspace for review and hold later events in the queue.
             until(lambda: rpc("snapshot", agentId=mush_id)["main_status"] == "idle", "event review committed", 20)
 
-            # 3. Full daemon restart recovery on the same PERSONAL_HOME
+            # 3. Full daemon restart recovery on the same JELLI_HOME
             proc.terminate()
             proc.wait(timeout=10)
             proc = start_daemon()

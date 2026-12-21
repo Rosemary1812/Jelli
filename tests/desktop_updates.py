@@ -8,9 +8,8 @@ import time
 import unittest
 
 from legacy_workspace import write_legacy_workspace
-from performance import ROOT, running, seed
-
-DAEMON = ROOT / "target/debug/personal-daemon"
+from agent_workspace import DAEMON
+from performance import running, seed
 
 
 def cursor(page):
@@ -27,7 +26,7 @@ class DesktopUpdates(unittest.TestCase):
         self.args = dict(agentId=self.agent, desktop=True, includeExchanges=True)
 
     def test_creation_permission_survives_migration_and_restart(self):
-        with sqlite3.connect(self.home / "personal.sqlite") as db:
+        with sqlite3.connect(self.home / "jelli.sqlite") as db:
             data = json.loads(db.execute("SELECT body FROM agents_workspace").fetchone()[0])
             data["default_agent_permission"] = "auto"
             write_legacy_workspace(db, data)
@@ -74,7 +73,7 @@ class DesktopUpdates(unittest.TestCase):
             self.assertEqual(reloaded["snapshot"]["messages"][61]["text"], "edited reply")
 
     def test_history_context_and_hidden_messages(self):
-        with sqlite3.connect(self.home / "personal.sqlite") as db:
+        with sqlite3.connect(self.home / "jelli.sqlite") as db:
             data = json.loads(db.execute("SELECT body FROM agents_workspace").fetchone()[0])
             rows = data["members"][self.agent]["messages"]
             rows[1].update(content=[dict(id="file", kind="files", version=1, data="{}")])
@@ -102,7 +101,7 @@ class DesktopUpdates(unittest.TestCase):
             self.assertTrue(probe["daemon_protocol"])
 
     def test_thread_fetches_replies_separately_and_rejects_stale_offsets(self):
-        with sqlite3.connect(self.home / "personal.sqlite") as db:
+        with sqlite3.connect(self.home / "jelli.sqlite") as db:
             data = json.loads(db.execute("SELECT body FROM agents_workspace").fetchone()[0])
             rows = data["members"][self.agent]["messages"]
             for row in rows[1:]:
@@ -127,7 +126,7 @@ class DesktopUpdates(unittest.TestCase):
 
     def test_remote_exchanges_are_reused_only_while_unmodified(self):
         import copy
-        with sqlite3.connect(self.home / "personal.sqlite") as db:
+        with sqlite3.connect(self.home / "jelli.sqlite") as db:
             data = json.loads(db.execute("SELECT body FROM agents_workspace").fetchone()[0])
             other = copy.deepcopy(data["members"][self.agent])
             other.update(id="other", session="other-session")
@@ -159,7 +158,7 @@ class DesktopUpdates(unittest.TestCase):
             self.assertEqual(rpc("snapshot", **self.args)[0]["snapshot"]["messages"][-1]["text"], "corrected")
 
     def test_grouped_exchanges_do_not_crowd_out_the_conversation(self):
-        with sqlite3.connect(self.home / "personal.sqlite") as db:
+        with sqlite3.connect(self.home / "jelli.sqlite") as db:
             data = json.loads(db.execute("SELECT body FROM agents_workspace").fetchone()[0])
             rows = data["members"][self.agent]["messages"]
             for row in rows[-100:]:
@@ -182,7 +181,7 @@ class DesktopUpdates(unittest.TestCase):
                 self.assertTrue(all(pool.map(lambda _: rpc("rename_agent", **args)[0], range(8))))
                 after = rpc("snapshot", **self.args)[0]["snapshot"]["sequence"]
                 self.assertEqual(after, before + 1)
-            with sqlite3.connect(self.home / "personal.sqlite") as db:
+            with sqlite3.connect(self.home / "jelli.sqlite") as db:
                 saved = json.loads(db.execute("SELECT body FROM agents_workspace").fetchone()[0])
                 self.assertEqual(saved["receipts"][key]["input"], args)
                 db.execute("CREATE TRIGGER fail_insert BEFORE INSERT ON workspace_receipts "
@@ -202,7 +201,7 @@ class DesktopUpdates(unittest.TestCase):
             self.assertEqual(page["snapshot"]["sequence"], before)
 
     def test_empty_card_events_do_not_hide_the_actual_conversation(self):
-        with sqlite3.connect(self.home / "personal.sqlite") as db:
+        with sqlite3.connect(self.home / "jelli.sqlite") as db:
             data = json.loads(db.execute("SELECT body FROM agents_workspace").fetchone()[0])
             for row in data["members"][self.agent]["messages"][-100:]:
                 row.update(text="", related_task_id="same-task")

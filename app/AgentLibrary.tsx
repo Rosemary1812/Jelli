@@ -2,7 +2,7 @@ import { t, localizeError } from "./i18n";
 import { Canvas, Path2D, computed, openUrl, Scroll, signal, Text, View } from "nsh";
 import { Button, Input, Tooltip } from "nsh/base";
 import { Menu } from "nsh/desktop";
-import type { Personal } from "personal/native";
+import type { Jelli } from "jelli/native";
 import { agentFiles, fileType, groupedFiles, type LibraryItem, type LibraryState } from "./library-data";
 import { dark, profile } from "./palette";
 
@@ -50,7 +50,7 @@ function title(item: LibraryItem) { return "pr" in item ? item.pr.title : item.f
 function key(item: LibraryItem) { return "pr" in item ? item.pr.url : item.file.path; }
 function detail(item: LibraryItem) { return "pr" in item ? item.pr.repo + " #" + item.pr.number : fileType(item.file); }
 
-export function AgentLibrary(p: { client: typeof Personal; state: LibraryState; query: string; filter: Filter; onQuery: (value: string) => void }) {
+export function AgentLibrary(p: { client: typeof Jelli; state: LibraryState; query: string; filter: Filter; onQuery: (value: string) => void }) {
   const error = signal(""), previewing = signal("");
   const library = computed(() => agentFiles(p.state));
   const filtered = computed(() => {

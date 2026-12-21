@@ -18,7 +18,7 @@ for line in sys.stdin:
     if msg["type"] == "get_state":
         print(json.dumps({"type":"response","id":"state","success":True}), flush=True)
     if msg["type"] == "prompt":
-        pathlib.Path("token").write_text(os.environ["PERSONAL_ENGINE_TOKEN"])
+        pathlib.Path("token").write_text(os.environ["JELLI_ENGINE_TOKEN"])
     if msg["type"] == "abort":
         print(json.dumps({"type":"agent_settled","aborted":True}), flush=True)
 """
@@ -214,16 +214,16 @@ def run():
             assert engine('routine_list', agentId=worker)['result'][0]['id'] == routine_id
             assert 'result' in engine('routine_set_enabled', id=routine_id, enabled=False)
             assert rpc('routine_list')[0]['enabled'] is False
-            cli = ROOT / 'scripts' / 'tidepool'
-            env = {**os.environ, 'PERSONAL_HOME': tmp}
+            cli = ROOT / 'scripts' / 'jelli'
+            env = {**os.environ, 'JELLI_HOME': tmp}
             created = json.loads(subprocess.check_output([
                 cli, 'schedules', 'create', '--daily', '07:00', '--prompt', 'CLI reminder'
             ], env=env))
-            scoped = {**env, 'PERSONAL_ENDPOINT': 'http://' + endpoint['address'] + '/rpc',
-                      'PERSONAL_ENGINE_TOKEN': (home / 'token').read_text()}
+            scoped = {**env, 'JELLI_ENDPOINT': 'http://' + endpoint['address'] + '/rpc',
+                      'JELLI_ENGINE_TOKEN': (home / 'token').read_text()}
             config = json.loads(subprocess.check_output([cli, 'mcp-config'], env=scoped))
-            assert scoped['PERSONAL_ENGINE_TOKEN'] not in json.dumps(config)
-            mcp = config['mcpServers']['tidepool']
+            assert scoped['JELLI_ENGINE_TOKEN'] not in json.dumps(config)
+            mcp = config['mcpServers']['jelli']
             request = {'jsonrpc':'2.0','id':1,'method':'tools/call',
                        'params':{'name':'routine_list','arguments':{'agentId':worker,'all':True}}}
             packet = subprocess.check_output([mcp['command'], *mcp['args']], env=scoped,

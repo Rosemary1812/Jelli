@@ -9,13 +9,13 @@ import tempfile
 import time
 import unittest
 
-HELPER = Path(__file__).resolve().parents[1] / 'target/debug/personal-daemon'
+HELPER = Path(__file__).resolve().parents[1] / 'target/debug/jelli-daemon'
 
 
 def fixture():
     mode = os.environ['FIXTURE_MODE']
     Path(os.environ['FIXTURE_PID']).write_text(str(os.getpid()))
-    assert not os.environ.get('PERSONAL_ENGINE_TOKEN')
+    assert not os.environ.get('JELLI_ENGINE_TOKEN')
     if mode == 'timeout':
         signal.pause()
     if mode == 'claude':
@@ -71,8 +71,8 @@ class ConnectionTest(unittest.TestCase):
 
     def check(self, kernel, mode='', action='probe'):
         env = dict(os.environ, PATH=str(self.root), FIXTURE_PID=str(self.pid),
-                   FIXTURE_MODE=mode or kernel, PERSONAL_CLAUDE=str(self.cli),
-                   PERSONAL_ENGINE_TOKEN='daemon-only-test-token')
+                   FIXTURE_MODE=mode or kernel, JELLI_CLAUDE=str(self.cli),
+                   JELLI_ENGINE_TOKEN='daemon-only-test-token')
         return subprocess.run([str(HELPER), 'connection', action], cwd=self.root, env=env,
                               input=json.dumps(dict(self.settings, kernel=kernel)),
                               capture_output=True, text=True, timeout=12)
