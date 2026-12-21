@@ -24,6 +24,7 @@ mod roster;
 mod routines;
 mod runtime;
 mod storage;
+mod history;
 mod search;
 mod guidance;
 use fs2::FileExt;
@@ -548,7 +549,7 @@ impl App {
                         .is_some_and(|f| !f.is_empty())
                     {
                         let session = member.session.clone();
-                        if let Some(message) = member.messages.iter_mut().find(|m| m.id == mid) {
+                        if let Some(message) = member.messages.by_id_mut(&mid) {
                             if message.content.is_empty() {
                                 message.content.push(Presentation {
                                     id: id(),

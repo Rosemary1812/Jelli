@@ -39,11 +39,11 @@ pub fn open(conn: &Connection, root: &Path) -> Result<Workspace> {
     state.recover();
     state.reconcile_consultations();
     state.sequence = state.sequence.wrapping_add(1);
-    save(&tx, previous.as_ref(), &mut state)?;
-    tx.commit()?;
     for member in state.members.values_mut() {
         member.history_epoch = state.sequence;
     }
+    save(&tx, previous.as_ref(), &mut state)?;
+    tx.commit()?;
     Ok(state)
 }
 
@@ -156,20 +156,20 @@ pub fn save(
             body=excluded.body, activity=excluded.activity, last_active_at=excluded.last_active_at
             WHERE body<>excluded.body OR activity<>excluded.activity OR last_active_at<>excluded.last_active_at",
             (id,serde_json::to_string(member)?,&activity,&last))?;
-        let previous = old
-            .and_then(|o| o.members.get(id))
-            .map(|m| m.messages.as_slice())
-            .unwrap_or_default();
-        if messages.len() < previous.len() {
+        let previous = old.and_then(|o| o.members.get(id)).map(|m| &m.messages);
+        let old_len = previous.map_or(0, |h| h.len());
+        if previous.is_none() || messages.len() < old_len {
             member.history_epoch = sequence;
+        }
+        if messages.len() < old_len {
             tx.execute(
                 "DELETE FROM workspace_messages WHERE member=? AND position>=?",
                 (id, messages.len()),
             )?;
         }
-        for (i, message) in messages.iter().enumerate() {
-            if previous.get(i) != Some(message) {
-                if i < previous.len() {
+        for (i, message) in messages.candidates(previous) {
+            if previous.and_then(|h| h.get(i)) != Some(message) {
+                if i < old_len {
                     member.history_epoch = sequence;
                 }
                 put.execute((id, i, serde_json::to_string(message)?))?;
@@ -278,7 +278,13 @@ mod tests {
         let app = fixture(dir.path(), 3);
         app.edit(|state| {
             let m = state.members.get_mut(&state.main).unwrap();
-            m.messages.remove(0);
+            m.messages = m
+                .messages
+                .iter()
+                .skip(1)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into();
             m.messages[1].text = "改写".into();
             state.tasks[0].result = "完成".into();
             state.receipts.insert("new".into(), json!("ok"));
@@ -380,6 +386,76 @@ mod tests {
     }
 
     #[test]
+    fn epochs_follow_only_rewritten_histories_and_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = fixture(dir.path(), 130);
+        let initial = app.db.lock().unwrap().state.clone();
+        let aid = &initial.main;
+        let first = &initial.members[aid];
+        assert_eq!(first.history_epoch, initial.sequence);
+        let other = app
+            .edit(|w| {
+                let mut worker = Member::new(Default::default());
+                worker.messages.push(Message {
+                    id: "0".into(),
+                    text: "other".into(),
+                    ..Default::default()
+                });
+                let other = worker.id.clone();
+                w.members.insert(other.clone(), worker);
+                w.tasks.push(Task {
+                    id: "second".into(),
+                    status: "completed".into(),
+                    ..Default::default()
+                });
+                w.member_mut(aid)?.messages.push(Message {
+                    id: "new".into(),
+                    ..Default::default()
+                });
+                Ok(other)
+            })
+            .unwrap();
+        let appended = app.db.lock().unwrap().state.clone();
+        assert_eq!(appended.members[aid].history_epoch, initial.sequence);
+        assert_eq!(appended.members[&other].history_epoch, appended.sequence);
+        assert_eq!(
+            appended.members[aid]
+                .messages
+                .candidates(Some(&first.messages))
+                .count(),
+            3
+        );
+        app.edit(|w| {
+            let history = &mut w.member_mut(aid)?.messages;
+            history.by_id_mut("64").unwrap().text = "edited".into();
+            w.tasks[1].result = "done".into();
+            Ok(())
+        })
+        .unwrap();
+        let db = app.db.lock().unwrap();
+        assert_eq!(db.state.members[aid].history_epoch, db.state.sequence);
+        assert_eq!(db.state.members[&other].history_epoch, appended.sequence);
+        assert_ne!(first.messages[64].text, "edited");
+        assert_eq!(
+            db.state.members[aid]
+                .messages
+                .candidates(Some(&appended.members[aid].messages))
+                .count(),
+            64
+        );
+        let restarted = open(&db.conn, dir.path()).unwrap();
+        assert_eq!(restarted.members[aid].messages[64].text, "edited");
+        assert_eq!(restarted.members[&other].messages[0].text, "other");
+        assert_eq!(restarted.tasks[1].result, "done");
+        assert!(
+            restarted
+                .members
+                .values()
+                .all(|a| a.history_epoch == restarted.sequence)
+        );
+    }
+
+    #[test]
     #[ignore = "manual SQLite activity benchmark"]
     fn activity_scale() {
         for count in [100, 1000, 10000] {
@@ -394,6 +470,31 @@ mod tests {
             }
             times.sort();
             println!("{count} messages: {:?}", times[5]);
+            for append in [false, true] {
+                let mut times = Vec::new();
+                for i in 0..11 {
+                    let start = std::time::Instant::now();
+                    app.edit(|w| {
+                        let member = w.member_mut(&aid)?;
+                        if append {
+                            member.messages.push(Message {
+                                id: format!("new-{i}"),
+                                role: "assistant".into(),
+                                text: "a".repeat(1024),
+                                status: "sent".into(),
+                                ..Default::default()
+                            });
+                        } else {
+                            member.settings.name = format!("rename-{i}");
+                        }
+                        Ok(())
+                    })
+                    .unwrap();
+                    times.push(start.elapsed());
+                }
+                times.sort();
+                println!("{count} messages, append={append}: {:?}", times[5]);
+            }
         }
     }
 }

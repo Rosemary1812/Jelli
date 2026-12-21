@@ -124,7 +124,7 @@ pub fn record(conn: &Connection, before: &Workspace, after: &Workspace, trace: &
                 }
             }
         }
-        for (i, m) in a.messages.iter().enumerate() {
+        for (i, m) in a.messages.candidates(old.map(|a| &a.messages)) {
             if old
                 .and_then(|a| a.messages.get(i))
                 .is_some_and(|p| p.id == m.id && p.status == m.status)

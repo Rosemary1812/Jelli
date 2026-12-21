@@ -50,7 +50,7 @@ impl Workspace {
             let Some(member) = self.members.get(worker) else {
                 continue;
             };
-            for message in &member.messages {
+            for message in member.messages.iter() {
                 if message.role != "assistant" || !tasks.contains(message.related_task_id.as_str())
                 {
                     continue;
@@ -156,10 +156,7 @@ pub(crate) fn chat_attachments(root: &std::path::Path, text: &str) -> (String, V
 
 pub(crate) fn restore_legacy_attachments(root: &std::path::Path, workspace: &mut Workspace) {
     for member in workspace.members.values_mut() {
-        for message in &mut member.messages {
-            if message.role != "user" || !message.text.contains("- `") {
-                continue;
-            }
+        for message in member.messages.matching_mut(|m| m.role == "user" && m.text.contains("- `")) {
             let (text, data) = chat_attachments(root, &message.text);
             let Some(files) = data["files"].as_array().filter(|f| !f.is_empty()) else {
                 continue;

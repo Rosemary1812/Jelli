@@ -388,8 +388,7 @@ impl Workspace {
         // Adjacent queued inputs may both precede the first assistant response.
         let turn = target.agent_turns.get(&mid).unwrap_or(&mid);
         let first = format!("reply:{turn}");
-        let reply = target.messages[pos + 1..]
-            .iter()
+        let reply = target.messages.iter().skip(pos + 1)
             .rev()
             .find(|m| {
                 m.role == "assistant"

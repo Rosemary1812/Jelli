@@ -132,7 +132,7 @@ pub struct Member {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub last_active_at: String,
     pub error: String,
-    pub messages: Vec<Message>,
+    pub messages: history::History,
     #[serde(skip)]
     pub history_epoch: u32,
     // Only inputs folded into another turn need an explicit association.
@@ -183,7 +183,7 @@ impl Member {
             activity: String::new(),
             last_active_at: String::new(),
             error: String::new(),
-            messages: vec![],
+            messages: Default::default(),
             history_epoch: 0,
             agent_turns: BTreeMap::new(),
             usage: Default::default(),
@@ -327,7 +327,7 @@ impl Member {
         self.queue.retain(|q| {
             let retire = q.status == "queued" && q.assignment.as_deref() == Some(tid)
                 && (q.revision == 0 || q.revision == revision);
-            if retire && let Some(m) = self.messages.iter_mut().find(|m| m.id == q.id) {
+            if retire && let Some(m) = self.messages.by_id_mut(&q.id) {
                 m.status = "interrupted".into();
             }
             !retire
@@ -840,8 +840,8 @@ impl Workspace {
             }
             true
         });
-        for msg in &mut member.messages {
-            if superseded.contains(&msg.id) { msg.status = "superseded".into() }
+        for msg in member.messages.matching_mut(|m| superseded.contains(&m.id)) {
+            msg.status = "superseded".into();
         }
         let visible = if role == "user" { text } else { String::new() };
         member.enqueue(mid, instructions, visible, role, reply, Some(tid.clone()));
@@ -1301,7 +1301,7 @@ impl Workspace {
             a.activity.clear();
             a.error = if status == "cancelled" { String::new() } else { reason.into() };
         }
-        for m in a.messages.iter_mut().filter(|m| m.id == q.id || q.joined.contains(&m.id)) {
+        for m in a.messages.matching_mut(|m| m.id == q.id || q.joined.contains(&m.id)) {
             m.status_detail = reason.to_owned();
             m.status = match status {
                 "review" => "sent",
@@ -1322,7 +1322,7 @@ impl Workspace {
             };
         }
         let output_id = format!("reply:{}", q.id);
-        let streamed = a.messages.iter_mut().find(|m| m.id == output_id);
+        let streamed = a.messages.by_id_mut(&output_id);
         let reply_status = if status == "review" {
             "sent"
         } else {
@@ -1336,6 +1336,8 @@ impl Workspace {
                 existing.status_detail = reason.to_owned();
             }
         } else if !reply.is_empty() {
+            let reply_to = a.messages.iter().find(|m| m.id == q.id)
+                .map(|m| m.reply_to.clone()).unwrap_or_default();
             a.messages.push(Message {
                 id: output_id,
                 role: "assistant".into(),
@@ -1343,12 +1345,7 @@ impl Workspace {
                 status: reply_status.into(),
                 status_detail: reason.to_owned(),
                 at: now(),
-                reply_to: a
-                    .messages
-                    .iter()
-                    .find(|m| m.id == q.id)
-                    .map(|m| m.reply_to.clone())
-                    .unwrap_or_default(),
+                reply_to,
                 related_task_id: q.assignment.clone().unwrap_or_default(),
                 ..a.reply_envelope(q)
             });

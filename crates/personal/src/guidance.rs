@@ -45,8 +45,7 @@ impl Member {
         q.status = status.into();
         for m in self
             .messages
-            .iter_mut()
-            .filter(|m| m.id == mid || q.joined.contains(&m.id))
+            .matching_mut(|m| m.id == mid || q.joined.contains(&m.id))
         {
             if m.role == "agent" {
                 let turn = match status {
@@ -90,7 +89,7 @@ impl Member {
                 "accepted" if outcome == "cancelled" => pending.push(q.clone()),
                 "dispatching" | "accepted" => {
                     uncertain = true;
-                    if let Some(m) = self.messages.iter_mut().find(|m| m.id == q.id) {
+                    if let Some(m) = self.messages.by_id_mut(&q.id) {
                         m.status = "unconfirmed".into();
                     }
                 }
@@ -100,7 +99,7 @@ impl Member {
                         .iter()
                         .any(|m| m.id == q.id && m.role == "agent");
                     if is_agent && superseded_task {
-                        if let Some(m) = self.messages.iter_mut().find(|m| m.id == q.id) {
+                        if let Some(m) = self.messages.by_id_mut(&q.id) {
                             m.status = "outdated".into();
                         }
                         return false;
