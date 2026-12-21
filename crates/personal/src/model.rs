@@ -391,6 +391,8 @@ pub struct Workspace {
     pub roster_id: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub local_engines: Vec<crate::local_settings::AcpProfile>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub disabled_engines: std::collections::BTreeSet<String>,
     pub members: BTreeMap<String, Member>,
     pub tasks: Vec<Task>,
     #[serde(default)]
@@ -414,6 +416,7 @@ impl Workspace {
             channel: Default::default(),
             receipts: Default::default(),
             local_engines: vec![],
+            disabled_engines: Default::default(),
             sequence: 0,
             main: main.id.clone(),
             roster_id: main.id.clone(),

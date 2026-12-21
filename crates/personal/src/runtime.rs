@@ -342,6 +342,7 @@ fn run_turn(
     let mut continuing = false;
     let aid = &member.id;
     let result = (|| -> Result<(), String> {
+        app.require_engine_enabled(&member.settings)?;
         execution_dir::prepare(app, member)?;
         let mut p = start(app, member, token)?;
         p.send(json!({"id":"state","type":"get_state"}))?;

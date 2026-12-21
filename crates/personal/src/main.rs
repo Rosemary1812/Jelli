@@ -462,10 +462,12 @@ impl App {
                         _ => id.clone_into(&mut settings.acp_model),
                     }
                 }
+                self.require_engine_enabled(&settings)?;
                 if !key.is_empty() || selected.is_some() {
                     connection::probe(&settings)?;
                 }
                 self.mutate(method,args,&aid,engine,|w| {
+                    w.require_engine_enabled(&settings)?;
                     if aid != w.main || w.member(&aid)?.settings != original {
                         return Err("主 Agent 配置已变化，请重新打开创建窗口".into());
                     }
@@ -582,6 +584,7 @@ impl App {
                 self.wake_pending();
                 Ok(json!(true))
             }
+            "set_engine_enabled" => self.set_engine_enabled(args),
             "local_engines" => self.local_engines(),
             "save_local_engine" => self.save_local_engine(args),
             "engine_metadata" => {
@@ -593,7 +596,10 @@ impl App {
             "local_usage" => Ok(json!(self.db.lock().unwrap().state.local_usage())),
             "discover_agents" => {
                 let settings = snapshot()?.settings;
-                Ok(json!(connection::discover(&settings)?))
+                let mut engines = connection::discover(&settings)?;
+                let db = self.db.lock().unwrap();
+                engines.retain(|k| !db.state.disabled_engines.contains(k));
+                Ok(json!(engines))
             }
             "set_main_agent" | "delete_agent" => {
                 let target = required(args, "agent_id")?;
@@ -635,11 +641,15 @@ impl App {
                 candidate.duty.clone_from(&selected.duty);
                 model::kernel(&candidate.kernel)?;
                 candidate.validate_acp()?;
+                self.require_engine_enabled(&candidate)?;
                 if method == "engine_models" {
                     return self.catalogs.read(candidate);
                 }
                 connection::probe(&candidate)?;
-                self.mutate(method,args,&aid,engine,|w| w.switch_engine(&aid, &selected, candidate))?;
+                self.mutate(method,args,&aid,engine,|w| {
+                    w.require_engine_enabled(&candidate)?;
+                    w.switch_engine(&aid, &selected, candidate)
+                })?;
                 self.wake_pending();
                 Ok(json!(true))
             }
@@ -651,6 +661,7 @@ impl App {
                 if !PathBuf::from(&settings.workspace).is_dir() {
                     return Err("工作目录无效".into());
                 }
+                self.require_engine_enabled(&settings)?;
                 // Naming follows the connection check and does not affect the engine configuration.
                 settings.name.clear();
                 let proof = id();
@@ -695,6 +706,7 @@ impl App {
                     }
                 }
                 self.mutate(method,args,&aid,engine,|w| {
+                    w.require_engine_enabled(&settings)?;
                     let member = w.member(&aid)?;
                     if completing {
                         if member.setup() == "ready" {

@@ -190,6 +190,9 @@ pub struct EngineModel {
     pub label: String,
     pub efforts: Vec<String>,
 }
+fn default_enabled() -> bool {
+    true
+}
 impl Settings {
     pub fn validate_acp(&self) -> Result<(), String> {
         if self.kernel == "custom"
@@ -219,6 +222,8 @@ pub struct LocalEngine {
     pub args: Vec<String>,
     pub model: String,
     pub detected: bool,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
     pub path: String,
 }
 
