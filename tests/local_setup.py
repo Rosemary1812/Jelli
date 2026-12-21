@@ -11,8 +11,12 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import urllib.request
 
 from agent_workspace import DAEMON, ROOT, until
+
+# These tests connect only to their temporary daemon, even on a proxied desktop.
+LOCAL_RPC = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 @contextmanager
