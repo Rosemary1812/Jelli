@@ -2,7 +2,7 @@
 
 The app keeps Wuu Personal's single conversation, centered identity, avatar task panel, bottom composer, and quote reply dialog. The design reference is Wuu `a8515b245`; the installed Wuu client was also inspected read-only. The avatar reuses Wuu’s default Jelli identity and vendored blobatar geometry, with its motion and accessory drawing adapted to native NSH Canvas. This preview does not import Wuu’s React, Electron, Go runtime, data, or engine code.
 
-The CLI, generated bindings and native host share the NSH checkout at `toolchain/nsh`. See the [setup commands](../README.md#从源码运行) for the pinned revision.
+The CLI, generated bindings and native host share the NSH checkout at `toolchain/nsh`. See the [setup commands](build.md) for the pinned revision.
 
 ## Ownership
 
