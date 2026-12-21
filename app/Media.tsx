@@ -1,7 +1,7 @@
 import { ActionTip, keys } from "./Shortcuts";
 import { t, localizeError } from "./i18n";
 import { c } from "./palette";
-import { AudioPlayer, Canvas, cleanup, effect, colorScheme, Image, signal, Text, Video, View, type ContextMenuEvent, type VideoRef } from "nsh";
+import { AudioPlayer, Canvas, cleanup, effect, colorScheme, Image, signal, Text, Video, View, type ContextMenuEvent } from "nsh";
 import { Menu } from "nsh/desktop";
 import { Button, Dialog, Tooltip } from "nsh/base";
 import type { Personal } from "personal/native";
@@ -22,32 +22,42 @@ function Control(p: { label: string; closesPanel?: boolean; press: () => void; s
     <Text style={{ color: ink(), fontSize: 12 }}>{p.short ?? p.label}</Text>
   </Button>;
 }
-function Audio(p: { file: MediaFile }) {
-  const playing = signal(false), error = signal(""), time = signal(0), duration = signal(0);
-  let player: AudioPlayer | undefined;
-  cleanup(() => player?.dispose());
-  function toggle() {
-    try {
-      if (!player) {
-        player = new AudioPlayer(p.file.path);
-        player.on("load", e => duration.set(e.duration));
-        player.on("progress", e => time.set(e.currentTime));
-        player.on("end", () => { playing.set(false); player?.seek(0); });
-        player.on("error", () => { error.set("音频无法播放，请尝试打开文件"); playing.set(false); });
-      }
-      if (playing()) player.pause(); else player.play();
-      playing.set(!playing());
-    } catch (e) { error.set(String(e)); }
-  }
-  return <View style={{ gap: 4 }}><View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-    <Control label={playing() ? t("暂停音频", "Pause audio") : t("播放音频", "Play audio")} press={toggle} />
-    <Text style={{ color: muted(), fontSize: 12 }}>{time().toFixed(1)} / {duration().toFixed(1)} {t("秒", "s")}</Text>
-  </View><If when={error()}><Text style={{ color: "#b45147", fontSize: 12 }}>{localizeError(error())}</Text></If></View>;
+function clock(seconds: number) {
+  const n = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
+  return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0");
 }
+
+function MediaAction(p: { label: string; icon: "play" | "pause" | "open" | "folder"; press: () => void }) {
+  const primary = p.icon === "play" || p.icon === "pause";
+  const size = primary ? 34 : 30;
+  return <Button accessibilityLabel={p.label} onPress={p.press} tooltip={<ActionTip label={p.label} />}
+    hoverStyle={{ backgroundColor: primary ? line() : well() }}
+    focusVisibleStyle={{ borderWidth: 2, borderColor: muted() }}
+    style={{ width: size, height: size, borderRadius: primary ? 17 : 8, alignItems: "center", justifyContent: "center", backgroundColor: primary ? well() : "transparent" }}>
+    <Canvas style={{ width: 18, height: 18 }} draw={ctx => {
+      ctx.fillStyle = ink();
+      ctx.strokeStyle = muted();
+      ctx.lineWidth = 1.5;
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      if (p.icon === "play") {
+        ctx.moveTo(6, 3); ctx.lineTo(15, 9); ctx.lineTo(6, 15); ctx.closePath(); ctx.fill();
+      } else if (p.icon === "pause") {
+        ctx.fillRect(4, 3, 3.5, 12); ctx.fillRect(10.5, 3, 3.5, 12);
+      } else if (p.icon === "open") {
+        ctx.moveTo(8, 4); ctx.lineTo(3, 4); ctx.lineTo(3, 15); ctx.lineTo(14, 15); ctx.lineTo(14, 10);
+        ctx.moveTo(8, 10); ctx.lineTo(15, 3); ctx.moveTo(10, 3); ctx.lineTo(15, 3); ctx.lineTo(15, 8); ctx.stroke();
+      } else {
+        ctx.moveTo(2, 4); ctx.lineTo(7, 4); ctx.lineTo(9, 6); ctx.lineTo(16, 6); ctx.lineTo(16, 14);
+        ctx.lineTo(2, 14); ctx.closePath(); ctx.moveTo(2, 8); ctx.lineTo(16, 8); ctx.stroke();
+      }
+    }} />
+  </Button>;
+}
+
 function FileCard(p: { client: typeof Personal; file: MediaFile; width: number; grouped: boolean; outgoing?: boolean; compact?: boolean; zoom: () => void }) {
   const error = signal(""), imageState = signal<"loading" | "ready" | "failed">("loading"), ratio = signal(1.6);
-  const paused = signal(true), videoTime = signal(0);
-  let video: VideoRef | undefined;
   const imageWidth = () => Math.min(p.width, p.compact ? 156 : 360, ratio() * (p.compact ? 104 : p.grouped ? 180 : 240));
   const imageHeight = () => imageWidth() / ratio();
   const extension = () => p.file.name.split(".").at(-1)?.toUpperCase().slice(0, 7) || "FILE";
@@ -91,18 +101,75 @@ function FileCard(p: { client: typeof Personal; file: MediaFile; width: number; 
       <If when={error()}><Text style={{ color: "#b45147", fontSize: 12, lineHeight: 17 }}>{localizeError(error())}</Text></If>
     </View>;
   }
-  return <View testID={`media-${p.file.id}`} style={{ width: p.width, maxWidth: "100%", borderWidth: 1, borderColor: line(), borderRadius: 12, backgroundColor: paper(), overflow: "hidden" }}>
-    <If when={p.file.kind === "video"}>
-      <Video ref={ref => { video = ref; }} src={p.file.path} onProgress={e => videoTime.set(e.currentTime)} onEnd={() => { paused.set(true); video?.seek(0); }} controls paused={paused()} onError={() => error.set("视频无法播放，请尝试打开文件")} style={{ width: "100%", height: Math.min(260, (p.width - 2) * .5625), objectFit: "contain", backgroundColor: "#151518" }} />
+  const isVideo = p.file.kind === "video";
+  const playing = signal(false), time = signal(0), duration = signal(0);
+  const waveWidth = signal(0);
+  let audio: AudioPlayer | undefined;
+  cleanup(() => audio?.dispose());
+  function ended() {
+    playing.set(false);
+    time.set(0);
+    audio?.seek(0);
+  }
+  function failed() {
+    playing.set(false);
+    error.set(isVideo ? "视频无法播放，请尝试打开文件" : "音频无法播放，请尝试打开文件");
+  }
+  function toggle() {
+    error.set("");
+    try {
+      if (!audio) {
+        audio = new AudioPlayer(p.file.path);
+        audio.on("load", e => duration.set(e.duration));
+        audio.on("progress", e => time.set(e.currentTime));
+        audio.on("end", ended);
+        audio.on("error", failed);
+      }
+      if (playing()) audio.pause();
+      else void audio.play().catch(failed);
+      playing.set(!playing());
+    } catch { failed(); }
+  }
+  return <View testID={`media-${p.file.id}`} onContextMenu={showMenu} style={{ width: p.width, maxWidth: "100%", borderWidth: 1, borderColor: line(), borderRadius: 15, backgroundColor: paper(), overflow: "hidden" }}>
+    <If when={isVideo}>
+      <Video src={p.file.path} onLoad={e => duration.set(e.duration)} controls paused
+        onError={failed} style={{ width: "100%", height: Math.min(260, (p.width - 2) * .5625), objectFit: "contain", backgroundColor: "#151518" }} />
     </If>
-    <View style={{ padding: 10, gap: 6 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <If when={p.file.kind === "audio"}><View style={{ width: 38, height: 38, borderRadius: 8, backgroundColor: well(), alignItems: "center", justifyContent: "center" }}><Text style={{ fontSize: 10, color: muted() }}>{extension()}</Text></View></If>
-        <View tooltip={<Tooltip style={{ maxWidth: 320, padding: 8, backgroundColor: ink(), borderRadius: 7 }}><Text style={{ color: paper(), fontSize: 12 }}>{p.file.name}</Text></Tooltip>} style={{ flex: 1, minWidth: 0, gap: 3 }}><Text style={{ color: ink(), fontSize: 13, numberOfLines: 1 }}>{p.file.name}</Text><Text style={{ color: muted(), fontSize: 11 }}>{extension()} · {fileSize(p.file.size)}</Text></View>
-        <View style={{ flexDirection: "row", gap: 2 }}><Control label={t("打开文件", "Open file")} short={t("打开", "Open")} press={() => { void open(false); }} /><Control label={t("在访达中显示", "Show in Finder")} short={t("定位", "Reveal")} press={() => { void open(true); }} /></View>
+    <View style={{ paddingHorizontal: 14, paddingVertical: 12, gap: 10 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+        <If when={!isVideo}>
+          <MediaAction icon={playing() ? "pause" : "play"} press={toggle}
+            label={playing() ? t("暂停音频", "Pause audio") : t("播放音频", "Play audio")} />
+        </If>
+        <View tooltip={<Tooltip style={{ maxWidth: 320, padding: 8, backgroundColor: ink(), borderRadius: 7 }}><Text style={{ color: paper(), fontSize: 12 }}>{p.file.name}</Text></Tooltip>} style={{ flex: 1, minWidth: 0, gap: 3 }}>
+          <Text style={{ color: ink(), fontSize: 13, fontWeight: "500", numberOfLines: 1 }}>{p.file.name}</Text>
+          <Text style={{ color: muted(), fontSize: 11, numberOfLines: 1 }}>{extension()} · {fileSize(p.file.size)}{isVideo && duration() > 0 ? " · " + clock(duration()) : ""}</Text>
+        </View>
+        <View style={{ flexDirection: "row", gap: 2 }}>
+          <MediaAction icon="open" label={t("打开文件", "Open file")} press={() => { void open(false); }} />
+          <MediaAction icon="folder" label={t("在访达中显示", "Show in Finder")} press={() => { void open(true); }} />
+        </View>
       </View>
-      <If when={p.file.kind === "video"}><View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><Control label={paused() ? t("播放视频", "Play video") : t("暂停视频", "Pause video")} press={() => paused.set(!paused())} /><Text testID="video-time" style={{ color: muted(), fontSize: 12 }}>{videoTime().toFixed(1)} {t("秒", "s")}</Text></View></If>
-      <If when={p.file.kind === "audio"}><Audio file={p.file} /></If>
+      <If when={!isVideo}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          <View style={{ flex: 1 }} onLayout={e => waveWidth.set(e.bounds.size.width)}>
+            <Canvas style={{ height: 26, width: "100%" }} draw={ctx => {
+              // Decorative waveform. Only the played fraction comes from the audio stream.
+              const count = Math.floor(waveWidth() / 6);
+              const played = duration() > 0 ? time() / duration() : 0;
+              ctx.lineWidth = 3;
+              ctx.lineCap = "round";
+              for (let i = 0; i < count; i++) {
+                const x = (i + 0.5) * waveWidth() / count;
+                const h = 1 + 10 * Math.abs(Math.sin(i * 9) * Math.cos(i * 0.29));
+                ctx.strokeStyle = i < played * count ? ink() : dark() ? "#5c5b63" : "#d8d7db";
+                ctx.beginPath(); ctx.moveTo(x, 13 - h); ctx.lineTo(x, 13 + h); ctx.stroke();
+              }
+            }} />
+          </View>
+          <Text testID="audio-time" style={{ color: muted(), fontSize: 12 }}>{duration() > 0 ? clock(time()) + " / " + clock(duration()) : clock(time())}</Text>
+        </View>
+      </If>
       <If when={error()}><Text style={{ color: "#b45147", fontSize: 12, lineHeight: 17 }}>{localizeError(error())}</Text></If>
     </View>
   </View>;

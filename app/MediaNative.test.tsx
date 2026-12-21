@@ -14,10 +14,14 @@ test("native gallery and local playback", async () => {
   await app.press("放大");
   await app.press("缩小");
   await app.press("关闭图库");
-  await app.press("播放视频");
-  await app.waitUntil(() => app.texts().some(t => /^0\.[1-9] 秒$/.test(t)));
+  await app.waitUntil(() => app.texts().some(t => /^MP4 · .* · 0:0[12]$/.test(t)));
+  expect(app.shows("播放视频")).toBe(false);
   await app.press("播放音频");
   await app.waitFor("暂停音频");
+  await app.waitUntil(() => app.texts().some(t => /^0:0[1-9] \/ /.test(t)));
+  await app.press("暂停音频");
+  await app.waitFor("播放音频");
+  await app.press("播放音频");
   await app.waitFor("播放音频");
   expect(app.shows("音频无法播放，请尝试打开文件")).toBe(false);
   expect(app.shows("视频无法播放，请尝试打开文件")).toBe(false);
