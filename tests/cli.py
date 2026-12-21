@@ -65,7 +65,7 @@ def run():
         "schedules",
         "create",
         "--in",
-        "3s",
+        "6s",
         "--prompt",
         "晒衣服",
         "--request-id",
@@ -75,7 +75,8 @@ def run():
     assert call(*args)["id"] == once["id"]
     rid = once["id"]
     assert call("schedules", "test", rid)["mode"] == "heartbeat"
-    call("schedules", "pause", rid, code=1)
+    assert not call("schedules", "pause", rid)["enabled"]
+    assert call("schedules", "resume", rid)["enabled"]
     until(lambda: call("schedules", "history", rid), "delivery", 10)
     until(lambda: call("schedules", "show", rid)["last_result"] == "执行成功", "agent reply", 15)
     missed = call("schedules", "create", "--in", "5s", "--mode", "standalone", "--prompt", "  重新连接  ")

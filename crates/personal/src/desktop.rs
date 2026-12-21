@@ -9,15 +9,21 @@ fn page_start(member: &Member, end: usize) -> usize {
     member
         .messages
         .iter()
+        .take(end)
         .enumerate()
         .rev()
-        .filter(|(i, m)| {
-            *i < end
-                && Member::in_chat(m)
+        .filter(|(_, m)| {
+            // Empty task notifications can all resolve to one earlier card.
+            // Count only rows we know will actually be visible.
+            Member::in_chat(m)
                 && m.exchange_from != member.id
                 && (!model::chat_text(m).is_empty()
                     || !m.content.is_empty()
-                    || !m.related_task_id.is_empty())
+                    || (m.role == "user"
+                        && matches!(
+                            m.status.as_str(),
+                            "paused" | "unconfirmed" | "failed" | "interrupted"
+                        )))
         })
         .nth(PAGE_SIZE - 1)
         .map_or(0, |(i, _)| i)
@@ -121,7 +127,14 @@ impl App {
                 ("replace", from, from..end)
             }
         } else {
-            let from = page_start(member, end);
+            let latest = page_start(member, end);
+            let from = args["anchor"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .and_then(|id| member.messages.iter().position(|m| m.id == id))
+                .map_or(latest, |position| {
+                    position.saturating_sub(PAGE_SIZE / 2).min(latest)
+                });
             ("replace", from, from..end)
         };
         let rows: Vec<_> = member
@@ -145,16 +158,15 @@ impl App {
             state.add_exchanges(&mut view);
         }
         view.attention = state.attention();
-        match documents::legacy_view(&self.root, member) {
+        drop(db);
+        match documents::legacy_view(&self.root, aid, std::mem::take(&mut view.memories)) {
             Ok(rows) => view.memories = rows,
             Err(error) => {
-                view.memories.clear();
                 if view.error.is_empty() {
                     view.error = error;
                 }
             }
         }
-        drop(db);
         if desktop {
             return Ok(json!(DesktopPage {
                 snapshot: view,

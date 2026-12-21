@@ -6,6 +6,8 @@ import sqlite3
 import tempfile
 import time
 import unittest
+
+from legacy_workspace import write_legacy_workspace
 from performance import ROOT, running, seed
 
 DAEMON = ROOT / "target/debug/personal-daemon"
@@ -30,6 +32,8 @@ class DesktopUpdates(unittest.TestCase):
             page = rpc("snapshot", **self.args)[0]
             self.assertEqual(page["snapshot"]["messages"], full["messages"][-100:])
             self.assertEqual(page["start"], 150)
+            anchored = rpc("snapshot", **self.args, anchor="18")[0]
+            self.assertEqual(anchored["snapshot"]["messages"][18]["id"], "18")
             previous = rpc("snapshot", **self.args, **cursor(page), older=True)[0]
             self.assertEqual(previous["mode"], "prepend")
             self.assertEqual(previous["snapshot"]["messages"], full["messages"][50:150])
@@ -62,7 +66,7 @@ class DesktopUpdates(unittest.TestCase):
             rows[2].update(reply_to="0")
             rows[-1].update(reply_to="0")
             rows[-2].update(id="routine:hidden")
-            db.execute("UPDATE agents_workspace SET body=?", (json.dumps(data),))
+            write_legacy_workspace(db, data)
         with running(DAEMON, self.home) as rpc:
             page = rpc("snapshot", **self.args)[0]
             self.assertEqual(len(page["snapshot"]["messages"]), 100)
@@ -72,6 +76,17 @@ class DesktopUpdates(unittest.TestCase):
             probe = rpc("snapshot", probe=True)[0]
             self.assertFalse(probe["messages"])
             self.assertTrue(probe["daemon_protocol"])
+
+    def test_empty_card_events_do_not_hide_the_actual_conversation(self):
+        with sqlite3.connect(self.home / "personal.sqlite") as db:
+            data = json.loads(db.execute("SELECT body FROM agents_workspace").fetchone()[0])
+            for row in data["members"][self.agent]["messages"][-100:]:
+                row.update(text="", related_task_id="same-task")
+            write_legacy_workspace(db, data)
+        with running(DAEMON, self.home) as rpc:
+            page = rpc("snapshot", **self.args)[0]
+            self.assertEqual(page["start"], 50)
+            self.assertEqual(sum(bool(m["text"]) for m in page["snapshot"]["messages"]), 100)
 
     def test_wait_releases_lock_and_catches_already_committed_edits(self):
         with running(DAEMON, self.home) as rpc, ThreadPoolExecutor(2) as pool:

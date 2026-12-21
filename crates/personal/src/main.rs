@@ -924,7 +924,10 @@ impl App {
             }
             "memory_list" => {
                 let db = self.db.lock().unwrap();
-                Ok(json!(documents::legacy_view(&self.root, db.state.identity_member(&aid)?)?))
+                let member = db.state.identity_member(&aid)?;
+                let (id, memories) = (member.id.clone(), member.memories.clone());
+                drop(db);
+                Ok(json!(documents::legacy_view(&self.root, &id, memories)?))
             }
             "memory_save" | "memory_delete" => Err(
                 "旧版记忆写入接口已停用。请用 memory_read 获取当前文档和 revision，再用 memory_update 保存修改。".into(),

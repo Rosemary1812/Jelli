@@ -16,6 +16,8 @@ import subprocess
 import tempfile
 import time
 
+from legacy_workspace import write_legacy_workspace
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -68,7 +70,7 @@ def seed(binary, home, count):
             dict(id=str(i), role="assistant", text="x" * 1024, reply_to="", status="sent", at=str(1700000000+i))
             for i in range(count)
         ]
-        db.execute("UPDATE agents_workspace SET body=? WHERE id=1", (json.dumps(data),))
+        write_legacy_workspace(db, data)
     return agent
 
 
