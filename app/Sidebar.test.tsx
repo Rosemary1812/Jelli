@@ -148,6 +148,7 @@ test("resizing preserves the chat budget and restores preferred widths", () => {
 test("new agent respects composition and dialogs and preserves drafts", async () => {
   const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, reducedMotion: true });
   await app.waitFor("id:composer");
+  await app.clear("id:composer");
   await app.type("id:composer", "保留草稿");
   await app.hover("id:send");
   await app.waitFor("换行");
