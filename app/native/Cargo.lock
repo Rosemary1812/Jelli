@@ -1132,7 +1132,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-base"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "chrono",
  "html5ever",
@@ -1150,7 +1150,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-core"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "cap-std",
  "crc32fast",
@@ -1178,7 +1178,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-engine"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "crossbeam-channel",
  "env_filter",
@@ -1195,7 +1195,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-macros"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "imagesize",
  "proc-macro2",
@@ -1207,7 +1207,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-platform-apple"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "block2",
  "cc",
@@ -1232,7 +1232,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-platform-macos"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "block2",
  "crossbeam-channel",
@@ -1987,9 +1987,9 @@ dependencies = [
 
 [[package]]
 name = "taffy"
-version = "0.17.0"
+version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "53d148f24fdaab91dc43a46c92c0f7e5723ed36d5a6b1f3c7bda93203420a574"
+checksum = "0540afe6467b1fe9ac55f748212d517f3ae349e77c00aaafb3e57095576c2c8b"
 dependencies = [
  "serde",
  "slotmap",

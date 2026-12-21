@@ -30,12 +30,12 @@
 
 ## 从源码运行
 
-macOS 源码开发需要 Rust stable 1.97 或更高版本和 Node。首次构建时，在工作树内检出 NSH 0.10.0 的固定提交并编译 CLI。已有共享目录或软链接时，请先确认它指向同一提交，避免切换其他项目的工具链。
+macOS 源码开发需要 Rust stable 1.97 或更高版本和 Node。首次构建时，在工作树内检出 NSH 0.10.1 的固定提交并编译 CLI。已有共享目录或软链接时，请先确认它指向同一提交，避免切换其他项目的工具链。
 
 ```bash
 source ./scripts/rust-env
 git clone --filter=blob:none --no-checkout https://github.com/longbridge/nsh.git toolchain/nsh
-git -C toolchain/nsh checkout --detach 9ad495315aee23d0d1548a5e65e98abdfb9e6c23
+git -C toolchain/nsh checkout --detach b799cb02bf7b01ffec81b2d2df6b42fee56f9b74
 (cd toolchain/nsh && RUSTUP_TOOLCHAIN=stable cargo build --locked -p nsh-cli)
 ./scripts/personal run
 ```
