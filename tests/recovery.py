@@ -95,7 +95,9 @@ def codex(home, mode):
             if method == "thread/resume":
                 assert params["threadId"] == "fixture-thread"
                 (home / "resumed").touch()
-                if mode == "active-writer":
+                if mode == "writer-wait":
+                    until((home / "release").exists, "allow writer rejection", 12)
+                if mode in ("active-writer", "writer-wait"):
                     send(id=packet["id"], error={"code": -1, "message": "thread fixture-thread already has an active writer"})
                     continue
             send(id=packet["id"], result={"sandbox": {"type": "readOnly"},
@@ -223,6 +225,29 @@ class ProtocolFaults(unittest.TestCase):
         until(lambda: self.rpc("snapshot")["main_status"] == "error", "writer conflict", 8)
         (self.home / "resumed").unlink()
         return self.rpc("snapshot")
+
+    def test_paused_follow_up_after_writer_conflict(self):
+        self.start("complete")
+        self.rpc("chat", id="first", text="history")
+        until(lambda: self.rpc("snapshot")["main_status"] == "idle", "first reply", 8)
+        self.mode.write_text("writer-wait")
+        self.rpc("chat", id="original", text="original request")
+        until((self.home / "resumed").exists, "thread handshake", 8)
+        self.rpc("chat", id="follow", text="follow-up")
+        (self.home / "release").touch()
+        until(lambda: self.rpc("snapshot")["main_status"] == "error", "writer conflict", 8)
+        before = self.rpc("snapshot")
+        self.assertEqual(before["messages"][-1]["status"], "paused")
+        self.mode.write_text("active-writer")
+        with self.assertRaisesRegex(ValueError, "active writer"):
+            self.rpc("recover_session", session=before["pi_session"], fresh=False)
+        self.rpc("recover_session", session=before["pi_session"], fresh=True)
+        self.assertEqual(self.rpc("snapshot")["messages"], before["messages"])
+        self.rpc("resume_guidance", id="follow")
+        until(lambda: any(m["id"] == "reply:follow" for m in self.rpc("snapshot")["messages"]), "retry", 8)
+        prompt = (self.home / "last-prompt").read_text()
+        self.assertIn("history", prompt)
+        self.assertEqual(prompt.count("follow-up"), 1)
 
     def test_reconnect_checks_original_thread_without_replay(self):
         before = self.blocked_thread()

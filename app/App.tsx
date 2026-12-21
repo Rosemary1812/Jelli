@@ -8,6 +8,7 @@ import { t, localizeError } from "./i18n";
 import { Channel } from "./Channel";
 import { createChannel } from "./channel-state";
 import { Exchange, ExchangeLink, peerOf, type ExchangeTarget } from "./Exchange";
+import { sessionProblem } from "./session-problem";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
 import { Storage, Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
@@ -77,7 +78,7 @@ const statuses: Record<string, () => string> = {
   review: () => t("等待检查", "Awaiting review"),
   completed: () => t("已完成", "Completed"),
   failed: () => t("执行失败", "Failed"),
-  error: () => t("连接有问题", "Connection issue"),
+  error: () => t("执行失败", "Execution failed"),
   cancelled: () => t("已停止", "Stopped"),
   unknown: () => t("需要核查", "Needs review"),
   queued: () => t("等待发送", "Queued"),
@@ -449,7 +450,7 @@ function App(Personal: typeof native = native) {
     if (a.status === "stopping") return "interrupted";
     return "idle";
   }
-  const preview = (a: Agent) => a.status !== "idle" ? (a.activity || status(a.status)) : (a.lastMessage || status(a.status));
+  const preview = (a: Agent) => a.status === "error" ? sessionProblem(a.error).label : a.status !== "idle" ? (a.activity || status(a.status)) : (a.lastMessage || status(a.status));
   type Hit = Awaited<ReturnType<typeof Personal.workspaceSearch>>[number];
   const searchGroups = () => [
     ["agent", "Agent"], ["message", t("历史消息", "Messages")], ["task", t("事项", "Tasks")], ["file", t("文件", "Files")],
@@ -783,10 +784,54 @@ function App(Personal: typeof native = native) {
     }
   }
   const retrying = signal<{ agent: string; id: string } | null>(null);
+  const recovering = signal("");
+  const failedProbe = signal<{ key: string; reason: string } | null>(null);
+  const recoveryKey = () => JSON.stringify([agentId(), state()?.piSession, state()?.error, state()?.mainStatus, state()?.messages.at(-1)?.id]);
+  const probeError = () => {
+    const failure = failedProbe();
+    return failure?.key === recoveryKey() ? failure.reason : "";
+  };
+  const sessionError = computed(() => {
+    const s = state();
+    if (!s || s.mainStatus !== "error" || s.selectedAgentId !== agentId() || connectionError() || notice()) return "";
+    if (sessionProblem(s.error).kind === "missing" && s.messages.some(m => m.status === "not_sent" && m.statusDetail === s.error)) return "";
+    return s.error || t("执行失败", "Execution failed");
+  });
+  async function recover(fresh: boolean) {
+    const s = state(), key = recoveryKey();
+    if (!s || !sessionError() || recovering() || sending() || (fresh && !probeError())) return;
+    recovering.set(key);
+    try {
+      await Personal.recoverSession(s.selectedAgentId, s.piSession, fresh);
+      failedProbe.set(null);
+      await refresh();
+    } catch (e) {
+      failedProbe.set({ key, reason: String(e) });
+    } finally { recovering.set(""); }
+  }
+  function SessionRecovery() {
+    const narrow = () => Math.min(width(), chatColumn().width) < 560;
+    const problem = () => sessionProblem(probeError() || sessionError());
+    const pending = () => recovering() === recoveryKey();
+    return <View style={{ alignSelf: "center", width: "100%", maxWidth: width(), paddingHorizontal: 32,
+      paddingVertical: 10, flexDirection: narrow() ? "column" : "row", alignItems: narrow() ? "stretch" : "center", gap: 8 }}>
+      <View style={{ flexGrow: 1, flexShrink: 1, gap: 4 }} tooltip={<Tooltip placement="top" style={{ maxWidth: 360, padding: 8, borderRadius: 8, backgroundColor: c.text }}>
+        <Text style={{ fontSize: 12, color: c.paper }}>{probeError() || sessionError()}</Text>
+      </Tooltip>}>
+        <Text style={{ fontSize: 14, fontWeight: "600", color: dark() ? "#ffad9d" : "#a7493e" }}>{probeError() && problem().kind === "writer" ? t("原会话仍被占用", "Session is still in use") : problem().label}</Text>
+        <Text style={{ fontSize: 12, color: c.muted }}>{probeError() ?
+          t("新会话保留聊天记录，未发送的消息需手动重发。", "A new session keeps your history. Resend unsent messages manually.") : problem().hint}</Text>
+      </View>
+      <View style={{ ...row, flexWrap: "wrap", justifyContent: "flex-end", gap: 4 }}>
+        <Action id="reconnect" label={pending() ? t("正在连接…", "Connecting…") : t("重新连接", "Reconnect")} disabled={!!recovering() || sending()} onPress={() => { void recover(false); }} />
+        <If when={probeError()}><Action id="fresh-session" primary label={t("新建会话继续", "Continue in new session")} disabled={!!recovering() || sending()} onPress={() => { void recover(true); }} /></If>
+      </View>
+    </View>;
+  }
   const bannerError = computed(() => {
     const snapshot = state();
     const error = snapshot?.error;
-    if (!error || snapshot.messages.some(m => m.role === "user" && m.status === "not_sent" && m.statusDetail === error)) return "";
+    if (!error || snapshot.mainStatus === "error" || snapshot.messages.some(m => m.role === "user" && m.status === "not_sent" && m.statusDetail === error)) return "";
     return error;
   });
   async function retryMessage(message: Message) {
@@ -1115,7 +1160,7 @@ function App(Personal: typeof native = native) {
       <Text style={{ flex: 1, fontSize: 14, color: c.text }}>{t("这位助手需要更换本地 Agent 才能继续工作。", "Choose a new local agent to continue.")}</Text>
       <Action id="migrate-agent" label={t("选择新连接", "Change connection")} primary onPress={() => { panel.set("closed"); reply.set(null); migrating.set(true); }} />
     </View></If>
-    <If when={state()?.setup === "ready" && (notice() || connectionError() || bannerError() || ["connecting", "stopping"].includes(state()?.mainStatus ?? ""))}><View style={{ ...row, paddingHorizontal: 20, paddingVertical: 8, backgroundColor: dark() ? "#392a28" : "#fbefec" }}><Text style={{ flex: 1, fontSize: 12, color: "#b45147", numberOfLines: 3 }}>{localizeError(notice() || connectionError() || bannerError()) || (state()?.mainStatus === "stopping" ? t("正在等待停止确认。无响应时可强制重连，未确认的输入不会重发。", "Waiting for stop confirmation. Force reconnect if needed. Unconfirmed input will not be resent.") : t("正在连接…", "Connecting…"))}</Text><Action id="reconnect" label={state()?.mainStatus === "stopping" ? t("强制重连", "Force reconnect") : t("重连", "Reconnect")} onPress={() => { void act(() => connectionError() ? Personal.start() : Personal.reconnect(agentId())); }} /><Action label={t("设置", "Settings")} onPress={() => { openProfile(); }} /></View></If>
+    <If when={state()?.setup === "ready" && (notice() || connectionError() || bannerError() || ["connecting", "stopping"].includes(state()?.mainStatus ?? ""))}><View style={{ ...row, paddingHorizontal: 20, paddingVertical: 8, backgroundColor: dark() ? "#392a28" : "#fbefec" }}><Text style={{ flex: 1, fontSize: 12, color: "#b45147", numberOfLines: 3 }}>{localizeError(notice() || connectionError() || bannerError()) || (state()?.mainStatus === "stopping" ? t("正在等待停止确认。无响应时可强制重连，未确认的输入不会重发。", "Waiting for stop confirmation. Force reconnect if needed. Unconfirmed input will not be resent.") : t("正在连接…", "Connecting…"))}</Text><Action id="reconnect" label={state()?.mainStatus === "stopping" ? t("强制重连", "Force reconnect") : t("重连", "Reconnect")} onPress={() => { if (notice() && state()?.mainStatus === "error" && !connectionError()) { notice.set(""); void recover(false); } else void act(() => connectionError() ? Personal.start() : Personal.reconnect(agentId())); }} /><Action label={t("设置", "Settings")} onPress={() => { openProfile(); }} /></View></If>
     <View onLayout={e => transcriptTop.set(e.bounds.origin.y)} style={{ flex: 1, opacity: reply() ? 0.13 : 1,
       transitionProperty: "opacity", transitionDuration: reduceMotion() ? 0 : 280 }}>
     <If when={messages().length > 0}>
@@ -1124,6 +1169,7 @@ function App(Personal: typeof native = native) {
     <ApprovalQueue queue={approvals()} width={Math.max(0, Math.min(width(), chatColumn().width) - 40)} task={tasks().find(task => task.id === approvals().first?.taskId)?.title}
       disabled={Boolean(connectionError()) || Boolean(deciding())}
       decide={(id, choice) => { void decide(id, choice); }} />
+    <If when={sessionError()}><SessionRecovery /></If>
     <If when={state()?.setup === "ready"}><Composer /></If>
     </View>
     <If when={reply()}><View style={{ position: "absolute", top: transcriptTop() - underlap(), bottom: 0, right: 0, left: 0, pointerEvents: "none",

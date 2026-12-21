@@ -1,0 +1,24 @@
+import { expect, open, test } from "nsh/test";
+import { sessionProblem } from "./session-problem";
+
+test("session errors explain the cause without claiming delivery", () => {
+  expect(sessionProblem("thread fixture already has an active writer").kind).toBe("writer");
+  expect(sessionProblem("ENETUNREACH").kind).toBe("network");
+  expect(sessionProblem("request timed out").kind).toBe("timeout");
+  expect(sessionProblem("unexpected tool error").kind).toBe("execution");
+});
+
+// Run via tests/session_recovery_ui.py with the isolated Codex peer.
+test("only a failed reconnect offers a fresh session and neither operation resends", async () => {
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 950, height: 610, reducedMotion: true });
+  await app.waitFor("id:reconnect");
+  await app.waitFor("会话被占用");
+  expect(app.shows("id:fresh-session")).toBe(false);
+  await app.type("id:composer", "保留草稿");
+  await app.press("id:reconnect");
+  await app.waitFor("原会话仍被占用");
+  await app.press("id:fresh-session");
+  await app.waitUntil(() => !app.shows("id:reconnect"));
+  expect(app.value("id:composer")).toBe("保留草稿");
+  expect(app.shows("id:retry-blocked")).toBe(true);
+}, 45000);
