@@ -102,6 +102,8 @@ impl App {
             .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e|e.to_string())?;
         db.trace.commit(pending);
+        // Both sidebar and tool deletions commit here. Never unlink a file before commit.
+        self.cleanup_replaced_avatars(&db.state, &next);
         db.state = next;
         Ok(result)
     }
@@ -140,6 +142,10 @@ impl App {
                         model::Permission::Full => "完全访问",
                     };
                     format!("agent_create（4 分钟后过期）\n新 Agent 权限：{label}\n{args}")
+                } else if method == "agent_delete" {
+                    let target = required(args, "agent_id")?;
+                    let name = w.deletion_target(aid, &target)?;
+                    format!("删除 Agent「{name}」({target}) 及其聊天和关联事项？工作区文件会保留。（4 分钟后过期）")
                 } else {
                     format!("{method}（4 分钟后过期）\n{args}")
                 };
@@ -220,6 +226,7 @@ impl App {
                     | "routine_set_enabled" | "routine_edit" | "routine_cancel"
                     | "agent_list"
                     | "agent_create"
+                    | "agent_delete"
                     | "agent_update_profile"
                     | "message_edit"
                     | "task_ask"
@@ -246,6 +253,7 @@ impl App {
                     | "memory_read"
                     | "memory_update"
                     | "present_files"
+                    | "present_pull_request"
                     | "present_ui"
             )
         {
@@ -347,6 +355,7 @@ impl App {
             }
             "present_ui" => self.present_ui(&aid, args),
             "ui_submit" => self.ui_submit(&aid, args),
+            "present_pull_request" => self.present_pull_request(&aid, args),
             "present_files" => self.present_files(&aid, args),
             "attachment_preview" => Ok(self.attachment_data(&text(args, "text"))),
             "context" => {
@@ -493,6 +502,7 @@ impl App {
                     settings.duty.clear();
                     let mut member = model::Member::new(settings);
                     member.set_appearance(args)?;
+                    self.update_avatar(&mut member, args)?;
                     let id = member.id.clone();
                     w.insert_agent(member)?;
                     Ok(json!(id))
@@ -548,6 +558,16 @@ impl App {
                 }
                 self.wake_pending();
                 Ok(out)
+            }
+            "agent_delete" => {
+                let caller = engine.ok_or("该工具仅供主 Agent 使用")?;
+                let target = required(args, "agent_id")?;
+                self.edit(|w| {
+                    // The main Agent may have changed while approval was pending.
+                    let name = w.deletion_target(caller, &target)?.to_owned();
+                    w.delete_agent(&target)?;
+                    Ok(json!({"id": target, "name": name}))
+                })
             }
             "agent_create" => {
                 let created = self.mutate(method, args, &aid, engine, |w| {
@@ -653,6 +673,7 @@ impl App {
                     if args.get("mascot").is_some() || args.get("tint").is_some() {
                         member.set_appearance(args)?;
                     }
+                    self.update_avatar(member, args)?;
                     member.settings.name = name;
                     Ok(json!(true))
                 })
@@ -935,6 +956,53 @@ impl App {
                     Ok(())
                 })?;
                 self.wake_pending();
+                Ok(json!(true))
+            }
+            "recover_session" => {
+                let session = required(args, "session")?;
+                let fresh = args["fresh"].as_bool().ok_or("缺少恢复方式")?;
+                let check = |a: &model::Member| {
+                    if a.session != session || a.status != "error" || a.sending() || !a.owner_id.is_empty() {
+                        return Err("会话状态已变化，请刷新后重试".to_string());
+                    }
+                    Ok(())
+                };
+                let (settings, error) = {
+                    let db = self.db.lock().unwrap();
+                    let a = db.state.member(&aid)?;
+                    check(a)?;
+                    (a.settings.clone(), a.error.clone())
+                };
+                // Never hold the workspace lock during a provider handshake.
+                if !fresh {
+                    connection::reconnect(&settings, &self.root.join("agents").join(&aid), &session)?;
+                }
+                self.edit(|w| {
+                    let outstanding = w.outstanding(&aid);
+                    let a = w.member_mut(&aid)?;
+                    check(a)?;
+                    if a.settings != settings || a.error != error {
+                        return Err("会话状态已变化，请刷新后重试".into());
+                    }
+                    if fresh {
+                        a.start_session(outstanding);
+                        a.effective_permission = None;
+                        a.permission_detail.clear();
+                        for q in &mut a.queue {
+                            if q.assignment.is_none() && matches!(q.status.as_str(), "paused" | "not_sent")
+                                && a.messages.iter().any(|m| m.id == q.id && m.role == "user")
+                                && q.engine.as_ref().is_none_or(|e| e.session == session)
+                            {
+                                q.engine = None;
+                                q.require_resume = false;
+                            }
+                        }
+                    }
+                    a.status = "idle".into();
+                    a.activity.clear();
+                    a.error.clear();
+                    Ok(())
+                })?;
                 Ok(json!(true))
             }
             "main_restart" => {
@@ -1306,7 +1374,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             && (if aid == channel::COORDINATOR {
                 method == "channel_commit" && request["args"]["actions"].as_array().is_some_and(|a|
                     a.iter().any(|item| matches!(item["kind"].as_str(), Some("stop" | "start"))))
-            } else { matches!(method.as_str(), "agent_create" | "agent_update_profile" | "event_rule_create" | "event_rule_update" | "event_emit" | "task_start" | "task_continue" | "task_stop" | "task_review" | "memory_update" | "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel") })
+            } else { matches!(method.as_str(), "agent_create" | "agent_delete" | "agent_update_profile" | "event_rule_create" | "event_rule_update" | "event_emit" | "task_start" | "task_continue" | "task_stop" | "task_review" | "memory_update" | "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel") })
             && app.db.lock().unwrap().state.member(aid).ok().and_then(|a| a.effective_permission) != Some(model::Permission::Full)
         {
             let token = auth;

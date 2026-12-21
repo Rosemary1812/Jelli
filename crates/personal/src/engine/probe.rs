@@ -262,6 +262,21 @@ pub fn run(action: &str) -> Result<()> {
             }
             other => json!(other?),
         },
+        "resume" if s["kernel"] == "codex" => {
+            let mut argv = command("codex", &s)?;
+            argv.push("app-server".into());
+            let mut peer = Peer::start(&argv, Some(deadline), |_| Ok(()))?;
+            peer.codex_init()?;
+            let thread = required(&s, "resume_thread")?;
+            // Opening the original thread tests its writer lock without starting a turn.
+            let result = peer.result(json!({"id":2,"method":"thread/resume","params":{
+                "threadId":thread
+            }}))?;
+            if result["thread"]["id"] != thread {
+                return Err("返回的会话编号不匹配".into());
+            }
+            json!(true)
+        }
         "probe" => {
             probe(&s, false, deadline)?;
             json!(true)

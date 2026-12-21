@@ -116,7 +116,7 @@ def run():
             assert 'error' in pause.result()
             assert engine('routine_list')['result'][0]['enabled'] is True
 
-            for decision, name in [('decline', 'Denied'), ('accept', 'Accepted')]:
+            for decision, name in [('decline', 'Denied'), ('accept', 'Approved')]:
                 call = pool.submit(engine, 'agent_create', name=name, permission='full')
                 approval = until(pending, 'workspace approval', 4)
                 assert approval['method'] == 'workspace/agent_create'
@@ -133,6 +133,57 @@ def run():
                     approved = result['result']['id']
                     assert rpc('snapshot', agentId=approved)['permission_mode'] == 'full'
             assert rpc('snapshot')['default_agent_permission'] == 'ask'
+            main = rpc('snapshot')['main_agent_id']
+            successor = rpc('agent_create', name='Successor')['id']
+            # Keep the explicitly approved Agent for the persistence check after restart.
+            target = rpc('agent_create', name='Accepted')['id']
+
+            avatars = home / 'avatars'
+            avatars.mkdir(exist_ok=True)
+            private = avatars / f'{uuid.uuid4()}.png'
+            shared = avatars / f'{uuid.uuid4()}.png'
+            private.write_bytes(b'private')
+            shared.write_bytes(b'shared')
+            rpc('rename_agent', agentId=target, name='Accepted', avatarId=private.stem)
+            rpc('rename_agent', agentId=main, name='测试', avatarId=shared.stem)
+            rpc('rename_agent', agentId=successor, name='Successor', avatarId=shared.stem)
+
+            def avatar_ids():
+                return {a['id']: a['avatar_id'] for a in rpc('snapshot')['agents']}
+
+            assert avatar_ids()[target] == private.stem
+            assert avatar_ids()[main] == avatar_ids()[successor] == shared.stem
+
+            def roster():
+                return {a['id'] for a in rpc('agent_list')}
+
+            # Switching the main Agent while approval is pending revokes the caller's authority.
+            call = pool.submit(engine, 'agent_delete', agent_id=target)
+            approval = until(pending, 'delete before main switch', 4)
+            rpc('set_main_agent', agent_id=successor, request_id=str(uuid.uuid4()))
+            rpc('approval', agentId=main, id=approval['id'], decision='accept')
+            assert 'error' in call.result() and target in roster()
+            assert private.read_bytes() == b'private'
+            assert 'error' in engine('agent_delete', agentId=successor, agent_id=target)
+            assert pending() is None
+            rpc('set_main_agent', agent_id=main, request_id=str(uuid.uuid4()))
+            for decision in ('decline', 'accept'):
+                call = pool.submit(engine, 'agent_delete', agent_id=target)
+                approval = until(pending, 'delete approval', 4)
+                assert approval['method'] == 'workspace/agent_delete'
+                assert 'Accepted' in approval['detail'] and target in approval['detail']
+                assert target in roster()
+                rpc('approval', id=approval['id'], decision=decision)
+                reply = call.result()
+                if decision == 'decline':
+                    assert 'error' in reply and target in roster()
+                    assert avatar_ids()[target] == private.stem
+                    assert private.read_bytes() == b'private'
+                else:
+                    assert reply['result'] == {'id': target, 'name': 'Accepted'}
+                    assert target not in roster()
+                    assert not private.exists()
+                    assert shared.read_bytes() == b'shared'
             call = pool.submit(engine, 'agent_create', name='Cancelled', duty='fixture')
             approval = until(pending, 'stop pending approval', 4)
             rpc('main_stop')
@@ -148,6 +199,13 @@ def run():
                 child = engine('agent_create', name='Explicit-' + mode, permission=mode)['result']
                 assert rpc('snapshot', agentId=child['id'])['permission_mode'] == mode
                 assert pending() is None
+            assert [a['id'] for a in engine('agent_list')['result'] if a['is_main']] == [main]
+            assert 'error' in engine('agent_delete', agent_id=main)
+            assert 'error' in engine('delete_agent', agent_id=successor, request_id=str(uuid.uuid4()))
+            assert engine('agent_delete', agent_id=successor)['result'] == {'id': successor, 'name': 'Successor'}
+            assert successor not in roster() and main in roster()
+            assert avatar_ids()[main] == shared.stem
+            assert shared.read_bytes() == b'shared'
             assert 'result' in engine('agent_create', name='Full', duty='fixture')
             worker = next(a['id'] for a in rpc('snapshot')['agents'] if a['name'] == 'Full')
             assert rpc('snapshot', agentId=worker)['permission_mode'] == 'ask'
@@ -198,6 +256,10 @@ def run():
             assert rpc('snapshot')['default_agent_permission'] == 'auto'
             assert rpc('snapshot', agentId=manual)['permission_mode'] == 'full'
             assert rpc('snapshot', agentId=approved)['permission_mode'] == 'full'
+            assert roster().isdisjoint({successor, target})
+            assert not private.exists()
+            assert avatar_ids()[main] == shared.stem
+            assert shared.read_bytes() == b'shared'
             restored, cancelled = rpc('routine_list')
             assert cancelled['state'] == 'cancelled'
             assert restored['id'] == routine_id and restored['enabled'] is False

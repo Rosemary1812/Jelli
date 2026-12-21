@@ -40,17 +40,16 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
     expect(app.shows("id:agent-library")).toBe(false);
     await app.press("id:profile-library");
     await app.waitFor("id:agent-library");
-    await app.press("关闭事项面板");
+    await app.press("关闭助手面板");
     await app.waitFor("id:task-panel", { state: "gone" });
     await app.press("id:avatar");
     await app.waitFor("id:routines-section");
     expect(app.shows("id:agent-library")).toBe(false);
-    await app.press("关闭事项面板");
-    await app.press("id:task-card-task-6");
+    await app.press("关闭助手面板");
+    await app.waitFor("id:task-card-task-6");
     expect(app.shows("UI_FIXTURE_TRACE: this is fixture output, not an engine execution.")).toBe(false);
-    await app.press("查看执行记录 ›");
-    expect(app.shows("UI_FIXTURE_TRACE: this is fixture output, not an engine execution.")).toBe(true);
-    await app.press("关闭事项面板");
+    expect(app.shows("查看执行记录 ›")).toBe(false);
+    expect(app.shows("id:task-followup-input")).toBe(false);
     await app.press("id:avatar");
     await app.press("id:profile-library");
     await app.waitFor("id:agent-library");
@@ -64,7 +63,7 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
     await app.keyboard.press("escape");
     await app.waitUntil(() => !app.shows("id:engine-dialog"));
     expect(app.shows("id:agent-library")).toBe(true);
-    await app.press("关闭事项面板");
+    await app.press("关闭助手面板");
     await app.waitUntil(() => !app.shows("id:task-panel"));
     expect(app.value("id:composer")).toBe("主聊天草稿");
     if (appearance === "light") {
@@ -74,7 +73,7 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
       expect(app.shows("id:task-panel")).toBe(false);
       await app.press("id:avatar");
       await app.waitFor("id:routines-section");
-      await app.press("关闭事项面板");
+      await app.press("关闭助手面板");
     }
   });
 }

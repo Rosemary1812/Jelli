@@ -165,6 +165,10 @@ impl Personal {
     pub async fn set_default_agent_permission(mode: String) -> Result<(), String> {
         call("set_default_agent_permission", json!({"mode": mode})).await
     }
+    /// Verify an existing session or explicitly continue under a new binding.
+    pub async fn recover_session(agent_id: String, session: String, fresh: bool) -> Result<(), String> {
+        call("recover_session", json!({"agentId":agent_id,"session":session,"fresh":fresh})).await
+    }
     /// Set the requested permission mode for future turns of this chat.
     pub async fn set_permission(agent_id: String, mode: String) -> Result<(), String> {
         call("set_permission", json!({"agentId":agent_id, "mode":mode})).await
@@ -209,17 +213,51 @@ impl Personal {
             Ok(data)
         }).await.map_err(|e|e.to_string())?
     }
+    /// Resolve a stored avatar ID under the local data directory.
+    pub fn avatar_path(id: String) -> String {
+        avatars::path(&personal::data_dir(), &id)
+    }
+    /// Choose and prepare a local photo for cropping.
+    pub async fn pick_avatar() -> Result<String, String> {
+        use nsh_core::file_dialog::{FileFilter, OpenDialog};
+        let dialog = OpenDialog::files()
+            .filter(FileFilter::new("PNG, JPEG, WebP", ["png", "jpg", "jpeg", "webp"]));
+        let Some(path) = pick_paths(dialog).await?.and_then(|p| p.into_iter().next()) else {
+            return Ok(String::new());
+        };
+        blocking(move || avatars::prepare(&personal::data_dir(), &path))
+            .await.map_err(|e| e.to_string())?
+    }
+    /// Stage a square crop in source pixels.
+    pub async fn crop_avatar(path: String, x: u32, y: u32, side: u32) -> Result<String, String> {
+        blocking(move || avatars::crop(&personal::data_dir(), path.as_ref(), x, y, side))
+            .await.map_err(|e| e.to_string())?
+    }
+    /// Release a temporary preview after editing.
+    pub async fn discard_avatar(path: String) -> Result<(), String> {
+        blocking(move || avatars::discard(&personal::data_dir(), path.as_ref()))
+            .await.map_err(|e| e.to_string())?
+    }
     /// Create an independent assistant without posting to a conversation.
-    pub async fn create_assistant(name: String, mascot: String, tint: String, choice: AssistantEngine) -> Result<String, String> {
-        blocking(move || serde_json::from_value(request("create_assistant", json!({
-            "name": name, "mascot": mascot, "tint": tint, "engine": choice.engine,
-            "kernel": choice.kernel, "model": choice.override_model.then_some(choice.model),
-            "provider": choice.provider
-        }))?).map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?
+    pub async fn create_assistant(name: String, mascot: String, tint: String, choice: AssistantEngine, photo: String) -> Result<String, String> {
+        blocking(move || {
+            let id = avatars::pending_id(&personal::data_dir(), &photo)?;
+            serde_json::from_value(request("create_assistant", json!({
+                "name": name, "mascot": mascot, "tint": tint, "engine": choice.engine,
+                "kernel": choice.kernel, "model": choice.override_model.then_some(choice.model),
+                "provider": choice.provider, "avatarId": id
+            }))?).map_err(|e| e.to_string())
+        }).await.map_err(|e| e.to_string())?
     }
     /// Save the assistant's identity without reconnecting the engine.
-    pub async fn rename_agent(agent_id: String, name: String, mascot: String, tint: String) -> Result<(), String> {
-        call("rename_agent", json!({"agentId":agent_id, "name":name, "mascot":mascot, "tint":tint})).await
+    pub async fn rename_agent(agent_id: String, name: String, mascot: String, tint: String, photo: Option<String>) -> Result<(), String> {
+        blocking(move || {
+            let mut args = json!({"agentId":agent_id, "name":name, "mascot":mascot, "tint":tint});
+            if let Some(photo) = photo {
+                args["avatarId"] = json!(avatars::pending_id(&personal::data_dir(), &photo)?);
+            }
+            request("rename_agent", args).map(|_| ())
+        }).await.map_err(|e| e.to_string())?
     }
     /// Transfer the workspace main role without changing the selected conversation.
     pub async fn set_main_agent(agent_id: String) -> Result<(), String> {
@@ -367,6 +405,7 @@ fn native(registry: &mut Registry) {
 }
 
 mod attachments;
+mod avatars;
 #[cfg(target_os = "macos")]
 mod genui;
 #[native_components(macos)]

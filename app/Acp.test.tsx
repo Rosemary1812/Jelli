@@ -23,7 +23,7 @@ test("select a custom ACP engine, chat, then deny and allow one tool call", asyn
   await app.press("协议测试");
   await app.press("id:engine-apply");
   await app.waitUntil(() => !app.shows("id:engine-dialog"));
-  await app.press("关闭事项面板");
+  await app.press("关闭助手面板");
   for (const [decision, result] of [["拒绝", "False:reject_once"], ["允许一次", "True:allow_once"]]) {
     await app.type("id:composer", "请执行测试");
     await app.press("id:send");

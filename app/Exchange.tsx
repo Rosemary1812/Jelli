@@ -1,3 +1,4 @@
+import { peerOf } from "./exchange-groups";
 import { ActionTip, keys } from "./Shortcuts";
 import { t } from "./i18n";
 import { computed, List, Text, View, type ListRef } from "nsh";
@@ -11,24 +12,24 @@ import type { Mascot } from "./sea-mascots";
 import { clockTime, dayLabel, timestamp } from "./sidebar-dates";
 
 type Message = Awaited<ReturnType<typeof Personal.snapshot>>["messages"][number];
-type Identity = { name: string; mascot: Mascot; tint: string };
+type Identity = { photo?: string; name: string; mascot: Mascot; tint: string };
 export type ExchangeTarget = { peer: string; anchor: string };
 
-export function peerOf(m: Message, me: string) {
-  return m.exchangeFrom === me ? m.exchangeTo : m.exchangeTo === me ? m.exchangeFrom : "";
-}
-
-export function ExchangeLink(p: { message: () => Message; identity: (id: string) => Identity; open: (target: ExchangeTarget) => void }) {
-  const peer = () => p.message().exchangeFrom;
+export function ExchangeLink(p: { me: string; count: number; message: () => Message; identity: (id: string) => Identity; open: (target: ExchangeTarget) => void }) {
+  const peer = () => peerOf(p.message(), p.me);
+  const english = () => p.count === 1 ? "1 message with" : `${p.count} messages with`;
+  const total = () => `交流了 ${p.count} 条消息`;
   const other = () => p.identity(peer());
   return <View style={{ width: "100%", maxWidth: 640, alignSelf: "center", paddingHorizontal: 24, paddingVertical: 4, alignItems: "center" }}>
-    <Button testID={`exchange-${p.message().id}`} accessibilityLabel={t(`消息来自 ${other().name}`, `Message from ${other().name}`)}
+    <Button testID={`exchange-${p.message().id}`} accessibilityLabel={t(`与 ${other().name} ${total()}`, `${english()} ${other().name}`)}
       onPress={() => p.open({ peer: peer(), anchor: p.message().id })}
       style={{ ...row, gap: 4, paddingHorizontal: 9, paddingVertical: 7, borderRadius: 14, maxWidth: "100%" }}
       hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ backgroundColor: c.selected }}>
-      <Text style={{ fontSize: 12, color: c.muted }}>{t("消息来自", "Message from")}</Text>
-      <Avatar size={18} state="idle" static mascot={other().mascot} tint={other().tint} />
+      <Text style={{ fontSize: 12, color: c.muted }}>{t("与", english())}</Text>
+      <Avatar size={18} state="idle" static photo={other().photo} mascot={other().mascot} tint={other().tint} />
       <Text style={{ fontSize: 12, color: c.muted, flexShrink: 1, numberOfLines: 1 }}>{other().name}</Text>
+      <If when={t("zh", "en") === "zh"}><Text style={{ fontSize: 12, color: c.muted }}>{total()}</Text></If>
+      <Text style={{ fontSize: 16, color: c.rosterMuted }}>›</Text>
     </Button>
   </View>;
 }
@@ -51,7 +52,7 @@ export function Exchange(p: {
     const person = () => p.identity(props.id);
     return <Button accessibilityLabel={t(`前往 ${person().name} 的聊天`, `Go to chat with ${person().name}`)} onPress={() => p.open(props.id)}
       style={{ ...row, gap: 6, paddingHorizontal: 8, paddingVertical: 5, borderRadius: 18, flexShrink: 1 }} hoverStyle={{ backgroundColor: c.bubble }}>
-      <Avatar state="idle" size={24} static mascot={person().mascot} tint={person().tint} />
+      <Avatar state="idle" size={24} static photo={person().photo} mascot={person().mascot} tint={person().tint} />
       <Text style={{ fontSize: 15, color: c.text, numberOfLines: 1, flexShrink: 1 }}>{person().name}</Text>
     </Button>;
   }
@@ -70,7 +71,7 @@ export function Exchange(p: {
       <If when={heading()}><Text testID={`exchange-time-${m().id}`} style={{ alignSelf: "center", fontSize: 12, color: c.muted, paddingVertical: 14 }}>{heading()}</Text></If>
       <View style={{ ...row, alignItems: "flex-end", gap: 8, paddingVertical: 8 }}>
         <Button accessibilityLabel={t(`打开 ${sender().name} 的聊天`, `Open chat with ${sender().name}`)} onPress={() => p.open(m().exchangeFrom)} style={{ marginBottom: 5 }}>
-          <Avatar state="idle" static size={24} mascot={sender().mascot} tint={sender().tint} />
+          <Avatar state="idle" static size={24} photo={sender().photo} mascot={sender().mascot} tint={sender().tint} />
         </Button>
         <View style={{ flex: 1, alignItems: "flex-start", gap: 5 }}>
           <Text style={{ fontSize: 12, color: c.muted, marginLeft: 12, numberOfLines: 1, maxWidth: "90%" }}>{sender().name}</Text>

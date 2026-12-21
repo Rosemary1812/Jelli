@@ -12,7 +12,7 @@ import type { Mascot } from "./sea-mascots";
 
 type Props = {
   channel: ReturnType<typeof createChannel>; width: number; fontSize: number; narrow: boolean;
-  toggleRoster: () => void; name: (id: string) => string | undefined; mascot: (id: string) => Mascot;
+  toggleRoster: () => void; name: (id: string) => string | undefined; mascot: (id: string) => Mascot; photo?: (id: string) => string | undefined;
   tint: (id: string) => string; participants: string[]; composition: (active: boolean) => void;
 };
 const labels: Record<string, [string, string]> = {
@@ -39,7 +39,7 @@ export function Channel(p: Props) {
     const source = () => ch.byId().get(m().reply_to);
     return <View testID={`channel-message-${m().id}`} onMouseEnter={() => hover.set(true)} onMouseLeave={() => hover.set(false)}
       style={{ ...row, alignItems: "flex-start", paddingHorizontal: 20, paddingVertical: 8, width: "100%", maxWidth: p.width, alignSelf: "center" }}>
-      <If when={!mine()}><Avatar size={36} state="idle" static name={name(m().agent_id)} mascot={p.mascot(m().agent_id)} tint={p.tint(m().agent_id)} /></If>
+      <If when={!mine()}><Avatar size={36} state="idle" static name={name(m().agent_id)} photo={p.photo?.(m().agent_id)} mascot={p.mascot(m().agent_id)} tint={p.tint(m().agent_id)} /></If>
       <View style={{ flex: 1, alignItems: mine() ? "flex-end" : "flex-start", gap: 4 }}>
         <If when={!mine()}><Text style={{ fontSize: 12, color: c.muted, paddingLeft: 8 }}>{name(m().agent_id)}</Text></If>
         <If when={source()}>{original => <Text style={{ color: c.muted, fontSize: 13, numberOfLines: 2, paddingHorizontal: 10 }}>↳ {original().text}</Text>}</If>
@@ -71,7 +71,7 @@ export function Channel(p: Props) {
   return <View style={{ flex: 1 }}>
     <View style={{ height: 96, alignItems: "center", justifyContent: "center", paddingTop: 10, gap: 3 }}>
       <View style={{ ...row, gap: 0 }}>
-        <Each of={p.participants.slice(0, 3)}>{id => <View style={{ marginHorizontal: -4 }}><Avatar name={name(id())} mascot={p.mascot(id())} tint={p.tint(id())} state="idle" size={42} static /></View>}</Each>
+        <Each of={p.participants.slice(0, 3)}>{id => <View style={{ marginHorizontal: -4 }}><Avatar name={name(id())} photo={p.photo?.(id())} mascot={p.mascot(id())} tint={p.tint(id())} state="idle" size={42} static /></View>}</Each>
       </View>
       <Text style={{ fontSize: 12, color: c.text, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 2, backgroundColor: c.card }}>{t("请示频道", "Requests")}</Text>
       <If when={p.narrow}><Button onPress={p.toggleRoster} style={{ position: "absolute", left: 12, top: 48 }}><Text style={{ fontSize: 13, color: c.muted }}>{t("切换 Agent", "Switch agent")}</Text></Button></If>

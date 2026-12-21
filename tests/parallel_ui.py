@@ -3,7 +3,6 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
 
 from parallel_tasks import ROOT, Run
 
@@ -28,12 +27,10 @@ def check(run):
     native("show two titles")
     run.rpc("task_stop", id=third)
     run.wait(lambda s: s["running_session_count"] == 2, "third stopped")
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        test = pool.submit(native, "direct a running task")
-        run.wait(lambda s: test.done() or any(t["id"] == first and t["revision"] == 2 for t in s["tasks"]),
-                 "native supplement", NATIVE_BUILD_AND_TEST_TIMEOUT)
-        run.release("first")
-        test.result()
+    run.rpc("task_continue", id=first, goal="JOB-amended")
+    run.release("first")
+    run.wait(lambda s: run.marks("amended"), "supplement started")
+    native("stop siblings independently")
     view = run.rpc("snapshot")
     tasks = {t["id"]: t for t in view["tasks"]}
     assert tasks[first]["status"] == tasks[second]["status"] == "cancelled"

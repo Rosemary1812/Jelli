@@ -106,7 +106,7 @@ const scenes = [
   ["compact", "收起侧栏", "收起侧栏"],
   ["settings", "应用设置", "设置"],
   ["search", "工作区搜索", "搜索工作区"],
-  ["profile", "助手面板", "打开事项面板"],
+  ["profile", "助手面板", "打开助手面板"],
   ["identity", "编辑助手", "编辑助手"],
   ["empty", "新对话", null, 480],
   ["setup-0", "首次连接"],
@@ -114,7 +114,7 @@ const scenes = [
   ["setup-2", "首次连接失败", null, 640],
   ["create", "新建 Agent 与模型选择", "新建 Agent"],
   ["retry", "未发出与重试"],
-  ["task", "委派任务与详情"],
+  ["task", "委派任务状态"],
   ["approval", "多项审批"],
   ["files", "文件消息"],
 ];
