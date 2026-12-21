@@ -51,7 +51,7 @@ function Command(p: { id: string; closesPanel?: boolean; label: string; title?: 
   </Button>;
 }
 
-export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; value: Settings; mascot: Mascot; tint: string; viewport: { width: number; height: number }; manage: (resume: () => void) => void; refresh: () => Promise<void>; close: () => void }) {
+export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; value: Settings; photo?: string; mascot: Mascot; tint: string; viewport: { width: number; height: number }; manage: (resume: () => void) => void; refresh: () => Promise<void>; close: () => void }) {
   const id = p.agentId, original = p.value;
   const draft = signal<Settings>({ ...original });
   const managing = signal(false);
@@ -168,7 +168,7 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
       borderRadius: 20, borderColor: color.line, backgroundColor: color.card, gap: 12 }}>
     <View style={{ ...row, gap: 10 }}>
       <View style={{ width: 38, height: 38, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: dark() ? color.field : "#f7ece6" }}>
-        <Avatar name={original.name} size={34} mascot={p.mascot} tint={p.tint} state="idle" static />
+        <Avatar name={original.name} size={34} photo={p.photo} mascot={p.mascot} tint={p.tint} state="idle" static />
       </View>
       <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 18, fontWeight: "600", color: color.ink, numberOfLines: 1 }}>{t(`${original.name}的运行引擎`, `Engine for ${original.name}`)}</Text>
       <If when={catalog().kind === "loading"}><Text style={{ fontSize: 12, color: color.muted }}>{t("正在检查…", "Checking…")}</Text></If>

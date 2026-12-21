@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { cropAt } from "./avatar-crop";
 
 for (const width of [1000, 480]) {
   test(`assistant identity at ${width}px: cancel, save and reopen`, async () => {
@@ -27,3 +28,15 @@ for (const width of [1000, 480]) {
     await app.press("关闭设置");
   });
 }
+
+test("photo crop keeps its focus while zooming and clamps both drag axes", () => {
+  const size = { width: 901, height: 601 };
+  const center = cropAt(size, 1);
+  expect(center).toEqual({ x: 150, y: 0, side: 601 });
+  const zoom = cropAt(size, 2, center);
+  expect(zoom).toEqual({ x: 300, y: 150, side: 301 });
+  const corner = cropAt(size, 2, zoom, -800, 800);
+  expect(corner).toEqual({ x: 600, y: 0, side: 301 });
+  expect(cropAt(size, 1, corner)).toEqual({ x: 300, y: 0, side: 601 });
+  expect(cropAt({ width: 1, height: 100 }, 4)).toEqual({ x: 0, y: 50, side: 1 });
+});

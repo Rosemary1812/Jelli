@@ -169,6 +169,16 @@ def test_manual_creation():
     with tempfile.TemporaryDirectory() as directory:
         home = Path(directory)
         look = dict(mascot='star', tint='#20d6a5ff')
+        avatar = '6dcf72cc-bdf6-4e00-933d-fd7ee0c32930'
+        main_avatar = '87ad5024-5efa-498d-a124-59d7e5b4caa8'
+        avatar_file = home / 'avatars' / (avatar + '.png')
+        main_file = home / 'avatars' / (main_avatar + '.png')
+        avatar_file.parent.mkdir()
+        pending = avatar_file.parent / 'pending'
+        pending.mkdir()
+        crop = pending / avatar_file.name
+        crop.touch()
+        main_file.touch()
         with running(home) as rpc:
             cfg = custom(rpc('snapshot')['settings'])
             proof = rpc('connect_agent', **cfg)
@@ -179,7 +189,16 @@ def test_manual_creation():
             rejected(rpc, 'create_assistant', name='小星', mascot='star', tint='bad')
             rejected(rpc, 'create_assistant', name='小星', engine='missing', **look)
             assert len(rpc('snapshot')['agents']) == 1
-            aid = rpc('create_assistant', name=' 小星 ', **look)
+            rejected(rpc, 'create_assistant', name='小星', avatarId='../file', **look)
+            rejected(rpc, 'create_assistant', name='小满', avatarId=avatar, **look)
+            assert crop.exists() and not avatar_file.exists()
+            aid = rpc('create_assistant', name=' 小星 ', avatarId=avatar, **look)
+            crop.unlink()
+            assert avatar_file.exists()
+            rpc('rename_agent', name='小满', avatarId=main_avatar)
+            rpc('rename_agent', name='小星', agentId=aid, **look)
+            for invalid in (avatar.upper(), avatar.replace('-', ''), None, 1):
+                rejected(rpc, 'rename_agent', name='错误', agentId=aid, avatarId=invalid)
             key = rpc('save_local_engine', id='', name='第二内核', command=cfg['acp_command'],
                       args=cfg['acp_args'], model='')
             rejected(rpc, 'create_assistant', name='不可用', model='missing', **look)
@@ -195,6 +214,16 @@ def test_manual_creation():
             assert not view['messages'] and view['pi_session'] != before['pi_session']
             agent = next(a for a in view['agents'] if a['id'] == aid)
             assert all(agent[k] == v for k, v in look.items())
+            avatars = {a['id']: a['avatar_id'] for a in view['agents']}
+            assert avatars == {aid: avatar, other: '', view['main_agent_id']: main_avatar}
+            rpc('rename_agent', name='阿青', agentId=other, avatarId=avatar)
+            rpc('rename_agent', name='小星', agentId=aid, avatarId='')
+            assert avatar_file.exists() and main_file.exists()
+            rpc('delete_agent', agent_id=other, request_id='delete-with-avatar')
+            assert not avatar_file.exists() and main_file.exists()
+            rejected(rpc, 'rename_agent', name='小星', agentId=aid, avatarId=avatar)
+            cleared = next(a for a in rpc('snapshot')['agents'] if a['id'] == aid)
+            assert not cleared['avatar_id'] and all(cleared[k] == v for k, v in look.items())
             created = rpc('agent_create', name='聊天创建')
             link = rpc('snapshot')['messages'][-1]
             assert link['related_agent_id'] == created['id'] and not link['text']

@@ -108,6 +108,22 @@ def run():
             successor = rpc('agent_create', name='Successor')['id']
             target = next(a['id'] for a in rpc('agent_list') if a['name'] == 'Accepted')
 
+            avatars = home / 'avatars'
+            avatars.mkdir(exist_ok=True)
+            private = avatars / f'{uuid.uuid4()}.png'
+            shared = avatars / f'{uuid.uuid4()}.png'
+            private.write_bytes(b'private')
+            shared.write_bytes(b'shared')
+            rpc('rename_agent', agentId=target, name='Accepted', avatarId=private.stem)
+            rpc('rename_agent', agentId=main, name='测试', avatarId=shared.stem)
+            rpc('rename_agent', agentId=successor, name='Successor', avatarId=shared.stem)
+
+            def avatar_ids():
+                return {a['id']: a['avatar_id'] for a in rpc('snapshot')['agents']}
+
+            assert avatar_ids()[target] == private.stem
+            assert avatar_ids()[main] == avatar_ids()[successor] == shared.stem
+
             def roster():
                 return {a['id'] for a in rpc('agent_list')}
 
@@ -117,6 +133,7 @@ def run():
             rpc('set_main_agent', agent_id=successor, request_id=str(uuid.uuid4()))
             rpc('approval', agentId=main, id=approval['id'], decision='accept')
             assert 'error' in call.result() and target in roster()
+            assert private.read_bytes() == b'private'
             assert 'error' in engine('agent_delete', agentId=successor, agent_id=target)
             assert pending() is None
             rpc('set_main_agent', agent_id=main, request_id=str(uuid.uuid4()))
@@ -130,9 +147,13 @@ def run():
                 reply = call.result()
                 if decision == 'decline':
                     assert 'error' in reply and target in roster()
+                    assert avatar_ids()[target] == private.stem
+                    assert private.read_bytes() == b'private'
                 else:
                     assert reply['result'] == {'id': target, 'name': 'Accepted'}
                     assert target not in roster()
+                    assert not private.exists()
+                    assert shared.read_bytes() == b'shared'
             call = pool.submit(engine, 'agent_create', name='Cancelled', duty='fixture')
             approval = until(pending, 'stop pending approval', 4)
             rpc('main_stop')
@@ -148,6 +169,8 @@ def run():
             assert 'error' in engine('delete_agent', agent_id=successor, request_id=str(uuid.uuid4()))
             assert engine('agent_delete', agent_id=successor)['result'] == {'id': successor, 'name': 'Successor'}
             assert successor not in roster() and main in roster()
+            assert avatar_ids()[main] == shared.stem
+            assert shared.read_bytes() == b'shared'
             assert 'result' in engine('agent_create', name='Full', duty='fixture')
             worker = next(a['id'] for a in rpc('snapshot')['agents'] if a['name'] == 'Full')
             # Agent IDs supplied by a tool caller cannot switch the authenticated identity.
@@ -194,6 +217,9 @@ def run():
             rpc('set_permission', mode='full')
         with running(home) as rpc:
             assert roster().isdisjoint({successor, target})
+            assert not private.exists()
+            assert avatar_ids()[main] == shared.stem
+            assert shared.read_bytes() == b'shared'
             restored, cancelled = rpc('routine_list')
             assert cancelled['state'] == 'cancelled'
             assert restored['id'] == routine_id and restored['enabled'] is False
