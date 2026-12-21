@@ -32,7 +32,8 @@
 
 macOS 源码开发需要 Rust stable 1.97 或更高版本和 Node。首次构建时，在工作树内检出 NSH 0.10.0 的固定提交并编译 CLI。已有共享目录或软链接时，请先确认它指向同一提交，避免切换其他项目的工具链。
 
-```sh
+```bash
+source ./scripts/rust-env
 git clone --filter=blob:none --no-checkout https://github.com/longbridge/nsh.git toolchain/nsh
 git -C toolchain/nsh checkout --detach 176d9d716c55a496c949b7ee0dac5c322fdeab71
 (cd toolchain/nsh && RUSTUP_TOOLCHAIN=stable cargo build --locked -p nsh-cli)
@@ -113,7 +114,7 @@ python3 tests/parallel_ui.py
 
 这些预设提供 ACP 启动配置，不代表每个 CLI 的全部功能都已支持或经过真实账号验证。需要客户端文件或终端 API 的功能暂不支持。
 
-首次设置测试使用临时数据库和本地 ACP 测试程序，覆盖连接、起名、查看旧聊天和迁移后的恢复。ACP 协议测试使用本地子进程替身。加 `--ui` 会用 NSH 操作自定义 ACP 设置和授权按钮。用已登录的 Devin、Claude 做桌面验收时，在独立的 `PERSONAL_HOME` 下启动后台，再用同一环境运行 `nsh test app/AcpLive.test.tsx --target macos`。
+首次设置测试使用临时数据库和本地 ACP 测试程序，覆盖连接、起名、查看旧聊天和迁移后的恢复。ACP 协议测试使用本地子进程替身。加 `--ui` 会用 NSH 操作自定义 ACP 设置和授权按钮。用已登录的 Devin、Claude 做桌面验收时，在独立的 `PERSONAL_HOME` 下启动后台，再用同一环境运行 `"${NSH_BIN:-./toolchain/nsh/target/debug/nsh}" test app/AcpLive.test.tsx --target macos`。
 
 真实引擎测试使用临时工作目录并消耗模型额度。委派测试核查执行者写出的文件、审阅结果、身份与重启后的事项。内核交接测试在执行者工作时切换委托方内核，核对投递次数。测试前运行一次开发启动，或运行 `cargo build -p personal` 构建后台。
 
