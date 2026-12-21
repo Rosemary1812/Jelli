@@ -197,6 +197,7 @@ function App(Personal: typeof native = native) {
   effect(() => { window.set({ title: simulated ? t("水族馆 · 模拟数据", "Jelli · Sample data") : "Jelli", titleBar: { style: "hidden", height: 42 } }); });
   if (!simulated) {
     window.on("closePress", () => { void drafts.flush(); window.hide(); });
+    cleanup(Application.on("reopen", () => window.focus()));
     cleanup(Application.on("quit", drafts.finish));
     cleanup(drafts.finish);
   }
