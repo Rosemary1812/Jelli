@@ -29,7 +29,7 @@ import { Avatar } from "./Avatar";
 import { AgentEngineEditor, engineSummary } from "./AgentEngineEditor";
 import { taskCards } from "./task-cards";
 import { timestamp } from "./sidebar-dates";
-import { AgentLibrary } from "./AgentLibrary";
+import { AgentLibrary, LibraryFilter, type Filter } from "./AgentLibrary";
 import { avatarState, type AvatarState } from "./avatar-state";
 
 type State = Awaited<ReturnType<typeof native.snapshot>>;
@@ -1044,9 +1044,11 @@ function App(Personal: typeof native = native) {
   function ProfileContent(p: { current: State }) {
     const tab = signal<"routines" | "library">("routines");
     const query = signal("");
+    const filter = signal<Filter>("all");
     const tabs = () => [{ id: "routines", label: t("定时任务", "Schedules") }, { id: "library", label: t("资料库", "Library") }] as const;
-    return <View style={{ flex: 1, minHeight: 0, paddingHorizontal: 24, paddingBottom: 18, gap: 18 }}>
+    return <View style={{ flex: 1, minHeight: 0, paddingHorizontal: tab() === "library" ? 16 : 24, paddingBottom: 18, gap: 18 }}>
       <View style={{ ...row, justifyContent: "center", gap: 2 }}>
+        <If when={tab() === "library"}><LibraryFilter value={filter()} onChange={value => filter.set(value)} /></If>
         <Each of={tabs()}>{item => {
           const active = () => tab() === item().id;
           return <Button testID={`profile-${item().id}`} accessibilityLabel={item().label} selected={active()}
@@ -1058,7 +1060,7 @@ function App(Personal: typeof native = native) {
         }}</Each>
       </View>
       <If when={tab() === "routines"} else={
-        <AgentLibrary client={Personal} state={p.current} query={query()} onQuery={value => query.set(value)} />
+        <AgentLibrary filter={filter()} client={Personal} state={p.current} query={query()} onQuery={value => query.set(value)} />
       }>
         <Scroll style={{ flex: 1 }}>
           <RoutinesSection client={Personal} viewport={viewport()} snapshot={state} refresh={refresh} />
@@ -1179,7 +1181,7 @@ function App(Personal: typeof native = native) {
     </If>
     <If when={panel() === "profile" ? state() : null}>{current =>
       <View testID="task-panel" style={{ width: layout().right, ...(layout().fullProfile ? { position: "absolute", top: 0, right: 0, bottom: 0 } : {}),
-        borderLeftWidth: 1, borderColor: profile.line, backgroundColor: profile.background }}>
+        borderLeftWidth: 1, borderColor: profile.line, backgroundColor: dark() ? profile.background : "#fbfbfb" }}>
         <View style={{ alignItems: "center", paddingTop: 24, paddingHorizontal: 24, paddingBottom: 16, borderBottomWidth: selected() ? 1 : 0, borderColor: profile.line }}>
           <View style={{ position: "absolute", top: 44, right: 14 }}><Action label={t("关闭事项面板", "Close tasks")} icon="×" shortcut="close" onPress={closePanel} /></View>
           <Avatar mascot={agentMascot(agentId())} tint={agentTint(agentId())} size={60} state={avatarActivity()} />
