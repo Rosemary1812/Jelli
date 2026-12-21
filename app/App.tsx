@@ -769,8 +769,8 @@ function App(Personal: typeof native = native) {
     threadOffset.set(0);
     panel.set("closed"); replyDraft.set(Personal.draft(root.id)); reply.set(root);
   }
-  function edit(text: string, inReply = false, clearFiles = false) {
-    const value = packDraft(text, clearFiles ? "" : unpackDraft(inReply ? replyDraft() : draft()).files);
+  function edit(text: string, inReply = false, files = unpackDraft(inReply ? replyDraft() : draft()).files) {
+    const value = packDraft(text, files);
     const key = inReply ? reply()?.id : agentId();
     if (!key) return;
     if (inReply) replyDraft.set(value); else draft.set(value);
@@ -957,10 +957,6 @@ function App(Personal: typeof native = native) {
     const hasDraft = () => Boolean(current().text.trim() || current().files);
     const stopping = () => state()?.mainStatus === "stopping";
     return <View style={{ width: "100%", maxWidth: width(), alignSelf: "center", paddingHorizontal: 20, paddingBottom: 18, paddingTop: 8 }}>
-      <Scroll style={{ maxHeight: 180 }}><AttachmentPreview client={Personal} text={current().files} /></Scroll>
-      <If when={current().files}><View style={{ alignSelf: "flex-end" }}>
-        <Action id={p.inReply ? "reply-clear-files" : "clear-files"} label={t("移除全部附件", "Remove all attachments")} onPress={() => edit(current().text, p.inReply, true)} />
-      </View></If>
       <If when={state()?.setup === "ready" && panel() !== "profile" && Boolean(p.inReply) === Boolean(reply()) && runningTasks().length > 0}>
         <View testID="running-tasks" style={{ paddingHorizontal: 8, paddingBottom: 4 }}>
           <Scroll style={{ maxHeight: 140 }}>
@@ -978,68 +974,83 @@ function App(Personal: typeof native = native) {
           <If when={runningTasks().length > 2}><Action label={expandedTasks() ? t("收起事项", "Show less") : t("查看全部事项", "View all tasks")} onPress={() => expandedTasks.set(!expandedTasks())} /></If>
         </View>
       </If>
-      <View style={{ ...row, gap: 4, padding: 7, borderWidth: 1, borderColor: c.line, borderRadius: 27, backgroundColor: c.card, alignItems: "flex-end" }}>
-        <Action label={t("添加文件", "Attach files")} icon="＋" onPress={() => { void attach(Boolean(p.inReply), () => Personal.attachFiles()); }} />
-        <Input ref={ref => { if (p.inReply) replyInput = ref; else mainInput = ref; }} autoFocus accessibilityLabel={p.inReply ? t("引用回复内容", "Thread reply") : t(`给${state()?.settings.name ?? ""}发消息`, `Message ${state()?.settings.name ?? ""}`)}
-          testID={p.inReply ? "reply-input" : "composer"} value={current().text} onChange={e => edit(e.value, p.inReply)} placeholder={p.inReply ? t("回复这条消息…", "Reply to this message…") : t("发消息…", "Message…")}
-          pasteBehavior="report" onPaste={({ text, files, uris }) => {
-            if (!files.length && !uris.length) {
-              if (text) (p.inReply ? replyInput : mainInput)?.insertText(text);
-              return;
-            }
-            void attach(Boolean(p.inReply), async () => {
-              if (files.length + uris.length > 10) throw new Error(t("一次最多添加 10 个文件", "Attach up to 10 files at a time"));
-              if (files.some(file => file.size > 20 * 1024 * 1024)) throw new Error(t("请粘贴不超过 20 MB 的图片", "Paste images up to 20 MB each"));
-              const images = await Promise.all(files.map(async file => new Uint8Array(await file.arrayBuffer())));
-              return Personal.attachPastedFiles(uris, images);
-            });
-          }}
-          onCompositionChange={e => composing.set(e.composing)} multiline submitBehavior="submit" onSubmit={() => { void send(p.inReply); }} onContentSizeChange={e => height.set(Math.max(22, Math.min(132, e.size.height)))}
-          style={{ flex: 1, height: Math.max(height(), appSettings.fontSize() + 6) + 10, paddingHorizontal: 4, paddingVertical: 5, fontSize: appSettings.fontSize(), lineHeight: appSettings.fontSize() + 6, color: c.text, placeholderColor: c.muted }} />
-        <If when={state()?.setup === "ready"}>
-          <Popover open={open()} onOpenChange={e => menuFor.set(e.open ? agentId() : "")}
-            placement="top" align="end" offset={8} margin={8}
-            trigger={<Button testID={toggleId} accessibilityLabel={t(`对话权限，${permissionLabel(activeMode())}`, `Chat permissions, ${permissionLabel(activeMode())}`)}
-              tooltip={<ActionTip label={permissionLabel(activeMode())} />}
-              focusVisibleStyle={{ borderColor: c.accent, borderWidth: 1 }}
-              hoverStyle={{ backgroundColor: selectedTint() }}
-              style={{ ...row, gap: 4, height: 32, paddingHorizontal: 8, borderRadius: 16, backgroundColor: open() ? selectedTint() : "transparent" }}>
-              <PermissionShield size={14} mode={activeMode()} color={permissionColor()} />
-              <Text style={{ fontSize: 10, color: permissionColor() }}>▾</Text>
-            </Button>}>
-            <View style={{ width: showPermissionNote() ? 218 : 152, padding: 4, borderRadius: 11, borderWidth: 1, borderColor: c.line, backgroundColor: c.card }}>
-              <Each of={permissionChoices().slice()}>{choice => {
-                const selected = () => state()?.permissionMode === choice().mode;
-                return <Button testID={`${toggleId}-${choice().mode}`} accessibilityLabel={choice().label}
-                  selected={selected()} disabled={savingPermission()} onPress={() => { void selectPermission(choice().mode); }}
-                  tooltip={<Tooltip placement="left" style={{ maxWidth: 200, padding: 7, borderRadius: 7, backgroundColor: c.text }}>
-                    <Text style={{ color: c.paper, fontSize: 12 }}>{choice().detail}</Text>
-                  </Tooltip>}
-                  hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
-                  style={{ ...row, height: 30, paddingHorizontal: 9, borderRadius: 7 }}>
-                  <PermissionShield size={14} mode={choice().mode} color={c.text} />
-                  <Text style={{ flex: 1, color: c.text, fontSize: 13 }}>{choice().label}</Text>
-                  <If when={selected()}><Text style={{ color: c.text, fontSize: 13 }}>✓</Text></If>
-                </Button>;
-              }}</Each>
-              <If when={showPermissionNote()}>
-                <View style={{ borderTopWidth: 1, borderColor: c.line, padding: 7, gap: 4 }}>
-                  <If when={busy()}><Text style={{ color: c.muted, fontSize: 12 }}>{t("更改从下一轮对话生效", "Changes apply next turn")}</Text></If>
-                  <If when={activeMode() !== state()?.permissionMode}>
-                    <Text style={{ color: c.text, fontSize: 12 }}>{t("已选", "Selected: ")}{permissionLabel(state()?.permissionMode)}{t("，实际使用", ", active: ")}{permissionLabel(activeMode())}</Text>
-                  </If>
-                  <If when={state()?.permissionDetail}><Text style={{ color: c.muted, fontSize: 12 }}>{localizeError(state()?.permissionDetail ?? "")}</Text></If>
-                </View>
-              </If>
-            </View>
-          </Popover>
-        </If>
-        <If when={!busy() || hasDraft()}>
-          <Action id={p.inReply ? "reply-send" : "send"} label={t("发送消息", "Send message")} icon="↑" shortcut="send" primary disabled={savingPermission() || sending() || importing().includes(p.inReply ? reply()?.id ?? "" : agentId()) || !hasDraft()} onPress={() => { void send(p.inReply); }} />
-        </If>
-        <If when={busy()}>
-          <Action id={p.inReply ? "reply-stop" : "stop"} label={stopping() ? t("正在停止回复", "Stopping reply") : t("停止回复", "Stop reply")} icon="■" disabled={stopping()} onPress={() => { void act(() => Personal.stop(agentId())); }} />
-        </If>
+      <View style={{ padding: 7, borderWidth: 1, borderColor: c.line, borderRadius: 27, backgroundColor: c.card }}>
+        <AttachmentPreview client={Personal} text={current().files} beforeExpand={() => {
+          // Preserve the bottom anchor only for readers already following new messages.
+          const target = p.inReply ? (followThreadEnd ? replyList : undefined)
+            : positions.has(agentId()) ? undefined : list;
+          return () => {
+            if (target) setTimeout(() => {
+              if (target === (p.inReply ? replyList : list)) target.scrollToEnd({ animated: !reduceMotion() });
+            }, reduceMotion() ? 0 : 180);
+          };
+        }} onRemove={path => {
+          const { text, files } = current();
+          edit(text, p.inReply, files.split("\n").filter(line => line !== "- `" + path + "`").join("\n"));
+        }} />
+        <View style={{ ...row, gap: 4, alignItems: "flex-end" }}>
+          <Action label={t("添加文件", "Attach files")} icon="＋" onPress={() => { void attach(Boolean(p.inReply), () => Personal.attachFiles()); }} />
+          <Input ref={ref => { if (p.inReply) replyInput = ref; else mainInput = ref; }} autoFocus accessibilityLabel={p.inReply ? t("引用回复内容", "Thread reply") : t(`给${state()?.settings.name ?? ""}发消息`, `Message ${state()?.settings.name ?? ""}`)}
+            testID={p.inReply ? "reply-input" : "composer"} value={current().text} onChange={e => edit(e.value, p.inReply)} placeholder={p.inReply ? t("回复这条消息…", "Reply to this message…") : t("发消息…", "Message…")}
+            pasteBehavior="report" onPaste={({ text, files, uris }) => {
+              if (!files.length && !uris.length) {
+                if (text) (p.inReply ? replyInput : mainInput)?.insertText(text);
+                return;
+              }
+              void attach(Boolean(p.inReply), async () => {
+                if (files.length + uris.length > 10) throw new Error(t("一次最多添加 10 个文件", "Attach up to 10 files at a time"));
+                if (files.some(file => file.size > 20 * 1024 * 1024)) throw new Error(t("请粘贴不超过 20 MB 的图片", "Paste images up to 20 MB each"));
+                const images = await Promise.all(files.map(async file => new Uint8Array(await file.arrayBuffer())));
+                return Personal.attachPastedFiles(uris, images);
+              });
+            }}
+            onCompositionChange={e => composing.set(e.composing)} multiline submitBehavior="submit" onSubmit={() => { void send(p.inReply); }} onContentSizeChange={e => height.set(Math.max(22, Math.min(132, e.size.height)))}
+            style={{ flex: 1, height: Math.max(height(), appSettings.fontSize() + 6) + 10, paddingHorizontal: 4, paddingVertical: 5, fontSize: appSettings.fontSize(), lineHeight: appSettings.fontSize() + 6, color: c.text, placeholderColor: c.muted }} />
+          <If when={state()?.setup === "ready"}>
+            <Popover open={open()} onOpenChange={e => menuFor.set(e.open ? agentId() : "")}
+              placement="top" align="end" offset={8} margin={8}
+              trigger={<Button testID={toggleId} accessibilityLabel={t(`对话权限，${permissionLabel(activeMode())}`, `Chat permissions, ${permissionLabel(activeMode())}`)}
+                tooltip={<ActionTip label={permissionLabel(activeMode())} />}
+                focusVisibleStyle={{ borderColor: c.accent, borderWidth: 1 }}
+                hoverStyle={{ backgroundColor: selectedTint() }}
+                style={{ ...row, gap: 4, height: 32, paddingHorizontal: 8, borderRadius: 16, backgroundColor: open() ? selectedTint() : "transparent" }}>
+                <PermissionShield size={14} mode={activeMode()} color={permissionColor()} />
+                <Text style={{ fontSize: 10, color: permissionColor() }}>▾</Text>
+              </Button>}>
+              <View style={{ width: showPermissionNote() ? 218 : 152, padding: 4, borderRadius: 11, borderWidth: 1, borderColor: c.line, backgroundColor: c.card }}>
+                <Each of={permissionChoices().slice()}>{choice => {
+                  const selected = () => state()?.permissionMode === choice().mode;
+                  return <Button testID={`${toggleId}-${choice().mode}`} accessibilityLabel={choice().label}
+                    selected={selected()} disabled={savingPermission()} onPress={() => { void selectPermission(choice().mode); }}
+                    tooltip={<Tooltip placement="left" style={{ maxWidth: 200, padding: 7, borderRadius: 7, backgroundColor: c.text }}>
+                      <Text style={{ color: c.paper, fontSize: 12 }}>{choice().detail}</Text>
+                    </Tooltip>}
+                    hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
+                    style={{ ...row, height: 30, paddingHorizontal: 9, borderRadius: 7 }}>
+                    <PermissionShield size={14} mode={choice().mode} color={c.text} />
+                    <Text style={{ flex: 1, color: c.text, fontSize: 13 }}>{choice().label}</Text>
+                    <If when={selected()}><Text style={{ color: c.text, fontSize: 13 }}>✓</Text></If>
+                  </Button>;
+                }}</Each>
+                <If when={showPermissionNote()}>
+                  <View style={{ borderTopWidth: 1, borderColor: c.line, padding: 7, gap: 4 }}>
+                    <If when={busy()}><Text style={{ color: c.muted, fontSize: 12 }}>{t("更改从下一轮对话生效", "Changes apply next turn")}</Text></If>
+                    <If when={activeMode() !== state()?.permissionMode}>
+                      <Text style={{ color: c.text, fontSize: 12 }}>{t("已选", "Selected: ")}{permissionLabel(state()?.permissionMode)}{t("，实际使用", ", active: ")}{permissionLabel(activeMode())}</Text>
+                    </If>
+                    <If when={state()?.permissionDetail}><Text style={{ color: c.muted, fontSize: 12 }}>{localizeError(state()?.permissionDetail ?? "")}</Text></If>
+                  </View>
+                </If>
+              </View>
+            </Popover>
+          </If>
+          <If when={!busy() || hasDraft()}>
+            <Action id={p.inReply ? "reply-send" : "send"} label={t("发送消息", "Send message")} icon="↑" shortcut="send" primary disabled={savingPermission() || sending() || importing().includes(p.inReply ? reply()?.id ?? "" : agentId()) || !hasDraft()} onPress={() => { void send(p.inReply); }} />
+          </If>
+          <If when={busy()}>
+            <Action id={p.inReply ? "reply-stop" : "stop"} label={stopping() ? t("正在停止回复", "Stopping reply") : t("停止回复", "Stop reply")} icon="■" disabled={stopping()} onPress={() => { void act(() => Personal.stop(agentId())); }} />
+          </If>
+        </View>
       </View>
     </View>;
   }
