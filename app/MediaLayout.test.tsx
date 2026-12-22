@@ -9,6 +9,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await app.rightClick("id:media-long-name");
     expect(app.menu()?.map(item => item.label)).toEqual(["打开文件", "在访达中显示"]);
     await app.closeMenu();
+    expect(app.menu()).toBe(null);
+    await app.hover("预览 sample.gif");
     await app.press("预览 sample.gif");
     await app.waitFor("关闭图库");
     await app.press("下一张");
