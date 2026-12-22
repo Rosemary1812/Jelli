@@ -1,4 +1,4 @@
-import { Canvas, computed, effect, openUrl, Path2D, reduceMotion, Scroll, signal, Text, View } from "nsh";
+import { Canvas, computed, effect, linkedSignal, openUrl, Path2D, reduceMotion, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { currentWindow } from "nsh/desktop";
 import { c, dark, row } from "./palette";
@@ -20,10 +20,11 @@ const links = [
 function Ripples(p: { width: number }) {
   const window = currentWindow();
   const live = computed(() => !reduceMotion() && (window.state()?.visible ?? true) && !window.state()?.minimized);
-  const time = signal(0), lift = signal(0);
+  const time = signal(0);
+  const lift = linkedSignal(() => { live(); return 0; });
   let nearby = false;
   effect(() => {
-    if (!live()) { lift.set(0); return; }
+    if (!live()) return;
     let previous = Date.now();
     const timer = setInterval(() => {
       const now = Date.now(), dt = Math.max(0, Math.min(100, now - previous));
