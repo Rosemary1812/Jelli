@@ -56,6 +56,8 @@ test("select a model after switching kernels and preserve the main assistant", a
   await app.press("id:create-kernel-pi");
   await app.waitFor("id:create-model-fixture-local");
   expect(app.shows("id:create-model--fixture-reasoner")).toBe(false);
+  expect(app.shows("id:create-kernel-openai-api")).toBe(false);
+  expect(app.shows("id:create-pi-api")).toBe(false);
   await app.press("id:create-model-fixture-local");
   await app.waitFor("id:identity-preview");
   await app.press("id:create-engine");
