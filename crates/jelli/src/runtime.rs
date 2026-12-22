@@ -30,11 +30,13 @@ impl Drop for Process {
     }
 }
 impl Process {
-    fn send(&mut self, msg: Value) -> Result<(), String> {
+    fn send_io(&mut self, msg: Value) -> std::io::Result<()> {
         let stdin = self.stdin.as_mut().unwrap();
         writeln!(stdin, "{msg}")
             .and_then(|_| stdin.flush())
-            .map_err(|e| e.to_string())
+    }
+    fn send(&mut self, msg: Value) -> Result<(), String> {
+        self.send_io(msg).map_err(|e| e.to_string())
     }
 }
 fn repo() -> PathBuf {
@@ -417,8 +419,16 @@ fn run_turn(
                     ready = false;
                     if resumable {
                         continuing = true;
-                        p.send(json!({"id":"stop","type":"abort"}))?;
-                        deadline = Some(Instant::now() + Duration::from_secs(12));
+                        match p.send_io(json!({"id":"stop","type":"abort"})) {
+                            Ok(()) => deadline = Some(Instant::now() + Duration::from_secs(12)),
+                            Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {
+                                // The adapter may have already completed. Drain its
+                                // buffered result before scheduling the supplement.
+                                continuing = false;
+                                deadline = Some(Instant::now() + Duration::from_secs(12));
+                            }
+                            Err(error) => return Err(error.to_string()),
+                        }
                     }
                 }
             }
