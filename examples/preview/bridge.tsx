@@ -61,7 +61,12 @@ function style(s = {}, flex = true) {
     });
   for (let [key, v] of Object.entries(s)) {
     if (v === undefined) continue;
-    if (key === "transform" || v === "box-none") continue;
+    if (key === "transform") {
+      const x = v[0]?.translateX;
+      if (typeof x === "function") out.transform = `translateX(${x()}px)`;
+      continue;
+    }
+    if (v === "box-none") continue;
     if (key === "marginHorizontal") key = "marginInline";
     if (key === "marginVertical") key = "marginBlock";
     if (key === "paddingHorizontal") key = "paddingInline";
@@ -202,6 +207,10 @@ export function View(p) {
         el = v;
         p.ref?.(viewRef(v));
       }}
+      onPointerDown={p.onTouchStartCapture}
+      onPointerMove={p.onTouchMoveCapture}
+      onPointerUp={p.onTouchEndCapture}
+      onPointerCancel={p.onTouchCancelCapture}
       onContextMenu={(e) => contextMenu(p, e)}
       onMouseEnter={mouseHandler(p.onMouseEnter)}
       onMouseMove={mouseHandler(p.onMouseMove)}
@@ -358,10 +367,16 @@ export const Tray = { set() {} },
   createAnimatedValue = signal;
 export const openUrl = async () => ({ opened: false });
 export const nativeComponent = () => () => null,
-  Image = () => null,
-  Video = Image,
-  AudioPlayer = Image,
-  Tooltip = Image;
+  Video = () => null,
+  AudioPlayer = Video,
+  Tooltip = Video;
+// build.mjs imports bundled SVGs as text. Never fetch fixture or local file paths.
+export function Image(p) {
+  const svg = () => p.src.replaceAll("currentColor", p.style?.tintColor ?? "black");
+  return <Show when={typeof p.src === "string" && p.src.startsWith("<svg ")}>
+    <img alt="" src={`data:image/svg+xml,${encodeURIComponent(svg())}`} style={style(p.style, false)} />
+  </Show>;
+}
 export const Storage = {
   async getItem() {
     return null;
@@ -490,6 +505,7 @@ export function Slider(p) {
         ...style(p.trackStyle, false),
         margin: 0,
         "accent-color": "#777",
+        ...(!p.thumbStyle?.backgroundColor && { opacity: 0, padding: 0, width: "100%" }),
       }}
       onInput={(e) => p.onChange?.({ value: e.currentTarget.valueAsNumber })}
       onChange={(e) =>
