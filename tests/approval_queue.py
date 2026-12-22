@@ -75,7 +75,7 @@ def run(home, args):
             nsh = os.environ.get("NSH_BIN", str(ROOT / "toolchain/nsh/target/debug/nsh"))
             subprocess.run([nsh, "test", "app/ApprovalQueue.test.tsx", "--target", "macos",
                             "--filter", "restricted" if args.restricted else "before" if args.before else "session" if args.session else "after"],
-                           env=dict(os.environ, PERSONAL_HOME=str(home)), cwd=ROOT, check=True)
+                           env=dict(os.environ, JELLI_HOME=str(home)), cwd=ROOT, check=True)
         receipt = home / "replies.json"
         until(receipt.exists, "both decisions forwarded", 5)
         assert json.loads(receipt.read_text()) == [[51, first], [52, second]], receipt.read_text()

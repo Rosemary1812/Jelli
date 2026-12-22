@@ -10,7 +10,7 @@ import shlex
 from agent_workspace import DAEMON, ROOT, connect_assistant, until
 
 
-CATALOG = ROOT / 'crates/personal/src/engine/presets.json'
+CATALOG = ROOT / 'crates/jelli/src/engine/presets.json'
 PRESETS = {p['kernel']: p['argv'] for p in json.loads(CATALOG.read_text())
            if p['kernel'] not in ('pi', 'codex', 'claude')}
 
@@ -26,14 +26,14 @@ PROFILES = {
     'gemini': ('default', 'default', 'yolo'),
     'qoder': ('default', 'auto', 'bypass_permissions'),
     'amp': (None, None, 'bypass'),
-    'opencode': ('tidepool-supervised', 'tidepool-supervised', 'build'),
+    'opencode': ('jelli-supervised', 'jelli-supervised', 'build'),
     'custom': ('ask', 'ask', 'full-access'),
 }
 CONFIG_IDS = {'copilot': 'allow_all', 'amp': 'permission', 'devin': 'mode', 'goose': 'mode'}
 
 
 def fixture():
-    assert not os.environ.get('PERSONAL_ENGINE_TOKEN')
+    assert not os.environ.get('JELLI_ENGINE_TOKEN')
     mode = sys.argv[-1]
     kernel = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] not in ('fresh','disconnect') else 'custom'
     targets = PROFILES.get(kernel, (None, None, None))
@@ -89,7 +89,7 @@ def fixture():
             replay = (prompt == 'follow up' or prompt.startswith('【自动化到点事件')) and len(params['prompt']) == 2
             if not loaded or replay or prompt == 'after memory change' or (kernel == 'amp' and prompt == 'preset check full'):
                 assert len(params['prompt']) == 2
-                assert '<tidepool_instructions>' in params['prompt'][0]['text']
+                assert '<jelli_instructions>' in params['prompt'][0]['text']
                 assert '<agent_profile>' in params['prompt'][0]['text']
                 assert '<agent_memory ' in params['prompt'][0]['text']
                 assert '# 记忆' in params['prompt'][0]['text']
@@ -130,7 +130,7 @@ def fixture():
                 if kernel == 'dsh':
                     assert os.environ['DSH_PERMISSION_MODE'] == ('danger-full-access' if wanted == 'full' else 'read-only')
                 if kernel == 'opencode' and wanted != 'full':
-                    assert json.loads(os.environ['OPENCODE_CONFIG_CONTENT'])['agent']['tidepool-supervised']['permission'] == 'ask'
+                    assert json.loads(os.environ['OPENCODE_CONFIG_CONTENT'])['agent']['jelli-supervised']['permission'] == 'ask'
 
             if params['prompt'][-1]['text'] == 'history check':
                 assert not loaded and 'False:reject_once' in params['prompt'][0]['text']
@@ -148,7 +148,7 @@ def fixture():
             send(method='session/update', params={'sessionId':'fixture-session','update':{
                 'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':f'{loaded}:{choice}'}}})
             result = {'stopReason':'end_turn'}
-            if os.environ.get('TIDEPOOL_FIXTURE_USAGE'):
+            if os.environ.get('FIXTURE_USAGE'):
                 result['usage'] = {'inputTokens': 15, 'outputTokens': 0, 'totalTokens': 15}
             send(id=prompt_id, result=result)
             continue
@@ -160,7 +160,7 @@ def fixture():
 def test():
     with tempfile.TemporaryDirectory() as tmp:
         home = Path(tmp)
-        env = dict(os.environ, PERSONAL_HOME=tmp)
+        env = dict(os.environ, JELLI_HOME=tmp)
         def rpc(method, **args):
             return json.loads(subprocess.check_output([DAEMON,'rpc',method,json.dumps(args)],env=env))
         def start():

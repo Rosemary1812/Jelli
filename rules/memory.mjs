@@ -1,5 +1,5 @@
 // Rust holds its workspace edit lock for this entire read/prepare/commit operation.
-import { PersonalRecords } from "./personal-records.mjs";
+import { ArchivedRecords } from "./archived-records.mjs";
 import { createHash } from "node:crypto";
 
 function timestamp(raw) {
@@ -57,7 +57,7 @@ async function prepare({agent_id,session_id,text,source,message,records}) {
       return {swapped:true, value:write.value};
     }
   };
-  const storage = new PersonalRecords(conversation,lifecycle,"personal",authority);
+  const storage = new ArchivedRecords(conversation,lifecycle,"personal",authority);
   await storage.invoke("create", {key, expected_revision:0,content:text,evidence:"explicit",sources:[{kind:"message",ref}]},
     session_id,lifecycle,{signal:new AbortController().signal, executionId:message.id});
   if (!prepared) throw new Error("记忆没有生成可保存记录");

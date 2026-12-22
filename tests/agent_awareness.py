@@ -174,7 +174,7 @@ def acp_cfg(base, log, name, workspace, tag):
 
 
 def test():
-    with tempfile.TemporaryDirectory(prefix="tidepool-awareness-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="jelli-awareness-") as tmp:
         home = Path(tmp)
         log = home / "spy.jsonl"
         log.touch()
@@ -182,7 +182,7 @@ def test():
         ws_mush = home / "ws-mush"
         for d in (ws_star, ws_mush):
             d.mkdir()
-        env = {**os.environ, "PERSONAL_HOME": tmp, "PERSONAL_EXTENSION": str(ROOT / "extensions/coordinator.mjs")}
+        env = {**os.environ, "JELLI_HOME": tmp, "JELLI_EXTENSION": str(ROOT / "extensions/coordinator.mjs")}
         proc = subprocess.Popen(
             [DAEMON],
             env=env,
@@ -241,7 +241,7 @@ def test():
             mush_dir = home / "agents" / mush_id
             mush_dir.mkdir(parents=True, exist_ok=True)
             (mush_dir / "PROFILE.md").write_text(
-                "# Agent 身份\n\n<!-- tidepool-name:start -->\nMushroom\n<!-- tidepool-name:end -->\n\n## 职责\n负责后端认证与数据库\n\n## 简介\nRust 后端开发主力\n",
+                "# Agent 身份\n\n<!-- jelli-name:start -->\nMushroom\n<!-- jelli-name:end -->\n\n## 职责\n负责后端认证与数据库\n\n## 简介\nRust 后端开发主力\n",
                 encoding="utf-8",
             )
 

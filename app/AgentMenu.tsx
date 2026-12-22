@@ -1,6 +1,6 @@
 import { Canvas, Path2D, signal, Scroll, Text, View, type JSX } from "nsh";
 import { Button, ContextMenu, Dialog, MenuItem, MenuSeparator, Submenu } from "nsh/base";
-import type { Agent } from "personal/native";
+import type { Agent } from "jelli/native";
 import { t, localizeError } from "./i18n";
 import { c, dark, row } from "./palette";
 

@@ -14,7 +14,7 @@ def run():
         home = Path(directory)
         install_model_fixtures(home)
         # Settings reads metadata for detected tools. Never probe the developer's CLIs.
-        test_env = dict(os.environ, PERSONAL_HOME=directory)
+        test_env = dict(os.environ, JELLI_HOME=directory)
         with patch.dict(os.environ, {'PATH': '/usr/bin:/bin'}), running(home, extra_path=directory) as rpc:
             cfg = dict(rpc('snapshot')['settings'], kernel='codex', codex_path=str(home / 'codex'),
                        pi_path=str(home / 'pi'), codex_model='', thinking_effort='')

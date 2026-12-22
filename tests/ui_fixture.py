@@ -7,8 +7,7 @@ home = ROOT / '.local' / ('ui-polish-' + time.strftime('%Y%m%d-%H%M%S'))
 home.mkdir(parents=True)
 workspace = home / 'workspace'
 workspace.mkdir()
-env = dict(os.environ, PERSONAL_HOME=str(home), PERSONAL_EXTENSION=str(ROOT/'extensions/coordinator.mjs'))
-env['PATH'] = '/Users/lulingxi/.local/share/fnm/node-versions/v22.23.2/installation/bin:' + env['PATH']
+env = dict(os.environ, JELLI_HOME=str(home), JELLI_EXTENSION=str(ROOT/'extensions/coordinator.mjs'))
 
 messages = []
 for i in range(18):
@@ -17,7 +16,7 @@ for i in range(18):
         dict(id=f'assistant-{i}', role='assistant', text=f'第 {i+1} 项已经整理好了。\n\n- 保留主聊天的阅读位置。\n- 在引用回复里继续讨论。\n- 在聊天中查看任务状态。', reply_to='', status='sent', at='2026-11-29T10:00:01Z')])
 tasks = [dict(id=f'task-{i}', title=f'整理项目进展 {i+1}', goal='整理项目进展，并给出下一步建议。', cwd=str(workspace), status='completed', session='', turn='', revision=1, result='## 本次结果\n\n完成了项目检查。\n\n| 检查 | 结果 |\n| --- | --- |\n| 构建 | 通过 |\n| 中文输入 | 待实测 |', trace='UI_FIXTURE_TRACE: this is fixture output, not an engine execution.', review='这是用于测试界面排版的示例事项。', error='') for i in range(7)]
 # Generate the workspace with the same daemon used by the UI.
-binary = str(ROOT/'target/debug/personal-daemon')
+binary = str(ROOT/'target/debug/jelli-daemon')
 log = open(home/'daemon.log', 'w')
 def boot():
     (home/'endpoint.json').unlink(missing_ok=True)
@@ -34,7 +33,7 @@ main = rpc('snapshot',{})['main_agent_id']
 worker = str(uuid.uuid4())
 rpc('daemon_exit',{})
 proc.wait(timeout=10)
-with sqlite3.connect(home/'personal.sqlite') as db:
+with sqlite3.connect(home/'jelli.sqlite') as db:
     data = json.loads(db.execute('select body from agents_workspace where id=1').fetchone()[0])
     member = data['members'][main]
     messages[-1].update(related_agent_id=worker, related_task_id='task-6')

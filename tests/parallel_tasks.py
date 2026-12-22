@@ -1,6 +1,6 @@
 """Exercise parallel task dispatch through the daemon and ACP, or a signed-in local engine.
 
-Run after cargo build -p personal. Use --live codex (or --live devin) for two model calls.
+Run after cargo build -p jelli. Use --live codex (or --live devin) for two model calls.
 """
 import argparse
 import json
@@ -108,7 +108,7 @@ class Run:
         self.home = directory
         self.project = directory / "project"
         self.project.mkdir()
-        self.env = dict(os.environ, PERSONAL_HOME=str(directory))
+        self.env = dict(os.environ, JELLI_HOME=str(directory))
         subprocess.run(["git", "init", "-q", str(self.project)], check=True)
         subprocess.run(["git", "-C", str(self.project), "-c", "user.name=Fixture", "-c",
                         "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "fixture"], check=True)

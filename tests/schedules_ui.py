@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory() as tmp:
             ],
             cwd=ROOT,
             check=True,
-            env={**os.environ, "PERSONAL_HOME": tmp, "PERSONAL_DAEMON": str(DAEMON)},
+            env={**os.environ, "JELLI_HOME": tmp, "JELLI_DAEMON": str(DAEMON)},
         )
         plans = {p["id"]: p for p in rpc("routine_list", all=True)}
         assert plans[reminder["id"]]["state"] == "cancelled"

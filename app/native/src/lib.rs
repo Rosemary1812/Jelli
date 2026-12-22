@@ -1,7 +1,7 @@
 mod drafts;
 use drafts::DRAFTS;
 use nsh_core::prelude::*;
-use personal::{EngineModel, LocalEngine, Settings, Snapshot, UsageRow, request};
+use jelli::{EngineModel, LocalEngine, Settings, Snapshot, UsageRow, request};
 use serde_json::{Value, json};
 async fn call(method: &'static str, args: Value) -> Result<(), String> {
     blocking(move || request(method, args).map(|_| ()))
@@ -25,34 +25,34 @@ pub struct HistoryCursor {
     pub epoch: u32,
 }
 
-/// Native access to the local Personal coordinator.
+/// Native access to the local Jelli coordinator.
 #[module]
-pub struct Personal;
+pub struct Jelli;
 #[module]
-impl Personal {
+impl Jelli {
     /// Start the bundled coordinator when the native app is opened directly.
     pub async fn start() -> Result<(), String> {
         blocking(|| {
             let executable = std::env::current_exe().map_err(|e| e.to_string())?;
             let bin = executable.parent().ok_or("找不到客户端目录")?;
-            let daemon = bin.join("personal-daemon");
-            if request("snapshot", json!({"probe":true})).is_ok_and(|state| personal::compatible_daemon(&state)) {
+            let daemon = bin.join("jelli-daemon");
+            if request("snapshot", json!({"probe":true})).is_ok_and(|state| jelli::compatible_daemon(&state)) {
                 return Ok(());
             }
-            if let Some(dev_daemon) = std::env::var_os("PERSONAL_DAEMON") {
+            if let Some(dev_daemon) = jelli::env_os("JELLI_DAEMON") {
                 return ensure(std::process::Command::new(dev_daemon));
             }
             if !daemon.is_file() {
-                return Err("找不到本地后台，请使用 scripts/personal run 启动开发版。".into());
+                return Err("找不到本地后台，请使用 scripts/dev run 启动开发版。".into());
             }
-            let root = personal::data_dir();
+            let root = jelli::data_dir();
             std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
             let resources = bin.parent().ok_or("找不到应用资源")?.join("Resources");
             let home = std::env::var("HOME").unwrap_or_default();
-            let path = format!("{home}/.local/bin:{home}/.grok/bin:{home}/.local/share/fnm/aliases/default/bin:{home}/.local/share/fnm/node-versions/v22.23.2/installation/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:{}", std::env::var("PATH").unwrap_or_default());
+            let path = format!("{home}/.local/bin:{home}/.grok/bin:{home}/.local/share/fnm/aliases/default/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:{}", std::env::var("PATH").unwrap_or_default());
             let mut command = std::process::Command::new(daemon);
             command.env("PATH", path)
-                .env("PERSONAL_EXTENSION", resources.join("extensions/coordinator.mjs"));
+                .env("JELLI_EXTENSION", resources.join("extensions/coordinator.mjs"));
             ensure(command)
         }).await.map_err(|e| e.to_string())?
     }
@@ -79,7 +79,7 @@ impl Personal {
     /// Retrieve one older page of a quoted conversation at the same history revision.
     pub async fn thread_page(
         agent_id: String, root: String, epoch: u32, before: u32,
-    ) -> Result<Option<personal::ThreadPage>, String> {
+    ) -> Result<Option<jelli::ThreadPage>, String> {
         blocking(move || {
             let args = json!({"agentId": agent_id, "root": root, "epoch": epoch, "before": before});
             serde_json::from_value(request("thread_page", args)?).map_err(|e| e.to_string())
@@ -89,7 +89,7 @@ impl Personal {
     /// Return only changes since the cursor or a page of earlier messages.
     pub async fn desktop_snapshot(
         agent_id: String, older: bool, anchor: String, cursor: Option<HistoryCursor>,
-    ) -> Result<Option<personal::DesktopPage>, String> {
+    ) -> Result<Option<jelli::DesktopPage>, String> {
         blocking(move || {
             let mut args = json!({"agentId": agent_id, "includeExchanges": true, "desktop": true, "older": older, "anchor": anchor});
             if let Some(c) = cursor {
@@ -114,7 +114,7 @@ impl Personal {
         })).map(|v| v.to_string())).await.map_err(|e| e.to_string())?
     }
     /// Search visible conversations, tasks and file names in the local workspace.
-    pub async fn workspace_search(query: String) -> Result<Vec<personal::SearchHit>, String> {
+    pub async fn workspace_search(query: String) -> Result<Vec<jelli::SearchHit>, String> {
         blocking(move || serde_json::from_value(request("workspace_search", json!({"query": query}))?)
             .map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?
     }
@@ -125,7 +125,7 @@ impl Personal {
         blocking(|| serde_json::from_value(request("local_engines", json!({}))?).map_err(|e| e.to_string()))
             .await.map_err(|e| e.to_string())?
     }
-    pub async fn engine_metadata(id: String) -> Result<personal::EngineMetadata, String> {
+    pub async fn engine_metadata(id: String) -> Result<jelli::EngineMetadata, String> {
         blocking(move || serde_json::from_value(request("engine_metadata", json!({"id": id}))?).map_err(|e| e.to_string()))
             .await.map_err(|e| e.to_string())?
     }
@@ -244,12 +244,12 @@ impl Personal {
     /// Claim the file atomically. A new click can arrive during the snapshot
     /// read and must not be removed when the first navigation completes.
     pub async fn notification_route(acknowledged: String) -> Result<String, String> {
-        blocking(move || notification_route(&personal::data_dir(), &acknowledged))
+        blocking(move || notification_route(&jelli::data_dir(), &acknowledged))
             .await.map_err(|e| e.to_string())?
     }
     /// Resolve a stored avatar ID under the local data directory.
     pub fn avatar_path(id: String) -> String {
-        avatars::path(&personal::data_dir(), &id)
+        avatars::path(&jelli::data_dir(), &id)
     }
     /// Choose and prepare a local photo for cropping.
     pub async fn pick_avatar() -> Result<String, String> {
@@ -259,23 +259,23 @@ impl Personal {
         let Some(path) = pick_paths(dialog).await?.and_then(|p| p.into_iter().next()) else {
             return Ok(String::new());
         };
-        blocking(move || avatars::prepare(&personal::data_dir(), &path))
+        blocking(move || avatars::prepare(&jelli::data_dir(), &path))
             .await.map_err(|e| e.to_string())?
     }
     /// Stage a square crop in source pixels.
     pub async fn crop_avatar(path: String, x: u32, y: u32, side: u32) -> Result<String, String> {
-        blocking(move || avatars::crop(&personal::data_dir(), path.as_ref(), x, y, side))
+        blocking(move || avatars::crop(&jelli::data_dir(), path.as_ref(), x, y, side))
             .await.map_err(|e| e.to_string())?
     }
     /// Release a temporary preview after editing.
     pub async fn discard_avatar(path: String) -> Result<(), String> {
-        blocking(move || avatars::discard(&personal::data_dir(), path.as_ref()))
+        blocking(move || avatars::discard(&jelli::data_dir(), path.as_ref()))
             .await.map_err(|e| e.to_string())?
     }
     /// Create an independent assistant without posting to a conversation.
     pub async fn create_assistant(name: String, mascot: String, tint: String, choice: AssistantEngine, photo: String) -> Result<String, String> {
         blocking(move || {
-            let id = avatars::pending_id(&personal::data_dir(), &photo)?;
+            let id = avatars::pending_id(&jelli::data_dir(), &photo)?;
             serde_json::from_value(request("create_assistant", json!({
                 "name": name, "mascot": mascot, "tint": tint, "engine": choice.engine,
                 "kernel": choice.kernel, "model": choice.override_model.then_some(choice.model),
@@ -288,7 +288,7 @@ impl Personal {
         blocking(move || {
             let mut args = json!({"agentId":agent_id, "name":name, "mascot":mascot, "tint":tint});
             if let Some(photo) = photo {
-                args["avatarId"] = json!(avatars::pending_id(&personal::data_dir(), &photo)?);
+                args["avatarId"] = json!(avatars::pending_id(&jelli::data_dir(), &photo)?);
             }
             request("rename_agent", args).map(|_| ())
         }).await.map_err(|e| e.to_string())?
@@ -360,14 +360,14 @@ impl Personal {
         )
         .await?
         .unwrap_or_default();
-        blocking(move || attachments::store(&personal::data_dir(), paths, Vec::new()))
+        blocking(move || attachments::store(&jelli::data_dir(), paths, Vec::new()))
             .await.map_err(|e| e.to_string())?
     }
     /// Import local file URLs and encoded clipboard images into the attachment store.
     pub async fn attach_pasted_files(uris: Vec<String>, images: Vec<Vec<u8>>) -> Result<String, String> {
         blocking(move || {
             let paths = attachments::local_paths(uris)?;
-            attachments::store(&personal::data_dir(), paths, images)
+            attachments::store(&jelli::data_dir(), paths, images)
         }).await.map_err(|e| e.to_string())?
     }
     /// Resolve attachment previews from a saved input draft.
@@ -415,11 +415,11 @@ impl Personal {
     }
 }
 fn draft_path(key: &str) -> std::path::PathBuf {
-    personal::data_dir().join(format!("draft-{}.txt", safe_key(key)))
+    jelli::data_dir().join(format!("draft-{}.txt", safe_key(key)))
 }
 fn stored_media(path: &str) -> Result<std::path::PathBuf, String> {
     let path = std::path::Path::new(path).canonicalize().map_err(|_| "找不到此文件，可能已移走或删除")?;
-    let root = personal::data_dir().canonicalize().map_err(|e| e.to_string())?;
+    let root = jelli::data_dir().canonicalize().map_err(|e| e.to_string())?;
     if !path.is_file() || !(path.starts_with(root.join("presentations")) || path.starts_with(root.join("attachments"))) {
         return Err("文件不在附件存储中".into());
     }
@@ -461,9 +461,9 @@ fn safe_key(key: &str) -> String {
         .take(64)
         .collect()
 }
-#[native_module("personal/native")]
+#[native_module("jelli/native")]
 fn native(registry: &mut Registry) {
-    registry.module::<Personal>();
+    registry.module::<Jelli>();
 }
 
 mod attachments;

@@ -20,7 +20,7 @@ def run():
             before = rpc('snapshot')['settings']
             cli = os.environ.get('NSH_BIN', str(ROOT / 'toolchain/nsh/target/debug/nsh'))
             subprocess.run([cli, 'test', 'app/CreateAgent.test.tsx', *sys.argv[1:]], cwd=ROOT,
-                           env=dict(os.environ, PERSONAL_HOME=directory), check=True)
+                           env=dict(os.environ, JELLI_HOME=directory), check=True)
             assert rpc('snapshot')['settings'] == before
         with running(home) as rpc:
             agent = next(a for a in rpc('snapshot')['agents'] if a['name'] == '小岛')

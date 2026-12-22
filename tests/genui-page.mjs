@@ -14,7 +14,14 @@ assert.ok(html.includes("connect-src 'none'"));
 const frame = {};
 const outer = genuiPage('<p>Test</p>', {}, 'secret').match(/<script>([\s\S]*)<\/script>/)[1];
 new Function('document', 'window', outer)({getElementById:()=>frame}, {addEventListener(){}});
-new Function(frame.srcdoc.match(/<script>([\s\S]*)<\/script>/)[1]);
+const child = { addEventListener() {} };
+let sent;
+new Function('window', 'parent', frame.srcdoc.match(/<script>([\s\S]*)<\/script>/)[1])(
+  child, { postMessage(message) { sent = message; } },
+);
+assert.equal(child.tidepool, child.jelli);
+child.tidepool.submit('save', {n: 2});
+assert.deepEqual(sent, {kind: 'jelli-submit', action: 'save', data: {n: 2}});
 const refusedFrame = {};
 let refusal;
 new Function('document', 'window', 'RTCPeerConnection', outer)(

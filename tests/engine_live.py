@@ -12,11 +12,11 @@ from agent_workspace import DAEMON, connect_assistant, until
 
 def verify(kernel, home):
     daemon = Path(os.getenv('TEST_DAEMON', DAEMON)).resolve()
-    env = dict(os.environ, PERSONAL_HOME=str(home))
+    env = dict(os.environ, JELLI_HOME=str(home))
     if daemon.parent.name == 'MacOS':
         extension = daemon.parents[1] / 'Resources/extensions/coordinator.mjs'
         assert extension.is_file()
-        env['PERSONAL_EXTENSION'] = str(extension)
+        env['JELLI_EXTENSION'] = str(extension)
     project = home / 'project'
     project.mkdir()
     marker = 'REEF' + uuid.uuid4().hex[:8]

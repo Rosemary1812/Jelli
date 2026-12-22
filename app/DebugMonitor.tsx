@@ -1,7 +1,7 @@
 import { t } from "./i18n";
 import { cleanup, computed, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
-import type { Personal } from "personal/native";
+import type { Jelli } from "jelli/native";
 import { c, dark, row } from "./palette";
 import { engineSummary } from "./AgentEngineEditor";
 import { Note, SettingButton } from "./SettingsControls";
@@ -9,7 +9,7 @@ import { clockTime, timestamp } from "./sidebar-dates";
 import { filterEvents, isError, taskTree, type DebugEvent } from "./debug-data";
 
 export type { DebugEvent } from "./debug-data";
-type Snapshot = Awaited<ReturnType<typeof Personal.snapshot>>;
+type Snapshot = Awaited<ReturnType<typeof Jelli.snapshot>>;
 const tabs = ["时间线", "通信", "工具", "异常", "任务树", "当前状态"];
 const englishTabs: Record<string, string> = {
   时间线: "Timeline", 通信: "Communication", 工具: "Tools", 异常: "Errors", 任务树: "Task tree", 当前状态: "Status",

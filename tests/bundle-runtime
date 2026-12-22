@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 app="$PWD/build/Jelli.app"
-daemon="$app/Contents/MacOS/personal-daemon"
+daemon="$app/Contents/MacOS/jelli-daemon"
 sandbox=(/usr/bin/sandbox-exec -f "$PWD/tests/no-python.sb")
 codesign --verify --deep --strict "$app"
 [[ -z "$(find "$app" \( -name '*.py' -o -name '*.pyc' \) -print -quit)" ]]
@@ -22,10 +22,10 @@ cleanup() {
   rm -rf "$tmp"
 }
 trap cleanup EXIT
-unset PERSONAL_DAEMON PERSONAL_EXTENSION
+unset JELLI_DAEMON JELLI_EXTENSION
 for mode in fresh upgrade; do
-  export PERSONAL_HOME="$tmp/$mode"
-  profile="$PERSONAL_HOME/pi-profile"
+  export JELLI_HOME="$tmp/$mode"
+  profile="$JELLI_HOME/pi-profile"
   if [[ "$mode" == upgrade ]]; then
     mkdir -p "$profile"
     echo '{"providers":{"openai-codex":{"apiKey":"!python3 /old/codex-access.py"},"other":{"apiKey":"keep"}}}' > "$profile/models.json"
@@ -34,11 +34,11 @@ for mode in fresh upgrade; do
   "${sandbox[@]}" "$app/Contents/MacOS/Jelli" &
   pid=$!
   for i in {1..100}; do
-    [[ -s "$PERSONAL_HOME/endpoint.json" ]] && break
+    [[ -s "$JELLI_HOME/endpoint.json" ]] && break
     sleep .2
   done
   kill -0 "$pid"
-  port=$(plutil -extract address raw "$PERSONAL_HOME/endpoint.json" | cut -d: -f2)
+  port=$(plutil -extract address raw "$JELLI_HOME/endpoint.json" | cut -d: -f2)
   listener=$(lsof -t -iTCP:"$port" -sTCP:LISTEN)
   ps -p "$listener" -o comm= | grep -F "$daemon"
   "$daemon" rpc discover_agents

@@ -3,7 +3,7 @@ import { ActionTip, keys } from "./Shortcuts";
 import { t } from "./i18n";
 import { computed, List, Text, View, type ListRef } from "nsh";
 import { Button } from "nsh/base";
-import type { Personal } from "personal/native";
+import type { Jelli } from "jelli/native";
 import { Avatar } from "./Avatar";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { Media } from "./Media";
@@ -11,7 +11,7 @@ import { c, row } from "./palette";
 import type { Mascot } from "./sea-mascots";
 import { clockTime, dayLabel, timestamp } from "./sidebar-dates";
 
-type Message = Awaited<ReturnType<typeof Personal.snapshot>>["messages"][number];
+type Message = Awaited<ReturnType<typeof Jelli.snapshot>>["messages"][number];
 type Identity = { photo?: string; name: string; mascot: Mascot; tint: string };
 export type ExchangeTarget = { peer: string; anchor: string };
 
@@ -37,7 +37,7 @@ export function ExchangeLink(p: { me: string; count: number; message: () => Mess
 export function Exchange(p: {
   target: () => ExchangeTarget; me: string; identity: (id: string) => Identity;
   open: (id: string) => void; close: () => void; messages: () => Message[];
-  size: number; client: typeof Personal;
+  size: number; client: typeof Jelli;
 }) {
   const history = computed(() => p.messages().filter(m => peerOf(m, p.me) === p.target().peer));
   let list: ListRef | undefined, positioned = false;

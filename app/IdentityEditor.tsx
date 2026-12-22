@@ -1,6 +1,6 @@
 import { ActionTip, keys } from "./Shortcuts";
 import { t, localizeError } from "./i18n";
-import type { Personal } from "personal/native";
+import type { Jelli } from "jelli/native";
 import { AssistantPicker, type AssistantChoice } from "./AssistantPicker";
 import { marineColors, marinePaint } from "./marine-paint";
 import { cleanup, keymap, Canvas, signal, Text, View } from "nsh";
@@ -17,7 +17,7 @@ const animals = () => [
   ["moon", t("海月水母", "Moon jelly")], ["bell", t("钟形水母", "Bell jelly")], ["ribbon", t("丝带水母", "Ribbon jelly")],
 ] as const;
 
-export function IdentityEditor(p: { client: typeof Personal;
+export function IdentityEditor(p: { client: typeof Jelli;
   viewport: { width: number; height: number };
   name: string; mascot: Mascot; tint: string;
   photo?: string;

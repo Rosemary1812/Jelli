@@ -1,14 +1,14 @@
 import { computed, effect, linkedSignal } from "nsh";
-import type { PersonalModule } from "personal/native";
+import type { JelliModule } from "jelli/native";
 
-type Page = NonNullable<Awaited<ReturnType<PersonalModule["threadPage"]>>>;
+type Page = NonNullable<Awaited<ReturnType<JelliModule["threadPage"]>>>;
 export type ThreadTarget = { agent: string; root: string; epoch: number; boundary: number; lazy?: boolean };
 
 // A thread owns only rows preceding the main list. A late response cannot be
 // attached to a new thread or to a list that has since loaded older rows.
 export function createThreadHistory(
   source: () => ThreadTarget | undefined,
-  read: PersonalModule["threadPage"],
+  read: JelliModule["threadPage"],
   stale: () => void,
   report: (error: string) => void,
 ) {

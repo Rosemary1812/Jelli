@@ -1,0 +1,83 @@
+name: Jelli CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jelli-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check out NSH 0.10.1 for local Cargo dependencies
+        uses: actions/checkout@v4
+        with:
+          repository: longbridge/nsh
+          ref: b799cb02bf7b01ffec81b2d2df6b42fee56f9b74
+          path: toolchain/nsh
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Prepare Rust and Python
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          source scripts/rust-env
+          rustc --version
+          python3 --version
+      - name: Build daemon and CLI
+        id: build
+        run: |
+          source scripts/rust-env
+          cargo build --locked -p jelli
+      - name: Rust tests
+        run: |
+          source scripts/rust-env
+          cargo test --locked -p jelli
+      - name: Check rules and local integrations
+        run: |
+          node --test rules/tests/records-review.mjs
+          for suite in connection acp recovery permission_workspace cli local_setup; do
+            echo "::group::$suite"
+            python3 "tests/$suite.py"
+            echo "::endgroup::"
+          done
+      - name: Verify and unpack the NSH CLI
+        id: nsh
+        if: "${{ !cancelled() && steps.build.outcome == 'success' }}"
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o nsh.tar.gz https://github.com/longbridge/nsh/releases/download/v0.10.1/nsh-macos-arm64.tar.gz
+          echo 'cc5d47a2b914517ccf87d1077562daf8c4f1849ae2bd5a885290642f1aa50678  nsh.tar.gz' | shasum -a 256 -c -
+          tar -xzf nsh.tar.gz
+          echo "NSH_BIN=$PWD/nsh/bin/nsh" >> "$GITHUB_ENV"
+      - name: Check NSH application
+        if: "${{ !cancelled() && steps.nsh.outcome == 'success' }}"
+        run: ./scripts/dev check
+      - name: Verify Jelli navigation in a disposable workspace
+        id: smoke
+        if: "${{ !cancelled() && steps.nsh.outcome == 'success' }}"
+        run: ./scripts/ci-smoke
+      - name: Save navigation screenshots
+        if: "${{ !cancelled() && steps.smoke.outcome != 'skipped' }}"
+        uses: actions/upload-artifact@v4
+        with:
+          name: navigation-${{ github.run_attempt }}
+          path: .local/verification-evidence/live-*.png
+          retention-days: 7
+          if-no-files-found: error

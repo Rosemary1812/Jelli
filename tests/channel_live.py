@@ -50,7 +50,7 @@ def conversation(rpc):
 def verify(kernel, home, multi, interactive):
     daemon = Path(os.getenv("TEST_DAEMON", DAEMON)).resolve()
     extension = (daemon.parents[1] / "Resources" if daemon.parent.name == "MacOS" else ROOT) / "extensions/coordinator.mjs"
-    env = dict(os.environ, PERSONAL_HOME=str(home), PERSONAL_EXTENSION=str(extension))
+    env = dict(os.environ, JELLI_HOME=str(home), JELLI_EXTENSION=str(extension))
     project = home / "project"
     project.mkdir()
 

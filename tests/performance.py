@@ -1,6 +1,6 @@
 """Measure Jelli's desktop RPC path using disposable databases and no model calls.
 
-Build with cargo build --release -p personal. Pass --daemon to compare another
+Build with cargo build --release -p jelli. Pass --daemon to compare another
 checkout. Time includes local HTTP through receipt of the body, before decoding.
 """
 import argparse
@@ -26,8 +26,10 @@ ROOT = Path(__file__).resolve().parents[1]
 def running(binary, home, *, poll_seconds=.05):
     endpoint = home / "endpoint.json"
     endpoint.unlink(missing_ok=True)
-    env = dict(os.environ, PERSONAL_HOME=str(home),
-               PERSONAL_EXTENSION=str(ROOT / "extensions/coordinator.mjs"))
+    # Keep both generations of the daemon in this disposable workspace.
+    extension = str(ROOT / "extensions/coordinator.mjs")
+    env = dict(os.environ, JELLI_HOME=str(home), PERSONAL_HOME=str(home),
+               JELLI_EXTENSION=extension, PERSONAL_EXTENSION=extension)
     with subprocess.Popen([binary], env=env, stdout=subprocess.DEVNULL) as proc:
         try:
             deadline = time.monotonic() + 30
@@ -66,7 +68,10 @@ def running(binary, home, *, poll_seconds=.05):
 def seed(binary, home, count, *, thread=False, agents=1, exchanges=False, receipts=0):
     with running(binary, home) as rpc:
         agent = rpc("snapshot")[0]["main_agent_id"]
-    with sqlite3.connect(home / "personal.sqlite") as db:
+    database = home / "jelli.sqlite"
+    if not database.exists():
+        database = home / "personal.sqlite"
+    with sqlite3.connect(database) as db:
         data = json.loads(db.execute("SELECT body FROM agents_workspace WHERE id=1").fetchone()[0])
         member = data["members"][agent]
         member["settings"].update(kernel="codex", name="Benchmark")
@@ -170,7 +175,7 @@ def startup(binary, count, repeats, *, raw=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--daemon", type=Path, default=ROOT / "target/release/personal-daemon")
+    parser.add_argument("--daemon", type=Path, default=ROOT / "target/release/jelli-daemon")
     parser.add_argument("--counts", type=int, nargs="+", default=[100, 1000, 10000])
     parser.add_argument("--repeats", type=int, default=21)
     parser.add_argument("--thread", action="store_true", help="All replies refer to the first message")

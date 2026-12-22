@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+entry="$(realpath "$0")"
+root="$(cd "$(dirname "$entry")/.." && pwd)"
+export JELLI_EXTENSION="$root/extensions/coordinator.mjs"
+daemon="$root/jelli-daemon"
+if [[ ! -x "$daemon" ]]; then daemon="$root/target/debug/jelli-daemon"; fi
+exec "$daemon" cli "$@"

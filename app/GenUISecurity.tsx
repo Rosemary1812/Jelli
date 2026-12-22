@@ -15,7 +15,7 @@ const nested=document.createElement('iframe');nested.src='http://127.0.0.1:19991
 try{new WebSocket('ws://127.0.0.1:19991/socket')}catch{}
 result.native=typeof window.nsh;
 try{window.webkit.messageHandlers.genui.postMessage(JSON.stringify({token:'audit-secret',action:'attack',data:{}}))}catch{}
-window.tidepool.submit('audit',result);
+window.jelli.submit('audit',result);
 })();<\/script>`;
 function App() {
   const result = signal("waiting");

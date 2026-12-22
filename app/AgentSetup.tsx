@@ -1,7 +1,7 @@
 import { t, localizeError } from "./i18n";
 import { Canvas, Path2D, cleanup, computed, openUrl, signal, Scroll, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
-import type { Personal } from "personal/native";
+import type { Jelli } from "jelli/native";
 import { Avatar } from "./Avatar";
 import type { Mascot } from "./sea-mascots";
 import { c, dark, row } from "./palette";
@@ -9,7 +9,7 @@ import { kernelLabels } from "./engine-labels";
 import { Note, SettingField } from "./SettingsControls";
 import { AgentMark } from "./AgentMark";
 
-type Settings = Awaited<ReturnType<typeof Personal.snapshot>>["settings"];
+type Settings = Awaited<ReturnType<typeof Jelli.snapshot>>["settings"];
 type Verified = { settings: Settings; proof: string };
 type Page = "choose" | "custom" | "checking" | "results" | "name";
 const muted = () => dark() ? "#b5b6bd" : "#65656f";
@@ -42,7 +42,7 @@ function Tile(p: { id: string; engine: string; title: string; selected: boolean;
   </Button>;
 }
 
-export function AgentSetup(p: { client: typeof Personal; agentId: string; initial: Settings; migration: boolean; photo?: string; mascot: Mascot; tint: string; refresh: () => Promise<void>; history: () => void; width: number; height: number }) {
+export function AgentSetup(p: { client: typeof Jelli; agentId: string; initial: Settings; migration: boolean; photo?: string; mascot: Mascot; tint: string; refresh: () => Promise<void>; history: () => void; width: number; height: number }) {
   const id = p.agentId, initial = p.initial;
   const page = signal<Page>("choose"), error = signal(""), saving = signal(false);
   const found = signal<string[]>([]), selected = signal<string[]>([]), scanning = signal(false);

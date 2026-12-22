@@ -1,6 +1,6 @@
 {
   "passed": true,
-  "state_dir": "/Users/lulingxi/Coding/personal-nsh/.local/controls-20261129-152754",
+  "state_dir": ".local/controls-20261129-152754",
   "checks": [
     "real turn interruption",
     "workspace exclusion",

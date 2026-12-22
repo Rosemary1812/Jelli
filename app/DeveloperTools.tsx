@@ -1,15 +1,15 @@
 import { t } from "./i18n";
 import { type JSX, cleanup, Scroll, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { Personal } from "personal/native";
+import { Jelli } from "jelli/native";
 import { c, row } from "./palette";
 import { Note, SettingButton, SettingSwitch } from "./SettingsControls";
 import { DebugMonitor, type DebugEvent } from "./DebugMonitor";
 import { createSimulation, scenes } from "./simulation";
 import { DebugCapture } from "./DebugCapture";
 
-type RenderClient = (client: typeof Personal) => JSX.Element;
-type Snapshot = Awaited<ReturnType<typeof Personal.snapshot>>;
+type RenderClient = (client: typeof Jelli) => JSX.Element;
+type Snapshot = Awaited<ReturnType<typeof Jelli.snapshot>>;
 const id = "developer-tools";
 const englishLabels: Record<string, string> = {
   场景模拟: "Scenarios", 运行监视: "Monitor", 本机样本: "Local sample",
@@ -32,7 +32,7 @@ export function createDeveloperTools(snapshot: () => Snapshot | null, render?: R
     if (poll) reading = true;
     else busy.set(true);
     try {
-      const raw = await Personal.debugEvents(action);
+      const raw = await Jelli.debugEvents(action);
       if (request !== revision) return;
       const result = JSON.parse(raw) as { enabled: boolean; events: DebugEvent[] };
       error.set("");
@@ -61,7 +61,7 @@ export function createDeveloperTools(snapshot: () => Snapshot | null, render?: R
   function open() {
     if (!enabled() || !render) return;
     Window.open(() => <Tools render={render} snapshot={snapshot} events={events} error={errorText} clear={() => { void command("clear"); }} />, {
-      id, title: t("水族馆 · 开发者工具", "Jelli · Developer tools"), defaultSize: { width: 800, height: 720 },
+      id, title: t("水母 · 开发者工具", "Jelli · Developer tools"), defaultSize: { width: 800, height: 720 },
       minSize: { width: 580, height: 420 }, closeOnPress: true,
     }).focus();
   }
@@ -102,7 +102,7 @@ function Tools(p: { render: RenderClient; snapshot: () => Snapshot | null; event
     Window.open(() => <View style={{ flex: 1 }}>
       <Each of={session()} key={s => s.id}>{s => <Simulation scene={s().scene} render={p.render} />}</Each>
     </View>, {
-      id: windowId, title: t("水族馆 · 模拟数据", "Jelli · Simulated data"), defaultSize: { width: 1000, height: 780 }, closeOnPress: true,
+      id: windowId, title: t("水母 · 模拟数据", "Jelli · Simulated data"), defaultSize: { width: 1000, height: 780 }, closeOnPress: true,
     }).focus();
   }
   cleanup(() => Window.get(windowId)?.close());
@@ -117,7 +117,7 @@ function Tools(p: { render: RenderClient; snapshot: () => Snapshot | null; event
     </View>
     <If when={p.error()}><Note error text={p.error()} /></If>
     <If when={tab() === "场景模拟"}><Scroll style={{ flex: 1 }} contentStyle={{ padding: 20 }}><View style={{ gap: 16 }}>
-      <Note text={t("选择场景，在独立窗口打开水族馆。每次选择都会重置模拟数据，不会向真实助手发送消息或执行审批。", "Choose a scenario to open Jelli in a separate window. Each selection resets the sample data. Messages and approvals stay in the simulation.")} />
+      <Note text={t("选择场景，在独立窗口打开水母。每次选择都会重置模拟数据，不会向真实助手发送消息或执行审批。", "Choose a scenario to open Jelli in a separate window. Each selection resets the sample data. Messages and approvals stay in the simulation.")} />
       <View style={{ ...row, flexWrap: "wrap" }}>
         <Each of={scenes}>{scene => <SettingButton id={"scene-" + scene()} label={t(scene(), englishLabels[scene()])} selected={session()[0]?.scene === scene()} onPress={() => simulate(scene())} />}</Each>
       </View>

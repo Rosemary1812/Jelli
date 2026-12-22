@@ -1,8 +1,3 @@
 #!/bin/bash
 set -euo pipefail
-entry="$(realpath "$0")"
-root="$(cd "$(dirname "$entry")/.." && pwd)"
-export PERSONAL_EXTENSION="$root/extensions/coordinator.mjs"
-daemon="$root/personal-daemon"
-if [[ ! -x "$daemon" ]]; then daemon="$root/target/debug/personal-daemon"; fi
-exec "$daemon" cli "$@"
+exec "$(dirname "$(realpath "$0")")/jelli" "$@"

@@ -3,19 +3,19 @@ import { t, localizeError } from "./i18n";
 import { c } from "./palette";
 import { cleanup, colorScheme, effect, keymap, Scroll, signal, Text, View, type ViewStyle } from "nsh";
 import { Button, Dialog, Input } from "nsh/base";
-import type { Personal } from "personal/native";
+import type { Jelli } from "jelli/native";
 import { kernelLabels } from "./engine-labels";
 import { EngineOption } from "./EngineOption";
 import { EffortSlider } from "./EffortSlider";
 import { Avatar } from "./Avatar";
 import type { Mascot } from "./sea-mascots";
 
-type Settings = Awaited<ReturnType<typeof Personal.snapshot>>["settings"];
-type Models = Awaited<ReturnType<typeof Personal.engineModels>>;
+type Settings = Awaited<ReturnType<typeof Jelli.snapshot>>["settings"];
+type Models = Awaited<ReturnType<typeof Jelli.engineModels>>;
 type Model = Models[number];
 type Catalog = { kind: "loading" } | { kind: "ready"; models: Models } | { kind: "error"; message: string };
 
-type LocalEngine = Awaited<ReturnType<typeof Personal.localEngines>>[number];
+type LocalEngine = Awaited<ReturnType<typeof Jelli.localEngines>>[number];
 function engineName(kernel: string, custom: string) {
   return kernel === "custom" && custom.trim() ? custom.trim() : kernelLabels[kernel] ?? kernel;
 }
@@ -51,7 +51,7 @@ function Command(p: { id: string; closesPanel?: boolean; label: string; title?: 
   </Button>;
 }
 
-export function AgentEngineEditor(p: { client: typeof Personal; agentId: string; value: Settings; photo?: string; mascot: Mascot; tint: string; viewport: { width: number; height: number }; manage: (resume: () => void) => void; refresh: () => Promise<void>; close: () => void }) {
+export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; value: Settings; photo?: string; mascot: Mascot; tint: string; viewport: { width: number; height: number }; manage: (resume: () => void) => void; refresh: () => Promise<void>; close: () => void }) {
   const id = p.agentId, original = p.value;
   const draft = signal<Settings>({ ...original });
   const managing = signal(false);

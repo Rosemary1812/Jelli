@@ -77,8 +77,8 @@ test("workspace, settings and onboarding", async (t) => {
   await id(chat, "composer").fill("海边散步");
   await id(chat, "composer").press("Enter");
   await id(chat, "messages").getByText("海边散步", { exact: true }).waitFor();
-  await press(id(chat, "agent-阿青"));
-  await chat.getByLabel("给阿青发消息").waitFor();
+  await press(id(chat, "agent-鳐鱼"));
+  await chat.getByLabel("给鳐鱼发消息").waitFor();
   await press(chat.getByLabel("收起侧栏"));
   await press(chat.getByLabel("展开侧栏"));
   await press(id(chat, "permission"));
@@ -113,9 +113,9 @@ test("workspace, settings and onboarding", async (t) => {
     /GlobalSettings\.tsx:/,
   );
   await scene(3);
-  await id(search, "agent-search-input").fill("阿青");
-  await press(id(search, "search-agent-阿青"));
-  await search.getByLabel("给阿青发消息").waitFor();
+  await id(search, "agent-search-input").fill("鳐鱼");
+  await press(id(search, "search-agent-鳐鱼"));
+  await search.getByLabel("给鳐鱼发消息").waitFor();
   await scene(4);
   await press(profile.getByLabel("资料库", { exact: true }));
   await id(profile, "library-search").waitFor();
@@ -190,7 +190,8 @@ test("workspace, settings and onboarding", async (t) => {
   await scene(12);
   const card = id(task, "task-card-demo-task");
   await card.getByText("汇总沿岸水温记录").waitFor();
-  await card.getByText("阿青").waitFor();
+  await card.getByText("鳐鱼").waitFor();
+  await task.getByText("已将汇总工作交给鳐鱼。").waitFor();
   await card.getByText("已完成").waitFor();
   await press(card);
   assert.equal(await id(task, "task-panel").count(), 0);
@@ -210,7 +211,7 @@ test("workspace, settings and onboarding", async (t) => {
   await press(id(settings, "debug-switch"));
   await press(settings.getByLabel("打开开发者工具"));
   await id(settings, "developer-panel").waitFor();
-  await press(settings.getByText("× 关闭 水族馆 · 开发者工具"));
+  await press(settings.getByText("× 关闭 水母 · 开发者工具"));
   if (!p) return;
   await p.click("#compare");
   assert.equal(await p.locator("article:visible").count(), 15);
@@ -223,7 +224,7 @@ test("workspace, settings and onboarding", async (t) => {
   );
 });
 
-test("Tidepool attachment menu selects or dismisses inside the board", async (t) => {
+test("Jelli attachment menu selects or dismisses inside the board", async (t) => {
   const {
     page,
     scenes: [frame],

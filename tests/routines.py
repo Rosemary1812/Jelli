@@ -14,7 +14,7 @@ for line in sys.stdin:
     if msg['type'] == 'get_state':
         print(json.dumps({'type':'response','id':'state','success':True}), flush=True)
     elif msg['type'] == 'prompt':
-        text = os.environ['PERSONAL_PERMISSION_MODE'] + '/' + msg['message'].splitlines()[-1]
+        text = os.environ['JELLI_PERMISSION_MODE'] + '/' + msg['message'].splitlines()[-1]
         print(json.dumps({'type':'message_end','message':{'role':'assistant','content':text}}), flush=True)
         print(json.dumps({'type':'agent_settled'}), flush=True)
 """

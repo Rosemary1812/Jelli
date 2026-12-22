@@ -4,9 +4,9 @@ import json, pathlib, subprocess, time, uuid
 root=pathlib.Path(__file__).resolve().parent.parent
 home=pathlib.Path((root/'.local/ui-fixture-path').read_text())
 import os
-env=dict(os.environ,PERSONAL_HOME=str(home))
+env=dict(os.environ,JELLI_HOME=str(home))
 def rpc(method,args=None):
-    return json.loads(subprocess.check_output([str(root/'target/debug/personal-daemon'),'rpc',method,json.dumps(args or {})],env=env))
+    return json.loads(subprocess.check_output([str(root/'target/debug/jelli-daemon'),'rpc',method,json.dumps(args or {})],env=env))
 before=rpc('snapshot'); ids={m['id'] for m in before['messages']}
 mid=str(uuid.uuid4())
 rpc('chat',dict(id=mid,text='这是一条界面引用回复测试，只回复 QUOTE_UI_OK。',replyTo='assistant-17'))
