@@ -33,24 +33,8 @@ The generic nsh WebView audit demonstrated that CSP alone still allowed construc
 
 Run `node --experimental-strip-types tests/genui-page.mjs`, `python3 tests/genui.py`, and `NSH_BIN=/path/to/nsh python3 tests/genui-webview.py` with the usual Rust build environment. The last test launches an actual macOS WebView and a reachable HTTP tripwire; any generated-page request fails the test.
 
-## Validation on 2026-12-07
-
-Using nsh source `4a11485` on macOS:
-
-- `scripts/dev check` and `nsh build app/App.tsx` passed. Rust tests: 3 passed; daemon GenUI tests: 3 passed; JavaScript envelope/embedding and fail-closed checks passed.
-- The real WKWebView test passed with a reachable local network tripwire receiving zero page requests. Parent-document access, origin storage, HTTP/file fetch and WebRTC were blocked. A subframe's direct native message with the known test token was rejected.
-- A real Codex Agent discovered `present_ui`, created a budget page and updated the same UI ID to revision 2. Desktop interactions changed quantity to 9 and produced a native confirmation. Further page changes did not replace the frozen candidate. Confirmation delivered quantity 9, and the same native Codex session replied `GENUI_REPLY quantity=9` under the original page.
-- Both daemon and client were restarted. The persisted HTML/state/revision/consumed-event record was identical. Reopening the real page showed quantity 9 and the submitted status; its original quoted reply remained visible.
-- The page and confirmation were visually inspected in the native client. Automated screenshot export was unreliable on this desktop setup, so no blank/thumbnail image is supplied as visual evidence.
-
-An earlier live round crossed the parallel foundation's tool-schema migration and therefore changed the native Codex thread. The final round above ran after that migration and explicitly verified an unchanged native thread ID. Pi, Claude, Wuu and other operating systems have not been exercised end-to-end for GenUI in this PR. Unsupported operating systems display the summary. Unconfirmed DOM edits are not persisted.
-
-## Host presentation follow-up
+## Host presentation
 
 The entry card keeps its title when expanded, uses theme-aware neutral surfaces, and shows a consumed status even when collapsed. The native confirmation explains that its displayed payload is frozen and offers a return-to-edit action. Updating only submission state leaves the current page open; replacing its revision closes the old page. Generated HTML keeps its own styling.
 
 `app/GenUIPreview.tsx` is a synthetic fixture for narrow layouts, long titles, both themes, script failure, consumed state and unsupported versions. `app/GenUIPreview.test.tsx` checks the submission-state transition and revision/fallback behavior in the native host.
-
-For reference, the existing logged-in ChatGPT conversation inspected during this follow-up exposed an image viewer for a generated website screenshot, with a separate host toolbar and close control. It was not an interactive GenUI example, so it does not establish ChatGPT's GenUI behavior. No new chat messages were sent and no private conversation content is included here.
-
-Follow-up automated checks passed: native light/dark state tests (2), real WKWebView isolation test (1, zero tripwire requests), daemon tests (3), JavaScript checks and full app bundle build. The first error-case expectation was corrected to the opaque iframe’s actual `Script error.` report. Final pixel-level review and clear before/after captures are pending: desktop capture first returned a tilted thumbnail, then CUA reported a locked Mac requiring manual unlock. These are not counted as successful screenshot evidence.
