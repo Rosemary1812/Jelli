@@ -424,14 +424,13 @@ fn run_turn(
                 } else {
                     ready = false;
                     if resumable {
-                        continuing = true;
-                        // The adapter may have settled while we persisted the approval.
-                        // Drain its final events. EOF without agent_settled still fails below.
-                        if let Err(e) = p.write_message(json!({"id":"stop","type":"abort"}))
-                            && e.kind() != std::io::ErrorKind::BrokenPipe
-                        {
-                            return Err(e.to_string());
-                        }
+                        // A settled adapter can close stdin before the abort arrives.
+                        // Drain its final events, but only count an abort we sent.
+                        continuing = match p.write_message(json!({"id":"stop","type":"abort"})) {
+                            Ok(()) => true,
+                            Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => false,
+                            Err(e) => return Err(e.to_string()),
+                        };
                         deadline = Some(Instant::now() + Duration::from_secs(12));
                     }
                 }
