@@ -1044,20 +1044,26 @@ function App(Jelli: typeof native = native) {
   }
   function SessionRecovery() {
     const narrow = () => Math.min(width(), chatColumn().width) < 560;
-    const problem = () => sessionProblem(probeError() || sessionError());
+    const problem = () => sessionProblem(probeError() || sessionError(), state()?.settings);
+    const invalidKey = () => problem().kind === "apiKey";
     const pending = () => recovering() === recoveryKey();
     return <View style={{ alignSelf: "center", width: "100%", maxWidth: width(), paddingHorizontal: 32,
       paddingVertical: 10, flexDirection: narrow() ? "column" : "row", alignItems: narrow() ? "stretch" : "center", gap: 8 }}>
-      <View style={{ flexGrow: 1, flexShrink: 1, gap: 4 }} tooltip={<Tooltip placement="top" style={{ maxWidth: 360, padding: 8, borderRadius: 8, backgroundColor: c.text }}>
+      <View style={{ flexGrow: 1, flexShrink: 1, gap: 4 }} tooltip={invalidKey() ? undefined : <Tooltip placement="top" style={{ maxWidth: 360, padding: 8, borderRadius: 8, backgroundColor: c.text }}>
         <Text style={{ fontSize: 12, color: c.paper }}>{probeError() || sessionError()}</Text>
       </Tooltip>}>
         <Text style={{ fontSize: 14, fontWeight: "600", color: dark() ? "#ffad9d" : "#a7493e" }}>{probeError() && problem().kind === "writer" ? t("原会话仍被占用", "Session is still in use") : problem().label}</Text>
-        <Text style={{ fontSize: 12, color: c.muted }}>{probeError() ?
+        <Text style={{ fontSize: 12, color: c.muted }}>{probeError() && !invalidKey() ?
           t("新会话保留聊天记录，未发送的消息需手动重发。", "A new session keeps your history. Resend unsent messages manually.") : problem().hint}</Text>
       </View>
       <View style={{ ...row, flexWrap: "wrap", justifyContent: "flex-end", gap: 4 }}>
-        <Action id="reconnect" label={pending() ? t("正在连接…", "Connecting…") : t("重新连接", "Reconnect")} disabled={!!recovering() || sending()} onPress={() => { void recover(false); }} />
-        <If when={probeError()}><Action id="fresh-session" primary label={t("新建会话继续", "Continue in new session")} disabled={!!recovering() || sending()} onPress={() => { void recover(true); }} /></If>
+        <If when={invalidKey()}>
+          <Action id="fix-api-key" label={t("引擎设置", "Engine settings")} onPress={() => engineOpen.set(true)} />
+        </If>
+        <If when={!invalidKey()}>
+          <Action id="reconnect" label={pending() ? t("正在连接…", "Connecting…") : t("重新连接", "Reconnect")} disabled={!!recovering() || sending()} onPress={() => { void recover(false); }} />
+          <If when={probeError()}><Action id="fresh-session" primary label={t("新建会话继续", "Continue in new session")} disabled={!!recovering() || sending()} onPress={() => { void recover(true); }} /></If>
+        </If>
       </View>
     </View>;
   }

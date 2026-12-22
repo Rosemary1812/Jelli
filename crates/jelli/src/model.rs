@@ -492,6 +492,18 @@ impl Workspace {
                 q.engine.get_or_insert_with(|| previous.clone());
             }
         }
+        // The old credential failure belongs to the previous provider. Keep
+        // delivery records and queued work bound to their original session.
+        if a.status == "error" && (settings.kernel != expected.kernel || settings.provider != expected.provider) {
+            let detail = a.error.to_ascii_lowercase();
+            if ["invalid_api_key", "incorrect api key", "invalid api key", "api key is invalid"]
+                .iter().any(|pattern| detail.contains(pattern))
+            {
+                a.status = "idle".into();
+                a.error.clear();
+                a.activity.clear();
+            }
+        }
         a.settings = settings;
         a.start_session(outstanding);
         if !a.queue.iter().any(|q| q.status == "sending") {
@@ -1791,6 +1803,28 @@ mod tests {
             .unwrap(),
             "id",
         )
+    }
+    #[test]
+    fn changing_provider_clears_only_the_stale_key_error() {
+        let mut w = configured_workspace();
+        let id = w.main.clone();
+        let a = w.members.get_mut(&id).unwrap();
+        a.settings.provider = "openai".into();
+        a.status = "error".into();
+        a.error = "OpenAI API error (401): invalid_api_key".into();
+        let old = a.settings.clone();
+        let effort = Settings { thinking_effort: "high".into(), ..old.clone() };
+        w.switch_engine(&id, &old, effort.clone()).unwrap();
+        assert_eq!(w.members[&id].status, "error");
+        let next = Settings { provider: "openai-codex".into(), ..effort.clone() };
+        w.switch_engine(&id, &effort, next.clone()).unwrap();
+        assert_eq!(w.members[&id].status, "idle");
+        assert!(w.members[&id].error.is_empty());
+        let a = w.members.get_mut(&id).unwrap();
+        a.status = "error".into();
+        a.error = "timeout".into();
+        w.switch_engine(&id, &next, old).unwrap();
+        assert_eq!(w.members[&id].error, "timeout");
     }
     #[test]
     fn existing_task_keeps_its_engine_and_session_for_revisions_after_restart() {

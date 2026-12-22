@@ -1,6 +1,11 @@
 import { t } from "./i18n";
 
-export function sessionProblem(reason: string) {
+export function sessionProblem(reason: string, settings?: { kernel: string; provider: string }) {
+  if (/\binvalid_api_key\b|\b(?:incorrect|invalid) api key\b|\bapi key is invalid\b/i.test(reason))
+    return { kind: "apiKey", label: t("API Key 无效", "Invalid API key"),
+      hint: settings?.kernel === "pi" && settings.provider === "openai"
+        ? t("请在 Pi 中更新 OpenAI API Key，或选择标有「Codex 登录」的模型。", "Update your OpenAI API key in Pi or choose a model marked “Codex sign-in”.")
+        : t("请更新当前引擎的 API Key，或切换模型。", "Update your engine’s API key or switch models.") };
   if (/already has (?:an active|a live local) writer/i.test(reason))
     return { kind: "writer", label: t("会话被占用", "Session in use"),
       hint: t("请先在其他窗口关闭这个会话，再重新连接。", "Close this session in the other window, then reconnect.") };
