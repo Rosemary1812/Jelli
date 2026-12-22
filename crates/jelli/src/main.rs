@@ -9,6 +9,7 @@ mod debug;
 mod desktop;
 mod messaging;
 mod engine;
+mod engine_install;
 mod login;
 mod openai_key;
 mod notifications;
@@ -79,6 +80,7 @@ struct ConnectionCheck {
 #[derive(Clone)]
 struct App {
     catalogs: Arc<catalog::Catalogs>,
+    installs: Arc<engine_install::Installs>,
     db: Arc<Mutex<Database>>,
     changes: Arc<std::sync::Condvar>,
     root: PathBuf,
@@ -642,6 +644,10 @@ impl App {
                 Ok(json!(true))
             }
             "local_engines" => self.local_engines(),
+            "engine_install_commands" => Ok(engine_install::commands()),
+            "engine_install_status" => Ok(self.installs.status()),
+            "install_engine" => self.installs.start(required(args, "id")?, self.machine_settings()),
+            "cancel_engine_install" => self.installs.cancel(&required(args, "id")?),
             "save_local_engine" => self.save_local_engine(args),
             "engine_metadata" => {
                 let mut settings = self.machine_settings();
@@ -1151,6 +1157,9 @@ impl App {
                 Ok(json!(true))
             }
             "daemon_exit" => {
+                if self.installs.busy() {
+                    return Err("正在安装本机引擎".into());
+                }
                 if self.db.lock().unwrap().state.members.values().any(|a| {
                     a.queue
                         .iter()
@@ -1347,6 +1356,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = App {
         changes: Default::default(),
         catalogs: Default::default(),
+        installs: Default::default(),
         scheduler,
         db: Arc::new(Mutex::new(Database { conn, state, trace: debug::Trace::default() })),
         root: root.clone(),
