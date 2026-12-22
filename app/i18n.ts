@@ -21,7 +21,7 @@ export function t(zh: string, en?: string) {
 
 // Preserve unknown diagnostics from the daemon and third-party engines.
 const errors: Record<string, string> = {
-  "请在设置中填写 OpenAI API Key": "Add your API key in Settings → OpenAI API.",
+  "请在设置中填写 OpenAI API Key": "Add your API key in Settings → Local engines → Pi.",
   "无法访问 OpenAI API 密钥文件": "Could not access the OpenAI API key file.",
   "OpenAI API 未使用指定的提供商，请检查引擎设置": "OpenAI API did not use the selected provider. Check your engine settings.",
   "Pi 默认使用 OpenAI API，请切换到 OpenAI API 或选择其他 Pi 模型": "Pi defaults to the OpenAI API. Switch to OpenAI API or choose another Pi model.",

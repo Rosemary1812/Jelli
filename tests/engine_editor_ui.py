@@ -13,6 +13,19 @@ def run():
     with tempfile.TemporaryDirectory() as directory:
         home = Path(directory)
         install_model_fixtures(home)
+        # The daemon sees only disposable package managers, never developer tools.
+        for tool in ('brew', 'npm'):
+            path = home / tool
+            path.write_text("""#!/bin/sh
+case "$*" in
+  'install --cask claude-code'|*'@anthropic-ai/claude-code') ;;
+  *) exit 1 ;;
+esac
+sleep 1
+printf '#!/bin/sh\\nexit 1\\n' > "${0%/*}/claude"
+chmod +x "${0%/*}/claude"
+""")
+            path.chmod(0o700)
         # Settings reads metadata for detected tools. Never probe the developer's CLIs.
         test_env = dict(os.environ, JELLI_HOME=directory)
         with patch.dict(os.environ, {'PATH': '/usr/bin:/bin'}), running(home, extra_path=directory) as rpc:

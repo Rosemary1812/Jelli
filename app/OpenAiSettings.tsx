@@ -1,4 +1,4 @@
-import { cleanup, Scroll, signal, Text, View } from "nsh";
+import { cleanup, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { Jelli } from "jelli/native";
 import { t } from "./i18n";
@@ -36,12 +36,10 @@ export function OpenAiSettings(p: { client: typeof Jelli }) {
   }
   void change("read");
 
-  return <Scroll style={{ flex: 1 }} contentStyle={{ gap: 16 }}>
-    <Note text={t("Codex 默认沿用本机登录，无需填写 API Key。", "Codex uses your local sign-in by default. No API key is needed.")} />
-    <View style={{ gap: 8 }}>
-      <Text style={{ fontSize: 15, fontWeight: "600", color: c.text }}>{t("API Key（可选）", "API key (optional)")}</Text>
-      <Note text={t("如需通过 Pi 使用 OpenAI API，请先安装 Pi。密钥单独保存在本机。保存后，在引擎列表中选择 OpenAI API。",
-        "To use the OpenAI API through Pi, install Pi first. Your key is saved separately on this device. Then select OpenAI API in the engine list.")} />
+  return <View style={{ gap: 8, paddingTop: 6 }}>
+      <Text style={{ fontSize: 14, fontWeight: "600", color: c.text }}>{t("OpenAI API Key（可选）", "OpenAI API key (optional)")}</Text>
+      <Note text={t("密钥单独保存在本机。保存后可在 Pi 下选择 OpenAI API，不影响 Codex 登录。",
+        "Saved separately on this device. Choose OpenAI API under Pi to use this key. Codex sign-in stays unchanged.")} />
       <Input testID="openai-key" accessibilityLabel="OpenAI API Key" masked autoCapitalize="none" autoCorrect={false} autoComplete="off"
         readonly={busy() || confirming()} value={key()} placeholder={configured() ? t("已保存，输入新密钥以替换", "Saved. Enter a new key to replace it") : t("输入 OpenAI API Key", "Enter your OpenAI API key")}
         onChange={e => { key.set(e.value); notice.set(""); error.set(""); }}
@@ -61,6 +59,5 @@ export function OpenAiSettings(p: { client: typeof Jelli }) {
           <SettingButton id="openai-confirm-remove" label={t("确认移除", "Confirm removal")} selected disabled={busy()} onPress={() => { void change("remove"); }} />
         </If>
       </View>
-    </View>
-  </Scroll>;
+  </View>;
 }

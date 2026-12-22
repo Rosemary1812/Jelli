@@ -148,6 +148,24 @@ impl Jelli {
     pub async fn remove_open_ai_key() -> Result<(), String> {
         call("remove_open_ai_key", json!({})).await
     }
+    /// Start a known local engine installer. The daemon owns its lifetime.
+    pub async fn install_engine(id: String) -> Result<(), String> {
+        call("install_engine", json!({"id": id})).await
+    }
+    /// Cancel an installation started by this workspace.
+    pub async fn cancel_engine_install(id: String) -> Result<(), String> {
+        call("cancel_engine_install", json!({"id": id})).await
+    }
+    /// Read the current installation states keyed by engine ID.
+    pub async fn engine_install_status() -> Result<String, String> {
+        blocking(|| request("engine_install_status", json!({})).map(|v| v.to_string()))
+            .await.map_err(|e| e.to_string())?
+    }
+    /// Read the fixed installation commands available on this host.
+    pub async fn engine_install_commands() -> Result<String, String> {
+        blocking(|| request("engine_install_commands", json!({})).map(|v| v.to_string()))
+            .await.map_err(|e| e.to_string())?
+    }
     pub async fn local_engines() -> Result<Vec<LocalEngine>, String> {
         blocking(|| serde_json::from_value(request("local_engines", json!({}))?).map_err(|e| e.to_string()))
             .await.map_err(|e| e.to_string())?

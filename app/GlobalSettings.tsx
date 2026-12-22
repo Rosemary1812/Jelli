@@ -146,14 +146,14 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
       </View>
     </View>
     <View testID="settings-body" style={{ flex: 1 }}>
-      <View style={{ ...row, height: 50, paddingHorizontal: compact() ? 10 : 20, borderBottomWidth: 1, borderColor: c.line }}>
+      <If when={s.section() !== "engines"}><View style={{ ...row, height: 50, paddingHorizontal: compact() ? 10 : 20, borderBottomWidth: 1, borderColor: c.line }}>
         <Text style={{ color: c.muted, fontSize: 15 }}>{t("设置", "Settings")}   /</Text>
         <Text style={{ flex: 1, fontSize: 16, fontWeight: "600", color: c.text }}>{sections.find(item => item.id === s.section())?.label()}</Text>
         <SettingButton label={t("关闭应用设置", "Close settings")} text="×" closesPanel onPress={() => p.press("settings", s.close)} />
-      </View>
+      </View></If>
       <View style={{ flex: 1, gap: 10, paddingHorizontal: compact() ? 10 : 32, paddingVertical: 16 }}>
         <If when={s.error()}><Note error text={localizeError(s.error())} /></If>
-        <If when={s.section() === "engines"}><LocalEngines initialEngine={s.initialEngine()} client={p.client} /></If>
+        <If when={s.section() === "engines"}><LocalEngines close={() => p.press("settings", s.close)} initialEngine={s.initialEngine()} client={p.client} /></If>
         <If when={s.section() === "general"}><Scroll style={{ flex: 1 }} contentStyle={{ gap: 10 }}>
           <Text style={heading()}>{t("界面", "Interface")}</Text>
           <View style={group()}>

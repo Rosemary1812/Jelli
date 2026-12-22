@@ -93,7 +93,7 @@ test("manage installed engines without erasing a successful test on rescan", asy
   await app.waitFor("扫描中…", { state: "gone" });
   await app.waitFor("id:engine-row-pi >> 连接可用");
   await app.press("id:engine-add");
-  await app.waitFor("id:engine-custom", { state: "gone" });
+  await app.waitFor("id:engine-row-claude", { state: "gone" });
   await app.press("id:engine-add");
   await app.waitFor("id:engine-custom");
   await app.press("id:engine-custom");
@@ -171,3 +171,22 @@ test("OpenAI credentials are write-only and never change the Codex model list", 
   await app.press("id:openai-confirm-remove");
   await app.waitFor("id:openai-remove", { state: "gone" });
 }, 45000);
+
+test("install from the list, cancel, retry and automatically detect the local CLI", async () => {
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["en-US"] }, width: 1000, height: 780, reducedMotion: true });
+  await app.waitFor("Settings");
+  await app.press("Settings");
+  await app.press("id:settings-tab-engines");
+  await app.waitFor("id:engine-install-claude");
+  await app.press("id:engine-install-claude");
+  await app.waitFor("id:installing-claude");
+  await app.press("id:engine-install-claude");
+  await app.waitFor("id:installing-claude", { state: "gone" });
+  await app.press("id:engine-install-claude");
+  await app.waitFor("id:installing-claude");
+  await app.press("Close settings");
+  await app.press("Settings");
+  await app.press("id:settings-tab-engines");
+  await app.waitFor("id:engine-connect-claude");
+  expect(app.shows("id:engine-install-claude")).toBe(false);
+}, 30000);
