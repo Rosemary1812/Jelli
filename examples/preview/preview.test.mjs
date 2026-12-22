@@ -89,6 +89,10 @@ test("workspace, settings and onboarding", async (t) => {
   await press(chat.getByLabel("关闭应用设置"));
   await scene(1);
   await compact.getByLabel("展开侧栏").waitFor();
+  for (const agent of ["0", "1"]) {
+    const avatar = id(compact, "roster-avatar-" + agent);
+    assert.equal(await avatar.evaluate(el => el.style.width), "54px");
+  }
   await scene(2);
   for (const [key, text] of Object.entries({
     engines: "Claude Code",
@@ -99,14 +103,14 @@ test("workspace, settings and onboarding", async (t) => {
     await press(id(settings, "settings-tab-" + key));
     await settings.getByText(text, { exact: true }).first().waitFor();
   }
-  await press(id(settings, "language-en"));
+  await id(settings, "language").selectOption("en");
   await settings.getByLabel("Close settings").waitFor();
   await scene(0);
   await chat.getByLabel("设置", { exact: true }).waitFor();
   await scene(2);
-  await press(id(settings, "language-system"));
+  await id(settings, "language").selectOption("system");
   await settings.getByLabel("关闭应用设置").waitFor();
-  await press(settings.getByLabel("深色", { exact: true }));
+  await id(settings, "appearance").selectOption("dark");
 
   assert.match(
     await id(settings, "app-settings").getAttribute("data-source"),

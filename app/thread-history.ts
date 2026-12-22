@@ -4,6 +4,14 @@ import type { JelliModule } from "jelli/native";
 type Page = NonNullable<Awaited<ReturnType<JelliModule["threadPage"]>>>;
 export type ThreadTarget = { agent: string; root: string; epoch: number; boundary: number; lazy?: boolean };
 
+// Changing Scroll to List remounts at the tail. Defer it while reading older
+// replies, then reconsider on the next update at the tail or when reopened.
+export function useThreadList(rows: number, following: boolean, previous?: boolean, paged = false) {
+  // List anchors prepended rows, so mount it before the first history page arrives.
+  if (paged) return true;
+  return !following && previous !== undefined ? previous : rows > 24;
+}
+
 // A thread owns only rows preceding the main list. A late response cannot be
 // attached to a new thread or to a list that has since loaded older rows.
 export function createThreadHistory(
