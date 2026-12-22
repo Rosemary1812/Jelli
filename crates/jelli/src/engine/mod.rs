@@ -28,7 +28,7 @@ fn items(v: &Value) -> impl Iterator<Item = &Value> {
 fn emit(v: Value) {
     println!("{v}")
 }
-fn executable(binary: &str) -> Option<PathBuf> {
+pub(super) fn executable(binary: &str) -> Option<PathBuf> {
     let valid = |p: &Path| {
         p.metadata()
             .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)

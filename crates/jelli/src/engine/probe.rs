@@ -108,8 +108,11 @@ impl Peer {
         }
         Ok(v["data"].clone())
     }
-    fn pi_models(&mut self, s: &Value) -> Result<Vec<Value>> {
+    fn pi_models(&mut self, s: &Value, list: bool) -> Result<Vec<Value>> {
         let selected = &self.pi_state("get_state")?["model"];
+        if !list || s["provider"] == "openai" {
+            crate::connection::check_pi_provider(field(s, "provider"), field(selected, "provider"))?;
+        }
         let available = self.pi_state("get_available_models")?;
         let same = |m: &Value| m["id"] == selected["id"] && m["provider"] == selected["provider"];
         if field(selected, "id").is_empty() || !items(&available["models"]).any(same) {
@@ -172,7 +175,9 @@ fn probe(s: &Value, list: bool, deadline: Instant) -> Result<Vec<Value>> {
                 ]
                 .map(String::from),
             );
-            if !selected.is_empty() && !field(s, "provider").is_empty() {
+            if selected.is_empty() && s["provider"] == "openai" {
+                argv.extend(["--models", "openai/*"].map(String::from));
+            } else if !selected.is_empty() && !field(s, "provider").is_empty() {
                 argv.extend(
                     ["--provider", field(s, "provider"), "--model", selected].map(String::from),
                 )
@@ -182,7 +187,7 @@ fn probe(s: &Value, list: bool, deadline: Instant) -> Result<Vec<Value>> {
     }
     let mut peer = Peer::start(&argv, Some(deadline), |_| Ok(()))?;
     let models = match k {
-        "pi" => peer.pi_models(s)?,
+        "pi" => peer.pi_models(s, list)?,
         "claude" => {
             if peer.receive()?.ok_or("连接失败")?["loggedIn"] != true {
                 return Err("请先在终端运行 claude auth login，然后重新连接".into());
@@ -240,7 +245,7 @@ pub fn run(action: &str) -> Result<()> {
     let timeout = match field(&s, "kernel") {
         "codex" => 25,
         "qoder" if action == "models" => 28,
-        // Pi may load two profiles and ACP initializes a session before listing.
+        // Pi may retry without a stale model and ACP initializes a session before listing.
         _ if action == "models" => 16,
         _ => 8,
     };
@@ -256,7 +261,9 @@ pub fn run(action: &str) -> Result<()> {
                     && !field(&s, "model").is_empty()
                     && Instant::now() < deadline =>
             {
-                s["provider"] = json!("");
+                if s["provider"] != "openai" {
+                    s["provider"] = json!("");
+                }
                 s["model"] = json!("");
                 json!(probe(&s, true, deadline)?)
             }

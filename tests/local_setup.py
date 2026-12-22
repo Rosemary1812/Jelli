@@ -259,17 +259,17 @@ def test_creation_models():
             codex = home / 'codex'
             codex.write_text(codex.read_text().replace('#!/bin/sh\n', '#!/bin/sh\nsleep 11\n'))
             explicit = rpc('create_assistant', name='指定', model='fixture-reasoner', **look)
-            pi = rpc('create_assistant', name='多厂商', engine='pi', model='local', provider='openai', **look)
+            pi = rpc('create_assistant', name='多厂商', engine='pi', model='local', provider='fixture', **look)
         with running(home) as rpc:
             assert rpc('snapshot')['settings']['thinking_effort'] == 'high'
             settings = rpc('snapshot', agentId=default)['settings']
             assert not settings['codex_model'] and not settings['thinking_effort']
             assert rpc('snapshot', agentId=explicit)['settings']['codex_model'] == 'fixture-reasoner'
             settings = rpc('snapshot', agentId=pi)['settings']
-            assert (settings['kernel'], settings['provider'], settings['model']) == ('pi', 'openai', 'local')
+            assert (settings['kernel'], settings['provider'], settings['model']) == ('pi', 'fixture', 'local')
 
 
-def test_engine_switch():
+def test_engine_switch(refresh_context=False):
     with tempfile.TemporaryDirectory() as directory:
         home = Path(directory)
         with running(home) as rpc:
@@ -290,7 +290,7 @@ def test_engine_switch():
                 return next((p for p in state['approvals'] if p['status'] == 'pending' and p['id'] != previous), None)
 
             first = until(approval, 'first turn reached live approval', 10)
-            rpc('chat', id='second', text='permission check')
+            rpc('chat', id='second', text='permission check renamed' if refresh_context else 'permission check')
             config = dict(old['settings'], acp_name='New local engine', acp_model='test')
             assert rpc('engine_models', **config) == [
                 dict(id='test', provider='', label='Test', efforts=[])]
@@ -306,7 +306,8 @@ def test_engine_switch():
             assert rpc('snapshot')['settings'] == config
             rpc('rename_agent', name='小满 · 工作中', mascot='ray', tint='#83b9dd85')
             assert rpc('snapshot')['settings'] == dict(config, name='小满 · 工作中')
-            rpc('rename_agent', name='小满')
+            if not refresh_context:
+                rpc('rename_agent', name='小满')
             saved = rpc('snapshot')
             agents = {a['id']: a for a in saved['agents']}
             main = agents[saved['main_agent_id']]
@@ -324,6 +325,8 @@ def test_engine_switch():
                     release.join()
             rpc('approval', id=until(lambda: approval(first['id']), 'queued turn reached approval', 12)['id'], decision='decline')
             until(lambda: rpc('snapshot')['main_status'] == 'idle', 'queued turn settled', 10)
+            if refresh_context:
+                rpc('rename_agent', name='小满')
             replies = {m['id']: m['text'] for m in rpc('snapshot')['messages'] if m['id'].startswith('reply:')}
             assert replies == {'reply:first': 'False:reject_once', 'reply:second': 'True:reject_once'}, replies
         with running(home) as rpc:
@@ -394,6 +397,7 @@ if __name__ == '__main__':
     test_multiple_connections()
     test_setup()
     test_engine_switch()
+    test_engine_switch(refresh_context=True)
     print('PASS per-agent switch, failed handshake, in-flight and queued turns, restart and fresh session')
     print('PASS first connection, pending legacy migration, preserved history and queued handoff after restart')
     if options.previous_daemon:

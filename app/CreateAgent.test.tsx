@@ -54,12 +54,14 @@ test("select a model after switching kernels and preserve the main assistant", a
   await app.waitFor("id:create-model--fixture-reasoner");
   await app.waitFor("id:create-kernel-pi");
   await app.press("id:create-kernel-pi");
-  await app.waitFor("id:create-model-openai-local");
+  await app.waitFor("id:create-model-fixture-local");
   expect(app.shows("id:create-model--fixture-reasoner")).toBe(false);
-  await app.press("id:create-model-openai-local");
+  expect(app.shows("id:create-kernel-openai-api")).toBe(false);
+  expect(app.shows("id:create-pi-api")).toBe(false);
+  await app.press("id:create-model-fixture-local");
   await app.waitFor("id:identity-preview");
   await app.press("id:create-engine");
-  await app.waitFor("id:create-model-openai-local");
+  await app.waitFor("id:create-model-fixture-local");
   await app.keyboard.press("escape");
   await app.waitFor("id:create-engine");
   expect(app.value("id:identity-name")).toBe("小岛");

@@ -2,9 +2,9 @@ import { t, localizeError } from "./i18n";
 import { Canvas, Path2D, Scroll, Text, View, cleanup, signal } from "nsh";
 import { Button } from "nsh/base";
 import type { Jelli } from "jelli/native";
-import { EngineOption } from "./EngineOption";
+import { EngineOption, PiAuth } from "./EngineOption";
 import { modelId } from "./AgentEngineEditor";
-import { kernelLabels } from "./engine-labels";
+import { engineChoices, kernelLabels, usesOpenAi } from "./engine-labels";
 import { c, dark, row } from "./palette";
 
 type Settings = Awaited<ReturnType<typeof Jelli.snapshot>>["settings"];
@@ -13,14 +13,6 @@ type Model = Awaited<ReturnType<typeof Jelli.engineModels>>[number];
 export type AssistantChoice = Parameters<typeof Jelli.createAssistant>[3];
 type Selection = AssistantChoice & { name: string; label: string };
 const muted = () => dark() ? "#b5b5be" : "#71737b";
-
-function providerMark(provider: string) {
-  const brands: Record<string, string> = {
-    openai: "codex", "openai-codex": "codex", anthropic: "claude", google: "gemini",
-    "google-vertex": "gemini", xai: "grok", "github-copilot": "copilot", deepseek: "dsh",
-  };
-  return brands[provider] ?? provider;
-}
 
 export function AssistantPicker(p: {
   client: typeof Jelli;
@@ -32,12 +24,14 @@ export function AssistantPicker(p: {
   const chosen = signal(initial), engines = signal<Engine[]>([]), models = signal<Model[]>([]);
   const mainDisabled = signal(false);
   const loading = signal(false), problem = signal(""), scanFailed = signal(false);
+  const showPiAuth = signal(false);
   let active = true, generation = 0;
   cleanup(() => { active = false; });
   const main = p.client.snapshot("").then(({ settings }) => {
     if (!active) return;
     initial.name = settings.kernel === "custom" ? settings.acpName : initial.name;
     initial.model = modelId(settings);
+    showPiAuth.set(usesOpenAi(settings));
     initial.provider = settings.kernel === "pi" ? settings.provider : "";
     if (!chosen().engine && !chosen().overrideModel) chosen.set({ ...initial });
     return settings;
@@ -45,10 +39,12 @@ export function AssistantPicker(p: {
 
   async function discover() {
     try {
-      const list = await p.client.localEngines();
       const settings = await main;
+      const { list, showPiAuth: canChoose } = await engineChoices(p.client, settings);
       if (!active) return;
-      const isMain = (e: Engine) => e.kernel === p.kernel && (e.kernel !== "custom" ||
+      showPiAuth.set(canChoose);
+      const isMain = (e: Engine) => e.kernel === p.kernel &&
+        (e.kernel !== "custom" ||
         (e.command === settings?.acpCommand && e.name === settings.acpName &&
           JSON.stringify(e.args) === JSON.stringify(settings.acpArgs)));
       mainDisabled.set(list.some(e => isMain(e) && !e.enabled));
@@ -68,8 +64,11 @@ export function AssistantPicker(p: {
       const pick = chosen();
       const e = engines().find(item => item.id === pick.engine);
       const settings: Settings = e ? { ...original, kernel: e.kernel, thinkingEffort: "", acpModel: e.model,
-        codexModel: "", provider: "", model: "",
-        ...(e.kernel === "custom" ? { acpCommand: e.command, acpArgs: e.args, acpName: e.name } : {}) } : original;
+        codexModel: "", provider: pick.provider, model: "",
+        ...(e.kernel === "custom" ? { acpCommand: e.command, acpArgs: e.args, acpName: e.name } : {}) } :
+        pick.kernel === "pi" && pick.overrideModel
+          ? { ...original, provider: pick.provider, model: pick.model, thinkingEffort: "" }
+          : original;
       const list = await p.client.engineModels("", settings);
       if (!active || request !== generation) return;
       models.set(list);
@@ -88,17 +87,24 @@ export function AssistantPicker(p: {
       overrideModel: e.kernel !== "custom" } : { ...initial });
     void load();
   }
+  function choosePiAuth(api: boolean) {
+    if (api === usesOpenAi(chosen())) return;
+    const restore = !chosen().engine && usesOpenAi(initial) === api;
+    select(restore ? { ...initial } : { ...chosen(), provider: api ? "openai" : "", model: "", label: "", overrideModel: true });
+    void load();
+  }
   function choose(m?: Model) {
-    select({ ...chosen(), overrideModel: true, model: m?.id ?? "", label: m?.label ?? "", provider: m?.provider ?? "" });
+    select({ ...chosen(), overrideModel: true, model: m?.id ?? "", label: m?.label ?? "", provider: usesOpenAi(chosen()) ? "openai" : m?.provider ?? "" });
     p.expand(false);
   }
   const disabled = () => mainDisabled() && !chosen().engine;
+  const chosenName = () => usesOpenAi(chosen()) ? "Pi · OpenAI API" : chosen().name;
   const summary = () => disabled() ? t("已停用", "Disabled") : chosen().label || chosen().model || t("默认模型", "Default model");
   return <If when={p.expanded} else={
-    <Button testID="create-engine" accessibilityLabel={chosen().name + " · " + summary()} disabled={p.saving}
+    <Button testID="create-engine" accessibilityLabel={chosenName() + " · " + summary()} disabled={p.saving}
       onPress={() => { p.expand(true); void load(); }}
       style={{ ...row, alignSelf: "center", maxWidth: "100%", paddingHorizontal: 18, gap: 7, height: 38, borderRadius: 19, marginBottom: 14, backgroundColor: c.card }}>
-      <Text style={{ color: muted(), fontSize: 14, flexShrink: 1, numberOfLines: 1 }}>{chosen().name}</Text>
+      <Text style={{ color: muted(), fontSize: 14, flexShrink: 1, numberOfLines: 1 }}>{chosenName()}</Text>
       <Text style={{ color: muted(), fontSize: 14 }}>·</Text>
       <Text style={{ color: c.text, fontSize: 14, fontWeight: "600", flexShrink: 1, numberOfLines: 1 }}>{summary()}</Text>
       <Canvas style={{ width: 12, height: 12 }} draw={ctx => {
@@ -117,9 +123,17 @@ export function AssistantPicker(p: {
         <Scroll style={{ width: "45%" }}>
           <EngineOption id="create-main" brand={p.kernel} label={mainDisabled() ? initial.name + t(" · 已停用", " · Disabled") : (chosen().engine ? initial.name : chosen().name)} disabled={mainDisabled()}
             selected={!chosen().engine} press={() => switchTo()} />
+          <If when={!chosen().engine && p.kernel === "pi" && showPiAuth()}>
+            <PiAuth prefix="create" disabled={mainDisabled() || p.saving} api={usesOpenAi(chosen())} change={choosePiAuth} />
+          </If>
           <Each of={engines()} key={e => e.id}>{e =>
-            <EngineOption id={"create-kernel-" + e().id} brand={e().kernel} label={e().name}
-              selected={chosen().engine === e().id} press={() => switchTo(e())} />}
+            <View>
+              <EngineOption id={"create-kernel-" + e().id} brand={e().kernel} label={e().name}
+                selected={chosen().engine === e().id} press={() => switchTo(e())} />
+              <If when={chosen().engine === e().id && e().kernel === "pi" && showPiAuth()}>
+                <PiAuth prefix="create" disabled={p.saving} api={usesOpenAi(chosen())} change={choosePiAuth} />
+              </If>
+            </View>}
           </Each>
           <If when={scanFailed()}><Text style={{ fontSize: 12, color: muted() }}>{t("其他内核读取失败", "Could not load other engines")}</Text></If>
         </Scroll>
@@ -132,7 +146,7 @@ export function AssistantPicker(p: {
           </If>
           <Each of={models()} key={m => JSON.stringify([m.provider, m.id])}>{m =>
             <EngineOption id={"create-model-" + m().provider + "-" + m().id} label={m().label}
-              brand={m().provider ? providerMark(m().provider) : undefined} selected={matches(m())} press={() => choose(m())} />}
+              selected={matches(m())} press={() => choose(m())} />}
           </Each>
         </Scroll>
       </View>

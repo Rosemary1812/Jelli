@@ -10,6 +10,7 @@ import time
 from unittest.mock import patch
 
 from local_setup import ROOT, rejected, running
+from agent_workspace import until
 
 PRESETS = json.loads((ROOT / 'crates/jelli/src/engine/presets.json').read_text())
 
@@ -18,16 +19,37 @@ def fixture(home, kernel, args):
     name = args[0] if kernel == 'custom' else kernel
     with (home / 'starts').open('a') as log:
         print(name, file=log)
-    if kernel == 'pi' and os.environ.get('PI_CODING_AGENT_DIR') == str(home / 'pi-profile'):
-        if (home / 'offline').exists():
-            return
+    if kernel == 'pi':
+        profile = os.environ.get('PI_CODING_AGENT_DIR')
+        api = dict(id='api', provider='openai')
+        local = dict(id='local', provider='other')
+        if profile == str(home / 'openai-api'):
+            assert 'OPENAI_API_KEY' not in os.environ and 'OPENAI_BASE_URL' not in os.environ
+            assert '--models' in args and args[args.index('--models') + 1] == 'openai/*'
+            assert (Path(profile) / 'auth.json').exists()
+            active = local if (home / 'wrong-provider').exists() else api
+            rows = [api, local]
+        elif profile == str(home / 'pi-profile'):
+            active = dict(id='private', provider='openai-codex')
+            rows = [active, api]
+        else:
+            active = api if (home / 'wrong-provider').exists() else local
+            rows = [local, api]
         for line in sys.stdin:
             msg = json.loads(line)
-            model = dict(id='private', provider='openai-codex')
-            data = dict(model=model) if msg['type'] == 'get_state' else dict(models=[model])
+            if msg['type'] == 'prompt':
+                assert profile == str(home / 'openai-api')
+                with (home / 'prompts').open('a') as stream:
+                    print(msg['id'], file=stream)
+                key = json.loads((Path(profile) / 'auth.json').read_text())['openai']['key']
+                print(json.dumps(dict(type='message_end', message=dict(role='assistant',
+                      errorMessage='401 Unauthorized: Bearer ' + key))), flush=True)
+                print(json.dumps(dict(type='agent_settled')), flush=True)
+                continue
+            data = dict(model=active) if msg['type'] == 'get_state' else dict(models=rows)
             print(json.dumps(dict(id=msg['id'], type='response', success=True, data=data)), flush=True)
         return
-    if kernel in ('codex', 'pi'):
+    if kernel == 'codex':
         import connection
         os.environ.update(FIXTURE_MODE=kernel, FIXTURE_PID=str(home / 'pid'))
         sys.argv = [kernel, *args]
@@ -51,7 +73,7 @@ def fixture(home, kernel, args):
 def test_catalog():
     with tempfile.TemporaryDirectory() as folder:
         home = Path(folder)
-        env = {}
+        env = dict(OPENAI_API_KEY='ambient', OPENAI_BASE_URL='https://invalid.example')
         for entry in PRESETS + [dict(kernel='custom', argv=['custom'])]:
             kernel = entry['kernel']
             cli = home / entry['argv'][0]
@@ -84,13 +106,34 @@ def test_catalog():
             profile = home / 'pi-profile'
             profile.mkdir(exist_ok=True)
             (profile / 'models.json').write_text('{}')
-            (home / 'offline').touch()
-            assert models('pi', provider='openai') == ['local']
-            (home / 'offline').unlink()
-            assert models('pi', provider='openai') == ['local', 'private']
-            assert models('pi', provider='openai') == ['local', 'private']
-            assert starts().count('pi') == 5
-            print('PASS partial Pi response retried and complete list cached')
+            assert models('pi', provider='openai-codex') == ['private']
+            assert models('pi', provider='other') == ['local']
+            assert starts().count('pi') == 3
+            rejected(models, 'pi', provider='openai')
+            rpc('save_open_ai_key', key='sk-test-example-key-1234567890')
+            assert models('pi', provider='openai') == ['api']
+            (home / 'wrong-provider').touch()
+            rejected(models, 'pi', provider='openai')
+            rejected(rpc, 'switch_engine', **dict(cfg, kernel='pi', provider=''))
+            (home / 'wrong-provider').unlink()
+            assert models('pi', provider='openai') == ['api']
+            print('PASS isolated Pi catalogs, provider defaults and cache isolation')
+
+            api = dict(cfg, kernel='pi', provider='openai', model='')
+            rpc('switch_engine', **api)
+            rpc('chat', id='key-rejected', text='hello')
+            until(lambda: rpc('snapshot')['main_status'] == 'error', 'invalid key response', 10)
+            snapshot = rpc('snapshot')
+            assert snapshot['error'] == 'invalid_api_key'
+            assert 'sk-test-example-key' not in json.dumps(snapshot)
+            rpc('save_open_ai_key', key='sk-test-replaced-key-1234567890')
+            assert rpc('snapshot')['main_status'] == 'idle'
+            assert (home / 'prompts').read_text().splitlines() == ['key-rejected']
+            rpc('remove_open_ai_key')
+            rejected(models, 'pi', provider='openai')
+            rpc('switch_engine', **cfg)
+            assert rpc('snapshot')['settings']['kernel'] == 'codex'
+            print('PASS isolated API runtime, redaction, replacement without replay and removal')
 
             def custom(arg):
                 return models('custom', acp_name='Fixture', acp_command=str(home / 'custom'), acp_args=[arg])

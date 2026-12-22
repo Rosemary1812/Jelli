@@ -160,6 +160,9 @@ const fixture = {
     agents.find((a) => a.id === id).permission = permission;
     sequence++;
   },
+  async hasOpenAiKey() { return false; },
+  async engineInstallCommands() { return "{}"; },
+  async engineInstallStatus() { return "{}"; },
   async localEngines() {
     return [...engines];
   },

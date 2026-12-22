@@ -5,7 +5,7 @@ import type { Jelli } from "jelli/native";
 import { DeveloperSettings, type createDeveloperTools } from "./DeveloperTools";
 import { Canvas, Path2D, Scroll, setColorScheme, signal, Storage, Text, View } from "nsh";
 import { Button, Dialog } from "nsh/base";
-import manifest from "./nsh.json";
+import { About } from "./About";
 import { c, dark, row } from "./palette";
 import { Note, SettingButton, SettingChoice, SettingSwitch } from "./SettingsControls";
 import { Keycaps, keys } from "./Shortcuts";
@@ -42,6 +42,7 @@ export function createGlobalSettings(simulated = false) {
   const modeReady = Storage.getItem("chatSendMode").then(value => {
     if (value === "queue") sendMode.set(value);
   }).catch(() => error.set(t("无法读取发送方式", "Could not load send mode")));
+  const initialEngine = signal("");
   let returnTo: (() => void) | undefined;
   let appearanceTouched = false, sizeTouched = false;
   void Storage.getItem("appearance").then(value => {
@@ -54,7 +55,7 @@ export function createGlobalSettings(simulated = false) {
     if (!sizeTouched && saved) fontSize.set(saved.value);
   }).catch(() => error.set(t("无法读取聊天字号", "Could not load text size")));
   return {
-    section, error, appearance, fontSize, changingAppearance, changingSize,
+    initialEngine, section, error, appearance, fontSize, changingAppearance, changingSize,
     sendMode, changingMode, modeReady,
     changingLanguage,
     async chooseLanguage(value: Language) {
@@ -78,7 +79,7 @@ export function createGlobalSettings(simulated = false) {
       catch { error.set(t("无法保存发送方式，请重试", "Could not save send mode. Try again.")); }
       finally { changingMode.set(false); }
     },
-    open(target: Section = "general", onReturn?: () => void) { returnTo = onReturn; section.set(target); },
+    open(target: Section = "general", onReturn?: () => void, engine = "") { initialEngine.set(engine); returnTo = onReturn; section.set(target); },
     close() { if (!section()) return; section.set(null); const back = returnTo; returnTo = undefined; back?.(); },
     async chooseAppearance(value: Appearance) {
       if (changingAppearance()) return;
@@ -145,14 +146,14 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
       </View>
     </View>
     <View testID="settings-body" style={{ flex: 1 }}>
-      <View style={{ ...row, height: 50, paddingHorizontal: compact() ? 10 : 20, borderBottomWidth: 1, borderColor: c.line }}>
+      <If when={s.section() !== "engines"}><View style={{ ...row, height: 50, paddingHorizontal: compact() ? 10 : 20, borderBottomWidth: 1, borderColor: c.line }}>
         <Text style={{ color: c.muted, fontSize: 15 }}>{t("设置", "Settings")}   /</Text>
         <Text style={{ flex: 1, fontSize: 16, fontWeight: "600", color: c.text }}>{sections.find(item => item.id === s.section())?.label()}</Text>
         <SettingButton label={t("关闭应用设置", "Close settings")} text="×" closesPanel onPress={() => p.press("settings", s.close)} />
-      </View>
+      </View></If>
       <View style={{ flex: 1, gap: 10, paddingHorizontal: compact() ? 10 : 32, paddingVertical: 16 }}>
         <If when={s.error()}><Note error text={localizeError(s.error())} /></If>
-        <If when={s.section() === "engines"}><LocalEngines client={p.client} /></If>
+        <If when={s.section() === "engines"}><LocalEngines close={() => p.press("settings", s.close)} initialEngine={s.initialEngine()} client={p.client} /></If>
         <If when={s.section() === "general"}><Scroll style={{ flex: 1 }} contentStyle={{ gap: 10 }}>
           <Text style={heading()}>{t("界面", "Interface")}</Text>
           <View style={group()}>
@@ -195,8 +196,7 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
             <DeveloperSettings tools={p.developer} close={s.close} />
           </Scroll>
         </If>
-        <If when={s.section() === "about"}><View style={{ gap: 8 }}><Text style={{ fontSize: 20, fontWeight: "600", color: c.text }}>{t("Jelli · 水母", "Jelli")}</Text>
-          <Note text={t(`版本 ${manifest.version}`, `Version ${manifest.version}`)} /><Note text={t("与本机 Agent 聊天，管理它们的任务和记忆。", "Chat with local agents and manage their tasks and memories.")} /></View></If>
+        <If when={s.section() === "about"}><About width={width() - (compact() ? 20 : 272)} height={height()} /></If>
         <If when={s.section() === "shortcuts"}><ShortcutList /></If>
       </View>
     </View>

@@ -3,6 +3,10 @@ import { sessionProblem } from "./session-problem";
 
 test("session errors explain the cause without claiming delivery", () => {
   expect(sessionProblem("thread fixture already has an active writer").kind).toBe("writer");
+  expect(sessionProblem('OpenAI API error (401): {"code":"invalid_api_key"}').kind).toBe("apiKey");
+  expect(sessionProblem("401 Unauthorized: Incorrect API key provided").kind).toBe("apiKey");
+  expect(sessionProblem("请在设置中填写 OpenAI API Key").kind).toBe("apiKey");
+  expect(sessionProblem("401 Unauthorized").kind).toBe("login");
   expect(sessionProblem("ENETUNREACH").kind).toBe("network");
   expect(sessionProblem("request timed out").kind).toBe("timeout");
   expect(sessionProblem("unexpected tool error").kind).toBe("execution");

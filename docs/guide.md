@@ -88,9 +88,13 @@ Python 3 仅用于部分测试与头像预览构建。打包客户端、后台�
 
 ## 内核与登录
 
+在「设置 → 本机引擎」中，点击引擎名称查看安装命令或连接详情。点击「安装」会调用本机 Homebrew 或 npm 安装命令行工具，完成后自动检测。点击转圈的按钮可以取消，关闭设置不会停止安装。安装完成后，如有需要，先在终端登录相应工具，再点击「连接」验证。自定义 ACP 连接从列表下方的「自定义引擎」添加。
+
+选择 Codex 会默认沿用本机 Codex 登录。要通过 Pi 使用 OpenAI API，请在「本机引擎 → Pi」下保存密钥，再在 Agent 的 Pi 选项下选择 OpenAI API。密钥以明文保存在当前数据目录的 `openai-api/auth.json`（权限 `0600`），不会覆盖 Codex 或 Pi 的登录文件。已有 Pi 的 `openai` 会话需要重新填写密钥或切换登录方式。保存时不会联网验证。
+
 Pi 使用自己的 RPC、提供方配置与扩展。Claude Code 使用 stream-json 和 MCP，Codex 使用 app-server 和动态工具。先在终端确认对应 CLI 能完成一次对话。
 
-使用已有 Codex 登录时，在目标数据目录执行 `JELLI_HOME="/path/to/data" ./scripts/dev use-codex-login`，然后在 Pi 里选择 `openai-codex`。该命令会为水母私有的 Pi 配置指定登录助手。令牌按需读取，过期前一分钟内会提示刷新。已有的水母 Python 登录命令会在新版后台启动时自动升级，保留其他提供方和自定义登录命令。详见[运行时与升级验收](runtime.md)。
+如需让 Pi 复用 Codex 登录，在目标数据目录执行 `JELLI_HOME="/path/to/data" ./scripts/dev use-codex-login`，然后在 Pi 里选择 `openai-codex`。该命令会为水母私有的 Pi 配置指定登录助手。令牌按需读取，过期前一分钟内会提示刷新。已有的水母 Python 登录命令会在新版后台启动时自动升级，保留其他提供方和自定义登录命令。详见[运行时与升级验收](runtime.md)。
 
 以下命令使用 ACP v1 的标准输入输出。Jelli 将当前工作目录及委派工具的 MCP 服务传入会话。每个命令均可用自定义 ACP 配置覆盖，参数字段填写 JSON 字符串数组，例如 `["--acp"]`。自定义程序以当前用户身份运行。使用可信的本地程序。
 

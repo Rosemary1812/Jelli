@@ -25,7 +25,7 @@ def run():
         with running(home) as rpc:
             agent = next(a for a in rpc('snapshot')['agents'] if a['name'] == '小岛')
             saved = rpc('snapshot', agentId=agent['id'])['settings']
-            assert (saved['kernel'], saved['provider'], saved['model']) == ('pi', 'openai', 'local')
+            assert (saved['kernel'], saved['provider'], saved['model']) == ('pi', 'fixture', 'local')
 
 
 if __name__ == '__main__':

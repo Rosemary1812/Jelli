@@ -9,7 +9,9 @@ mod debug;
 mod desktop;
 mod messaging;
 mod engine;
+mod engine_install;
 mod login;
+mod openai_key;
 mod notifications;
 mod operations;
 mod connection;
@@ -78,6 +80,7 @@ struct ConnectionCheck {
 #[derive(Clone)]
 struct App {
     catalogs: Arc<catalog::Catalogs>,
+    installs: Arc<engine_install::Installs>,
     db: Arc<Mutex<Database>>,
     changes: Arc<std::sync::Condvar>,
     root: PathBuf,
@@ -472,7 +475,9 @@ impl App {
                         "codex" => id.clone_into(&mut settings.codex_model),
                         "pi" => {
                             id.clone_into(&mut settings.model);
-                            settings.provider = if id.is_empty() { String::new() } else { text(args, "provider") };
+                            settings.provider = if id.is_empty() && args["provider"] != "openai" {
+                                String::new()
+                            } else { text(args, "provider") };
                         }
                         "claude" if !id.is_empty() => return Err("Claude Code 仅支持默认模型".into()),
                         _ => id.clone_into(&mut settings.acp_model),
@@ -621,7 +626,28 @@ impl App {
                 Ok(json!(true))
             }
             "set_engine_enabled" => self.set_engine_enabled(args),
+            "has_open_ai_key" => Ok(json!(openai_key::configured(&self.root)?)),
+            "save_open_ai_key" => {
+                openai_key::save(&self.root, args["key"].as_str().unwrap_or_default())?;
+                self.edit(|w| {
+                    for member in w.members.values_mut() {
+                        if member.settings.kernel == "pi" && member.settings.provider == "openai" {
+                            member.clear_key_error();
+                        }
+                    }
+                    Ok(())
+                })?;
+                Ok(json!(true))
+            }
+            "remove_open_ai_key" => {
+                openai_key::remove(&self.root)?;
+                Ok(json!(true))
+            }
             "local_engines" => self.local_engines(),
+            "engine_install_commands" => Ok(engine_install::commands()),
+            "engine_install_status" => Ok(self.installs.status()),
+            "install_engine" => self.installs.start(required(args, "id")?, self.machine_settings()),
+            "cancel_engine_install" => self.installs.cancel(&required(args, "id")?),
             "save_local_engine" => self.save_local_engine(args),
             "engine_metadata" => {
                 let mut settings = self.machine_settings();
@@ -1131,6 +1157,9 @@ impl App {
                 Ok(json!(true))
             }
             "daemon_exit" => {
+                if self.installs.busy() {
+                    return Err("正在安装本机引擎".into());
+                }
                 if self.db.lock().unwrap().state.members.values().any(|a| {
                     a.queue
                         .iter()
@@ -1327,6 +1356,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = App {
         changes: Default::default(),
         catalogs: Default::default(),
+        installs: Default::default(),
         scheduler,
         db: Arc::new(Mutex::new(Database { conn, state, trace: debug::Trace::default() })),
         root: root.clone(),

@@ -84,11 +84,16 @@ def fixture():
         elif method == 'session/prompt':
             assert params['sessionId'] == 'fixture-session'
             prompt = params['prompt'][-1]['text']
-            # A cancelled first turn can leave a resumable session without
-            # a confirmed system prompt. Validate the replay when it arrives.
-            replay = (prompt == 'follow up' or prompt.startswith('【自动化到点事件')) and len(params['prompt']) == 2
-            if not loaded or replay or prompt == 'after memory change' or (kernel == 'amp' and prompt == 'preset check full'):
-                assert len(params['prompt']) == 2
+            # A resumed session may receive refreshed context when its
+            # fingerprint changes, or after an unconfirmed first turn.
+            count = len(params['prompt'])
+            assert count in (1, 2)
+            if not loaded or prompt == 'after memory change' or (kernel == 'amp' and prompt == 'preset check full'):
+                assert count == 2
+            if prompt == 'permission check renamed':
+                assert loaded and count == 2
+                assert 'name: 小满 · 工作中' in params['prompt'][0]['text']
+            if count == 2:
                 assert '<jelli_instructions>' in params['prompt'][0]['text']
                 assert '<agent_profile>' in params['prompt'][0]['text']
                 assert '<agent_memory ' in params['prompt'][0]['text']
@@ -96,8 +101,6 @@ def fixture():
                 assert '# Agent 身份' in params['prompt'][0]['text']
                 if prompt == 'after memory change':
                     assert '- first edit' in params['prompt'][0]['text']
-            else:
-                assert len(params['prompt']) == 1
             if prompt == 'memory conflict check':
                 def memory_tool(name, **arguments):
                     packet = {'jsonrpc':'2.0','id':1,'method':'tools/call',
