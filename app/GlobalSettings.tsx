@@ -1,3 +1,4 @@
+import type { TracePress } from "./interaction";
 import { permissionChoices } from "./permissions";
 import { language, localizeError, t, type Language } from "./i18n";
 import type { Jelli } from "jelli/native";
@@ -90,7 +91,7 @@ export function createGlobalSettings(simulated = false) {
   };
 }
 
-export function GlobalSettings(p: { defaultAgentPermission: string; setDefaultAgentPermission: (mode: string) => Promise<void>; channelEnabled: boolean; setChannelEnabled: (enabled: boolean) => Promise<void>; client: typeof Jelli; developer: ReturnType<typeof createDeveloperTools>; settings: ReturnType<typeof createGlobalSettings>; viewport: { width: number; height: number } }) {
+export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: string; setDefaultAgentPermission: (mode: string) => Promise<void>; channelEnabled: boolean; setChannelEnabled: (enabled: boolean) => Promise<void>; client: typeof Jelli; developer: ReturnType<typeof createDeveloperTools>; settings: ReturnType<typeof createGlobalSettings>; viewport: { width: number; height: number } }) {
   const s = p.settings;
   const savingPermission = signal(false);
   async function choosePermission(mode: string) {
@@ -122,7 +123,7 @@ export function GlobalSettings(p: { defaultAgentPermission: string; setDefaultAg
       <If when={!compact()}><Text style={{ padding: 10, marginBottom: 8, fontSize: 18, fontWeight: "600", color: c.text }}>{t("水母设置", "Jelli settings")}</Text></If>
       <View style={{ flexDirection: compact() ? "row" : "column", flexWrap: compact() ? "wrap" : "nowrap", gap: 3 }}>
         <Each of={[...sections]}>{item => <Button accessibilityLabel={item().label()} testID={`settings-tab-${item().id}`}
-          onPress={() => s.section.set(item().id)} hoverStyle={{ backgroundColor: s.section() === item().id ? c.lift : c.well }}
+          onPress={() => p.press("settings", () => s.section.set(item().id))} hoverStyle={{ backgroundColor: s.section() === item().id ? c.lift : c.well }}
           style={{ paddingHorizontal: 12, paddingVertical: 9, borderRadius: 9, backgroundColor: s.section() === item().id ? c.lift : "transparent",
             boxShadow: s.section() === item().id ? selectionShadow() : "none" }}>
           <Text style={{ fontSize: 14, fontWeight: s.section() === item().id ? "500" : "400", color: s.section() === item().id ? c.text : c.muted }}>{item().label()}</Text>
@@ -131,7 +132,7 @@ export function GlobalSettings(p: { defaultAgentPermission: string; setDefaultAg
     </View>
     <View style={{ flex: 1, gap: 14, paddingHorizontal: compact() ? 4 : 12, paddingVertical: 8 }}>
       <View style={row}><Text style={{ flex: 1, fontSize: 22, fontWeight: "600", color: c.text }}>{sections.find(item => item.id === s.section())?.label()}</Text>
-        <SettingButton label={t("关闭应用设置", "Close settings")} text="×" closesPanel onPress={s.close} /></View>
+        <SettingButton label={t("关闭应用设置", "Close settings")} text="×" closesPanel onPress={() => p.press("settings", s.close)} /></View>
       <If when={s.error()}><Note error text={localizeError(s.error())} /></If>
       <If when={s.section() === "engines"}><LocalEngines client={p.client} /></If>
       <If when={s.section() === "general"}><Scroll style={{ flex: 1 }} contentStyle={{ gap: 14 }}>
@@ -140,26 +141,26 @@ export function GlobalSettings(p: { defaultAgentPermission: string; setDefaultAg
           <View style={segments()}><Each of={["system", "zh-CN", "en"] as Language[]}>{value =>
             <SettingSegment id={`language-${value()}`} label={value() === "system" ? t("跟随系统语言", "Use system language") : value() === "en" ? "English" : "简体中文"}
               text={value() === "system" ? t("跟随系统", "System") : undefined}
-              selected={language() === value()} disabled={s.changingLanguage()} onPress={() => { void s.chooseLanguage(value()); }} />
+              selected={language() === value()} disabled={s.changingLanguage()} onPress={() => p.press("settings", () => { void s.chooseLanguage(value()); })} />
           }</Each></View>
         </View>
         <View style={{ gap: 8 }}><Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>{t("外观", "Appearance")}</Text>
-          <View style={segments()}><Each of={[...appearances]}>{item => <SettingSegment label={item().label()} selected={s.appearance() === item().value} disabled={s.changingAppearance()} onPress={() => { void s.chooseAppearance(item().value); }} />}</Each></View></View>
+          <View style={segments()}><Each of={[...appearances]}>{item => <SettingSegment label={item().label()} selected={s.appearance() === item().value} disabled={s.changingAppearance()} onPress={() => p.press("settings", () => { void s.chooseAppearance(item().value); })} />}</Each></View></View>
         <View style={{ borderTopWidth: 1, borderColor: c.line, paddingTop: 15, gap: 6 }}>
           <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>{t("聊天字号", "Chat text size")}</Text>
-          <View style={segments()}><Each of={[...sizes]}>{item => <SettingSegment id={`chat-font-${item().value}`} label={t(`${item().label()}字号`, `${item().label()} text`)} text={item().label()} selected={s.fontSize() === item().value} disabled={s.changingSize()} onPress={() => { void s.chooseSize(item().value); }} />}</Each></View>
+          <View style={segments()}><Each of={[...sizes]}>{item => <SettingSegment id={`chat-font-${item().value}`} label={t(`${item().label()}字号`, `${item().label()} text`)} text={item().label()} selected={s.fontSize() === item().value} disabled={s.changingSize()} onPress={() => p.press("settings", () => { void s.chooseSize(item().value); })} />}</Each></View>
           <Text testID="font-preview" style={{ padding: 10, fontSize: s.fontSize(), lineHeight: s.fontSize() + 6, color: c.text, backgroundColor: c.paper, borderRadius: 8 }}>{t("今天，想一起处理什么？", "What would you like to work on today?")}</Text></View>
         <View style={{ borderTopWidth: 1, borderColor: c.line, paddingTop: 15, gap: 6 }}>
           <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>{t("Agent 工作时发送消息", "Messages sent while an agent is busy")}</Text>
           <View style={segments()}><Each of={[...sendModes]}>{item => <SettingSegment id={`chat-mode-${item().value}`} label={item().label()}
-            selected={s.sendMode() === item().value} disabled={s.changingMode()} onPress={() => { void s.chooseMode(item().value); }} />}</Each></View>
+            selected={s.sendMode() === item().value} disabled={s.changingMode()} onPress={() => p.press("settings", () => { void s.chooseMode(item().value); })} />}</Each></View>
         </View>
         <View style={{ borderTopWidth: 1, borderColor: c.line, paddingTop: 15, gap: 6 }}>
           <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>{t("新建 Agent 的默认权限", "Default permissions for new agents")}</Text>
           <View style={segments()}><Each of={permissionChoices().slice()}>{choice =>
             <SettingSegment id={`default-permission-${choice().mode}`} label={choice().label}
               selected={p.defaultAgentPermission === choice().mode} disabled={savingPermission()}
-              onPress={() => { void choosePermission(choice().mode); }} />
+              onPress={() => p.press("settings", () => { void choosePermission(choice().mode); })} />
           }</Each></View>
           <Note text={p.defaultAgentPermission === "full"
             ? t("新 Agent 默认获得完全访问权限。代建时可单独指定权限，不影响已有 Agent。", "New agents get full access by default. A creating agent can request a different mode. Existing agents are unaffected.")
@@ -174,7 +175,7 @@ export function GlobalSettings(p: { defaultAgentPermission: string; setDefaultAg
               <Note text={t("在侧栏集中查看和回复多个 Agent 的请示。关闭后保留频道记录。", "Review and reply to agent requests in the sidebar. Turning this off keeps the history.")} />
             </View>
             <SettingSwitch id="channel-switch" label={p.channelEnabled ? t("关闭请示频道", "Disable requests") : t("开启请示频道", "Enable requests")}
-              checked={p.channelEnabled} disabled={savingChannel()} change={toggleChannel} />
+              checked={p.channelEnabled} disabled={savingChannel()} change={enabled => p.press("channel", () => { void toggleChannel(enabled); })} />
           </View>
           <DeveloperSettings tools={p.developer} close={s.close} />
         </Scroll>

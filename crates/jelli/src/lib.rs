@@ -512,24 +512,23 @@ fn exchange_rpc(
 
 #[test]
 fn rpc_progress_distinguishes_daemon_time_and_supports_old_daemons() {
-    for header in ["X-Jelli-Handler-Ms: 37\r\n", ""] {
-        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let endpoint = Endpoint { address: server.local_addr().unwrap().to_string(), token: "test".into() };
+    for timed in [true, false] {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let endpoint = Endpoint { address: server.server_addr().to_string(), token: "test".into() };
         let worker = std::thread::spawn(move || {
-            let (mut socket, _) = server.accept().unwrap();
-            let mut data = Vec::new();
-            for byte in (&mut socket).bytes() {
-                data.push(byte.unwrap());
-                if data.ends_with(b"}}") || data.ends_with(b"\"status\"}") { break; }
+            let req = server.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+            let mut response = tiny_http::Response::from_string(r#"{"result":42}"#);
+            if timed {
+                response.add_header(tiny_http::Header::from_bytes("X-Jelli-Handler-Ms", "37").unwrap());
             }
-            write!(socket, "HTTP/1.0 200 OK\r\n{header}\r\n{{\"result\":42}}").unwrap();
+            req.respond(response).unwrap();
         });
         let mut stages = vec![];
         let value = exchange_rpc(&endpoint, "status", serde_json::json!({}), Duration::from_secs(2),
             std::time::Instant::now(), |stage, ms| stages.push((stage, ms))).unwrap();
         worker.join().unwrap();
         assert_eq!(value, 42);
-        if !header.is_empty() { assert_eq!(stages.pop(), Some(("daemon", 37))); }
+        if timed { assert_eq!(stages.pop(), Some(("daemon", 37))); }
         assert_eq!(stages.iter().map(|v| v.0).collect::<Vec<_>>(), ["connect", "connected", "sent", "received"]);
     }
 }

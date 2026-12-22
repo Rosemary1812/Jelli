@@ -13,3 +13,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 [target.'cfg(target_os = "macos")'.dependencies]
 nsh-platform-macos = { version = "=0.10.1", path = "../../toolchain/nsh/crates/nsh-platform-macos", default-features = false }
 block2 = "0.6"
+dispatch2 = "0.3.1"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSEvent", "NSWindow", "NSResponder", "block2"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSProcessInfo", "NSNotification", "NSOperation", "NSString", "block2"] }
+objc2 = "0.6.5"

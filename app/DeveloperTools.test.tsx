@@ -15,6 +15,13 @@ test("developer tools are opt-in and close when disabled", async () => {
   await app.press("打开开发者工具");
   const tools = app.window("developer-tools");
   await app.waitUntil(() => !!tools.state());
+  await app.press("响应诊断");
+  await app.waitFor("本机响应记录");
+  await app.press("id:response-refresh");
+  await app.press("场景模拟");
+  for (const scene of ["请示频道", "会话恢复", "跨会话审批", "消息重试"]) {
+    await app.waitFor("id:scene-" + scene);
+  }
   await app.press("id:scene-单个审批");
   const simulation = app.window("developer-simulation");
   await app.waitFor("允许一次");
