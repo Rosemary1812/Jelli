@@ -4,7 +4,7 @@ import { c } from "./palette";
 import { cleanup, colorScheme, effect, keymap, Scroll, signal, Text, View, type ViewStyle } from "nsh";
 import { Button, Dialog, Input } from "nsh/base";
 import type { Jelli } from "jelli/native";
-import { kernelLabels, piAuthLabel } from "./engine-labels";
+import { engineChoices, kernelLabels, openAiConnection, usesOpenAi } from "./engine-labels";
 import { EngineOption } from "./EngineOption";
 import { EffortSlider } from "./EffortSlider";
 import { Avatar } from "./Avatar";
@@ -16,7 +16,9 @@ type Model = Models[number];
 type Catalog = { kind: "loading" } | { kind: "ready"; models: Models } | { kind: "error"; message: string };
 
 type LocalEngine = Awaited<ReturnType<typeof Jelli.localEngines>>[number];
-function engineName(kernel: string, custom: string) {
+function engineName(settings: Settings) {
+  if (usesOpenAi(settings)) return "OpenAI API";
+  const { kernel, acpName: custom } = settings;
   return kernel === "custom" && custom.trim() ? custom.trim() : kernelLabels[kernel] ?? kernel;
 }
 export function modelId(s: Settings) {
@@ -25,7 +27,7 @@ export function modelId(s: Settings) {
   return s.kernel === "claude" ? "" : s.acpModel;
 }
 export function engineSummary(s: Settings) {
-  return [engineName(s.kernel, s.acpName), modelId(s) || t("默认模型", "Default model"), piAuthLabel(s.kernel, s.provider)].filter(Boolean).join(" · ");
+  return `${engineName(s)} · ${modelId(s) || t("默认模型", "Default model")}`;
 }
 
 const dark = () => colorScheme() === "dark";
@@ -63,7 +65,6 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
   const width = () => Math.min(474, p.viewport.width - 32);
   const height = () => Math.min(426, p.viewport.height - 32);
   const query = signal("");
-  const name = (kernel: string) => engineName(kernel, draft().acpName);
   const models = (): Models => { const c = catalog(); return c.kind === "ready" ? c.models : []; };
   const modelKey = (m: Model) => JSON.stringify([m.provider, m.id]);
   const currentModel = () => models().find(m => m.id === modelId(draft()) && (draft().kernel !== "pi" || m.provider === draft().provider));
@@ -71,13 +72,12 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
   const currentKey = () => { const m = currentModel(); return m ? modelKey(m) : modelId(draft()) || "default"; };
   const filteredModels = () => {
     const search = query().trim().toLowerCase();
-    return models().map((m, index) => {
-      const detail = piAuthLabel(draft().kernel, m.provider);
-      const title = draft().kernel === "pi" && !detail ? `${m.provider} / ${m.label}` : m.label;
-      return { key: modelKey(m), index, title, detail, provider: m.provider };
-    }).filter(m => `${m.provider} / ${m.title} ${m.detail}`.toLowerCase().includes(search));
+    return models().map((m, index) => ({
+      key: modelKey(m), index, title: m.label,
+    })).filter(m => m.title.toLowerCase().includes(search));
   };
   function matches(engine: LocalEngine, settings: Settings) {
+    if (engine.kernel === "pi") return settings.kernel === "pi" && (engine.id === openAiConnection) === usesOpenAi(settings);
     return engine.kernel === settings.kernel && (engine.kernel !== "custom" ||
       (engine.command === settings.acpCommand && engine.name === settings.acpName && JSON.stringify(engine.args) === JSON.stringify(settings.acpArgs)));
   }
@@ -85,7 +85,7 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
   function choices() {
     const list = engines().filter(engine => (engine.enabled && (engine.detected || engine.kernel === "custom")) || matches(engine, original));
     if (!list.some(engine => matches(engine, original))) {
-      list.unshift({ id: original.kernel, kernel: original.kernel, name: engineName(original.kernel, original.acpName),
+      list.unshift({ id: usesOpenAi(original) ? openAiConnection : original.kernel, kernel: original.kernel, name: engineName(original),
         command: original.acpCommand, args: original.acpArgs, model: modelId(original), path: "", enabled: true, detected: false });
     }
     return list;
@@ -93,7 +93,7 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
   function patch(values: Partial<Settings>) { draft.set({ ...draft(), ...values }); error.set(""); }
   async function discover() {
     scanError.set("");
-    try { const available = await p.client.localEngines(); if (active) engines.set(available); }
+    try { const available = await engineChoices(p.client, original); if (active) engines.set(available); }
     catch (e) { if (active) scanError.set(String(e)); }
   }
   async function probe() {
@@ -114,6 +114,8 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
       const previous = matches(engine, original);
       patch({ kernel: engine.kernel, acpModel: previous ? original.acpModel : engine.model,
         thinkingEffort: previous ? original.thinkingEffort : "",
+        model: previous ? original.model : "",
+        provider: previous ? original.provider : engine.id === openAiConnection ? "openai" : "",
         ...(engine.kernel === "custom" ? { acpName: engine.name, acpCommand: engine.command, acpArgs: engine.args } : {}) });
     }
     void probe();
@@ -124,7 +126,7 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
     if (!m && key !== "default") return;
     const value = m?.id ?? "";
     const kernel = draft().kernel;
-    if (kernel === "pi") patch({ model: value, provider: m?.provider ?? "", thinkingEffort: "" });
+    if (kernel === "pi") patch({ model: value, provider: usesOpenAi(draft()) ? "openai" : m?.provider ?? "", thinkingEffort: "" });
     else if (kernel === "codex") patch({ codexModel: value, thinkingEffort: "" });
     else patch({ acpModel: value, thinkingEffort: "" });
     if (kernel === "pi") void probe();
@@ -158,7 +160,7 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
 
   function engineRow(engine: () => LocalEngine) {
     const selected = () => matches(engine(), draft());
-    return <EngineOption id={`engine-choice-${engine().id}`} label={engine().enabled ? engine().name : engine().name + t(" · 已停用", " · Disabled")} brand={engine().kernel}
+    return <EngineOption id={`engine-choice-${engine().id}`} label={engine().enabled ? engine().name : engine().name + t(" · 已停用", " · Disabled")} brand={engine().id === openAiConnection ? "codex" : engine().kernel}
       selected={selected()} current={matches(engine(), original)} disabled={saving() || !engine().enabled} press={() => chooseEngine(engine())} />;
   }
   const problem = () => { const c = catalog(); return c.kind === "error" ? c.message : ""; };
@@ -195,7 +197,7 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
           <EngineOption id="engine-model-default" label={t("默认模型", "Default model")} selected={currentKey() === "default"} disabled={saving()} press={() => chooseModel("default")} />
           <If when={modelUnavailable()}><Text style={{ fontSize: 13, color: color.error }}>{t(`${modelId(draft())} 已不可用，请重新选择模型。`, `${modelId(draft())} is unavailable. Choose another model.`)}</Text></If>
           <Each of={filteredModels()} key={m => m.key}>{m =>
-            <EngineOption id={`engine-model-${m().index}`} label={m().title} detail={m().detail} selected={currentKey() === m().key}
+            <EngineOption id={`engine-model-${m().index}`} label={m().title} selected={currentKey() === m().key}
               disabled={saving()} press={() => chooseModel(m().key)} />}
           </Each>
           <If when={query().trim() && !filteredModels().length}><Text style={{ fontSize: 13, color: c.muted }}>{t("没有匹配的模型", "No matching models")}</Text></If>
@@ -213,7 +215,7 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
     <View style={{ ...row, flexWrap: "wrap", justifyContent: "flex-end" }}>
       <View style={{ flex: 1, alignItems: "flex-start" }}><Command id="engine-manage" label={t("管理本机引擎", "Manage engines")} title={t("管理本机引擎 ↗", "Manage engines ↗")} link disabled={saving()} press={manage} /></View>
       <Command id="engine-cancel" label={t("取消", "Cancel")} disabled={saving()} press={dismiss} />
-      <Command id="engine-apply" label={saving() ? t("正在验证…", "Checking…") : draft().kernel === original.kernel ? t("验证并保存", "Check and save") : t(`切换到 ${name(draft().kernel)}`, `Switch to ${name(draft().kernel)}`)} primary disabled={saving() || disabledDraft() || modelUnavailable()} press={() => { void apply(); }} />
+      <Command id="engine-apply" label={saving() ? t("正在验证…", "Checking…") : draft().kernel === original.kernel && usesOpenAi(draft()) === usesOpenAi(original) ? t("验证并保存", "Check and save") : t(`切换到 ${engineName(draft())}`, `Switch to ${engineName(draft())}`)} primary disabled={saving() || disabledDraft() || modelUnavailable()} press={() => { void apply(); }} />
     </View>
   </Dialog></If>;
 }

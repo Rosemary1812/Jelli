@@ -4,7 +4,7 @@ import { Button } from "nsh/base";
 import type { Jelli } from "jelli/native";
 import { EngineOption } from "./EngineOption";
 import { modelId } from "./AgentEngineEditor";
-import { kernelLabels, piAuthLabel } from "./engine-labels";
+import { engineChoices, kernelLabels, openAiConnection, usesOpenAi } from "./engine-labels";
 import { c, dark, row } from "./palette";
 
 type Settings = Awaited<ReturnType<typeof Jelli.snapshot>>["settings"];
@@ -13,14 +13,6 @@ type Model = Awaited<ReturnType<typeof Jelli.engineModels>>[number];
 export type AssistantChoice = Parameters<typeof Jelli.createAssistant>[3];
 type Selection = AssistantChoice & { name: string; label: string };
 const muted = () => dark() ? "#b5b5be" : "#71737b";
-
-function providerMark(provider: string) {
-  const brands: Record<string, string> = {
-    openai: "codex", "openai-codex": "codex", anthropic: "claude", google: "gemini",
-    "google-vertex": "gemini", xai: "grok", "github-copilot": "copilot", deepseek: "dsh",
-  };
-  return brands[provider] ?? provider;
-}
 
 export function AssistantPicker(p: {
   client: typeof Jelli;
@@ -36,7 +28,7 @@ export function AssistantPicker(p: {
   cleanup(() => { active = false; });
   const main = p.client.snapshot("").then(({ settings }) => {
     if (!active) return;
-    initial.name = settings.kernel === "custom" ? settings.acpName : initial.name;
+    initial.name = usesOpenAi(settings) ? "OpenAI API" : settings.kernel === "custom" ? settings.acpName : initial.name;
     initial.model = modelId(settings);
     initial.provider = settings.kernel === "pi" ? settings.provider : "";
     if (!chosen().engine && !chosen().overrideModel) chosen.set({ ...initial });
@@ -45,10 +37,11 @@ export function AssistantPicker(p: {
 
   async function discover() {
     try {
-      const list = await p.client.localEngines();
       const settings = await main;
+      const list = await engineChoices(p.client, settings);
       if (!active) return;
-      const isMain = (e: Engine) => e.kernel === p.kernel && (e.kernel !== "custom" ||
+      const isMain = (e: Engine) => e.kernel === p.kernel &&
+        (e.id === openAiConnection) === usesOpenAi(initial) && (e.kernel !== "custom" ||
         (e.command === settings?.acpCommand && e.name === settings.acpName &&
           JSON.stringify(e.args) === JSON.stringify(settings.acpArgs)));
       mainDisabled.set(list.some(e => isMain(e) && !e.enabled));
@@ -68,7 +61,7 @@ export function AssistantPicker(p: {
       const pick = chosen();
       const e = engines().find(item => item.id === pick.engine);
       const settings: Settings = e ? { ...original, kernel: e.kernel, thinkingEffort: "", acpModel: e.model,
-        codexModel: "", provider: "", model: "",
+        codexModel: "", provider: pick.provider, model: "",
         ...(e.kernel === "custom" ? { acpCommand: e.command, acpArgs: e.args, acpName: e.name } : {}) } : original;
       const list = await p.client.engineModels("", settings);
       if (!active || request !== generation) return;
@@ -81,20 +74,19 @@ export function AssistantPicker(p: {
   }
   function select(next: Selection) {
     chosen.set(next);
-    p.change(next);
+    p.change(next.engine === openAiConnection ? { ...next, engine: "pi" } : next);
   }
   function switchTo(e?: Engine) {
-    select(e ? { name: e.name, kernel: e.kernel, engine: e.id, model: e.model, label: "", provider: "",
+    select(e ? { name: e.name, kernel: e.kernel, engine: e.id, model: e.model, label: "", provider: e.id === openAiConnection ? "openai" : "",
       overrideModel: e.kernel !== "custom" } : { ...initial });
     void load();
   }
   function choose(m?: Model) {
-    select({ ...chosen(), overrideModel: true, model: m?.id ?? "", label: m?.label ?? "", provider: m?.provider ?? "" });
+    select({ ...chosen(), overrideModel: true, model: m?.id ?? "", label: m?.label ?? "", provider: usesOpenAi(chosen()) ? "openai" : m?.provider ?? "" });
     p.expand(false);
   }
   const disabled = () => mainDisabled() && !chosen().engine;
-  const summary = () => disabled() ? t("已停用", "Disabled") :
-    [chosen().label || chosen().model || t("默认模型", "Default model"), piAuthLabel(chosen().kernel, chosen().provider)].filter(Boolean).join(" · ");
+  const summary = () => disabled() ? t("已停用", "Disabled") : chosen().label || chosen().model || t("默认模型", "Default model");
   return <If when={p.expanded} else={
     <Button testID="create-engine" accessibilityLabel={chosen().name + " · " + summary()} disabled={p.saving}
       onPress={() => { p.expand(true); void load(); }}
@@ -116,10 +108,10 @@ export function AssistantPicker(p: {
       </View>
       <View style={{ ...row, flex: 1, alignItems: "stretch" }}>
         <Scroll style={{ width: "45%" }}>
-          <EngineOption id="create-main" brand={p.kernel} label={mainDisabled() ? initial.name + t(" · 已停用", " · Disabled") : (chosen().engine ? initial.name : chosen().name)} disabled={mainDisabled()}
+          <EngineOption id="create-main" brand={usesOpenAi(initial) ? "codex" : p.kernel} label={mainDisabled() ? initial.name + t(" · 已停用", " · Disabled") : (chosen().engine ? initial.name : chosen().name)} disabled={mainDisabled()}
             selected={!chosen().engine} press={() => switchTo()} />
           <Each of={engines()} key={e => e.id}>{e =>
-            <EngineOption id={"create-kernel-" + e().id} brand={e().kernel} label={e().name}
+            <EngineOption id={"create-kernel-" + e().id} brand={e().id === openAiConnection ? "codex" : e().kernel} label={e().name}
               selected={chosen().engine === e().id} press={() => switchTo(e())} />}
           </Each>
           <If when={scanFailed()}><Text style={{ fontSize: 12, color: muted() }}>{t("其他内核读取失败", "Could not load other engines")}</Text></If>
@@ -133,7 +125,7 @@ export function AssistantPicker(p: {
           </If>
           <Each of={models()} key={m => JSON.stringify([m.provider, m.id])}>{m =>
             <EngineOption id={"create-model-" + m().provider + "-" + m().id} label={m().label}
-              detail={piAuthLabel(chosen().kernel, m().provider)} brand={m().provider ? providerMark(m().provider) : undefined} selected={matches(m())} press={() => choose(m())} />}
+              selected={matches(m())} press={() => choose(m())} />}
           </Each>
         </Scroll>
       </View>

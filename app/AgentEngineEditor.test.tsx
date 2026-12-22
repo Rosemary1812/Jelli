@@ -1,18 +1,16 @@
 import { expect, open, test } from "nsh/test";
-import { piAuthLabel } from "./engine-labels";
-import { language } from "./i18n";
+import { engineChoices } from "./engine-labels";
 
-test("Pi distinguishes API keys from Codex sign-in in both languages", () => {
-  const previous = language();
-  try {
-    language.set("zh-CN");
-    expect(piAuthLabel("pi", "openai")).toBe("OpenAI API Key");
-    expect(piAuthLabel("pi", "openai-codex")).toBe("Codex 登录");
-    language.set("en");
-    expect(piAuthLabel("pi", "openai-codex")).toBe("Codex sign-in");
-    expect(piAuthLabel("pi", "other")).toBe("");
-    expect(piAuthLabel("custom", "openai")).toBe("");
-  } finally { language.set(previous); }
+test("OpenAI API is separate from Codex and Pi, including when the old key is removed", async () => {
+  const pi = { kernel: "pi", id: "pi", name: "Pi", enabled: true, detected: true, model: "", path: "", command: "", args: [] };
+  const codex = { ...pi, kernel: "codex", id: "codex", name: "Codex" };
+  let configured = false;
+  const client = { async localEngines() { return [codex, pi]; }, async hasOpenAiKey() { return configured; } };
+  expect((await engineChoices(client)).length).toBe(2);
+  expect((await engineChoices(client, { kernel: "pi", provider: "openai" }))[2].name).toBe("OpenAI API");
+  configured = true;
+  expect((await engineChoices(client)).map(e => e.name).join(",")).toBe("Codex,Pi,OpenAI API");
+  expect((await engineChoices({ ...client, async localEngines() { return [codex]; } })).length).toBe(1);
 });
 
 // tests/engine_editor_ui.py provides isolated CLIs and checks persistence after a daemon restart.
@@ -25,7 +23,9 @@ test("switch engines, save a model and its effort, then cancel a draft change", 
   expect(app.shows("id:engine-effort")).toBe(false);
   expect(app.texts().join("").includes("连接可用")).toBe(false);
   await app.press("id:engine-choice-pi");
-  await app.waitFor("id:engine-dialog >> OpenAI API Key");
+  await app.waitFor("id:engine-model-0 >> local");
+  expect(app.shows("id:engine-choice-openai-api")).toBe(false);
+  expect(app.texts().join("").includes("fixture / local")).toBe(false);
   expect(app.shows("id:engine-dialog >> Reasoner")).toBe(false);
   expect(app.texts().join("").includes("已读取模型")).toBe(false);
   await app.press("id:engine-choice-codex");
