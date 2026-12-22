@@ -1,6 +1,6 @@
 import { t } from "./i18n";
 import { Text, View } from "nsh";
-import { Select, Slider } from "nsh/base";
+import { Slider } from "nsh/base";
 import { c, row } from "./palette";
 
 const labels: Record<string, string> = {
@@ -9,10 +9,9 @@ const labels: Record<string, string> = {
 function title(value: string) { return value ? t(labels[value] ?? value, value) : t("默认", "Default"); }
 
 export function EffortSlider(p: { efforts: string[]; value: string; disabled: boolean; change: (value: string) => void }) {
-  const stops = () => p.efforts.length === 1 ? ["", ...p.efforts] : p.efforts;
+  const stops = () => ["", ...p.efforts];
   const index = () => stops().indexOf(p.value);
-  const max = () => Math.max(1, p.efforts.length - 1);
-  const items = () => [{ value: "default", title: t("默认", "Default") }, ...p.efforts.map(value => ({ value, title: title(value) }))];
+  const max = () => Math.max(1, p.efforts.length);
   function choose(i: number) {
     const value = stops()[i];
     if (!p.disabled && value !== undefined && value !== p.value) p.change(value);
@@ -45,15 +44,8 @@ export function EffortSlider(p: { efforts: string[]; value: string; disabled: bo
           pointerEvents: index() < 0 ? "none" : "auto", opacity: index() < 0 ? 0 : 1,
           boxShadow: "0 1px 4px rgba(0,0,0,0.14)" }} />
     </View>
-    <View style={{ width: 70, alignItems: "flex-end" }}>
-      <Select testID="engine-effort" accessibilityLabel={t("思考强度", "Effort")} items={items()} value={p.value || "default"} disabled={p.disabled}
-        onChange={e => { if (e.value !== null) p.change(e.value === "default" ? "" : e.value); }}
-        popupStyle={{ width: 110, padding: 4, backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: 9 }}
-        itemStyle={{ paddingHorizontal: 12, paddingVertical: 7, color: c.text, fontSize: 13 }}
-        trigger={<View style={{ ...row, height: 32, width: 70, justifyContent: "flex-end" }}>
-          <Text style={{ fontSize: 13, fontWeight: "500", color: c.text, numberOfLines: 1 }}>{title(p.value)}</Text>
-          <Text style={{ color: c.text }}>⌄</Text>
-        </View>} />
+    <View testID="engine-effort" style={{ width: 70, alignItems: "flex-end" }}>
+      <Text style={{ fontSize: 13, fontWeight: "500", color: c.text, numberOfLines: 1 }}>{title(p.value)}</Text>
     </View>
   </View>;
 }

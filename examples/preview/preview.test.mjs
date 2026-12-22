@@ -123,8 +123,16 @@ test("workspace, settings and onboarding", async (t) => {
   await id(profile, "engine-dialog").waitFor();
   await press(id(profile, "engine-model-0"));
   const slider = id(profile, "engine-effort-slider");
+  const effort = id(profile, "engine-effort");
+  assert.equal(await effort.textContent(), "默认");
+  assert.equal(await effort.evaluate((el) => el.matches("select") || !!el.querySelector("select")), false);
+  await slider.press("ArrowRight");
+  assert.equal(await effort.textContent(), "低");
   await slider.press("End");
-  assert.equal(await id(profile, "engine-effort").inputValue(), "high");
+  assert.equal(await effort.textContent(), "高");
+  await slider.press("Home");
+  assert.equal(await effort.textContent(), "默认");
+  await slider.press("End");
   assert.match(await slider.getAttribute("data-source"), /EffortSlider\.tsx:/);
   await press(id(profile, "engine-apply"));
   await press(id(profile, "engine-settings"));
