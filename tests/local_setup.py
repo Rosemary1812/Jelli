@@ -2,7 +2,7 @@
 from legacy_workspace import write_legacy_workspace
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import json
 import os
 from pathlib import Path
@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.request
 
 from agent_workspace import DAEMON, ROOT, until
@@ -311,7 +312,16 @@ def test_engine_switch():
             main = agents[saved['main_agent_id']]
             assert (main['mascot'], main['tint']) == ('ray', '#83b9dd85')
             assert not agents[other]['mascot'] and not agents[other]['tint']
-            rpc('approval', id=first['id'], decision='decline')
+            # Let the adapter finish while the daemon is persisting the approval.
+            # A late abort for the second input must not discard the first reply.
+            with closing(sqlite3.connect(home / 'jelli.sqlite', check_same_thread=False)) as lock:
+                lock.execute('BEGIN IMMEDIATE')
+                release = threading.Timer(0.5, lock.rollback)
+                release.start()
+                try:
+                    rpc('approval', id=first['id'], decision='decline')
+                finally:
+                    release.join()
             rpc('approval', id=until(lambda: approval(first['id']), 'queued turn reached approval', 12)['id'], decision='decline')
             until(lambda: rpc('snapshot')['main_status'] == 'idle', 'queued turn settled', 10)
             replies = {m['id']: m['text'] for m in rpc('snapshot')['messages'] if m['id'].startswith('reply:')}
