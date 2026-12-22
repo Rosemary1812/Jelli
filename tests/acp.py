@@ -90,6 +90,9 @@ def fixture():
             assert count in (1, 2)
             if not loaded or prompt == 'after memory change' or (kernel == 'amp' and prompt == 'preset check full'):
                 assert count == 2
+            if prompt == 'permission check renamed':
+                assert loaded and count == 2
+                assert 'name: 小满 · 工作中' in params['prompt'][0]['text']
             if count == 2:
                 assert '<jelli_instructions>' in params['prompt'][0]['text']
                 assert '<agent_profile>' in params['prompt'][0]['text']
