@@ -44,8 +44,17 @@ test("manage installed engines without erasing a successful test on rescan", asy
   await app.press("设置");
   await app.press("本机引擎");
   await app.waitFor("id:engine-row-pi");
+  expect(app.shows("id:engine-test")).toBe(false);
+  await app.press("id:engine-row-codex");
+  await app.waitFor("id:engine-codex >> id:engine-test");
+  await app.press("id:engine-row-pi");
+  await app.waitFor("id:engine-pi >> id:engine-test");
+  expect(app.shows("id:engine-codex >> id:engine-test")).toBe(false);
+  await app.press("id:engine-row-pi");
+  await app.waitFor("id:engine-test", { state: "gone" });
   await app.press("id:engine-toggle-pi");
   await app.waitFor("id:engine-row-pi >> 已停用");
+  expect(app.shows("启动配置")).toBe(false);
   await app.press("关闭应用设置");
   await app.press("设置");
   await app.press("本机引擎");
