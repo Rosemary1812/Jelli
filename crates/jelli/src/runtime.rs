@@ -82,10 +82,11 @@ fn start(app: &App, member: &Member, token: &str) -> Result<Process, String> {
         } else if !settings.model.is_empty() {
             cmd.args(["--model", &settings.model]);
         }
-        if settings.provider == "openai-codex" && app.root.join("pi-profile/models.json").is_file()
-        {
-            cmd.env("PI_CODING_AGENT_DIR", app.root.join("pi-profile"));
+        if settings.provider == "openai" && settings.model.is_empty() {
+            // Pi requires --model with --provider. Restrict its default instead.
+            cmd.args(["--models", "openai/*"]);
         }
+        connection::configure_pi(&mut cmd, settings, &app.root)?;
     }
     cmd.env_remove("PERSONAL_CHANNEL_PROMPT").env_remove("PERSONAL_CHANNEL_TOOLS");
     cmd.env_remove("JELLI_CHANNEL_PROMPT").env_remove("JELLI_CHANNEL_TOOLS");
@@ -434,6 +435,11 @@ fn run_turn(
                 "response" if v["id"] == "state" && !sent => {
                     if v["success"] != true {
                         return Err(text(&v, "error"));
+                    }
+                    if member.settings.kernel == "pi" {
+                        connection::check_pi_provider(
+                            &member.settings.provider, &text(&v["data"]["model"], "provider"),
+                        )?;
                     }
                     deadline = None;
                     sent = true;
