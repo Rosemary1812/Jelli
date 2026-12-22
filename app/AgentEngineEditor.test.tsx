@@ -17,7 +17,12 @@ test("switch engines, save a model and its effort, then cancel a draft change", 
   await app.waitFor("id:engine-dialog >> Reasoner");
   await app.press("id:engine-model-0");
   await app.waitFor("id:engine-effort >> 默认");
-  await app.drag("label:思考强度，默认", { x: 350, y: 0 });
+  await app.dragAndHold("label:思考强度，默认", { x: 350, y: 0 });
+  try {
+    await app.waitFor("id:engine-effort >> 高");
+  } finally {
+    await app.drop();
+  }
   await app.waitFor("id:engine-effort >> 高");
   await app.drag("label:思考强度，高", { x: -350, y: 0 });
   await app.waitFor("id:engine-effort >> 默认");
