@@ -4,8 +4,8 @@ import { c } from "./palette";
 import { cleanup, colorScheme, effect, keymap, Scroll, signal, Text, View, type ViewStyle } from "nsh";
 import { Button, Dialog, Input } from "nsh/base";
 import type { Jelli } from "jelli/native";
-import { engineChoices, kernelLabels, openAiConnection, usesOpenAi } from "./engine-labels";
-import { EngineOption } from "./EngineOption";
+import { engineChoices, kernelLabels, usesOpenAi } from "./engine-labels";
+import { EngineOption, PiAuth } from "./EngineOption";
 import { EffortSlider } from "./EffortSlider";
 import { Avatar } from "./Avatar";
 import type { Mascot } from "./sea-mascots";
@@ -17,7 +17,6 @@ type Catalog = { kind: "loading" } | { kind: "ready"; models: Models } | { kind:
 
 type LocalEngine = Awaited<ReturnType<typeof Jelli.localEngines>>[number];
 function engineName(settings: Settings) {
-  if (usesOpenAi(settings)) return "OpenAI API";
   const { kernel, acpName: custom } = settings;
   return kernel === "custom" && custom.trim() ? custom.trim() : kernelLabels[kernel] ?? kernel;
 }
@@ -27,7 +26,7 @@ export function modelId(s: Settings) {
   return s.kernel === "claude" ? "" : s.acpModel;
 }
 export function engineSummary(s: Settings) {
-  return `${engineName(s)} · ${modelId(s) || t("默认模型", "Default model")}`;
+  return `${usesOpenAi(s) ? "Pi · OpenAI API" : engineName(s)} · ${modelId(s) || t("默认模型", "Default model")}`;
 }
 
 const dark = () => colorScheme() === "dark";
@@ -60,6 +59,7 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
   const engines = signal<LocalEngine[]>([]);
   const scanError = signal("");
   const catalog = signal<Catalog>({ kind: "loading" }), saving = signal(false), error = signal("");
+  const showPiAuth = signal(usesOpenAi(original));
   let active = true, generation = 0;
   cleanup(() => { active = false; });
   const width = () => Math.min(474, p.viewport.width - 32);
@@ -77,7 +77,6 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
     })).filter(m => m.title.toLowerCase().includes(search));
   };
   function matches(engine: LocalEngine, settings: Settings) {
-    if (engine.kernel === "pi") return settings.kernel === "pi" && (engine.id === openAiConnection) === usesOpenAi(settings);
     return engine.kernel === settings.kernel && (engine.kernel !== "custom" ||
       (engine.command === settings.acpCommand && engine.name === settings.acpName && JSON.stringify(engine.args) === JSON.stringify(settings.acpArgs)));
   }
@@ -85,7 +84,7 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
   function choices() {
     const list = engines().filter(engine => (engine.enabled && (engine.detected || engine.kernel === "custom")) || matches(engine, original));
     if (!list.some(engine => matches(engine, original))) {
-      list.unshift({ id: usesOpenAi(original) ? openAiConnection : original.kernel, kernel: original.kernel, name: engineName(original),
+      list.unshift({ id: original.kernel, kernel: original.kernel, name: engineName(original),
         command: original.acpCommand, args: original.acpArgs, model: modelId(original), path: "", enabled: true, detected: false });
     }
     return list;
@@ -93,7 +92,12 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
   function patch(values: Partial<Settings>) { draft.set({ ...draft(), ...values }); error.set(""); }
   async function discover() {
     scanError.set("");
-    try { const available = await engineChoices(p.client, original); if (active) engines.set(available); }
+    try {
+      const available = await engineChoices(p.client, original);
+      if (!active) return;
+      engines.set(available.list);
+      showPiAuth.set(available.showPiAuth || usesOpenAi(draft()));
+    }
     catch (e) { if (active) scanError.set(String(e)); }
   }
   async function probe() {
@@ -115,9 +119,16 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
       patch({ kernel: engine.kernel, acpModel: previous ? original.acpModel : engine.model,
         thinkingEffort: previous ? original.thinkingEffort : "",
         model: previous ? original.model : "",
-        provider: previous ? original.provider : engine.id === openAiConnection ? "openai" : "",
+        provider: previous ? original.provider : "",
         ...(engine.kernel === "custom" ? { acpName: engine.name, acpCommand: engine.command, acpArgs: engine.args } : {}) });
     }
+    void probe();
+  }
+  function choosePiAuth(api: boolean) {
+    if (saving() || api === usesOpenAi(draft())) return;
+    const restore = original.kernel === "pi" && usesOpenAi(original) === api;
+    patch({ provider: restore ? original.provider : api ? "openai" : "",
+      model: restore ? original.model : "", thinkingEffort: restore ? original.thinkingEffort : "" });
     void probe();
   }
   function chooseModel(key: string) {
@@ -160,8 +171,14 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
 
   function engineRow(engine: () => LocalEngine) {
     const selected = () => matches(engine(), draft());
-    return <EngineOption id={`engine-choice-${engine().id}`} label={engine().enabled ? engine().name : engine().name + t(" · 已停用", " · Disabled")} brand={engine().id === openAiConnection ? "codex" : engine().kernel}
-      selected={selected()} current={matches(engine(), original)} disabled={saving() || !engine().enabled} press={() => chooseEngine(engine())} />;
+    return <View>
+      <EngineOption id={`engine-choice-${engine().id}`} label={engine().enabled ? engine().name : engine().name + t(" · 已停用", " · Disabled")}
+        brand={engine().kernel} selected={selected()} current={matches(engine(), original)}
+        disabled={saving() || !engine().enabled} press={() => chooseEngine(engine())} />
+      <If when={selected() && engine().kernel === "pi" && showPiAuth()}>
+        <PiAuth prefix="engine" disabled={saving() || !engine().enabled} api={usesOpenAi(draft())} change={choosePiAuth} />
+      </If>
+    </View>;
   }
   const problem = () => { const c = catalog(); return c.kind === "error" ? c.message : ""; };
   const pad = () => width() < 440 ? 14 : 26;
@@ -215,7 +232,7 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
     <View style={{ ...row, flexWrap: "wrap", justifyContent: "flex-end" }}>
       <View style={{ flex: 1, alignItems: "flex-start" }}><Command id="engine-manage" label={t("管理本机引擎", "Manage engines")} title={t("管理本机引擎 ↗", "Manage engines ↗")} link disabled={saving()} press={manage} /></View>
       <Command id="engine-cancel" label={t("取消", "Cancel")} disabled={saving()} press={dismiss} />
-      <Command id="engine-apply" label={saving() ? t("正在验证…", "Checking…") : draft().kernel === original.kernel && usesOpenAi(draft()) === usesOpenAi(original) ? t("验证并保存", "Check and save") : t(`切换到 ${engineName(draft())}`, `Switch to ${engineName(draft())}`)} primary disabled={saving() || disabledDraft() || modelUnavailable()} press={() => { void apply(); }} />
+      <Command id="engine-apply" label={saving() ? t("正在验证…", "Checking…") : draft().kernel === original.kernel ? t("验证并保存", "Check and save") : t(`切换到 ${engineName(draft())}`, `Switch to ${engineName(draft())}`)} primary disabled={saving() || disabledDraft() || modelUnavailable()} press={() => { void apply(); }} />
     </View>
   </Dialog></If>;
 }

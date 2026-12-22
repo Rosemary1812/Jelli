@@ -7,14 +7,10 @@ export const kernelLabels: Record<string, string> = {
   kiro: "Kiro", amp: "Amp", qoder: "Qoder", get custom() { return t("自定义 ACP", "Custom ACP"); },
 };
 
-// OpenAI API is a distinct connection backed by Pi, not a Codex login mode.
-export const openAiConnection = "openai-api";
 export function usesOpenAi(settings: { kernel: string; provider: string }) {
   return settings.kernel === "pi" && settings.provider === "openai";
 }
 export async function engineChoices(client: Pick<typeof Jelli, "localEngines" | "hasOpenAiKey">, current?: { kernel: string; provider: string }) {
   const [list, hasKey] = await Promise.all([client.localEngines(), client.hasOpenAiKey().catch(() => false)]);
-  const pi = list.find(e => e.kernel === "pi");
-  if (!pi || (!hasKey && !(current && usesOpenAi(current)))) return list;
-  return [...list, { ...pi, id: openAiConnection, name: "OpenAI API", model: "" }];
+  return { list, showPiAuth: hasKey || !!(current && usesOpenAi(current)) };
 }
