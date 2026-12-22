@@ -9,9 +9,11 @@ import { c, row } from "./palette";
 import { Note, selectionShadow, SettingButton, SettingSegment, SettingSwitch } from "./SettingsControls";
 import { Keycaps, keys } from "./Shortcuts";
 import { LocalEngines } from "./LocalEngines";
+import { OpenAiSettings } from "./OpenAiSettings";
 
 const sections = [
   { id: "general", label: () => t("通用", "General") }, { id: "engines", label: () => t("本机引擎", "Local engines") },
+  { id: "openai", label: () => "OpenAI API" },
   { id: "shortcuts", label: () => t("快捷键", "Shortcuts") },
   { id: "experiments", label: () => t("实验性功能", "Experiments") }, { id: "about", label: () => t("关于", "About") },
 ] as const;
@@ -134,6 +136,7 @@ export function GlobalSettings(p: { defaultAgentPermission: string; setDefaultAg
         <SettingButton label={t("关闭应用设置", "Close settings")} text="×" closesPanel onPress={s.close} /></View>
       <If when={s.error()}><Note error text={localizeError(s.error())} /></If>
       <If when={s.section() === "engines"}><LocalEngines client={p.client} /></If>
+      <If when={s.section() === "openai"}><OpenAiSettings client={p.client} /></If>
       <If when={s.section() === "general"}><Scroll style={{ flex: 1 }} contentStyle={{ gap: 14 }}>
         <View style={{ gap: 8 }}>
           <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>{t("界面语言", "Language")}</Text>
