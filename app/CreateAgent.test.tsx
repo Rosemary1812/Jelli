@@ -26,6 +26,16 @@ test("create an assistant from either sidebar and preserve the original draft", 
   await app.press("创建 Agent");
   await app.waitFor("给小星发消息");
   expect(app.value("id:composer")).toBe("");
+  const input = () => app.layout("id:composer")!;
+  const bottomGap = (height: number) => height - input().y - input().height;
+  const gap = bottomGap(780);
+  expect(gap >= 0 && gap < 60).toBe(true);
+  await app.setViewport(1000, 520);
+  expect(Math.abs(bottomGap(520) - gap) <= 1).toBe(true);
+  const singleLine = input().height;
+  await app.paste("id:composer", { text: "第一行\n第二行" });
+  await app.waitUntil(() => input().height > singleLine);
+  expect(Math.abs(bottomGap(520) - gap) <= 1).toBe(true);
   await app.press("id:agent-小满");
   await app.waitFor("给小满发消息");
   expect(app.value("id:composer")).toBe("保留未发出的草稿");
