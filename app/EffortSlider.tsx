@@ -39,7 +39,6 @@ export function EffortSlider(p: { efforts: string[]; value: string; disabled: bo
     if (p.disabled) return;
     const id = ++gesture;
     const center = position();
-    dragging.set(true);
     const frame = await track.measure();
     if (id !== gesture || !frame) return;
     const left = frame.pagePosition.x + 9;
@@ -57,7 +56,9 @@ export function EffortSlider(p: { efforts: string[]; value: string; disabled: bo
       onLayout={e => width.set(Math.max(0, e.bounds.size.width - 18))}
       onTouchStartCapture={e => start(e.pageX)}
       onTouchMoveCapture={e => {
-        if (origin !== undefined && !p.disabled) offset.set(Math.max(0, Math.min(width(), e.pageX - origin)));
+        if (origin === undefined || p.disabled) return;
+        dragging.set(true);
+        offset.set(Math.max(0, Math.min(width(), e.pageX - origin)));
       }}
       onTouchEndCapture={end} onTouchCancelCapture={end}>
       <View style={{ position: "absolute", left: 0, right: 0, top: 6, height: 20, pointerEvents: "none" }}>
