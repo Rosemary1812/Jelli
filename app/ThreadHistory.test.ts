@@ -16,8 +16,10 @@ test("crossing the thread list threshold preserves the scrolled viewport until f
 });
 
 test("more history stays reachable when a page arrives during a scroll", () => {
-  expect(useThreadList(123, false, false, 25)).toBe(true);
-  expect(useThreadList(23, false, false, 0)).toBe(false);
+  const pending = useThreadList(24, true, undefined, true);
+  expect(pending).toBe(true);
+  expect(useThreadList(123, false, pending, true)).toBe(true);
+  expect(useThreadList(23, false, false, false)).toBe(false);
 });
 
 test("a late page from another conversation never enters the selected thread", async () => {

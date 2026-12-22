@@ -6,9 +6,9 @@ export type ThreadTarget = { agent: string; root: string; epoch: number; boundar
 
 // Changing Scroll to List remounts at the tail. Defer it while reading older
 // replies, then reconsider on the next update at the tail or when reopened.
-export function useThreadList(rows: number, following: boolean, previous?: boolean, olderStart = 0) {
-  // Only List can request another page when the reader reaches the top.
-  if (olderStart > 0) return true;
+export function useThreadList(rows: number, following: boolean, previous?: boolean, paged = false) {
+  // List anchors prepended rows, so mount it before the first history page arrives.
+  if (paged) return true;
   return !following && previous !== undefined ? previous : rows > 24;
 }
 
