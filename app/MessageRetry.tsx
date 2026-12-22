@@ -19,8 +19,8 @@ export function failureLabel(reason: string) {
 
 const arrow = new Path2D("M14 8a6 6 0 1 1-2.5-4.87 M9 1l3 2.3-2.5 2.6");
 
-export function MessageRetry(p: {
-  id: string; reason: string; pending: boolean; disabled: boolean; retry: () => void;
+export function ResendButton(p: {
+  id: string; pending: boolean; disabled: boolean; retry: () => void;
 }) {
   const angle = signal(0);
   effect(() => {
@@ -29,6 +29,24 @@ export function MessageRetry(p: {
     const timer = setInterval(() => angle.set((Date.now() - start) * Math.PI / 400), 1000 / 30);
     return () => clearInterval(timer);
   });
+  return <Button testID={p.id} accessibilityLabel={t("重新发送", "Resend")} onPress={p.retry} disabled={p.disabled || p.pending}
+    tooltip={<ActionTip placement="bottom" label={p.pending ? t("正在重新发送…", "Resending…") : t("重新发送", "Resend")} />}
+    style={{ width: 28, height: 28, borderRadius: 8, alignItems: "center", justifyContent: "center", opacity: p.disabled && !p.pending ? 0.45 : 1 }}
+    hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}>
+    <Canvas style={{ width: 16, height: 16 }} draw={ctx => {
+      ctx.save();
+      ctx.translate(8, 8); ctx.rotate(angle()); ctx.translate(-8, -8);
+      ctx.strokeStyle = dark() ? "#c4c0ca" : "#625e66";
+      ctx.lineWidth = 1.4; ctx.lineCap = "round"; ctx.lineJoin = "round";
+      ctx.stroke(arrow);
+      ctx.restore();
+    }} />
+  </Button>;
+}
+
+export function MessageRetry(p: {
+  id: string; reason: string; pending: boolean; disabled: boolean; retry: () => void;
+}) {
   return <View style={{ ...row, maxWidth: "100%", gap: 6, marginTop: 3 }}>
     <If when={!p.pending}><View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: dark() ? "#ff958a" : "#d77b6a" }} /></If>
     <View style={{ flexShrink: 1 }} tooltip={p.reason && !p.pending ?
@@ -37,18 +55,6 @@ export function MessageRetry(p: {
       </Tooltip> : undefined}>
       <Text style={{ fontSize: 12, color: dark() ? "#bbb7c0" : "#706c74" }}>{p.pending ? t("正在重新发送…", "Resending…") : failureLabel(p.reason)}</Text>
     </View>
-    <Button testID={`retry-${p.id}`} accessibilityLabel={t("重新发送", "Resend")} onPress={p.retry} disabled={p.disabled || p.pending}
-      tooltip={<ActionTip placement="bottom" label={p.pending ? t("正在重新发送…", "Resending…") : t("重新发送", "Resend")} />}
-      style={{ width: 28, height: 28, borderRadius: 8, alignItems: "center", justifyContent: "center", opacity: p.disabled && !p.pending ? 0.45 : 1 }}
-      hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}>
-      <Canvas style={{ width: 16, height: 16 }} draw={ctx => {
-        ctx.save();
-        ctx.translate(8, 8); ctx.rotate(angle()); ctx.translate(-8, -8);
-        ctx.strokeStyle = dark() ? "#c4c0ca" : "#625e66";
-        ctx.lineWidth = 1.4; ctx.lineCap = "round"; ctx.lineJoin = "round";
-        ctx.stroke(arrow);
-        ctx.restore();
-      }} />
-    </Button>
+    <ResendButton id={`retry-${p.id}`} pending={p.pending} disabled={p.disabled} retry={p.retry} />
   </View>;
 }
