@@ -24,6 +24,7 @@ def run():
                            env=test_env, check=True)
         with running(home) as rpc:
             saved = rpc('snapshot')['settings']
+            assert not rpc("has_open_ai_key")
             assert (saved['kernel'], saved['codex_model'], saved['thinking_effort']) == (
                 'codex', 'fixture-reasoner', 'high')
 

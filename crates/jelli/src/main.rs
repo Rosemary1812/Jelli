@@ -10,6 +10,7 @@ mod desktop;
 mod messaging;
 mod engine;
 mod login;
+mod openai_key;
 mod notifications;
 mod operations;
 mod connection;
@@ -472,7 +473,9 @@ impl App {
                         "codex" => id.clone_into(&mut settings.codex_model),
                         "pi" => {
                             id.clone_into(&mut settings.model);
-                            settings.provider = if id.is_empty() { String::new() } else { text(args, "provider") };
+                            settings.provider = if id.is_empty() && args["provider"] != "openai" {
+                                String::new()
+                            } else { text(args, "provider") };
                         }
                         "claude" if !id.is_empty() => return Err("Claude Code 仅支持默认模型".into()),
                         _ => id.clone_into(&mut settings.acp_model),
@@ -621,6 +624,23 @@ impl App {
                 Ok(json!(true))
             }
             "set_engine_enabled" => self.set_engine_enabled(args),
+            "has_open_ai_key" => Ok(json!(openai_key::configured(&self.root)?)),
+            "save_open_ai_key" => {
+                openai_key::save(&self.root, args["key"].as_str().unwrap_or_default())?;
+                self.edit(|w| {
+                    for member in w.members.values_mut() {
+                        if member.settings.kernel == "pi" && member.settings.provider == "openai" {
+                            member.clear_key_error();
+                        }
+                    }
+                    Ok(())
+                })?;
+                Ok(json!(true))
+            }
+            "remove_open_ai_key" => {
+                openai_key::remove(&self.root)?;
+                Ok(json!(true))
+            }
             "local_engines" => self.local_engines(),
             "save_local_engine" => self.save_local_engine(args),
             "engine_metadata" => {

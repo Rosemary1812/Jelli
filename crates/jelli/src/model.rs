@@ -154,6 +154,15 @@ pub struct Member {
 }
 
 impl Member {
+    pub fn clear_key_error(&mut self) {
+        if self.status != "error" { return; }
+        if self.error == crate::openai_key::MISSING || crate::openai_key::invalid_error(&self.error) {
+            self.status = "idle".into();
+            self.error.clear();
+            self.activity.clear();
+        }
+    }
+
     pub fn set_appearance(&mut self, args: &Value) -> Result<(), String> {
         let mascot = required(args, "mascot")?;
         let tint = required(args, "tint")?;
@@ -494,15 +503,8 @@ impl Workspace {
         }
         // The old credential failure belongs to the previous provider. Keep
         // delivery records and queued work bound to their original session.
-        if a.status == "error" && (settings.kernel != expected.kernel || settings.provider != expected.provider) {
-            let detail = a.error.to_ascii_lowercase();
-            if ["invalid_api_key", "incorrect api key", "invalid api key", "api key is invalid"]
-                .iter().any(|pattern| detail.contains(pattern))
-            {
-                a.status = "idle".into();
-                a.error.clear();
-                a.activity.clear();
-            }
+        if settings.kernel != expected.kernel || settings.provider != expected.provider {
+            a.clear_key_error();
         }
         a.settings = settings;
         a.start_session(outstanding);

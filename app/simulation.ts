@@ -171,6 +171,7 @@ export function createSimulation(scene: string, names = { main: "小满", helper
       })));
     },
     async attachmentPreview() { return JSON.stringify({ files: [] }); },
+    async hasOpenAiKey() { return false; }, saveOpenAiKey: unsupported, removeOpenAiKey: unsupported,
     async localEngines() { return []; }, async localUsage() { return []; },
     async discoverAgents() { return []; }, async engineModels() { return []; },
     engineMetadata: unsupported, setEngineEnabled: unsupported,

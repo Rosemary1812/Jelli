@@ -10,6 +10,7 @@ import time
 from unittest.mock import patch
 
 from local_setup import ROOT, rejected, running
+from agent_workspace import until
 
 PRESETS = json.loads((ROOT / 'crates/jelli/src/engine/presets.json').read_text())
 
@@ -36,6 +37,15 @@ def fixture(home, kernel, args):
             rows = [local, api]
         for line in sys.stdin:
             msg = json.loads(line)
+            if msg['type'] == 'prompt':
+                assert profile == str(home / 'openai-api')
+                with (home / 'prompts').open('a') as stream:
+                    print(msg['id'], file=stream)
+                key = json.loads((Path(profile) / 'auth.json').read_text())['openai']['key']
+                print(json.dumps(dict(type='message_end', message=dict(role='assistant',
+                      errorMessage='401 Unauthorized: Bearer ' + key))), flush=True)
+                print(json.dumps(dict(type='agent_settled')), flush=True)
+                continue
             data = dict(model=active) if msg['type'] == 'get_state' else dict(models=rows)
             print(json.dumps(dict(id=msg['id'], type='response', success=True, data=data)), flush=True)
         return
@@ -108,6 +118,22 @@ def test_catalog():
             (home / 'wrong-provider').unlink()
             assert models('pi', provider='openai') == ['api']
             print('PASS isolated Pi catalogs, provider defaults and cache isolation')
+
+            api = dict(cfg, kernel='pi', provider='openai', model='')
+            rpc('switch_engine', **api)
+            rpc('chat', id='key-rejected', text='hello')
+            until(lambda: rpc('snapshot')['main_status'] == 'error', 'invalid key response', 10)
+            snapshot = rpc('snapshot')
+            assert snapshot['error'] == 'invalid_api_key'
+            assert 'sk-test-example-key' not in json.dumps(snapshot)
+            rpc('save_open_ai_key', key='sk-test-replaced-key-1234567890')
+            assert rpc('snapshot')['main_status'] == 'idle'
+            assert (home / 'prompts').read_text().splitlines() == ['key-rejected']
+            rpc('remove_open_ai_key')
+            rejected(models, 'pi', provider='openai')
+            rpc('switch_engine', **cfg)
+            assert rpc('snapshot')['settings']['kernel'] == 'codex'
+            print('PASS isolated API runtime, redaction, replacement without replay and removal')
 
             def custom(arg):
                 return models('custom', acp_name='Fixture', acp_command=str(home / 'custom'), acp_args=[arg])

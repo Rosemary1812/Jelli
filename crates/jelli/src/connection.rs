@@ -51,7 +51,10 @@ fn run(action: &str, settings: &Settings, input: &Value) -> Result<Value, String
     let written = child.stdin.take().unwrap().write_all(&input);
     let output = child.wait_with_output().map_err(|e| e.to_string())?;
     if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+        return Err(crate::openai_key::safe_error(
+            String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            settings.kernel == "pi" && settings.provider == "openai",
+        ));
     }
     written.map_err(|e| e.to_string())?;
     serde_json::from_slice(&output.stdout).map_err(|e| format!("无效的连接检查响应：{e}"))

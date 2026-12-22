@@ -114,13 +114,16 @@ fn start(app: &App, member: &Member, token: &str) -> Result<Process, String> {
         .current_dir(&settings.workspace)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(
-            OpenOptions::new()
+        .stderr(if settings.kernel == "pi" && settings.provider == "openai" {
+            // Provider diagnostics can contain the rejected key. Only retain sanitized RPC errors.
+            Stdio::null()
+        } else {
+            Stdio::from(OpenOptions::new()
                 .append(true)
                 .create(true)
                 .open(dir.join("engine.log"))
-                .map_err(|e| e.to_string())?,
-        );
+                .map_err(|e| e.to_string())?)
+        });
     // Existing Pi extensions read the old names directly. Only the trusted
     // Pi process gets the aliases, never external ACP or native CLI peers.
     if settings.kernel == "pi" {
@@ -343,6 +346,7 @@ fn run_turn(
     token: &str,
     rx: &mpsc::Receiver<Control>,
 ) -> Outcome {
+    let managed_api = member.settings.kernel == "pi" && member.settings.provider == "openai";
     let mut sent = false;
     // Process startup failures are safe to retry. Once a prompt is submitted,
     // only a local adapter that never wrote it to its peer can attest non-delivery.
@@ -434,7 +438,7 @@ fn run_turn(
             match v["type"].as_str().unwrap_or_default() {
                 "response" if v["id"] == "state" && !sent => {
                     if v["success"] != true {
-                        return Err(text(&v, "error"));
+                        return Err(openai_key::safe_error(text(&v, "error"), managed_api));
                     }
                     if member.settings.kernel == "pi" {
                         connection::check_pi_provider(
@@ -483,7 +487,7 @@ fn run_turn(
                 }
                 "response" if v["id"] == q.id && v["success"] == false => {
                     sent = false;
-                    return Err(text(&v, "error"));
+                    return Err(openai_key::safe_error(text(&v, "error"), managed_api));
                 }
                 "response" if v["command"] == "abort" && v["success"] == true && !sent => {
                     aborted = true;
@@ -522,6 +526,7 @@ fn run_turn(
                     if member.settings.kernel == "pi" {
                         record_usage(app, aid, &q.id, &v["message"]["usage"])?;
                     }
+                    failure = openai_key::safe_error(text(&v["message"], "errorMessage"), managed_api);
                     let mut txt = message_text(&v["message"]);
                     if txt.is_empty() && v["message"].get("errorMessage").is_none() {
                         txt = std::mem::take(&mut stream);
@@ -541,7 +546,7 @@ fn run_turn(
                                 id: mid,
                                 role: "assistant".into(),
                                 text: txt.clone(),
-                                status_detail: text(&v["message"], "errorMessage"),
+                                status_detail: failure.clone(),
                                 status: if previous || a.queue.iter().any(|i| i.parent == q.id) {
                                     "outdated"
                                 } else if v["message"]["errorMessage"].as_str().is_some_and(|s| !s.is_empty())
@@ -561,7 +566,6 @@ fn run_turn(
                         }
                         body.push_str(&txt)
                     }
-                    failure = text(&v["message"], "errorMessage");
                 }
                 "usage_report" => record_usage(app, aid, &q.id, &v["usage"])?,
                 "permission_mode" => {

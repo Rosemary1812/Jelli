@@ -76,3 +76,36 @@ test("manage installed engines without erasing a successful test on rescan", asy
   await app.press("返回引擎列表");
   await app.waitFor("id:engine-row-pi");
 }, 30000);
+
+test("OpenAI credentials are write-only and never change the Codex model list", async () => {
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["en-US"] }, width: 940, height: 720, reducedMotion: true });
+  await app.waitFor("Settings");
+  await app.press("Settings");
+  await app.press("id:settings-tab-openai");
+  await app.waitFor("id:openai-key");
+  await app.type("id:openai-key", "sk-test-example-key-1234567890");
+  await app.press("id:openai-save");
+  await app.waitFor("id:openai-remove");
+  expect(app.value("id:openai-key")).toBe("");
+  await app.press("Close settings");
+  await app.press("id:avatar");
+  await app.press("id:engine-settings");
+  await app.waitFor("id:engine-dialog >> Reasoner");
+  await app.waitFor("id:engine-choice-openai-api");
+  await app.press("id:engine-choice-openai-api");
+  await app.waitFor("id:engine-model-0 >> API model");
+  expect(app.shows("id:engine-dialog >> Reasoner")).toBe(false);
+  expect(app.shows("id:engine-dialog >> OpenAI API Key")).toBe(false);
+  await app.press("id:engine-choice-codex");
+  await app.waitFor("id:engine-dialog >> Reasoner");
+  expect(app.shows("id:engine-dialog >> API model")).toBe(false);
+  await app.press("id:engine-cancel");
+  await app.keyboard.press("escape");
+  await app.press("Settings");
+  await app.press("id:settings-tab-openai");
+  await app.waitFor("id:openai-remove");
+  expect(app.value("id:openai-key")).toBe("");
+  await app.press("id:openai-remove");
+  await app.press("id:openai-confirm-remove");
+  await app.waitFor("id:openai-remove", { state: "gone" });
+}, 45000);

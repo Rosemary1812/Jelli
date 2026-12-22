@@ -121,6 +121,19 @@ impl Jelli {
     pub async fn set_engine_enabled(id: String, enabled: bool) -> Result<(), String> {
         call("set_engine_enabled", json!({"id": id, "enabled": enabled})).await
     }
+    /// Report whether this workspace has a separate OpenAI API key. Never return the key.
+    pub async fn has_open_ai_key() -> Result<bool, String> {
+        blocking(|| request("has_open_ai_key", json!({})).map(|v| v == true))
+            .await.map_err(|e| e.to_string())?
+    }
+    /// Replace the workspace's OpenAI credential without changing the Codex login.
+    pub async fn save_open_ai_key(key: String) -> Result<(), String> {
+        call("save_open_ai_key", json!({"key": key})).await
+    }
+    /// Remove only the standalone OpenAI API credential.
+    pub async fn remove_open_ai_key() -> Result<(), String> {
+        call("remove_open_ai_key", json!({})).await
+    }
     pub async fn local_engines() -> Result<Vec<LocalEngine>, String> {
         blocking(|| serde_json::from_value(request("local_engines", json!({}))?).map_err(|e| e.to_string()))
             .await.map_err(|e| e.to_string())?

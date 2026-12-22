@@ -15,6 +15,7 @@ import { createDraftWriter } from "./draft-writer";
 import { createChannel } from "./channel-state";
 import { exchangeTimeline, groupExchanges, peerOf } from "./exchange-groups";
 import { Exchange, ExchangeLink, type ExchangeTarget } from "./Exchange";
+import { usesOpenAi } from "./engine-labels";
 import { sessionProblem } from "./session-problem";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
@@ -1046,6 +1047,7 @@ function App(Jelli: typeof native = native) {
     const narrow = () => Math.min(width(), chatColumn().width) < 560;
     const problem = () => sessionProblem(probeError() || sessionError(), state()?.settings);
     const invalidKey = () => problem().kind === "apiKey";
+    const api = () => usesOpenAi(state()?.settings ?? defaultSettings);
     const pending = () => recovering() === recoveryKey();
     return <View style={{ alignSelf: "center", width: "100%", maxWidth: width(), paddingHorizontal: 32,
       paddingVertical: 10, flexDirection: narrow() ? "column" : "row", alignItems: narrow() ? "stretch" : "center", gap: 8 }}>
@@ -1058,7 +1060,10 @@ function App(Jelli: typeof native = native) {
       </View>
       <View style={{ ...row, flexWrap: "wrap", justifyContent: "flex-end", gap: 4 }}>
         <If when={invalidKey()}>
-          <Action id="fix-api-key" label={t("引擎设置", "Engine settings")} onPress={() => engineOpen.set(true)} />
+          <If when={api()}>
+            <Action id="fix-api-key" label={t("设置密钥", "API key settings")} onPress={() => appSettings.open("openai", () => { void readSnapshot(); })} />
+          </If>
+          <Action id="switch-engine" label={t("切换引擎", "Switch engine")} onPress={() => engineOpen.set(true)} />
         </If>
         <If when={!invalidKey()}>
           <Action id="reconnect" label={pending() ? t("正在连接…", "Connecting…") : t("重新连接", "Reconnect")} disabled={!!recovering() || sending()} onPress={() => { void recover(false); }} />
