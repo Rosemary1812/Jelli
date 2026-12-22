@@ -15,6 +15,7 @@ export const computed = createMemo,
   cleanup = onCleanup,
   Path2D = window.Path2D;
 export const [colorScheme, setColorScheme] = createSignal("light");
+export const lifecycle = () => "active";
 export const reduceMotion = () => true,
   currentWindow = () => ({
     set() {},
