@@ -64,7 +64,7 @@ try:
     wait(lambda s:any(m['role']=='assistant' and 'RESUMED' in m['text'] for m in s['messages']) and s['main_status']=='idle')
     print('PASS daemon restart, Pi resume, messages/tasks/memory persistence',flush=True)
     report={'passed':True,'state_dir':str(HOME),'pi_session':session,'codex_session':old_session,'task_id':tid,'checks':['Pi prompt','Codex dispatch','fixture edit and tests','coordinator delivery/review','Codex resume','quote and deduplication','Pi restart/resume','SQLite persistence']}
-    (ROOT/'docs/acceptance-result.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+    (HOME/'acceptance-result.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
 finally:
     try:rpc('shutdown');time.sleep(1);rpc('daemon_exit');process.wait(timeout=5)
     except Exception:process.terminate()

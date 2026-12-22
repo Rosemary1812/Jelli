@@ -43,7 +43,7 @@ try:
  except RuntimeError:pass
  else:raise AssertionError('Stale approval reused')
  print('PASS native command approval forwarding, decline, stale decision rejection',flush=True)
- (ROOT/'docs/controls-result.json').write_text(json.dumps({'passed':True,'state_dir':str(HOME),'checks':['real turn interruption','workspace exclusion','native command approval','decline forwarding','stale approval rejection']},indent=2))
+ (HOME/'controls-result.json').write_text(json.dumps({'passed':True,'state_dir':str(HOME),'checks':['real turn interruption','workspace exclusion','native command approval','decline forwarding','stale approval rejection']},indent=2))
 finally:
  try:rpc('shutdown');time.sleep(1);rpc('daemon_exit');process.wait(timeout=5)
  except Exception:process.terminate()

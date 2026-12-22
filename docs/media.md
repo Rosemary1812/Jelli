@@ -18,7 +18,7 @@ Images and GIFs appear inline. Clicking an image opens that presentation's galle
 {"caption":"Results","files":[{"id":"uuid","name":"chart.png","path":"/private/store/chart.png","kind":"image","size":1234}]}
 ```
 
-The record is stored in the existing SQLite workspace transaction. Assistant presentations inherit the active turn's reply and delegated-task identity. Tool responses contain `messageId` and `presentationId`. Unknown kinds/versions and malformed payloads display a fallback while retaining message text. GenUI is implemented separately in PR #5 using the same record envelope.
+The record is stored in the existing SQLite workspace transaction. Assistant presentations inherit the active turn's reply and delegated-task identity. Tool responses contain `messageId` and `presentationId`. Unknown kinds/versions and malformed payloads display a fallback while retaining message text. [GenUI](genui.md) uses the same record envelope.
 
 Codex registers dynamic tools when starting a native thread. The adapter saves a hash of the schema with its native binding. After a schema update it starts a new native thread with the most recent 24 conversation texts in context; the old transcript remains on disk and all Jelli messages remain visible. This avoids silently resuming an old tool list. Pi and Claude load the shared registry for each process/turn.
 
@@ -45,20 +45,10 @@ nsh test app/MediaNative.test.tsx --target macos
 
 The UI fixture reads actual persisted presentations through the native bridge; it does not replace the daemon with a mock. `MediaNative` additionally records screenshots and checks local playback progress. The Swift generator creates original GIF/PNG/H.264 fixtures. macOS 27 emits deprecation warnings for its older AVFoundation writer calls, retained for compatibility with older macOS versions.
 
-## Recorded validation
+## Layout
 
-On 2026-12-07, real Wuu, Codex and Claude turns each invoked `present_files`, persisted three files, and passed deletion/restart recovery. Pi's live attempt reached its configured provider and failed with HTTP 402 `insufficient_balance`; no account settings were changed. The deterministic daemon suite passed four cases including old text restoration, invalid/FIFO files, attachment persistence and Codex schema refresh across start/resume/start.
-
-The final native type check and macOS app bundle build passed. Two macOS tests passed for data parsing and gallery opening/zoom/switch/dismissal; another passed against the real daemon for timeline loading, H.264 progress and WAV playback/end events. Direct desktop inspection confirmed the actual cards and animated GIF gallery; it found and verified a fix for gallery placement and control spacing. nsh's screenshot export returned blank images, so those files are not included as evidence. The desktop screenshots in the development chat show the actual rendering. No claim is made about all codecs, other OS versions or physical speaker output.
-
-## Media layout review (2026-12-07)
-
-A nonsensitive sample was generated in the installed Devin Cloud client: PNG, two-frame GIF and a 107-byte text file. The observed conversation embedded the two images and showed the text file as a compact name/size row with preview/download actions. This informed the hierarchy here; no branding or code was copied. The later detailed screenshot/interaction pass was interrupted by the Mac lock screen.
-
-The previous Jelli layout gave each file a tall card and used fixed-width image frames. Media now fits the available width (up to 560 points), uses two image columns when space permits and one in narrow containers, preserves the whole image within its frame, and gives ordinary files a compact row. Names truncate with a full-name tooltip; type and size have secondary emphasis. GIFs have a badge. Loading and failed images have explicit states; a failed thumbnail cannot open an empty gallery. The gallery displays position/zoom and keeps controls inside the window.
-
-`nsh test app/MediaLayout.test.tsx --target macos` passed two cases using real retained media: 360-point light/dark windows, missing-image errors, disabled failed thumbnails, gallery errors/dismissal, and resizing to 900 points. The native video/audio and gallery test also passed after the layout change, and `scripts/dev check` passed. These are interaction/style-value checks, not pixel-perfect visual proof. The new `MediaLayoutPreview.tsx` includes a long Chinese filename and missing image for a repeatable desktop review. Final direct inspection of the revised layout, including aspect ratios and tooltip clipping, is pending manual unlock; no after screenshot is claimed yet.
+Media fits the available width (up to 560 points), uses two image columns when space permits and one in narrow containers, preserves the whole image within its frame, and gives ordinary files a compact row. Names truncate with a full-name tooltip; type and size have secondary emphasis. GIFs have a badge. Loading and failed images have explicit states; a failed thumbnail cannot open an empty gallery. The gallery displays position/zoom and keeps controls inside the window.
 
 ## Scope
 
-ACP presets also use the shared tool registry. Live ACP media presentation was not exercised in the recorded validation. No pipi code was copied; its presentation behavior was used as a reference. Stored files currently follow the workspace lifetime; automatic attachment garbage collection is not included.
+ACP presets also use the shared tool registry. Stored files follow the workspace lifetime. There is no automatic attachment garbage collection.
