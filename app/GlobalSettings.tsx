@@ -122,13 +122,13 @@ export function GlobalSettings(p: { defaultAgentPermission: string; setDefaultAg
   const compact = () => width() < 660;
   const group = () => ({ backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.line });
   const heading = () => ({ fontSize: 14, fontWeight: "600" as const, color: c.text });
-  return <Dialog testID="app-settings" accessibilityLabel={t("水母设置", "Jelli settings")} onOpenChange={e => { if (!e.open) s.close(); }}
+  return <Dialog testID="app-settings" accessibilityLabel={t("设置", "Settings")} onOpenChange={e => { if (!e.open) s.close(); }}
     backdropStyle={{ backgroundColor: "#00000030" }}
     style={{ position: "absolute", top: (p.viewport.height - height()) / 2, left: (p.viewport.width - width()) / 2,
       width: width(), height: height(), flexDirection: compact() ? "column" : "row", borderRadius: 16, overflow: "hidden", backgroundColor: c.paper }}>
     <View testID="settings-navigation" style={{ width: compact() ? "100%" : 208, backgroundColor: dark() ? c.sidebar : "#fafafa",
       borderRightWidth: compact() ? 0 : 1, borderBottomWidth: compact() ? 1 : 0, borderColor: c.line, padding: 8 }}>
-      <If when={!compact()}><Text style={{ padding: 10, marginBottom: 14, fontSize: 14, fontWeight: "600", color: c.muted }}>{t("水母设置", "Jelli settings")}</Text></If>
+      <If when={!compact()}><Text style={{ padding: 10, marginBottom: 14, fontSize: 14, fontWeight: "600", color: c.muted }}>{t("设置", "Settings")}</Text></If>
       <View style={{ flexDirection: compact() ? "row" : "column", flexWrap: compact() ? "wrap" : "nowrap", gap: 3 }}>
         <Each of={[...sections]}>{item => <Button accessibilityLabel={item().label()} testID={`settings-tab-${item().id}`}
           onPress={() => s.section.set(item().id)} hoverStyle={{ backgroundColor: s.section() === item().id ? c.lift : c.bubble }}
