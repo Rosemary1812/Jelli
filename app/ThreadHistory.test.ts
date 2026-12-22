@@ -1,7 +1,19 @@
 import { expect, test } from "nsh/test";
 import { signal } from "nsh";
-import { createThreadHistory, type ThreadTarget } from "./thread-history";
+import { createThreadHistory, useThreadList, type ThreadTarget } from "./thread-history";
 import { createSimulation } from "./simulation";
+
+test("crossing the thread list threshold preserves the scrolled viewport until following resumes", () => {
+  const short = useThreadList(24, true);
+  expect(short).toBe(false);
+  const reading = useThreadList(25, false, short);
+  expect(reading).toBe(false);
+  expect(useThreadList(26, false, reading)).toBe(false);
+  const reopened = useThreadList(26, true, reading);
+  expect(reopened).toBe(true);
+  expect(useThreadList(24, false, reopened)).toBe(true);
+  expect(useThreadList(24, true, reopened)).toBe(false);
+});
 
 test("a late page from another conversation never enters the selected thread", async () => {
   const snapshot = await createSimulation("会话").snapshot("");

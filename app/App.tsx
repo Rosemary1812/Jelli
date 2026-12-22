@@ -10,7 +10,7 @@ import { Channel } from "./Channel";
 import { scheduleSearch } from "./search-refresh";
 import { createNavigation } from "./navigation";
 import { createWindowRefresh } from "./window-refresh";
-import { createThreadHistory } from "./thread-history";
+import { createThreadHistory, useThreadList } from "./thread-history";
 import { createDraftWriter } from "./draft-writer";
 import { createChannel } from "./channel-state";
 import { exchangeTimeline, groupExchanges, peerOf } from "./exchange-groups";
@@ -508,7 +508,8 @@ function App(Jelli: typeof native = native) {
     return more ? [...prior, ...replies] : [first, ...prior, ...replies];
   });
   // Short threads shrink to fit between the dismissal targets. Lists need a bounded viewport.
-  const longThread = computed(() => threadRows().length > 24);
+  const longThread = computed<boolean>(previous =>
+    useThreadList(threadRows().length, followThreadEnd, previous));
   const tasks = () => [...(state()?.tasks ?? [])].reverse();
   const runningTasks = computed(() => connectionError() ? [] : tasks().filter(t =>
     t.assigneeId === agentId() && canStopTask(t.status) && t.title.trim()
