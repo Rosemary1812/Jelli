@@ -216,7 +216,16 @@ pub(crate) fn restore_legacy_attachments(root: &std::path::Path, workspace: &mut
 
 impl App {
     pub(crate) fn attachment_data(&self, text: &str) -> Value {
-        chat_attachments(&self.root, text).1
+        let mut data = chat_attachments(&self.root, text).1;
+        // History keeps placeholders for missing files. Distinguish them from empty files.
+        if let Some(files) = data["files"].as_array_mut() {
+            for file in files {
+                if file["size"] == 0 && file["path"].as_str().is_some_and(|path| !std::path::Path::new(path).is_file()) {
+                    file["missing"] = json!(true);
+                }
+            }
+        }
+        data
     }
 
     pub(crate) fn append_presentation(

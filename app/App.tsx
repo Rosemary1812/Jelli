@@ -22,6 +22,7 @@ import { Storage, Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimated
 import { Button, Dialog, Input, Popover, Scrollbar, Tooltip } from "nsh/base";
 import { Application, currentWindow, Tray } from "nsh/desktop";
 import { Jelli as native } from "jelli/native";
+import { parseFiles } from "./media-data";
 import { MessageRetry } from "./MessageRetry";
 import { AttachmentPreview, Media } from "./Media";
 import { gear16, markGithub16 } from "./vendor/octicons/paths";
@@ -1067,15 +1068,37 @@ function App(Jelli: typeof native = native) {
     if (!error || snapshot.mainStatus === "error" || snapshot.messages.some(m => m.role === "user" && m.status === "not_sent" && m.statusDetail === error)) return "";
     return error;
   });
+  const canResend = (m: Message) => m.role === "user" && ["failed", "error", "interrupted"].includes(m.status)
+    && !m.id.startsWith("ui-event-") && (Boolean(m.text) || m.content?.some(group => group.kind === "files"));
+  const retryDisabled = () => Boolean(retrying() || connectionError()) || permissionPending() || busy() || sending();
+  async function resendHistory(aid: string, message: Message) {
+    const paths = (message.content ?? []).flatMap(group => parseFiles(group.data).map(file => file.path));
+    const files = paths.map(path => "- `" + path + "`").join("\n");
+    if (files) {
+      const available = parseFiles(await Jelli.attachmentPreview(files));
+      if (available.length !== paths.length || available.some((file, i) => file.missing || file.path !== paths[i]))
+        throw new Error(t("原附件不可用，请重新添加后发送", "Original attachment unavailable. Attach it again to send."));
+    }
+    await appSettings.modeReady;
+    await Jelli.send(aid, Jelli.newId(), [message.text, files].filter(Boolean).join("\n\n"), message.replyTo, appSettings.sendMode());
+    if (polling) await polling;
+  }
   async function retryMessage(message: Message) {
-    if (!["not_sent", "paused"].includes(message.status) || permissionPending() || retrying() || busy() || sending() || connectionError()) return;
+    const resend = canResend(message);
+    if ((!resend && !["not_sent", "paused"].includes(message.status)) || retryDisabled()) return;
+    notice.set("");
     const aid = agentId();
     retrying.set({ agent: aid, id: message.id });
     // Keep fast local acknowledgements visible and absorb a second click.
     const feedback = new Promise<void>(resolve => setTimeout(resolve, 450));
     try {
-      await Jelli.resumeGuidance(aid, message.id);
+      if (resend) await resendHistory(aid, message);
+      else await Jelli.resumeGuidance(aid, message.id);
       await refresh();
+      if (resend && aid === agentId()) {
+        if (reply()) replyList?.scrollToEnd({ animated: !reduceMotion() });
+        else list?.scrollToEnd({ animated: !reduceMotion() });
+      }
     } catch (e) {
       if (aid === agentId()) notice.set(String(e));
     } finally {
@@ -1086,7 +1109,7 @@ function App(Jelli: typeof native = native) {
   function PausedResend(p: { message: () => Message }) {
     const label = () => t("重新发送", "Resend");
     return <Button testID={`resume-${p.message().id}`} accessibilityLabel={label()}
-      disabled={Boolean(retrying() || connectionError()) || permissionPending() || busy() || sending()}
+      disabled={retryDisabled()}
       tooltip={<ActionTip label={label()} placement="bottom" />}
       onPress={() => { void retryMessage(p.message()); }}
       style={{ width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: c.bubble }}
@@ -1153,9 +1176,13 @@ function App(Jelli: typeof native = native) {
       </View></If>
       <If when={user() && (p.message().status === "not_sent" || (retryPending() && ["queued", "sending"].includes(p.message().status)))}>
         <MessageRetry id={p.message().id} reason={p.message().statusDetail ?? ""} pending={retryPending()}
-          disabled={Boolean(retrying() || connectionError()) || permissionPending() || busy() || sending()} retry={() => { void retryMessage(p.message()); }} />
+          disabled={retryDisabled()} retry={() => { void retryMessage(p.message()); }} />
       </If>
       <Each of={p.message().content ?? []}>{content => <If when={content().kind === "ui"} else={<Media outgoing={user()} caption={Boolean(p.message().text)} client={Jelli} content={content()} />}><GenUI client={Jelli} content={content} /></If>}</Each>
+      <If when={canResend(p.message())}>
+        <Action id={`resend-${p.message().id}`} label={retryPending() ? t("正在重新发送…", "Resending…") : t("重新发送", "Resend")}
+          disabled={retryDisabled()} onPress={() => { void retryMessage(p.message()); }} />
+      </If>
       <If when={!p.message().text && !user() && !p.thread && p.message().content?.length}>
         <Action id={`reply-${p.message().id}`} label={t("引用回复", "Reply in thread")} icon="↩" onPress={() => { void quote(p.message(), anchor); }} />
       </If>
