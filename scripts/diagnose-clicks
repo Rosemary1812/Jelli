@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""Read Jelli's local interaction history without opening the UI, database or daemon."""
+import argparse
+import json
+import os
+import stat
+import sys
+from datetime import datetime
+from pathlib import Path
+
+
+# Keep this allowlist in sync with app/native/src. Never echo unknown values.
+UI = set("""
+action send stop reconnect reply settings search add collapse github agent profile
+edit channel permission approval engine task tab snapshot attach hit refresh sending
+empty setup loading ready
+""".split())
+METHODS = set("""
+routine_cancel routine_edit routine_set_enabled snapshot_wait debug_events snapshot thread_page channel_set_enabled channel_read channel_send workspace_search
+set_engine_enabled local_engines engine_metadata diagnose_local_engine save_local_engine
+local_usage discover_agents engine_models switch_engine connect_agent complete_setup
+chat ui_submit resume_guidance main_stop main_restart set_default_agent_permission
+recover_session set_permission create_assistant rename_agent set_main_agent delete_agent
+settings task_stop task_continue approval memory_delete attachment_preview
+""".split())
+DETAILS = {
+    "launch": {"desktop"}, "monitor": {"ready", "unavailable", "noProbe"},
+    "mainStall": {"probe"}, "mainRecovered": {"probe"},
+    "mainQueue": {"down", "up"}, "windowUpdate": {"down", "up"},
+    "mouseDown": {"left", "right", "other", "untimed"}, "mouseUp": {"left", "right", "other", "untimed"},
+    **dict.fromkeys("availability replyAvailability press return throw frame state blocked failed stale".split(), UI),
+    **dict.fromkeys("connect connected sent received daemon done error".split(), METHODS),
+}
+PHASES = {
+    "connected": ("connect", "connecting"),
+    "sent": ("connected", "sending"),
+    "received": ("sent", "waiting for response"),
+    "done": ("received", "processing response"),
+}
+
+
+def workspace():
+    for key in ("JELLI_HOME", "PERSONAL_HOME"):
+        if key in os.environ:
+            return Path(os.environ[key])
+    support = Path.home() / "Library/Application Support"
+    current, legacy = support / "Jelli", support / "PersonalNSH"
+
+    def database(folder):
+        return any((folder / name).exists() for name in ("jelli.sqlite", "personal.sqlite"))
+
+    return legacy if not database(current) and database(legacy) else current
+
+
+def valid(row):
+    if not isinstance(row, dict) or row.keys() != {"at", "pid", "stage", "detail", "ms", "rpc"}:
+        return False
+    if not all(type(row[k]) is int and 0 <= row[k] < 2**64 for k in ("pid", "ms", "at", "rpc")):
+        return False
+    if not (0 < row["pid"] < 2**32 and row["at"] < 253402214400000):
+        return False
+    stage, detail = row["stage"], row["detail"]
+    if not isinstance(stage, str) or not isinstance(detail, str):
+        return False
+    choices = DETAILS.get(stage, ())
+    return detail in choices and bool(row["rpc"]) == (choices is METHODS)
+
+
+def history(root):
+    skipped = 0
+    for name in ("interaction.previous.jsonl", "interaction.jsonl"):
+        path = root / name
+        try:
+            if not stat.S_ISREG(path.lstat().st_mode):
+                skipped += 1
+                continue
+            with path.open("rb") as f:
+                # Bound input even if a file has been replaced outside the app.
+                if f.seek(0, 2) > 512 * 1024:
+                    skipped += 1
+                    continue
+                f.seek(0)
+                lines = f.read(512 * 1024).splitlines()
+        except FileNotFoundError:
+            continue
+        for line in lines:
+            try:
+                row = json.loads(line)
+            except (ValueError, RecursionError, UnicodeError):
+                row = None
+            if valid(row):
+                yield row
+            else:
+                skipped += 1
+    if skipped:
+        print(f"Skipped {skipped} invalid or unsupported records/files.", file=sys.stderr)
+
+
+def timestamp(value):
+    if value.isdecimal():
+        return int(value)
+    try:
+        return int(datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp() * 1000)
+    except (ValueError, OSError, OverflowError):
+        raise argparse.ArgumentTypeError("use ISO 8601 or Unix milliseconds") from None
+
+
+def describe(row):
+    seconds, fraction = divmod(row["at"], 1000)
+    when = datetime.fromtimestamp(seconds).strftime("%Y-%m-%d %H:%M:%S")
+    rpc = f" RPC#{row['rpc']}" if row["rpc"] else ""
+    elapsed = "unknown" if row["detail"] == "untimed" else str(row["ms"]) + "ms"
+    return (f"{when}.{fraction:03} PID {row['pid']}{rpc} "
+            f"{row['stage']} {row['detail']} {elapsed}")
+
+
+def report(rows, limit):
+    pending, lines, starts = {}, [], {}
+    launches = 0
+    latest = None
+    for index, row in enumerate(rows):
+        stage, detail, ms = row["stage"], row["detail"], row["ms"]
+        if stage == "launch":
+            launches += 1
+            starts[row["pid"]] = index
+        warning = stage in ("error", "throw", "blocked", "failed", "stale", "mainStall") or (
+            stage == "monitor" and detail != "ready")
+        extra = ""
+        duration = ms
+        if row["rpc"]:
+            # A restarted process can reuse both its PID and its RPC counter.
+            key = row["pid"], starts.get(row["pid"]), row["rpc"], detail
+            prior, _ = pending.get(key, (None, None))
+            if stage in PHASES:
+                previous, label = PHASES[stage]
+                if prior and prior["stage"] == previous and prior["ms"] <= ms:
+                    duration = ms - prior["ms"]
+                    extra = f" ({label} {duration}ms)"
+                else:
+                    duration = 0
+            if stage in ("done", "error"):
+                pending.pop(key, None)
+            else:
+                # Handler time overlaps the wait and has a separate clock.
+                pending[key] = (prior if stage == "daemon" else row, row)
+        if duration >= 250 or (stage == "done" and ms >= 250):
+            warning = True
+            extra += " [slow]"
+        line = describe(row) + extra
+        if warning:
+            latest = line
+        lines.append(line)
+
+    print(f"{len(lines)} matching events | {launches} client starts | "
+          f"{len(set(r['pid'] for r in rows))} PIDs | showing last {min(len(lines), limit)}")
+    if not lines:
+        print("No matching evidence. Check workspace, filters and recording settings.")
+        return
+    print("Local time. RPC times are cumulative except daemon work, which overlaps response wait.")
+    print(*lines[-limit:], sep="\n")
+    if latest:
+        print("Latest exception, guard or slow milestone (>=250ms):", latest)
+    if pending:
+        print(f"RPCs without a recorded end in the matching history: {len(pending)} (last 5)")
+        for _, row in sorted(pending.values(), key=lambda pair: pair[1]["at"])[-5:]:
+            print("  Last milestone:", describe(row))
+    print("Missing events do not prove a hang. Window updates and frame callbacks do not prove presentation.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--workspace", type=Path, help="workspace root, overriding JELLI_HOME or PERSONAL_HOME")
+    parser.add_argument("--pid", type=int)
+    parser.add_argument("--since", type=timestamp, help="inclusive ISO 8601 (default local) or Unix milliseconds")
+    parser.add_argument("--until", type=timestamp, help="inclusive ISO 8601 (default local) or Unix milliseconds")
+    parser.add_argument("-n", "--limit", type=int, default=60, help="number of recent rows, default 60")
+    args = parser.parse_args()
+    if args.limit < 1:
+        parser.error("--limit must be positive")
+    if args.since is not None and args.until is not None and args.since > args.until:
+        parser.error("--since must not be later than --until")
+    root = (args.workspace or workspace()) / "diagnostics"
+    if (root / "interaction.disabled").exists():
+        print("Interaction recording is disabled.")
+        return
+    rows = [r for r in history(root)
+            if (args.pid is None or args.pid == r["pid"])
+            and (args.since is None or args.since <= r["at"])
+            and (args.until is None or r["at"] <= args.until)]
+    report(rows, args.limit)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except OSError:
+        sys.exit("Cannot read interaction history. Check workspace access.")

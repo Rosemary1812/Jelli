@@ -6,17 +6,19 @@ import { c, row } from "./palette";
 import { Note, SettingButton, SettingSwitch } from "./SettingsControls";
 import { DebugMonitor, type DebugEvent } from "./DebugMonitor";
 import { createSimulation, scenes } from "./simulation";
+import { Responsiveness } from "./Responsiveness";
 import { DebugCapture } from "./DebugCapture";
 
 type RenderClient = (client: typeof Jelli) => JSX.Element;
 type Snapshot = Awaited<ReturnType<typeof Jelli.snapshot>>;
 const id = "developer-tools";
 const englishLabels: Record<string, string> = {
-  场景模拟: "Scenarios", 运行监视: "Monitor", 本机样本: "Local sample",
+  场景模拟: "Scenarios", 运行监视: "Monitor", 本机样本: "Local sample", 响应诊断: "Responsiveness",
   单个审批: "One approval", 三个审批: "Three approvals", 超长命令: "Long command", 审批断线: "Approval offline",
   会话: "Chat", 正在思考: "Thinking", 正在回复: "Responding", 正在等待: "Waiting",
   任务委派: "Delegated", 执行中: "Running", 已完成: "Completed", 执行失败: "Failed", 已停止: "Stopped",
   文件: "Files", 交互页面: "Interactive page",
+  请示频道: "Requests", 会话恢复: "Session recovery", 跨会话审批: "Multi-session approvals", 消息重试: "Retry message",
 };
 
 export function createDeveloperTools(snapshot: () => Snapshot | null, render?: RenderClient) {
@@ -68,8 +70,14 @@ export function createDeveloperTools(snapshot: () => Snapshot | null, render?: R
   function toggle() {
     void command(enabled() ? "disable" : "enable");
   }
-  if (render) cleanup(() => { revision++; clearInterval(timer); Window.get(id)?.close(); });
-  return { enabled, toggle, open, error: errorText, busy };
+  if (render) cleanup(() => { revision++; clearInterval(timer); Window.get(id)?.close(); Window.get("response-log")?.close(); });
+  function openLog() {
+    Window.open(() => <Scroll style={{ flex: 1, backgroundColor: c.paper }} contentStyle={{ padding: 20 }}>
+      <Responsiveness />
+    </Scroll>, { id: "response-log", title: t("水母 · 响应诊断", "Jelli · Responsiveness"),
+      defaultSize: { width: 800, height: 720 }, minSize: { width: 580, height: 420 }, closeOnPress: true }).focus();
+  }
+  return { enabled, toggle, open, error: errorText, busy, openLog: render && typeof Jelli.interactionLog === "function" ? openLog : undefined };
 }
 
 export function DeveloperSettings(p: { tools: ReturnType<typeof createDeveloperTools>; close: () => void }) {
@@ -79,11 +87,17 @@ export function DeveloperSettings(p: { tools: ReturnType<typeof createDeveloperT
       <View style={{ flex: 1, gap: 6 }}>
         <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>{t("开发者模式", "Developer mode")}</Text>
         <Note text={t("开启后，后台在内存中记录最近 500 条事件，不采集消息正文和工具参数。", "Keep the latest 500 events in memory without message text or tool arguments.")} />
-        <Note text={t("关闭窗口仍会记录，关闭开发者模式会清空记录。", "Recording continues after you close the window. Turning off developer mode clears the log.")} />
+        <Note text={t("关闭窗口仍会记录，关闭开发者模式会清空运行监视。", "Recording continues after you close the window. Turning off developer mode clears the monitor.")} />
       </View>
       <SettingSwitch id="debug-switch" label={d.enabled() ? t("关闭开发者模式", "Disable developer mode") : t("开启开发者模式", "Enable developer mode")}
         checked={d.enabled()} disabled={d.busy()} change={d.toggle} />
     </View>
+    <If when={!!d.openLog}>
+      <View style={{ ...row, gap: 12 }}>
+        <View style={{ flex: 1 }}><Note text={t("本机响应记录默认开启，重启后仍保留。可在响应诊断中关闭并清空。", "Local response logging is on by default and survives restarts. Disable and erase it in Responsiveness.")} /></View>
+        <SettingButton label={t("响应诊断", "Responsiveness")} onPress={() => { p.close(); d.openLog?.(); }} />
+      </View>
+    </If>
     <If when={d.error()}><Note text={d.error()} error /></If>
     <If when={d.enabled()}>
       <View style={row}>
@@ -107,13 +121,14 @@ function Tools(p: { render: RenderClient; snapshot: () => Snapshot | null; event
   }
   cleanup(() => Window.get(windowId)?.close());
   const tab = signal("场景模拟");
+  const tabs = typeof Jelli.interactionLog === "function" ? ["场景模拟", "运行监视", "响应诊断", "本机样本"] : ["场景模拟", "运行监视", "本机样本"];
   return <View testID="developer-panel" style={{ flex: 1, backgroundColor: c.paper }}>
     <View style={{ ...row, backgroundColor: c.card, padding: 14, borderBottomWidth: 1, borderColor: c.line }}>
-      <Each of={["场景模拟", "运行监视", "本机样本"]}>{item =>
+      <Each of={tabs}>{item =>
         <SettingButton label={t(item(), englishLabels[item()])} selected={tab() === item()} onPress={() => tab.set(item())} />
       }</Each>
       <View style={{ flex: 1 }} />
-      <Text style={{ fontSize: 12, color: p.error() ? "#c35643" : c.muted }}>{p.error() ? t("连接中断", "Disconnected") : t("记录中 · ", "Recording · ") + p.events().length}</Text>
+      <Text style={{ fontSize: 12, color: p.error() ? "#c35643" : c.muted }}>{p.error() ? t("连接中断", "Disconnected") : t("运行监视 · ", "Monitor · ") + p.events().length}</Text>
     </View>
     <If when={p.error()}><Note error text={p.error()} /></If>
     <If when={tab() === "场景模拟"}><Scroll style={{ flex: 1 }} contentStyle={{ padding: 20 }}><View style={{ gap: 16 }}>
@@ -124,6 +139,9 @@ function Tools(p: { render: RenderClient; snapshot: () => Snapshot | null; event
     </View></Scroll></If>
     <If when={tab() === "运行监视"}><Scroll style={{ flex: 1 }} contentStyle={{ padding: 20 }}>
       <DebugMonitor snapshot={p.snapshot} events={p.events} clear={p.clear} />
+    </Scroll></If>
+    <If when={tab() === "响应诊断"}><Scroll style={{ flex: 1 }} contentStyle={{ padding: 20 }}>
+      <Responsiveness />
     </Scroll></If>
     <If when={tab() === "本机样本"}><Scroll style={{ flex: 1 }} contentStyle={{ padding: 20 }}>
       <DebugCapture snapshot={p.snapshot} />

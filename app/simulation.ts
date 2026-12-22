@@ -1,3 +1,4 @@
+import type { Message as ChannelMessage } from "./channel-state";
 import type { Agent, Message, JelliModule, Snapshot, Task } from "jelli/native";
 
 const taskStates: Record<string, string> = {
@@ -5,7 +6,7 @@ const taskStates: Record<string, string> = {
 };
 export const scenes = [
   "单个审批", "三个审批", "超长命令", "审批断线", "会话", "正在思考", "正在回复", "正在等待",
-  ...Object.keys(taskStates), "文件", "交互页面",
+  ...Object.keys(taskStates), "文件", "交互页面", "请示频道", "会话恢复", "跨会话审批", "消息重试",
 ];
 
 const summary = "已整理好 **3 个站点** 的水温记录，平均值为 **18.6 °C**。";
@@ -19,6 +20,8 @@ function message(id: string, role: string, text: string, status = "completed"): 
 
 function conversation(scene: string, task: Task | undefined, pending: boolean, helperName: string): Message[] {
   const question = message("question", "user", "帮我汇总沿岸站点的水温。", scene === "正在等待" ? "queued" : "sent");
+  if (scene === "消息重试") return [{ ...question, status: "not_sent", statusDetail: "网络连接已断开" }];
+  if (scene === "请示频道") return [question, message("answer", "assistant", "请在请示频道确认水温汇总范围。")];
   if (scene === "正在等待") return [question];
   const answer = message("answer", "assistant", pending ? "需要你确认后才能读取观测记录。" : summary);
   if (scene === "正在思考" || scene === "正在回复") {
@@ -65,41 +68,58 @@ export function createSimulation(scene: string, names = { main: "小满", helper
     cwd: "", session: "demo", turn: "", result: status === "completed" ? summary : "",
     trace: "", review: "", error: status === "failed" ? "文件不存在，无法读取。" : "",
   } : undefined;
-  const count = scene === "三个审批" ? 3 : ["单个审批", "超长命令", "审批断线", "任务委派"].includes(scene) ? 1 : 0;
+  const multiple = scene === "跨会话审批";
+  const count = multiple ? 2 : scene === "三个审批" ? 3 : ["单个审批", "超长命令", "审批断线", "任务委派"].includes(scene) ? 1 : 0;
   const owner = task ? helper : main;
   const files = ["观测记录.csv", "站点目录.csv", "历史水温.csv"];
   let approvals = files.slice(0, count).map((file, index) => ({
+    agent: multiple && index === 1 ? helper : owner,
     id: "approval-" + (index + 1), taskId: task?.id ?? "", status: "pending",
-    category: "", options: [], answer: "", answeredBy: "", taskRevision: task?.revision ?? 0, eventChainDepth: 0,
-    method: "item/commandExecution/requestApproval",
-    detail: scene === "超长命令" ? "cat " + Array.from({ length: 48 }, (_, i) => "站点-" + (i + 1) + "/观测记录.csv").join(" ") : "cat " + file,
+    category: "", options: multiple ? ["accept", "acceptForSession", "decline"] : [], answer: "", answeredBy: "", taskRevision: task?.revision ?? 0, eventChainDepth: 0,
+    method: multiple ? "confirm" : "item/commandExecution/requestApproval",
+    detail: multiple ? "item/commandExecution/requestApproval\n" + JSON.stringify({ command: "cat " + file })
+      : scene === "超长命令" ? "cat " + Array.from({ length: 48 }, (_, i) => "站点-" + (i + 1) + "/观测记录.csv").join(" ") : "cat " + file,
   }));
   const chats: Record<string, Message[]> = {
     [main]: conversation(scene, task, count > 0, names.helper),
-    [helper]: task ? [{ ...message("assignment", "assistant", task.result || task.error || task.goal), relatedTaskId: task.id }] : [],
+    [helper]: multiple ? [message("ask", "assistant", "需要你确认后才能读取站点目录。")]
+      : task ? [{ ...message("assignment", "assistant", task.result || task.error || task.goal), relatedTaskId: task.id }] : [],
   };
   const drafts = new Map<string, string>();
   let defaultAgentPermission = "ask";
   const permissions = new Map<string, string>();
   let sequence = 1, serial = 0, offline = false;
   const newId = () => "demo-" + (++serial);
+  let session = scene === "会话恢复" ? "demo-locked" : "";
+  const problem = (id: string) => id === main && session === "demo-locked" ? "Session already has an active writer" : "";
+  let channelEnabled = scene === "请示频道";
+  const entries: ChannelMessage[] = channelEnabled ? [{
+    id: "scope", role: "assistant", agent_id: helper, text: "需要汇总哪些站点的水温？",
+    created_at: new Date().toISOString(), question_id: "scope-question", status: "pending",
+    options: ["全部站点", "仅北岸"], answer: "", reply_to: "", deliveries: [],
+  }] : [];
+  function channelState() {
+    if (!channelEnabled) throw new Error("请示频道未开启");
+    return JSON.stringify({ sequence, messages: entries, busy: false, error: "", approvals: [] });
+  }
   function snapshot(agentId: string): Snapshot {
     const selected = agent(agentId || mainAgentId);
     const messages = chats[selected.id];
     const mode = permissions.get(selected.id) ?? "ask";
     return {
-      sequence, defaultAgentPermission, channelEnabled: false, channelPending: 0, setup: "ready", rosterId: main, mainAgentId, selectedAgentId: selected.id, messages,
+      sequence, defaultAgentPermission, channelEnabled, channelPending: channelEnabled ? entries.filter(m => m.status === "pending").length : 0, setup: "ready", rosterId: main, mainAgentId, selectedAgentId: selected.id, messages,
       agents: agents.map(a => ({ ...a,
         lastIncomingId: chats[a.id].findLast(m => m.role === "assistant" && m.status === "completed")?.id ?? "",
         lastMessage: chats[a.id].at(-1)?.text ?? "",
-        status: a.id === owner && approvals.length ? "approval" : a.id === helper && task?.status === "running" ? "running" : "idle" })),
-      mainStatus: messages.some(m => m.status === "streaming") ? "running" : "idle",
+        error: problem(a.id),
+        status: problem(a.id) ? "error" : approvals.some(r => r.agent === a.id) ? "approval" : a.id === helper && task?.status === "running" ? "running" : "idle" })),
+      mainStatus: problem(selected.id) ? "error" : messages.some(m => m.status === "streaming") ? "running" : "idle",
       permissionMode: mode, effectivePermissionMode: mode, permissionDetail: "",
-      approvals: selected.id === owner ? approvals : [],
-      attention: approvals.map(a => ({ kind: "approval", agentId: owner, id: a.id, taskId: a.taskId,
-        title: scene === "超长命令" ? "读取全部站点记录" : "读取" + a.detail.slice(4) })),
-      tasks: task ? [task] : [], memories: [], routines: [], receivedFiles: [], activity: "", error: "", piSession: "",
-      runningSessionCount: Number(task?.status === "running"), approvalSessionCount: Number(approvals.length > 0),
+      approvals: approvals.filter(a => a.agent === selected.id).map(({ agent, ...request }) => request),
+      attention: approvals.map(a => ({ kind: "approval", agentId: a.agent, id: a.id, taskId: a.taskId,
+        title: multiple ? "读取观测文件" : scene === "超长命令" ? "读取全部站点记录" : "读取" + a.detail.slice(4) })),
+      tasks: task ? [task] : [], memories: [], routines: [], receivedFiles: [], activity: "", error: problem(selected.id), piSession: selected.id === main ? session : "",
+      runningSessionCount: Number(task?.status === "running"), approvalSessionCount: new Set(approvals.map(a => a.agent)).size,
       queuedSessionCount: Number(messages.some(m => m.status === "queued")),
       settings: { kernel: selected.kernel, duty: selected.duty, name: selected.name, workspace: "", acpCommand: "",
         acpName: "", acpArgs: [], acpModel: "", piPath: "", codexPath: "", codexModel: "", thinkingEffort: "", provider: "", model: "" },
@@ -109,11 +129,44 @@ export function createSimulation(scene: string, names = { main: "小满", helper
     chats[id] = [...chats[id], message(newId(), "assistant", text)];
     sequence++;
   }
+  function decide(id: string, request: string, accept: boolean, scoped = false) {
+    const item = approvals.find(a => a.agent === id && a.id === request);
+    if (offline || !item || (scoped && !item.options.includes("acceptForSession"))) throw new Error("无法处理这项审批。");
+    approvals = approvals.filter(a => a !== item);
+    if (task) task = { ...task, status: accept ? "running" : "cancelled" };
+    respond(id, scoped ? "仅在本会话允许读取。" : accept ? (task ? "已获批准，正在汇总水温记录。" : "已批准本次读取。") : "你已拒绝这次请求，未读取文件。");
+  }
   return {
     newId,
-    channelSetEnabled: unsupported, channelRead: unsupported, channelSend: unsupported,
+    traceInteraction() {},
+    async interactionLog() { return JSON.stringify({ enabled: false, missed: 0, rows: [] }); },
+    async channelSetEnabled(enabled) { channelEnabled = enabled; sequence++; },
+    async channelRead() { return channelState(); },
+    async channelSend(request, text, quote, visible) {
+      if (!channelEnabled || !text.trim()) return unsupported();
+      if (entries.some(m => m.role === "user" && m.id === request)) return channelState();
+      const source = entries.find(m => m.id === quote);
+      if (quote && (!source || !visible)) throw new Error("引用的频道消息不存在");
+      const question = source ?? entries.find(m => m.status === "pending");
+      if (question?.status === "pending") {
+        question.status = "answered";
+        question.answer = text;
+      }
+      entries.push({
+        id: request, role: "user", agent_id: "", text, created_at: new Date().toISOString(),
+        question_id: "", status: "sent", options: [], answer: "", reply_to: quote,
+        deliveries: [{ agent_id: question?.agent_id || mainAgentId, text, status: "delivered" }],
+      });
+      sequence++;
+      return channelState();
+    },
     async start() { offline = false; },
-    recoverSession: unsupported,
+    async recoverSession(id, expected, fresh) {
+      if (!problem(id) || expected !== session) throw new Error("会话不存在或已切换");
+      if (!fresh) throw new Error(problem(id));
+      session = newId();
+      sequence++;
+    },
     async reconnect() { offline = false; },
     async snapshot(id) {
       if (offline) throw new Error("后台连接已断开");
@@ -129,13 +182,8 @@ export function createSimulation(scene: string, names = { main: "小满", helper
     flushDraftsSync() {},
     async setDefaultAgentPermission(mode) { defaultAgentPermission = mode; sequence++; },
     async setPermission(id, mode) { permissions.set(id, mode); sequence++; },
-    approveForSession: unsupported,
-    async approve(id, request, accept) {
-      if (offline || id !== owner || !approvals.some(a => a.id === request)) throw new Error("无法处理这项审批。");
-      approvals = approvals.filter(a => a.id !== request);
-      if (task) task = { ...task, status: accept ? "running" : "cancelled" };
-      respond(id, accept ? (task ? "已获批准，正在汇总水温记录。" : "已批准本次读取。") : "你已拒绝这次请求，未读取文件。");
-    },
+    async approveForSession(id, request) { decide(id, request, true, true); },
+    async approve(id, request, accept) { decide(id, request, accept); },
     async send(id, key, text, replyTo) {
       if (offline) throw new Error("后台连接已断开");
       chats[id] = [...chats[id], { ...message(key, "user", text, "sent"), replyTo }];
@@ -176,7 +224,13 @@ export function createSimulation(scene: string, names = { main: "小满", helper
     engineMetadata: unsupported, setEngineEnabled: unsupported,
     debugEvents: unsupported, diagnoseLocalEngine: unsupported, saveLocalEngine: unsupported,
     switchEngine: unsupported, connectAgent: unsupported, completeSetup: unsupported,
-    resumeGuidance: unsupported, changeSchedule: unsupported, createAssistant: unsupported,
+    async resumeGuidance(id, key) {
+      const pending = chats[id].find(m => m.id === key && ["not_sent", "paused"].includes(m.status));
+      if (!pending) return unsupported();
+      chats[id] = chats[id].map(m => m === pending ? { ...m, status: "sent", statusDetail: "" } : m);
+      respond(id, summary);
+    },
+    changeSchedule: unsupported, createAssistant: unsupported,
     async renameAgent(id, name, mascot, tint) {
       const target = agent(id);
       name = name.trim();
@@ -192,7 +246,7 @@ export function createSimulation(scene: string, names = { main: "小满", helper
     async deleteAgent(id) {
       const target = agent(id);
       if (id === mainAgentId) throw new Error("请先更换主 Agent");
-      if (id === owner && approvals.length) throw new Error("请先处理待审批事项");
+      if (approvals.some(a => a.agent === id) || entries.some(m => m.agent_id === id && m.status === "pending")) throw new Error("请先处理待审批事项");
       if (chats[id].some(m => ["queued", "streaming"].includes(m.status))
         || (task && !["completed", "failed", "cancelled"].includes(task.status))) {
         throw new Error("请先处理未完成的工作");

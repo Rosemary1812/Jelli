@@ -1,3 +1,4 @@
+import type { TracePress } from "./interaction";
 import { ActionTip, keys } from "./Shortcuts";
 import { createApprovalQueue } from "./approval";
 import { ApprovalQueue } from "./ApprovalCard";
@@ -11,6 +12,7 @@ import { c, row } from "./palette";
 import type { Mascot } from "./sea-mascots";
 
 type Props = {
+  press: TracePress;
   channel: ReturnType<typeof createChannel>; width: number; fontSize: number; narrow: boolean;
   toggleRoster: () => void; name: (id: string) => string | undefined; mascot: (id: string) => Mascot; photo?: (id: string) => string | undefined;
   tint: (id: string) => string; participants: string[]; composition: (active: boolean) => void;
@@ -45,21 +47,21 @@ export function Channel(p: Props) {
         <If when={source()}>{original => <Text style={{ color: c.muted, fontSize: 13, numberOfLines: 2, paddingHorizontal: 10 }}>↳ {original().text}</Text>}</If>
         <View style={{ ...row, justifyContent: mine() ? "flex-end" : "flex-start", width: "100%", gap: 4 }}>
           <View style={bubbleStyle(mine())}><BubbleBody user={mine()} text={m().text} streaming={false} size={p.fontSize} /></View>
-          <If when={!mine()}><Button testID={`channel-reply-${m().id}`} accessibilityLabel={t("引用频道消息", "Quote channel message")} onPress={() => quote(m())}
+          <If when={!mine()}><Button testID={`channel-reply-${m().id}`} accessibilityLabel={t("引用频道消息", "Quote channel message")} onPress={() => p.press("channel", () => quote(m()))}
             style={{ opacity: hover() ? 1 : 0, padding: 6, borderRadius: 14 }} hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ opacity: 1, backgroundColor: c.bubble }}>
             <Text style={{ fontSize: 16, color: c.muted }}>↩</Text>
           </Button></If>
         </View>
         <If when={m().status === "pending" && m().options?.length && !ch.draft().text}>
           <View style={{ ...row, flexWrap: "wrap", opacity: hover() ? 1 : 0, gap: 3 }}>
-            <Each of={m().options}>{option => <Button accessibilityLabel={option()} onPress={() => quote(m(), option())} style={{ paddingHorizontal: 9, paddingVertical: 3, borderRadius: 13 }} hoverStyle={{ backgroundColor: c.bubble }}>
+            <Each of={m().options}>{option => <Button accessibilityLabel={option()} onPress={() => p.press("channel", () => quote(m(), option()))} style={{ paddingHorizontal: 9, paddingVertical: 3, borderRadius: 13 }} hoverStyle={{ backgroundColor: c.bubble }}>
               <Text style={{ fontSize: 13, color: c.muted }}>{option()}</Text>
             </Button>}</Each>
           </View>
         </If>
         <If when={m().question_id && m().status !== "pending"}><Text style={{ paddingLeft: 12, fontSize: 12, color: c.muted, numberOfLines: 2 }}>{m().answer ? "✓ " + m().answer : label(m().status)}</Text></If>
         <If when={m().deliveries?.length}>
-          <Button testID={`channel-details-${m().id}`} onPress={() => details.set(!details())} style={{ paddingHorizontal: 10 }}>
+          <Button testID={`channel-details-${m().id}`} onPress={() => p.press("channel", () => details.set(!details()))} style={{ paddingHorizontal: 10 }}>
             <Text style={{ fontSize: 12, color: c.muted, numberOfLines: 1 }}>{m().deliveries.map(d => name(d.agent_id)).join(t("、", ", "))} {details() ? "⌃" : "⌄"}</Text>
           </Button>
           <If when={details()}><Each of={m().deliveries}>{d => <Text style={{ fontSize: 13, lineHeight: 19, color: c.muted }}>{name(d().agent_id)} · {label(d().status)}　{d().text}</Text>}</Each></If>
@@ -84,21 +86,21 @@ export function Channel(p: Props) {
     </If>
     <View style={{ alignSelf: "center", width: "100%", maxWidth: p.width, paddingHorizontal: 20, paddingBottom: 18, gap: 6 }}>
       <ApprovalQueue queue={approvals()} width={p.width} disabled={ch.deciding()}
-        decide={(id, choice) => {
+        decide={(id, choice) => p.press("approval", () => {
           const first = approvals().first;
           if (first?.id === id && choice !== "session") void ch.decide(first, choice === "once");
-        }} />
+        })} />
       <If when={ch.error() || (ch.state()?.busy && !ch.state()?.approvals?.length)}><Text style={{ fontSize: 13, color: c.muted, paddingHorizontal: 12, numberOfLines: 3 }}>{localizeError(ch.error()) || t("正在协调…", "Coordinating…")}</Text></If>
       <If when={ch.draft().quote}><View style={{ ...row, paddingHorizontal: 12 }}>
         <Text style={{ flex: 1, color: c.muted, fontSize: 13, numberOfLines: 2 }}>↳ {ch.byId().get(ch.draft().quote)?.text ?? t("原消息不可用", "Original message unavailable")}</Text>
-        <Button accessibilityLabel={t("取消引用", "Remove quote")} onPress={() => ch.edit(ch.draft().text, "")}><Text style={{ color: c.muted, fontSize: 18 }}>×</Text></Button>
+        <Button accessibilityLabel={t("取消引用", "Remove quote")} onPress={() => p.press("channel", () => ch.edit(ch.draft().text, ""))}><Text style={{ color: c.muted, fontSize: 18 }}>×</Text></Button>
       </View></If>
       <View style={{ ...row, gap: 4, padding: 7, paddingLeft: 16, borderWidth: 1, borderColor: c.line, borderRadius: 27, backgroundColor: c.card, alignItems: "flex-end" }}>
         <Input ref={ref => { input = ref; }} autoFocus accessibilityLabel={t("在请示频道发消息", "Message the requests channel")} testID="channel-composer"
           value={ch.draft().text} onChange={e => ch.edit(e.value)} placeholder={t("发消息…", "Message…")} onCompositionChange={e => p.composition(e.composing)}
           multiline submitBehavior="submit" onSubmit={() => { void ch.send(); }} onContentSizeChange={e => height.set(Math.max(22, Math.min(132, e.size.height)))}
           style={{ flex: 1, height: Math.max(height(), p.fontSize + 6) + 10, paddingHorizontal: 4, paddingVertical: 5, fontSize: p.fontSize, lineHeight: p.fontSize + 6, color: c.text, placeholderColor: c.muted }} />
-        <Button testID="channel-send" tooltip={<ActionTip label={t("发送到请示频道", "Send to requests channel")} shortcut={keys.send} showNewline />} accessibilityLabel={t("发送到请示频道", "Send to requests channel")} disabled={!ch.state() || ch.sending() || !ch.draft().text.trim()} onPress={() => { void ch.send(); }}
+        <Button testID="channel-send" tooltip={<ActionTip label={t("发送到请示频道", "Send to requests channel")} shortcut={keys.send} showNewline />} accessibilityLabel={t("发送到请示频道", "Send to requests channel")} disabled={!ch.state() || ch.sending() || !ch.draft().text.trim()} onPress={() => p.press("channel", () => { void ch.send(); })}
           style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: c.accent, opacity: !ch.state() || ch.sending() || !ch.draft().text.trim() ? 0.35 : 1, justifyContent: "center", alignItems: "center" }}>
           <Text style={{ fontSize: 20, color: c.onAccent }}>↑</Text>
         </Button>
