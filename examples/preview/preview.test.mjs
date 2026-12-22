@@ -97,7 +97,7 @@ test("workspace, settings and onboarding", async (t) => {
   for (const [key, text] of Object.entries({
     engines: "Claude Code",
     shortcuts: "↩",
-    about: "Jelli · 水母",
+    about: "A personal workspace for local AI agents.",
     general: "聊天字号",
   })) {
     await press(id(settings, "settings-tab-" + key));

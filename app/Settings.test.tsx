@@ -54,7 +54,7 @@ for (const scheme of ["light", "dark"] satisfies ("light" | "dark")[]) {
       expect(app.shows(`id:app-settings >> ${label}`)).toBe(true);
     }
     await app.press("关于");
-    await app.waitFor("Jelli · 水母");
+    await app.waitFor("A personal workspace for local AI agents.");
     await app.press("本机引擎");
     await app.waitFor("扫描中…", { state: "gone" });
     await app.press("id:engine-add");
