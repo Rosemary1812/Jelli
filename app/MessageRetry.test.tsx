@@ -1,10 +1,17 @@
 import { expect, open, test } from "nsh/test";
+import { language } from "./i18n";
 import { failureLabel } from "./MessageRetry";
 
 test("retry labels distinguish a writer conflict from a disconnected network", () => {
-  expect(failureLabel("thread 123 already has an active writer")).toBe("对话已在别处打开，请先在那里关闭");
-  expect(failureLabel("ENETUNREACH")).toBe("网络中断，消息未发出");
-  expect(failureLabel("thread foo unexpected error")).toBe("消息未发出");
+  const original = language();
+  language.set("zh-CN");
+  try {
+    expect(failureLabel("thread 123 already has an active writer")).toBe("对话已在别处打开，请先在那里关闭");
+    expect(failureLabel("ENETUNREACH")).toBe("网络中断，消息未发出");
+    expect(failureLabel("thread foo unexpected error")).toBe("消息未发出");
+  } finally {
+    language.set(original);
+  }
 });
 
 // tests/acp.py --retry-ui restores the missing engine before the retry.

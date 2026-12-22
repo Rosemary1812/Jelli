@@ -1,7 +1,11 @@
+mod diagnostics;
+#[cfg(target_os = "macos")]
+mod interaction_macos;
+use diagnostics::request;
 mod drafts;
 use drafts::DRAFTS;
 use nsh_core::prelude::*;
-use jelli::{EngineModel, LocalEngine, Settings, Snapshot, UsageRow, request};
+use jelli::{EngineModel, LocalEngine, Settings, Snapshot, UsageRow};
 use serde_json::{Value, json};
 async fn call(method: &'static str, args: Value) -> Result<(), String> {
     blocking(move || request(method, args).map(|_| ()))
@@ -33,6 +37,8 @@ impl Jelli {
     /// Start the bundled coordinator when the native app is opened directly.
     pub async fn start() -> Result<(), String> {
         blocking(|| {
+            diagnostics::start();
+            diagnostics::record("launch", "desktop", 0);
             let executable = std::env::current_exe().map_err(|e| e.to_string())?;
             let bin = executable.parent().ok_or("找不到客户端目录")?;
             let daemon = bin.join("jelli-daemon");
@@ -55,6 +61,14 @@ impl Jelli {
                 .env("JELLI_EXTENSION", resources.join("extensions/coordinator.mjs"));
             ensure(command)
         }).await.map_err(|e| e.to_string())?
+    }
+    /// Record a whitelisted UI milestone without waiting for disk or the daemon.
+    pub fn trace_interaction(stage: String, detail: String, ms: u32) {
+        diagnostics::interaction(&stage, &detail, ms);
+    }
+    /// Inspect local responsiveness even when the daemon is unavailable.
+    pub async fn interaction_log(action: String) -> Result<String, String> {
+        blocking(move || diagnostics::log(action)).await.map_err(|e| e.to_string())?
     }
     pub async fn debug_events(action: String) -> Result<String, String> {
         blocking(move || request("debug_events", json!({"action":action})).map(|v| v.to_string()))

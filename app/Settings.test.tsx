@@ -1,5 +1,32 @@
 import { expect, open, test } from "nsh/test";
 
+test("settings stay centered at the same height across sections and fit short windows", async () => {
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, colorScheme: "light", reducedMotion: true });
+  await app.waitFor("id:agent-roster");
+  await app.press("设置");
+  await app.waitFor("id:app-settings");
+  // Dialog's own testID covers the backdrop. Measure the two panels inside it.
+  const dialog = () => {
+    const nav = app.layout("id:settings-navigation")!;
+    const body = app.layout("id:settings-body")!;
+    return { x: nav.x, y: nav.y, width: body.x + body.width - nav.x, height: body.y + body.height - nav.y };
+  };
+  for (const [width, height, expectedHeight] of [[1000, 780, 640], [560, 520, 492]]) {
+    await app.setViewport(width, height);
+    const initial = dialog();
+    expect(initial.height).toBe(expectedHeight);
+    expect(initial.y).toBe((height - expectedHeight) / 2);
+    expect(initial.x).toBe((width - initial.width) / 2);
+    for (const section of ["engines", "shortcuts", "experiments", "about", "general"]) {
+      const tab = `id:settings-tab-${section}`;
+      await app.press(tab);
+      await app.waitUntil(() => app.viewStyle(tab)?.backgroundColor === "#ffffffff");
+      expect(app.viewStyle(tab)?.boxShadow).toBeUndefined();
+      expect(dialog()).toEqual(initial);
+    }
+  }
+});
+
 for (const scheme of ["light", "dark"] satisfies ("light" | "dark")[]) {
   test(`${scheme}: settings and appearance survive reopening`, async () => {
     const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, colorScheme: scheme, reducedMotion: true });
@@ -9,12 +36,15 @@ for (const scheme of ["light", "dark"] satisfies ("light" | "dark")[]) {
     await app.waitFor("id:app-settings");
     const lift = scheme === "dark" ? "#424242ff" : "#ffffffff";
     await app.waitUntil(() => app.viewStyle("id:settings-tab-general")?.backgroundColor === lift);
-    await app.waitUntil(() => app.viewStyle("id:chat-font-16")?.backgroundColor === lift);
+    await app.waitFor("id:chat-font >> 标准");
+    await app.press("id:appearance");
     await app.press("深色");
     await app.waitUntil(() => app.storage().appearance === "dark");
     await app.waitUntil(() => app.viewStyle("id:agent-roster")?.backgroundColor === "#202020ff");
-    await app.press("大字号");
+    await app.press("id:chat-font");
+    await app.press("大");
     await app.waitUntil(() => app.storage().chatFontSize === "19");
+    await app.press("id:chat-mode");
     await app.press("排队发送");
     await app.waitUntil(() => app.storage().chatSendMode === "queue");
     await app.press("快捷键");
@@ -48,11 +78,12 @@ for (const scheme of ["light", "dark"] satisfies ("light" | "dark")[]) {
     await next.waitUntil(() => next.viewStyle("id:agent-roster")?.backgroundColor === "#202020ff");
     await next.press("设置");
     await next.waitFor("id:app-settings");
-    await next.waitUntil(() => next.viewStyle("id:chat-mode-queue")?.backgroundColor === "#424242ff");
+    await next.waitFor("id:chat-mode >> 排队发送");
+    await next.press("id:chat-mode");
     await next.press("立即引导");
     await next.waitUntil(() => next.storage().chatSendMode === "steer");
     expect(next.storage().appearance).toBe("dark");
     expect(next.storage().chatFontSize).toBe("19");
-    await next.waitUntil(() => next.viewStyle("id:chat-font-19")?.backgroundColor === "#424242ff");
+    await next.waitFor("id:chat-font >> 大");
   });
 }

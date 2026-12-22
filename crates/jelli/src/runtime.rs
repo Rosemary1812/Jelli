@@ -31,10 +31,13 @@ impl Drop for Process {
 }
 impl Process {
     fn send(&mut self, msg: Value) -> Result<(), String> {
+        self.write_message(msg).map_err(|e| e.to_string())
+    }
+
+    fn write_message(&mut self, msg: Value) -> std::io::Result<()> {
         let stdin = self.stdin.as_mut().unwrap();
         writeln!(stdin, "{msg}")
             .and_then(|_| stdin.flush())
-            .map_err(|e| e.to_string())
     }
 }
 fn repo() -> PathBuf {
@@ -422,7 +425,13 @@ fn run_turn(
                     ready = false;
                     if resumable {
                         continuing = true;
-                        p.send(json!({"id":"stop","type":"abort"}))?;
+                        // The adapter may have settled while we persisted the approval.
+                        // Drain its final events. EOF without agent_settled still fails below.
+                        if let Err(e) = p.write_message(json!({"id":"stop","type":"abort"}))
+                            && e.kind() != std::io::ErrorKind::BrokenPipe
+                        {
+                            return Err(e.to_string());
+                        }
                         deadline = Some(Instant::now() + Duration::from_secs(12));
                     }
                 }

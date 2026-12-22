@@ -31,9 +31,13 @@ test("switch engines, save a model and its effort, then cancel a draft change", 
   await app.press("id:engine-choice-codex");
   await app.waitFor("id:engine-dialog >> Reasoner");
   await app.press("id:engine-model-0");
-  await app.waitFor("id:engine-effort");
-  await app.press("id:engine-effort");
-  await app.press("高");
+  await app.waitFor("id:engine-effort >> 默认");
+  await app.dragAndHold("label:思考强度，默认", { x: 350, y: 0 });
+  try {
+    await app.waitFor("id:engine-effort >> 高");
+  } finally {
+    await app.drop();
+  }
   await app.waitFor("id:engine-effort >> 高");
   await app.drag("label:思考强度，高", { x: -350, y: 0 });
   await app.waitFor("id:engine-effort >> 默认");
@@ -55,8 +59,17 @@ test("manage installed engines without erasing a successful test on rescan", asy
   await app.press("设置");
   await app.press("本机引擎");
   await app.waitFor("id:engine-row-pi");
+  expect(app.shows("id:engine-test")).toBe(false);
+  await app.press("id:engine-row-codex");
+  await app.waitFor("id:engine-codex >> id:engine-test");
+  await app.press("id:engine-row-pi");
+  await app.waitFor("id:engine-pi >> id:engine-test");
+  expect(app.shows("id:engine-codex >> id:engine-test")).toBe(false);
+  await app.press("id:engine-row-pi");
+  await app.waitFor("id:engine-test", { state: "gone" });
   await app.press("id:engine-toggle-pi");
   await app.waitFor("id:engine-row-pi >> 已停用");
+  expect(app.shows("启动配置")).toBe(false);
   await app.press("关闭应用设置");
   await app.press("设置");
   await app.press("本机引擎");

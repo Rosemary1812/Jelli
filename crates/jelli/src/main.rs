@@ -1366,6 +1366,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app.wake_pending();
     routines::start(app.clone());
     for mut req in server.incoming_requests() {
+        let started = std::time::Instant::now();
+        let respond = move |req, result| respond_timed(req, result, started.elapsed());
         let auth = req
             .headers()
             .iter()
@@ -1435,13 +1437,14 @@ fn read_rpc(req: &mut tiny_http::Request) -> Result<Value, String> {
     serde_json::from_slice(&body).map_err(|e| e.to_string())
 }
 
-fn respond(req: tiny_http::Request, result: Result<Value, String>) {
+fn respond_timed(req: tiny_http::Request, result: Result<Value, String>, elapsed: std::time::Duration) {
     let response = match result {
         Ok(v) => json!({"result":v}),
         Err(e) => json!({"error":e}),
     };
     let _ = req.respond(
         Response::from_string(response.to_string())
+            .with_header(Header::from_bytes("X-Jelli-Handler-Ms", elapsed.as_millis().to_string()).unwrap())
             .with_header(Header::from_bytes("Content-Type", "application/json").unwrap()),
     );
 }
