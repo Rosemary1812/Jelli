@@ -386,8 +386,8 @@ pub struct Endpoint {
     pub address: String,
     pub token: String,
 }
-// Replace protocol 20 daemons so legacy workspaces also use the Jelli engine and login helpers.
-pub const DAEMON_PROTOCOL: u64 = 21;
+// Earlier daemons cannot isolate OpenAI API credentials from Pi defaults.
+pub const DAEMON_PROTOCOL: u64 = 23;
 
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]

@@ -312,6 +312,7 @@ mod tests {
         App {
             changes: Default::default(),
             catalogs: Default::default(),
+            installs: Default::default(),
             scheduler: mpsc::sync_channel(1).0,
             db: Arc::new(Mutex::new(Database {
                 conn,

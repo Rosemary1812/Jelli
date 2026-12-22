@@ -1,15 +1,18 @@
 import { t, localizeError } from "./i18n";
-import { cleanup, computed, Scroll, signal, Text, View } from "nsh";
+import { Canvas, Path2D, cleanup, computed, Scroll, signal, Text, View } from "nsh";
 import { AgentMark } from "./AgentMark";
 import { Button } from "nsh/base";
 import type { Jelli } from "jelli/native";
 import { c, row } from "./palette";
 import { Note, SettingButton, SettingField, SettingSwitch } from "./SettingsControls";
+import { ActionTip } from "./Shortcuts";
+import { engineInstalls, InstallRing } from "./EngineInstall";
+import { OpenAiSettings } from "./OpenAiSettings";
 
 type LocalEngine = Awaited<ReturnType<typeof Jelli.localEngines>>[number];
 type Diagnosis = { kind: "running" } | { kind: "success" } | { kind: "failed"; reason: string };
 type Metadata = Awaited<ReturnType<typeof Jelli.engineMetadata>>;
-type Page = { kind: "list" } | { kind: "add" } | { kind: "edit"; engine?: LocalEngine };
+type Page = { kind: "list" } | { kind: "edit"; engine?: LocalEngine };
 
 function EngineForm(p: { client: typeof Jelli; engine?: LocalEngine; cancel: () => void; saved: (id: string) => void }) {
   const name = signal(p.engine?.name ?? ""), command = signal(p.engine?.command ?? "");
@@ -42,7 +45,7 @@ function EngineForm(p: { client: typeof Jelli; engine?: LocalEngine; cancel: () 
   </Scroll>;
 }
 
-export function LocalEngines(p: { client: typeof Jelli }) {
+export function LocalEngines(p: { client: typeof Jelli; initialEngine?: string; close: () => void }) {
   const engines = signal<LocalEngine[]>([]), page = signal<Page>({ kind: "list" });
   const openId = signal(""), error = signal("");
   const scanning = signal(false), changing = signal(""), metadata = signal<Record<string, Metadata>>({});
@@ -50,7 +53,10 @@ export function LocalEngines(p: { client: typeof Jelli }) {
   const busy = () => scanning() || !!changing();
   const visible = computed(() => engines().filter(e => e.detected || e.kernel === "custom"));
   const edited = () => { const current = page(); return current.kind === "edit" ? current.engine : undefined; };
-  let active = true;
+  let active = true, rescanPending = false;
+  function flushScan() {
+    if (!busy() && rescanPending) { rescanPending = false; void scan(); }
+  }
   cleanup(() => { active = false; });
 
   function current(engine: LocalEngine) {
@@ -71,7 +77,7 @@ export function LocalEngines(p: { client: typeof Jelli }) {
     }
   }
   async function scan(focus = "") {
-    if (busy()) return;
+    if (busy()) { rescanPending = true; return; }
     scanning.set(true); error.set("");
     try {
       const next = await p.client.localEngines();
@@ -85,10 +91,10 @@ export function LocalEngines(p: { client: typeof Jelli }) {
       diagnoses.set(results);
       metadata.set({});
       engines.set(next);
-      if (focus || !visible().some(engine => engine.id === openId())) openId.set(focus);
+      if (focus || !next.some(engine => engine.id === openId())) openId.set(focus);
       for (const engine of next) void readMetadata(engine);
     } catch (e) { if (active) error.set(String(e)); }
-    finally { if (active) scanning.set(false); }
+    finally { if (active) { scanning.set(false); flushScan(); } }
   }
   async function toggle(engine: LocalEngine, enabled: boolean) {
     if (busy()) return;
@@ -103,7 +109,7 @@ export function LocalEngines(p: { client: typeof Jelli }) {
       diagnoses.set(results);
       if (enabled) void readMetadata(updated);
     } catch (e) { if (active) error.set(String(e)); }
-    finally { if (active) changing.set(""); }
+    finally { if (active) { changing.set(""); flushScan(); } }
   }
   async function diagnose(engine: LocalEngine) {
     if (busy() || !engine.enabled || diagnoses()[engine.id]?.kind === "running") return;
@@ -134,35 +140,71 @@ export function LocalEngines(p: { client: typeof Jelli }) {
   function warning(engine: LocalEngine) {
     return engine.enabled && (!engine.detected || diagnoses()[engine.id]?.kind === "failed" || metadata()[engine.id]?.auth === "required");
   }
-  function Title(p: { item: LocalEngine }) {
-    return <View style={row}>
-      <Text style={{ color: c.text, fontSize: 14, fontWeight: "500", flexShrink: 1, numberOfLines: 1 }}>{p.item.name}</Text>
-      <If when={metadata()[p.item.id]?.version}>{version =>
-        <Text style={{ color: c.muted, fontSize: 12, maxWidth: "45%", numberOfLines: 1 }}>{"v" + version().replace(/^v/i, "")}</Text>}
-      </If>
-    </View>;
-  }
-  function EngineRow(p: { item: LocalEngine }) {
-    const chosen = () => openId() === p.item.id;
-    return <View testID={"engine-" + p.item.id} style={{ borderBottomWidth: 1, borderColor: c.line }}>
-      <View style={{ ...row, paddingRight: 13 }}>
-        <Button testID={"engine-row-" + p.item.id} accessibilityLabel={t(`查看 ${p.item.name}`, `View ${p.item.name}`)}
-          selected={chosen()} onPress={() => openId.set(chosen() ? "" : p.item.id)} hoverStyle={{ backgroundColor: c.sidebar }}
-          style={{ ...row, flex: 1, alignItems: "flex-start", paddingHorizontal: 15, paddingVertical: 12, gap: 12 }}>
-          <AgentMark engine={p.item.kernel} size={18} />
-          <View style={{ flex: 1, gap: 4 }}>
-            <Title item={p.item} />
-            <View style={{ ...row, gap: 5 }}>
-              <If when={warning(p.item)}><View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: "#e45245" }} /></If>
-              <Text style={{ color: c.muted, fontSize: 12, flex: 1, numberOfLines: 1 }}>{status(p.item)}</Text>
-            </View>
-          </View>
-          <Text style={{ color: c.muted, alignSelf: "center", fontSize: 16 }}>{chosen() ? "⌄" : "›"}</Text>
+  const client = p.client, adding = signal(true);
+  const installs = engineInstalls(client, () => { void scan(); }, error.set);
+  const available = computed(() => engines().filter(e => !e.detected && e.kernel !== "custom"));
+
+  function EngineRow(p: { item: LocalEngine; available?: boolean }) {
+    const id = () => p.item.id;
+    const chosen = () => openId() === id();
+    const expand = () => openId.set(chosen() ? "" : id());
+    const installing = () => installs.busy(id());
+    const failed = () => installs.failure(id());
+    const command = () => installs.commands()[id()];
+    const connected = () => p.item.enabled && !warning(p.item) &&
+      (diagnoses()[id()]?.kind === "success" || metadata()[id()]?.auth === "authenticated");
+    const connect = () => !p.available && p.item.enabled && p.item.detected && !connected();
+    const action = () => installing() ? t("取消安装", "Cancel installation") :
+      failed() ? t("重试", "Retry") : t("安装", "Install");
+    return <View testID={"engine-" + id()}>
+      <View hoverStyle={{ backgroundColor: c.sidebar }} style={{ ...row, borderRadius: 9, paddingRight: 6 }}>
+        <Button testID={"engine-row-" + id()} accessibilityLabel={t(`查看 ${p.item.name}`, `View ${p.item.name}`)}
+          selected={chosen()} onPress={expand} style={{ ...row, flex: 1, height: 65, paddingLeft: 6, gap: 12 }}>
+          <AgentMark engine={p.item.kernel} size={22} />
+          <Text style={{ color: c.text, fontSize: 14, fontWeight: "600", flexShrink: 1, numberOfLines: 1 }}>{p.item.name}</Text>
+          <If when={!p.available}>
+            <If when={connected()}><View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: "#33a873" }} /></If>
+            <Text style={{ flex: 1, color: c.muted, fontSize: 12, numberOfLines: 1 }}>{status(p.item)}</Text>
+          </If>
+          <If when={p.available}><View style={{ flex: 1 }} /></If>
+          <If when={p.available ? !command() : !connect()}>
+            <Text style={{ color: c.muted, fontSize: 17, paddingRight: 6 }}>{chosen() ? "⌄" : "›"}</Text>
+          </If>
         </Button>
-        <SettingSwitch id={"engine-toggle-" + p.item.id} label={t(`启用 ${p.item.name}`, `Enable ${p.item.name}`)}
-          checked={p.item.enabled} disabled={busy() || diagnoses()[p.item.id]?.kind === "running"} change={value => { void toggle(p.item, value); }} />
+        <If when={connect()}>
+          <Button testID={"engine-connect-" + id()} accessibilityLabel={t(`连接 ${p.item.name}`, `Connect ${p.item.name}`)}
+            disabled={busy() || diagnoses()[id()]?.kind === "running"} onPress={() => { openId.set(id()); void diagnose(p.item); }}
+            style={{ backgroundColor: c.accent, borderRadius: 8, paddingHorizontal: 18, paddingVertical: 7 }}
+            hoverStyle={{ backgroundColor: c.accentHover }}>
+            <Text style={{ color: c.onAccent, fontSize: 13, fontWeight: "500" }}>{t("连接", "Connect")}</Text>
+          </Button>
+        </If>
+        <If when={p.available && command()}>
+          <Button testID={"engine-install-" + id()} accessibilityLabel={action() + " " + p.item.name}
+            tooltip={<ActionTip label={installing() ? t("取消安装", "Cancel installation") : command()} />}
+            disabled={installs.sending()} onPress={() => { void installs.press(id()); }}
+            style={{ borderWidth: 1, borderColor: c.line, borderRadius: 8, minWidth: 62, height: 30, paddingHorizontal: 12,
+              alignItems: "center", justifyContent: "center", backgroundColor: c.card }}
+            hoverStyle={{ backgroundColor: c.bubble }}>
+            <If when={installing()} else={<Text style={{ color: c.text, fontSize: 13, fontWeight: "500" }}>{action()}</Text>}>
+              <View testID={"installing-" + id()}><InstallRing /></View>
+            </If>
+          </Button>
+        </If>
       </View>
-      <If when={chosen()}><Detail item={p.item} /></If>
+      <If when={p.available && (chosen() || failed())}>
+        <View style={{ paddingLeft: 40, gap: 7, paddingBottom: 12 }}>
+          <If when={failed()}><Note error text={failed()} /></If>
+          <If when={command()} else={<Note text={p.item.kernel === "amp"
+            ? t("先安装并登录 Amp，再手动安装第三方适配器 npm install -g amp-acp，完成后重新扫描。", "Install and sign in to Amp, then install the third-party adapter with npm install -g amp-acp and rescan.")
+            : t(`安装 ${p.item.command} 后重新扫描。`, `Install ${p.item.command} and rescan.`)} />}>
+            <Note text={command()} />
+          </If>
+          <If when={chosen() && p.item.kernel === "pi"}><OpenAiSettings client={client} /></If>
+        </View>
+      </If>
+      <If when={!p.available && chosen()}><Detail item={p.item} /></If>
+      <View style={{ marginLeft: 40, height: 1, backgroundColor: c.line }} />
     </View>;
   }
   function Detail(p: { item: LocalEngine }) {
@@ -174,11 +216,15 @@ export function LocalEngines(p: { client: typeof Jelli }) {
           <Text style={{ fontSize: 12, color: c.muted }}>{metadata()[p.item.id]?.account && p.item.enabled && !result() ? t("账户", "Account") : t("连接状态", "Connection status")}</Text>
           <Note text={status(p.item, true)} error={warning(p.item)} />
         </View>
+        <SettingSwitch id={"engine-toggle-" + p.item.id} label={t(`启用 ${p.item.name}`, `Enable ${p.item.name}`)}
+          checked={p.item.enabled} disabled={busy() || result() === "running"} change={value => { void toggle(p.item, value); }} />
         <If when={p.item.enabled && p.item.detected}>
           <SettingButton id="engine-test" label={result() === "failed" ? t("重试", "Retry") : t("测试连接", "Test connection")}
             selected disabled={busy() || result() === "running"} onPress={() => { void diagnose(p.item); }} />
         </If>
       </View>
+      <If when={p.item.kernel === "codex"}><Note text={t("默认使用本机 Codex 登录。", "Uses your local Codex sign-in by default.")} /></If>
+      <If when={p.item.kernel === "pi"}><OpenAiSettings client={client} /></If>
       <View style={{ ...row, justifyContent: "space-between" }}>
         <SettingButton label={t("启动配置", "Launch settings")} text={(expanded() ? "⌄  " : "›  ") + t("启动配置", "Launch settings")}
           onPress={() => expanded.set(!expanded())} />
@@ -186,6 +232,7 @@ export function LocalEngines(p: { client: typeof Jelli }) {
           onPress={() => page.set({ kind: "edit", engine: p.item })} /></If>
       </View>
       <If when={expanded()}>
+        <If when={metadata()[p.item.id]?.version}><Note text={metadata()[p.item.id].version} /></If>
         <Note text={p.item.path || p.item.command} />
         <If when={p.item.args.length > 0}><Note text={t(`启动参数  ${JSON.stringify(p.item.args)}`, `Arguments  ${JSON.stringify(p.item.args)}`)} /></If>
         <If when={p.item.model}><Note text={t(`默认模型  ${p.item.model}`, `Default model  ${p.item.model}`)} /></If>
@@ -193,45 +240,47 @@ export function LocalEngines(p: { client: typeof Jelli }) {
     </View>;
   }
 
+  const refreshIcon = new Path2D("M14 7A6 6 0 0 0 3 5 M14 3V7H10 M2 9A6 6 0 0 0 13 11 M2 13V9H6");
   const list = () => page.set({ kind: "list" });
-  const add = () => page.set({ kind: "add" });
-  void scan();
+  function refresh() { void scan(); void installs.refresh(true); }
+  void scan(p.initialEngine ?? "");
+  void installs.refresh(true);
   return <View style={{ flex: 1, gap: 8 }}>
+    <View style={{ ...row, height: 54 }}>
+      <Text style={{ flex: 1, color: c.text, fontSize: 22, fontWeight: "600" }}>{t("本机引擎", "Local engines")}</Text>
+      <If when={page().kind === "list"}>
+        <Button accessibilityLabel={t("重新扫描", "Rescan")} disabled={busy()} onPress={refresh}
+          tooltip={<ActionTip label={t("重新扫描", "Rescan")} />} hoverStyle={{ backgroundColor: c.bubble }}
+          style={{ padding: 7, borderRadius: 7, opacity: busy() ? 0.5 : 1 }}>
+          <Canvas style={{ width: 16, height: 16 }} draw={ctx => {
+            ctx.strokeStyle = c.muted; ctx.lineWidth = 1.4; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke(refreshIcon);
+          }} />
+        </Button>
+      </If>
+      <SettingButton label={t("关闭应用设置", "Close settings")} text="×" closesPanel onPress={p.close} />
+    </View>
     <If when={error()}><Note text={localizeError(error())} error /></If>
     <If when={page().kind === "list"}>
-      <View style={row}>
-        <Text style={{ color: c.text, fontWeight: "600", fontSize: 15 }}>{t("引擎", "Engines")}</Text>
-        <SettingButton label={t("添加引擎", "Add engine")} text="＋" onPress={add} disabled={busy()} />
-        <View style={{ flex: 1 }} />
-        <SettingButton label={t("重新扫描", "Rescan")} disabled={busy()} text={scanning() ? t("扫描中…", "Scanning…") : t("重新扫描", "Rescan")} onPress={() => { void scan(); }} />
-      </View>
       <Scroll testID="local-engine-list" style={{ flex: 1 }}>
-        <View style={{ borderWidth: 1, borderColor: c.line, borderRadius: 12, overflow: "hidden" }}>
-          <Each of={visible()} key={engine => engine.id}>{engine => <EngineRow item={engine()} />}</Each>
-          <If when={!scanning() && !error() && !visible().length}><View style={{ padding: 15 }}><Note text={t("未发现已安装的引擎。", "No installed engines found.")} /></View></If>
-          <Button testID="engine-add" disabled={busy()} onPress={add} style={{ padding: 14 }} hoverStyle={{ backgroundColor: c.sidebar }}>
-            <Text style={{ color: c.muted, fontSize: 13 }}>{t("＋　添加引擎", "＋  Add engine")}</Text>
-          </Button>
-        </View>
+        <Text style={{ fontSize: 13, color: c.muted, fontWeight: "600", paddingVertical: 12 }}>{t("已安装", "Installed")}</Text>
+        <Each of={visible()} key={engine => engine.id}>{engine => <EngineRow item={engine()} />}</Each>
+        <If when={!scanning() && !error() && !visible().length}><Note text={t("未发现已安装的引擎。", "No installed engines found.")} /></If>
+        <Button testID="engine-add" accessibilityLabel={t("添加引擎", "Add engine")} onPress={() => adding.set(!adding())}
+          style={{ ...row, marginTop: 14, height: 40, alignSelf: "flex-start" }}>
+          <Text style={{ fontSize: 13, color: c.muted, fontWeight: "600" }}>{t("添加引擎", "Add engine")}</Text>
+          <Text style={{ fontSize: 14, color: c.muted }}>{adding() ? "⌄" : "›"}</Text>
+        </Button>
+        <If when={adding()}>
+          <Each of={available()} key={engine => engine.id}>{engine => <EngineRow available item={engine()} />}</Each>
+        </If>
       </Scroll>
-      <Text style={{ fontSize: 12, color: c.muted }}>{t("所有 Agent 共享这些设置。停用不会中断正在运行的任务。", "Shared by all agents. Disabling an engine won't interrupt running tasks.")}</Text>
+      <Button testID="engine-custom" accessibilityLabel={t("添加自定义 ACP 引擎", "Add custom ACP engine")} disabled={busy()}
+        onPress={() => page.set({ kind: "edit" })} style={{ paddingVertical: 10, alignSelf: "flex-start", borderRadius: 7 }}
+        hoverStyle={{ backgroundColor: c.sidebar }}>
+        <Text style={{ color: c.muted, fontSize: 13 }}>{t("＋  自定义引擎", "＋  Custom engine")}</Text>
+      </Button>
     </If>
-    <If when={page().kind === "add"}>
-      <View style={{ alignItems: "flex-start" }}><SettingButton label={t("返回引擎列表", "Back to engines")} text={t("‹ 本机引擎", "‹ Local engines")} onPress={list} /></View>
-      <Scroll style={{ flex: 1 }} contentStyle={{ gap: 10 }}>
-        <View style={{ alignItems: "flex-start" }}><SettingButton label={t("添加自定义 ACP 引擎", "Add custom ACP engine")} selected onPress={() => page.set({ kind: "edit" })} /></View>
-        <Each of={visible().filter(e => !e.enabled)} key={e => e.id}>{e =>
-          <View style={row}><AgentMark engine={e().kernel} size={18} /><Text style={{ flex: 1, color: c.text }}>{e().name}</Text>
-            <SettingButton label={t("启用", "Enable")} disabled={busy()} onPress={() => { void toggle(e(), true); list(); openId.set(e().id); }} /></View>}
-        </Each>
-        <Note text={t("安装以下程序后，返回列表重新扫描即可添加。", "Install a tool below, then rescan to add it.")} />
-        <Each of={engines().filter(e => !e.detected && e.kernel !== "custom")} key={e => e.id}>{e =>
-          <View style={{ ...row, paddingVertical: 7 }}><AgentMark engine={e().kernel} size={18} />
-            <Text style={{ flex: 1, color: c.text, fontSize: 14 }}>{e().name}</Text><Note text={e().command} /></View>}
-        </Each>
-      </Scroll>
-    </If>
-    <If when={page().kind === "edit"}><EngineForm client={p.client} engine={edited()} cancel={() => edited() ? list() : add()}
+    <If when={page().kind === "edit"}><EngineForm client={p.client} engine={edited()} cancel={list}
       saved={id => { list(); void scan(id); }} /></If>
   </View>;
 }

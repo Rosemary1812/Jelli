@@ -5,17 +5,40 @@ use std::{
     process::{Command, Stdio},
 };
 
+pub fn configure_pi(command: &mut Command, settings: &Settings, root: &std::path::Path) -> Result<(), String> {
+    match settings.provider.as_str() {
+        "openai" => {
+            // Keep credentials out of argv and prevent ambient endpoint overrides.
+            command.env("PI_CODING_AGENT_DIR", crate::openai_key::profile(root)?)
+                .env_remove("OPENAI_API_KEY")
+                .env_remove("OPENAI_BASE_URL")
+                .env_remove("OPENAI_API_BASE");
+        }
+        "openai-codex" if root.join("pi-profile/models.json").is_file() => {
+            command.env("PI_CODING_AGENT_DIR", root.join("pi-profile"));
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub fn check_pi_provider(requested: &str, actual: &str) -> Result<(), &'static str> {
+    if requested == "openai" && actual != "openai" {
+        return Err("OpenAI API 未使用指定的提供商，请检查引擎设置");
+    }
+    if requested != "openai" && actual == "openai" {
+        return Err("Pi 默认使用 OpenAI API，请切换到 OpenAI API 或选择其他 Pi 模型");
+    }
+    Ok(())
+}
+
 fn run(action: &str, settings: &Settings, input: &Value) -> Result<Value, String> {
     let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
     command.arg("connection").arg(action);
     if action != "discover" {
         command.current_dir(&settings.workspace);
-        let profile = jelli::data_dir().join("pi-profile");
-        if settings.kernel == "pi"
-            && settings.provider == "openai-codex"
-            && profile.join("models.json").is_file()
-        {
-            command.env("PI_CODING_AGENT_DIR", profile);
+        if settings.kernel == "pi" && matches!(action, "probe" | "models") {
+            configure_pi(&mut command, settings, &jelli::data_dir())?;
         }
     }
     let mut child = command
@@ -28,7 +51,10 @@ fn run(action: &str, settings: &Settings, input: &Value) -> Result<Value, String
     let written = child.stdin.take().unwrap().write_all(&input);
     let output = child.wait_with_output().map_err(|e| e.to_string())?;
     if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+        return Err(crate::openai_key::safe_error(
+            String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            settings.kernel == "pi" && settings.provider == "openai",
+        ));
     }
     written.map_err(|e| e.to_string())?;
     serde_json::from_slice(&output.stdout).map_err(|e| format!("无效的连接检查响应：{e}"))
@@ -69,45 +95,19 @@ pub fn inventory(settings: &Settings, profiles: &[crate::local_settings::AcpProf
     serde_json::from_value(run("inventory", settings, &input)?).map_err(|e| e.to_string())
 }
 
-fn profile_models(settings: &Settings) -> Result<Vec<jelli::EngineModel>, String> {
-    serde_json::from_value(run("models", settings, &serde_json::json!(settings))?).map_err(|e| e.to_string())
-}
-
-/// A partial Pi catalog is usable for this request but must not replace a complete cache entry.
 pub fn models(settings: &Settings) -> Result<(Vec<jelli::EngineModel>, bool), String> {
     if settings.kernel == "claude" {
         // Claude Code only supports the CLI default. Login is checked by probe.
         return Ok((Vec::new(), true));
     }
-    if settings.kernel != "pi" || !jelli::data_dir().join("pi-profile/models.json").is_file() {
-        return profile_models(settings).map(|rows| (rows, true));
+    let mut rows: Vec<jelli::EngineModel> =
+        serde_json::from_value(run("models", settings, &serde_json::json!(settings))?)
+            .map_err(|e| e.to_string())?;
+    if settings.kernel == "pi" {
+        let api = settings.provider == "openai";
+        rows.retain(|model| (model.provider == "openai") == api);
+        // Removing or replacing a key must immediately invalidate the API catalog.
+        return Ok((rows, !api));
     }
-    // Runtime routes openai-codex through Jelli's private Pi profile.
-    let mut alternate = settings.clone();
-    alternate.model.clear();
-    let private = settings.provider == "openai-codex";
-    alternate.provider = if private { String::new() } else { "openai-codex".into() };
-    let (selected, other) = std::thread::scope(|scope| {
-        let other = std::thread::Builder::new().spawn_scoped(scope, || profile_models(&alternate));
-        let selected = profile_models(settings);
-        let other = match other {
-            Ok(worker) => worker.join().unwrap_or_else(|_| Err("读取 Pi 备用配置失败".into())),
-            Err(_) => profile_models(&alternate),
-        };
-        (selected, other)
-    });
-    let complete = selected.is_ok() && other.is_ok();
-    let (selected_rows, error) = match selected {
-        Ok(rows) => (rows, None),
-        Err(error) => (Vec::new(), Some(error)),
-    };
-    let other_rows = other.unwrap_or_default();
-    let (system_rows, private_rows) = if private { (other_rows, selected_rows) } else { (selected_rows, other_rows) };
-    let available: Vec<_> = system_rows.into_iter().filter(|m| m.provider != "openai-codex")
-        .chain(private_rows.into_iter().filter(|m| m.provider == "openai-codex")).collect();
-    // A successful handshake with no selectable models still supports CLI defaults.
-    if available.is_empty() && let Some(error) = error {
-        return Err(error);
-    }
-    Ok((available, complete))
+    Ok((rows, true))
 }

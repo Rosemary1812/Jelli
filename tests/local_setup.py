@@ -259,14 +259,14 @@ def test_creation_models():
             codex = home / 'codex'
             codex.write_text(codex.read_text().replace('#!/bin/sh\n', '#!/bin/sh\nsleep 11\n'))
             explicit = rpc('create_assistant', name='指定', model='fixture-reasoner', **look)
-            pi = rpc('create_assistant', name='多厂商', engine='pi', model='local', provider='openai', **look)
+            pi = rpc('create_assistant', name='多厂商', engine='pi', model='local', provider='fixture', **look)
         with running(home) as rpc:
             assert rpc('snapshot')['settings']['thinking_effort'] == 'high'
             settings = rpc('snapshot', agentId=default)['settings']
             assert not settings['codex_model'] and not settings['thinking_effort']
             assert rpc('snapshot', agentId=explicit)['settings']['codex_model'] == 'fixture-reasoner'
             settings = rpc('snapshot', agentId=pi)['settings']
-            assert (settings['kernel'], settings['provider'], settings['model']) == ('pi', 'openai', 'local')
+            assert (settings['kernel'], settings['provider'], settings['model']) == ('pi', 'fixture', 'local')
 
 
 def test_engine_switch():

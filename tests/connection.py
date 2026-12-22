@@ -22,6 +22,8 @@ def fixture():
         assert sys.argv[1:] == ['auth', 'status', '--json']
         print(json.dumps({'loggedIn': True}, indent=2))
         return
+    api = os.environ.get('PI_CODING_AGENT_DIR') == str(Path(os.environ['FIXTURE_PID']).parent / 'openai-api')
+    model = dict(provider='openai', id='api-model', name='API model') if api else dict(provider='fixture', id='local')
     for line in sys.stdin:
         msg = json.loads(line)
         method = msg.get('method') or msg.get('type')
@@ -39,10 +41,10 @@ def fixture():
                                'supportedReasoningEfforts': [{'reasoningEffort': 'high'}]}]}
         elif method == 'get_state':
             assert '--no-session' in sys.argv
-            print(json.dumps({'id':msg['id'], 'type':'response', 'success':True, 'data':{'model':{'id':'local','provider':'openai'}}}), flush=True)
+            print(json.dumps({'id':msg['id'], 'type':'response', 'success':True, 'data':{'model':model}}), flush=True)
             continue
         elif method == 'get_available_models':
-            print(json.dumps({'id':msg['id'], 'type':'response', 'success':True, 'data':{'models':[{'id':'local','provider':'openai'}]}}), flush=True)
+            print(json.dumps({'id':msg['id'], 'type':'response', 'success':True, 'data':{'models':[model]}}), flush=True)
             continue
         elif method == 'session/new':
             assert msg['params'] == {'cwd': os.getcwd(), 'mcpServers': []}
