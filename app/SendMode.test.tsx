@@ -6,6 +6,7 @@ test("switching the global mode affects only new messages", async () => {
   for (const [choice, mode, text] of [["排队发送", "queue", "B"], ["立即引导", "steer", "C"]]) {
     await app.press("设置");
     await app.waitFor("id:app-settings");
+    await app.press("id:chat-mode");
     await app.press(choice);
     await app.waitUntil(() => app.storage().chatSendMode === mode);
     await app.press("关闭应用设置");

@@ -1,20 +1,25 @@
 import { Text, View } from "nsh";
-import { Button, Input, Switch } from "nsh/base";
+import { Button, Input, Select, Switch } from "nsh/base";
 import { ActionTip, keys } from "./Shortcuts";
-import { c, dark } from "./palette";
+import { c, dark, row } from "./palette";
 
-export const selectionShadow = () => dark()
-  ? "0 1px 4px #00000033, 0 0 0 1px #ffffff12"
-  : "0 1px 4px #00000011, 0 0 0 1px #00000008";
-
-export function SettingSegment(p: { label: string; onPress: () => void; selected: boolean; disabled: boolean; text?: string; id?: string }) {
-  return <Button testID={p.id} accessibilityLabel={p.label} disabled={p.disabled} onPress={p.onPress}
-    style={{ minWidth: 54, minHeight: 29, alignItems: "center", justifyContent: "center", borderRadius: 9,
-      paddingHorizontal: 12, paddingVertical: 5, backgroundColor: p.selected ? c.lift : "transparent",
-      boxShadow: p.selected ? selectionShadow() : "none", opacity: p.disabled ? 0.55 : 1 }}
-    focusVisibleStyle={{ borderColor: c.accent, borderWidth: 1 }}>
-    <Text style={{ fontSize: 13, fontWeight: p.selected ? "500" : "400", color: p.selected ? c.text : c.muted }}>{p.text ?? p.label}</Text>
-  </Button>;
+export function SettingChoice(p: {
+  id: string; label: string; value: string; disabled: boolean; first?: boolean;
+  items: { value: string; title: string }[]; change: (value: string) => void;
+}) {
+  return <View style={{ ...row, minHeight: 56, paddingVertical: 10, paddingHorizontal: 16,
+    borderTopWidth: p.first ? 0 : 1, borderColor: c.line }}>
+    <Text style={{ flex: 1, fontSize: 14, fontWeight: "500", color: c.text }}>{p.label}</Text>
+    <Select testID={p.id} accessibilityLabel={p.label} items={p.items} value={p.value} disabled={p.disabled}
+      onChange={e => { if (e.value !== null && e.value !== p.value) p.change(e.value); }}
+      popupStyle={{ width: 158, padding: 4, backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: 9 }}
+      itemStyle={{ paddingHorizontal: 10, paddingVertical: 7, color: c.text, fontSize: 13 }}
+      trigger={<View style={{ ...row, width: 148, height: 32, paddingHorizontal: 10, borderRadius: 7,
+        borderWidth: 1, borderColor: dark() ? "#575757" : "#d4d4d8", opacity: p.disabled ? 0.55 : 1 }}>
+        <Text style={{ flex: 1, fontSize: 13, color: c.text }}>{p.items.find(item => item.value === p.value)?.title}</Text>
+        <Text style={{ color: c.muted, fontSize: 14 }}>⌄</Text>
+      </View>} />
+  </View>;
 }
 
 export function SettingButton(p: { label: string; onPress: () => void; selected?: boolean; disabled?: boolean; text?: string; id?: string; closesPanel?: boolean }) {

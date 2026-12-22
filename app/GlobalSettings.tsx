@@ -3,11 +3,11 @@ import { permissionChoices } from "./permissions";
 import { language, localizeError, t, type Language } from "./i18n";
 import type { Jelli } from "jelli/native";
 import { DeveloperSettings, type createDeveloperTools } from "./DeveloperTools";
-import { Scroll, setColorScheme, signal, Storage, Text, View } from "nsh";
+import { Canvas, Path2D, Scroll, setColorScheme, signal, Storage, Text, View } from "nsh";
 import { Button, Dialog } from "nsh/base";
 import manifest from "./nsh.json";
-import { c, row } from "./palette";
-import { Note, selectionShadow, SettingButton, SettingSegment, SettingSwitch } from "./SettingsControls";
+import { c, dark, row } from "./palette";
+import { Note, SettingButton, SettingChoice, SettingSwitch } from "./SettingsControls";
 import { Keycaps, keys } from "./Shortcuts";
 import { LocalEngines } from "./LocalEngines";
 
@@ -17,6 +17,13 @@ const sections = [
   { id: "experiments", label: () => t("实验性功能", "Experiments") }, { id: "about", label: () => t("关于", "About") },
 ] as const;
 type Section = typeof sections[number]["id"];
+const icons: Record<Section, Path2D> = {
+  general: new Path2D("M2 5H5M9 5H18M5 3H9V7H5Z M2 14H11M15 14H18M11 12H15V16H11Z"),
+  engines: new Path2D("M2 3H18V14H2Z M10 14V17M7 17H13"),
+  shortcuts: new Path2D("M1 4H19V16H1Z M4 8h.4M8 8h.4M12 8h.4M16 8h.4M6 12H14"),
+  experiments: new Path2D("M7 2H13 M8 2V8L3 16Q2 18 5 18H15Q18 18 17 16L12 8V2 M6 12H14"),
+  about: new Path2D("M18 10a8 8 0 1 1-16 0a8 8 0 1 1 16 0 M10 9V14M10 6V6.2"),
+};
 type Appearance = "system" | "light" | "dark";
 const appearances = [{ value: "system", label: () => t("跟随系统", "System") }, { value: "light", label: () => t("浅色", "Light") }, { value: "dark", label: () => t("深色", "Dark") }] as const;
 const sendModes = [{ value: "steer", label: () => t("立即引导", "Steer") }, { value: "queue", label: () => t("排队发送", "Queue") }] as const;
@@ -111,78 +118,87 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
     catch (error) { s.error.set(String(error)); }
     finally { savingChannel.set(false); }
   }
-  const width = () => Math.min(764, p.viewport.width - 24);
-  const height = () => Math.min(s.section() === "engines" ? 640 : s.section() === "general" ? 590 : 480, p.viewport.height - 28);
-  const segments = () => ({ ...row, flexWrap: "wrap" as const, alignSelf: "flex-start" as const, backgroundColor: c.well, borderRadius: 11, padding: 3, gap: 0 });
-  const compact = () => width() < 580;
-  return <Dialog testID="app-settings" accessibilityLabel={t("水母设置", "Jelli settings")} onOpenChange={e => { if (!e.open) s.close(); }}
+  const width = () => Math.min(880, p.viewport.width - 24);
+  const height = () => Math.min(640, p.viewport.height - 28);
+  const compact = () => width() < 660;
+  const group = () => ({ backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.line });
+  const heading = () => ({ fontSize: 14, fontWeight: "600" as const, color: c.text });
+  return <Dialog testID="app-settings" accessibilityLabel={t("设置", "Settings")} onOpenChange={e => { if (!e.open) s.close(); }}
     backdropStyle={{ backgroundColor: "#00000030" }}
     style={{ position: "absolute", top: (p.viewport.height - height()) / 2, left: (p.viewport.width - width()) / 2,
-      width: width(), height: height(), padding: 12, gap: 12, flexDirection: compact() ? "column" : "row", borderRadius: 18, backgroundColor: c.card }}>
-    <View style={{ width: compact() ? "100%" : 166, backgroundColor: c.sidebar, padding: 8, gap: 4, borderRadius: 12 }}>
-      <If when={!compact()}><Text style={{ padding: 10, marginBottom: 8, fontSize: 18, fontWeight: "600", color: c.text }}>{t("水母设置", "Jelli settings")}</Text></If>
+      width: width(), height: height(), flexDirection: compact() ? "column" : "row", borderRadius: 16, overflow: "hidden", backgroundColor: c.paper }}>
+    <View testID="settings-navigation" style={{ width: compact() ? "100%" : 208, backgroundColor: dark() ? c.sidebar : "#fafafa",
+      borderRightWidth: compact() ? 0 : 1, borderBottomWidth: compact() ? 1 : 0, borderColor: c.line, padding: 8 }}>
+      <If when={!compact()}><Text style={{ padding: 10, marginBottom: 14, fontSize: 14, fontWeight: "600", color: c.muted }}>{t("设置", "Settings")}</Text></If>
       <View style={{ flexDirection: compact() ? "row" : "column", flexWrap: compact() ? "wrap" : "nowrap", gap: 3 }}>
         <Each of={[...sections]}>{item => <Button accessibilityLabel={item().label()} testID={`settings-tab-${item().id}`}
-          onPress={() => p.press("settings", () => s.section.set(item().id))} hoverStyle={{ backgroundColor: s.section() === item().id ? c.lift : c.well }}
-          style={{ paddingHorizontal: 12, paddingVertical: 9, borderRadius: 9, backgroundColor: s.section() === item().id ? c.lift : "transparent",
-            boxShadow: s.section() === item().id ? selectionShadow() : "none" }}>
-          <Text style={{ fontSize: 14, fontWeight: s.section() === item().id ? "500" : "400", color: s.section() === item().id ? c.text : c.muted }}>{item().label()}</Text>
+          onPress={() => p.press("settings", () => s.section.set(item().id))} hoverStyle={{ backgroundColor: s.section() === item().id ? c.lift : c.bubble }}
+          style={{ ...row, paddingHorizontal: compact() ? 8 : 11, paddingVertical: 7, borderRadius: 8,
+            backgroundColor: s.section() === item().id ? c.lift : "transparent" }}>
+          <If when={!compact()}><Canvas style={{ width: 20, height: 20 }} draw={ctx => {
+            ctx.strokeStyle = s.section() === item().id ? c.text : c.muted;
+            ctx.lineWidth = 1.5; ctx.lineCap = "round"; ctx.lineJoin = "round";
+            ctx.stroke(icons[item().id]);
+          }} /></If>
+          <Text style={{ fontSize: 14, fontWeight: s.section() === item().id ? "600" : "400", color: s.section() === item().id ? c.text : c.muted }}>{item().label()}</Text>
         </Button>}</Each>
       </View>
     </View>
-    <View style={{ flex: 1, gap: 14, paddingHorizontal: compact() ? 4 : 12, paddingVertical: 8 }}>
-      <View style={row}><Text style={{ flex: 1, fontSize: 22, fontWeight: "600", color: c.text }}>{sections.find(item => item.id === s.section())?.label()}</Text>
-        <SettingButton label={t("关闭应用设置", "Close settings")} text="×" closesPanel onPress={() => p.press("settings", s.close)} /></View>
-      <If when={s.error()}><Note error text={localizeError(s.error())} /></If>
-      <If when={s.section() === "engines"}><LocalEngines client={p.client} /></If>
-      <If when={s.section() === "general"}><Scroll style={{ flex: 1 }} contentStyle={{ gap: 14 }}>
-        <View style={{ gap: 8 }}>
-          <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>{t("界面语言", "Language")}</Text>
-          <View style={segments()}><Each of={["system", "zh-CN", "en"] as Language[]}>{value =>
-            <SettingSegment id={`language-${value()}`} label={value() === "system" ? t("跟随系统语言", "Use system language") : value() === "en" ? "English" : "简体中文"}
-              text={value() === "system" ? t("跟随系统", "System") : undefined}
-              selected={language() === value()} disabled={s.changingLanguage()} onPress={() => p.press("settings", () => { void s.chooseLanguage(value()); })} />
-          }</Each></View>
-        </View>
-        <View style={{ gap: 8 }}><Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>{t("外观", "Appearance")}</Text>
-          <View style={segments()}><Each of={[...appearances]}>{item => <SettingSegment label={item().label()} selected={s.appearance() === item().value} disabled={s.changingAppearance()} onPress={() => p.press("settings", () => { void s.chooseAppearance(item().value); })} />}</Each></View></View>
-        <View style={{ borderTopWidth: 1, borderColor: c.line, paddingTop: 15, gap: 6 }}>
-          <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>{t("聊天字号", "Chat text size")}</Text>
-          <View style={segments()}><Each of={[...sizes]}>{item => <SettingSegment id={`chat-font-${item().value}`} label={t(`${item().label()}字号`, `${item().label()} text`)} text={item().label()} selected={s.fontSize() === item().value} disabled={s.changingSize()} onPress={() => p.press("settings", () => { void s.chooseSize(item().value); })} />}</Each></View>
-          <Text testID="font-preview" style={{ padding: 10, fontSize: s.fontSize(), lineHeight: s.fontSize() + 6, color: c.text, backgroundColor: c.paper, borderRadius: 8 }}>{t("今天，想一起处理什么？", "What would you like to work on today?")}</Text></View>
-        <View style={{ borderTopWidth: 1, borderColor: c.line, paddingTop: 15, gap: 6 }}>
-          <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>{t("Agent 工作时发送消息", "Messages sent while an agent is busy")}</Text>
-          <View style={segments()}><Each of={[...sendModes]}>{item => <SettingSegment id={`chat-mode-${item().value}`} label={item().label()}
-            selected={s.sendMode() === item().value} disabled={s.changingMode()} onPress={() => p.press("settings", () => { void s.chooseMode(item().value); })} />}</Each></View>
-        </View>
-        <View style={{ borderTopWidth: 1, borderColor: c.line, paddingTop: 15, gap: 6 }}>
-          <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>{t("新建 Agent 的默认权限", "Default permissions for new agents")}</Text>
-          <View style={segments()}><Each of={permissionChoices().slice()}>{choice =>
-            <SettingSegment id={`default-permission-${choice().mode}`} label={choice().label}
-              selected={p.defaultAgentPermission === choice().mode} disabled={savingPermission()}
-              onPress={() => p.press("settings", () => { void choosePermission(choice().mode); })} />
-          }</Each></View>
-          <Note text={p.defaultAgentPermission === "full"
-            ? t("新 Agent 默认获得完全访问权限。代建时可单独指定权限，不影响已有 Agent。", "New agents get full access by default. A creating agent can request a different mode. Existing agents are unaffected.")
-            : t("代建时可单独指定权限，未指定时使用此设置。不影响已有 Agent。", "Agents can request a different mode when creating another agent. Existing agents are unaffected.")} />
-        </View>
-      </Scroll></If>
-      <If when={s.section() === "experiments"}>
-        <Scroll style={{ flex: 1 }} contentStyle={{ gap: 10 }}>
-          <View style={{ ...row, gap: 18, paddingVertical: 8 }}>
-            <View style={{ flex: 1, gap: 6 }}>
-              <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>{t("请示频道", "Requests")}</Text>
-              <Note text={t("在侧栏集中查看和回复多个 Agent 的请示。关闭后保留频道记录。", "Review and reply to agent requests in the sidebar. Turning this off keeps the history.")} />
-            </View>
-            <SettingSwitch id="channel-switch" label={p.channelEnabled ? t("关闭请示频道", "Disable requests") : t("开启请示频道", "Enable requests")}
-              checked={p.channelEnabled} disabled={savingChannel()} change={enabled => p.press("channel", () => { void toggleChannel(enabled); })} />
+    <View testID="settings-body" style={{ flex: 1 }}>
+      <View style={{ ...row, height: 50, paddingHorizontal: compact() ? 10 : 20, borderBottomWidth: 1, borderColor: c.line }}>
+        <Text style={{ color: c.muted, fontSize: 15 }}>{t("设置", "Settings")}   /</Text>
+        <Text style={{ flex: 1, fontSize: 16, fontWeight: "600", color: c.text }}>{sections.find(item => item.id === s.section())?.label()}</Text>
+        <SettingButton label={t("关闭应用设置", "Close settings")} text="×" closesPanel onPress={() => p.press("settings", s.close)} />
+      </View>
+      <View style={{ flex: 1, gap: 10, paddingHorizontal: compact() ? 10 : 32, paddingVertical: 16 }}>
+        <If when={s.error()}><Note error text={localizeError(s.error())} /></If>
+        <If when={s.section() === "engines"}><LocalEngines client={p.client} /></If>
+        <If when={s.section() === "general"}><Scroll style={{ flex: 1 }} contentStyle={{ gap: 10 }}>
+          <Text style={heading()}>{t("界面", "Interface")}</Text>
+          <View style={group()}>
+            <SettingChoice first id="language" label={t("界面语言", "Language")} value={language()} disabled={s.changingLanguage()}
+              items={[{ value: "system", title: t("跟随系统", "System") }, { value: "zh-CN", title: "简体中文" }, { value: "en", title: "English" }]}
+              change={value => p.press("settings", () => { void s.chooseLanguage(value as Language); })} />
+            <SettingChoice id="appearance" label={t("外观", "Appearance")} value={s.appearance()} disabled={s.changingAppearance()}
+              items={appearances.map(item => ({ value: item.value, title: item.label() }))}
+              change={value => p.press("settings", () => { void s.chooseAppearance(value as Appearance); })} />
+            <SettingChoice id="chat-font" label={t("聊天字号", "Chat text size")} value={String(s.fontSize())} disabled={s.changingSize()}
+              items={sizes.map(item => ({ value: String(item.value), title: item.label() }))}
+              change={value => p.press("settings", () => { void s.chooseSize(Number(value)); })} />
+            <Text testID="font-preview" style={{ paddingHorizontal: 16, paddingBottom: 14, fontSize: s.fontSize(), lineHeight: s.fontSize() + 6, color: c.muted }}>{t("今天，想一起处理什么？", "What would you like to work on today?")}</Text>
           </View>
-          <DeveloperSettings tools={p.developer} close={s.close} />
-        </Scroll>
-      </If>
-      <If when={s.section() === "about"}><View style={{ gap: 8 }}><Text style={{ fontSize: 20, fontWeight: "600", color: c.text }}>{t("Jelli · 水母", "Jelli")}</Text>
-        <Note text={t(`版本 ${manifest.version}`, `Version ${manifest.version}`)} /><Note text={t("与本机 Agent 聊天，管理它们的任务和记忆。", "Chat with local agents and manage their tasks and memories.")} /></View></If>
-      <If when={s.section() === "shortcuts"}><ShortcutList /></If>
+          <Text style={{ ...heading(), marginTop: 12 }}>{t("聊天", "Chat")}</Text>
+          <View style={group()}>
+            <SettingChoice first id="chat-mode" label={t("Agent 工作时发送消息", "Messages sent while an agent is busy")} value={s.sendMode()} disabled={s.changingMode()}
+              items={sendModes.map(item => ({ value: item.value, title: item.label() }))}
+              change={value => p.press("settings", () => { void s.chooseMode(value as SendMode); })} />
+            <SettingChoice id="default-permission" label={t("新建 Agent 的默认权限", "Default permissions for new agents")} value={p.defaultAgentPermission} disabled={savingPermission()}
+              items={permissionChoices().map(choice => ({ value: choice.mode, title: choice.label }))}
+              change={value => p.press("settings", () => { void choosePermission(value); })} />
+            <View style={{ paddingHorizontal: 16, paddingBottom: 14 }}>
+              <Note text={p.defaultAgentPermission === "full"
+                ? t("新 Agent 默认获得完全访问权限。代建时可单独指定权限，不影响已有 Agent。", "New agents get full access by default. A creating agent can request a different mode. Existing agents are unaffected.")
+                : t("代建时可单独指定权限，未指定时使用此设置。不影响已有 Agent。", "Agents can request a different mode when creating another agent. Existing agents are unaffected.")} />
+            </View>
+          </View>
+        </Scroll></If>
+        <If when={s.section() === "experiments"}>
+          <Scroll style={{ flex: 1 }} contentStyle={{ gap: 10 }}>
+            <View style={{ ...row, gap: 18, paddingVertical: 8 }}>
+              <View style={{ flex: 1, gap: 6 }}>
+                <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>{t("请示频道", "Requests")}</Text>
+                <Note text={t("在侧栏集中查看和回复多个 Agent 的请示。关闭后保留频道记录。", "Review and reply to agent requests in the sidebar. Turning this off keeps the history.")} />
+              </View>
+              <SettingSwitch id="channel-switch" label={p.channelEnabled ? t("关闭请示频道", "Disable requests") : t("开启请示频道", "Enable requests")}
+                checked={p.channelEnabled} disabled={savingChannel()} change={enabled => p.press("channel", () => { void toggleChannel(enabled); })} />
+            </View>
+            <DeveloperSettings tools={p.developer} close={s.close} />
+          </Scroll>
+        </If>
+        <If when={s.section() === "about"}><View style={{ gap: 8 }}><Text style={{ fontSize: 20, fontWeight: "600", color: c.text }}>{t("Jelli · 水母", "Jelli")}</Text>
+          <Note text={t(`版本 ${manifest.version}`, `Version ${manifest.version}`)} /><Note text={t("与本机 Agent 聊天，管理它们的任务和记忆。", "Chat with local agents and manage their tasks and memories.")} /></View></If>
+        <If when={s.section() === "shortcuts"}><ShortcutList /></If>
+      </View>
     </View>
   </Dialog>;
 }
