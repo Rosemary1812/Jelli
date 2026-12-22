@@ -305,7 +305,6 @@ def test_engine_switch():
             assert rpc('snapshot')['settings'] == config
             rpc('rename_agent', name='小满 · 工作中', mascot='ray', tint='#83b9dd85')
             assert rpc('snapshot')['settings'] == dict(config, name='小满 · 工作中')
-            rpc('rename_agent', name='小满')
             saved = rpc('snapshot')
             agents = {a['id']: a for a in saved['agents']}
             main = agents[saved['main_agent_id']]
@@ -314,6 +313,7 @@ def test_engine_switch():
             rpc('approval', id=first['id'], decision='decline')
             rpc('approval', id=until(lambda: approval(first['id']), 'queued turn reached approval', 12)['id'], decision='decline')
             until(lambda: rpc('snapshot')['main_status'] == 'idle', 'queued turn settled', 10)
+            rpc('rename_agent', name='小满')
             replies = {m['id']: m['text'] for m in rpc('snapshot')['messages'] if m['id'].startswith('reply:')}
             assert replies == {'reply:first': 'False:reject_once', 'reply:second': 'True:reject_once'}, replies
         with running(home) as rpc:
