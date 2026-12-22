@@ -8,6 +8,10 @@ test("resend a historical failure without replacing the current draft", async ()
   });
   await app.waitFor("id:resend-history");
   expect(app.shows("id:resend-later")).toBe(false);
+  await app.press("id:resend-partial");
+  await app.waitFor("id:confirm-resend-partial");
+  await app.press("取消");
+  await app.waitFor("id:resend-partial");
   await app.type("id:composer", "保留这份草稿");
   await app.press("id:resend-history");
   await app.waitFor("text:OK");

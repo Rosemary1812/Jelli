@@ -1142,6 +1142,7 @@ function App(Jelli: typeof native = native) {
     const lift = expires && expires > Date.now() && !reduceMotion() ? createAnimatedValue(user() ? 18 : 9) : undefined;
     const fade = user() ? lift?.interpolate({ inputRange: [0, 18], outputRange: [1, 0.45] }) : undefined;
     let started = false;
+    const confirmingResend = signal("");
     const retryPending = () => retrying()?.agent === agentId() && retrying()?.id === p.message().id;
     const replyCount = () => t(`${count()} 条回复`, count() === 1 ? "1 reply" : `${count()} replies`);
     const showStatus = () => ["failed", "error", "unknown", "interrupted", "cancelled", "unconfirmed"].includes(p.message().status);
@@ -1180,8 +1181,20 @@ function App(Jelli: typeof native = native) {
       </If>
       <Each of={p.message().content ?? []}>{content => <If when={content().kind === "ui"} else={<Media outgoing={user()} caption={Boolean(p.message().text)} client={Jelli} content={content()} />}><GenUI client={Jelli} content={content} /></If>}</Each>
       <If when={canResend(p.message())}>
-        <Action id={`resend-${p.message().id}`} label={retryPending() ? t("正在重新发送…", "Resending…") : t("重新发送", "Resend")}
-          disabled={retryDisabled()} onPress={() => { void retryMessage(p.message()); }} />
+        <If when={confirmingResend() === p.message().id} else={
+          <Action id={`resend-${p.message().id}`} label={retryPending() ? t("正在重新发送…", "Resending…") : t("重新发送", "Resend")}
+            disabled={retryDisabled()} onPress={() => {
+              if (p.message().status === "interrupted") confirmingResend.set(p.message().id);
+              else void retryMessage(p.message());
+            }} />
+        }>
+          <Text style={{ fontSize: 12, color: c.muted }}>{t("上次操作可能已执行，仍要重新发送吗？", "The previous action may have run. Resend anyway?")}</Text>
+          <View style={row}>
+            <Action label={t("取消", "Cancel")} onPress={() => confirmingResend.set("")} />
+            <Action id={`confirm-resend-${p.message().id}`} label={t("确认重发", "Resend anyway")} disabled={retryDisabled()}
+              onPress={() => { confirmingResend.set(""); void retryMessage(p.message()); }} />
+          </View>
+        </If>
       </If>
       <If when={!p.message().text && !user() && !p.thread && p.message().content?.length}>
         <Action id={`reply-${p.message().id}`} label={t("引用回复", "Reply in thread")} icon="↩" onPress={() => { void quote(p.message(), anchor); }} />

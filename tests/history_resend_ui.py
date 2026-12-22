@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 from legacy_workspace import write_legacy_workspace
+from agent_workspace import until
 from recovery import ProtocolFaults, ROOT
 
 
@@ -23,6 +24,8 @@ def main():
         with sqlite3.connect(probe.home / "jelli.sqlite") as db:
             data = json.loads(db.execute("SELECT body FROM agents_workspace WHERE id=1").fetchone()[0])
             data["members"][agent]["messages"] = [
+                dict(id="partial", role="user", text="已中断的消息", status="interrupted",
+                     reply_to="", at="2026-12-20T09:59:00Z"),
                 dict(id="history", role="user", text=f"{caption}\n\n- `{attachment}`",
                      status="failed", reply_to="", at="2026-12-20T10:00:00Z"),
                 dict(id="later", role="user", text="另一条消息", status="sent",
@@ -38,7 +41,9 @@ def main():
         cli = os.environ.get("NSH_BIN", str(ROOT / "toolchain/nsh/target/debug/nsh"))
         subprocess.run([cli, "test", "app/HistoryResend.test.tsx", *sys.argv[1:]],
                        cwd=ROOT, env=dict(os.environ, JELLI_HOME=str(probe.home)), check=True)
-        original, later, copied = [m for m in probe.rpc("snapshot")["messages"] if m["role"] == "user"]
+        until(lambda: probe.rpc("snapshot")["main_status"] == "idle", "resend settled", 10)
+        partial, original, later, copied = [m for m in probe.rpc("snapshot")["messages"] if m["role"] == "user"]
+        assert partial["status"] == "interrupted"
         assert (original["id"], original["status"], later["id"]) == ("history", "failed", "later")
         assert copied["id"] != original["id"] and copied["status"] == "sent"
         assert copied["text"] == original["text"] == caption
