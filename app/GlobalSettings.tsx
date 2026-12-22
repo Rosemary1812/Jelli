@@ -5,7 +5,7 @@ import type { Jelli } from "jelli/native";
 import { DeveloperSettings, type createDeveloperTools } from "./DeveloperTools";
 import { Canvas, Path2D, Scroll, setColorScheme, signal, Storage, Text, View } from "nsh";
 import { Button, Dialog } from "nsh/base";
-import manifest from "./nsh.json";
+import { About } from "./About";
 import { c, dark, row } from "./palette";
 import { Note, SettingButton, SettingChoice, SettingSwitch } from "./SettingsControls";
 import { Keycaps, keys } from "./Shortcuts";
@@ -196,8 +196,7 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
             <DeveloperSettings tools={p.developer} close={s.close} />
           </Scroll>
         </If>
-        <If when={s.section() === "about"}><View style={{ gap: 8 }}><Text style={{ fontSize: 20, fontWeight: "600", color: c.text }}>{t("Jelli · 水母", "Jelli")}</Text>
-          <Note text={t(`版本 ${manifest.version}`, `Version ${manifest.version}`)} /><Note text={t("与本机 Agent 聊天，管理它们的任务和记忆。", "Chat with local agents and manage their tasks and memories.")} /></View></If>
+        <If when={s.section() === "about"}><About width={width() - (compact() ? 20 : 272)} height={height()} /></If>
         <If when={s.section() === "shortcuts"}><ShortcutList /></If>
       </View>
     </View>
