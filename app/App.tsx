@@ -843,7 +843,7 @@ function App(Jelli: typeof native = native) {
     const small = () => compact() && !p.result;
     // Keep the original layout slot so text and notification dots stay anchored.
     const slot = () => p.primary && !small() ? 64 : 42;
-    const size = () => p.result ? slot() : small() ? 46 : p.primary ? 72 : 48;
+    const size = () => p.result ? slot() : small() ? 54 : p.primary ? 72 : 48;
     const inset = () => (slot() - size()) / 2;
     const pointer = signal<{ x: number; y: number } | undefined>(undefined);
     function track({ position }: { position: { x: number; y: number } }) {

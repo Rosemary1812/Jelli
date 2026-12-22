@@ -89,6 +89,10 @@ test("workspace, settings and onboarding", async (t) => {
   await press(chat.getByLabel("关闭应用设置"));
   await scene(1);
   await compact.getByLabel("展开侧栏").waitFor();
+  for (const agent of ["0", "1"]) {
+    const avatar = id(compact, "roster-avatar-" + agent);
+    assert.equal(await avatar.evaluate(el => el.style.width), "54px");
+  }
   await scene(2);
   for (const [key, text] of Object.entries({
     engines: "Claude Code",
