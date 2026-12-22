@@ -358,10 +358,16 @@ export const Tray = { set() {} },
   createAnimatedValue = signal;
 export const openUrl = async () => ({ opened: false });
 export const nativeComponent = () => () => null,
-  Image = () => null,
-  Video = Image,
-  AudioPlayer = Image,
-  Tooltip = Image;
+  Video = () => null,
+  AudioPlayer = Video,
+  Tooltip = Video;
+// build.mjs imports bundled SVGs as text. Never fetch fixture or local file paths.
+export function Image(p) {
+  const svg = () => p.src.replaceAll("currentColor", p.style?.tintColor ?? "black");
+  return <Show when={typeof p.src === "string" && p.src.startsWith("<svg ")}>
+    <img alt="" src={`data:image/svg+xml,${encodeURIComponent(svg())}`} style={style(p.style, false)} />
+  </Show>;
+}
 export const Storage = {
   async getItem() {
     return null;

@@ -32,7 +32,7 @@ function Tile(p: { id: string; engine: string; title: string; selected: boolean;
     focusVisibleStyle={{ borderColor: c.accent, borderWidth: 2 }} hoverStyle={{ backgroundColor: c.bubble }}
     style={{ ...row, gap: 11, width: p.width, height: 60, borderRadius: 16, paddingHorizontal: 15, borderWidth: 1,
       borderColor: p.selected ? "transparent" : c.line, backgroundColor: p.selected ? (dark() ? "#303b35" : "#f2f4f1") : c.card }}>
-    <View style={{ opacity: p.selected ? 1 : 0.55 }}><AgentMark engine={p.engine} /></View>
+    <AgentMark engine={p.engine} />
     <Text style={{ flex: 1, numberOfLines: 1, fontSize: 15, fontWeight: p.selected ? "500" : "400", color: p.selected ? c.text : muted() }}>{p.title}</Text>
     <Canvas style={{ width: 18, height: 18 }} draw={ctx => {
       ctx.strokeStyle = p.selected ? green() : muted();
