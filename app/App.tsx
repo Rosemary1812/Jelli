@@ -23,7 +23,7 @@ import { Button, Dialog, Input, Popover, Scrollbar, Tooltip } from "nsh/base";
 import { Application, currentWindow, Tray } from "nsh/desktop";
 import { Jelli as native } from "jelli/native";
 import { parseFiles } from "./media-data";
-import { MessageRetry } from "./MessageRetry";
+import { MessageRetry, ResendButton } from "./MessageRetry";
 import { AttachmentPreview, Media } from "./Media";
 import { gear16, markGithub16 } from "./vendor/octicons/paths";
 import avatar from "./assets/avatar.svg";
@@ -1182,8 +1182,8 @@ function App(Jelli: typeof native = native) {
       <Each of={p.message().content ?? []}>{content => <If when={content().kind === "ui"} else={<Media outgoing={user()} caption={Boolean(p.message().text)} client={Jelli} content={content()} />}><GenUI client={Jelli} content={content} /></If>}</Each>
       <If when={canResend(p.message())}>
         <If when={confirmingResend() === p.message().id} else={
-          <Action id={`resend-${p.message().id}`} label={retryPending() ? t("正在重新发送…", "Resending…") : t("重新发送", "Resend")}
-            disabled={retryDisabled()} onPress={() => {
+          <ResendButton id={`resend-${p.message().id}`} pending={retryPending()}
+            disabled={retryDisabled()} retry={() => {
               if (p.message().status === "interrupted") confirmingResend.set(p.message().id);
               else void retryMessage(p.message());
             }} />
