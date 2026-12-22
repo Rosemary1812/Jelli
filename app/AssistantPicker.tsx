@@ -4,7 +4,7 @@ import { Button } from "nsh/base";
 import type { Jelli } from "jelli/native";
 import { EngineOption } from "./EngineOption";
 import { modelId } from "./AgentEngineEditor";
-import { kernelLabels } from "./engine-labels";
+import { kernelLabels, piAuthLabel } from "./engine-labels";
 import { c, dark, row } from "./palette";
 
 type Settings = Awaited<ReturnType<typeof Jelli.snapshot>>["settings"];
@@ -93,7 +93,8 @@ export function AssistantPicker(p: {
     p.expand(false);
   }
   const disabled = () => mainDisabled() && !chosen().engine;
-  const summary = () => disabled() ? t("已停用", "Disabled") : chosen().label || chosen().model || t("默认模型", "Default model");
+  const summary = () => disabled() ? t("已停用", "Disabled") :
+    [chosen().label || chosen().model || t("默认模型", "Default model"), piAuthLabel(chosen().kernel, chosen().provider)].filter(Boolean).join(" · ");
   return <If when={p.expanded} else={
     <Button testID="create-engine" accessibilityLabel={chosen().name + " · " + summary()} disabled={p.saving}
       onPress={() => { p.expand(true); void load(); }}
@@ -132,7 +133,7 @@ export function AssistantPicker(p: {
           </If>
           <Each of={models()} key={m => JSON.stringify([m.provider, m.id])}>{m =>
             <EngineOption id={"create-model-" + m().provider + "-" + m().id} label={m().label}
-              brand={m().provider ? providerMark(m().provider) : undefined} selected={matches(m())} press={() => choose(m())} />}
+              detail={piAuthLabel(chosen().kernel, m().provider)} brand={m().provider ? providerMark(m().provider) : undefined} selected={matches(m())} press={() => choose(m())} />}
           </Each>
         </Scroll>
       </View>

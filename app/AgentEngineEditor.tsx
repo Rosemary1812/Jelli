@@ -4,7 +4,7 @@ import { c } from "./palette";
 import { cleanup, colorScheme, effect, keymap, Scroll, signal, Text, View, type ViewStyle } from "nsh";
 import { Button, Dialog, Input } from "nsh/base";
 import type { Jelli } from "jelli/native";
-import { kernelLabels } from "./engine-labels";
+import { kernelLabels, piAuthLabel } from "./engine-labels";
 import { EngineOption } from "./EngineOption";
 import { EffortSlider } from "./EffortSlider";
 import { Avatar } from "./Avatar";
@@ -25,7 +25,7 @@ export function modelId(s: Settings) {
   return s.kernel === "claude" ? "" : s.acpModel;
 }
 export function engineSummary(s: Settings) {
-  return `${engineName(s.kernel, s.acpName)} · ${modelId(s) || t("默认模型", "Default model")}`;
+  return [engineName(s.kernel, s.acpName), modelId(s) || t("默认模型", "Default model"), piAuthLabel(s.kernel, s.provider)].filter(Boolean).join(" · ");
 }
 
 const dark = () => colorScheme() === "dark";
@@ -71,9 +71,11 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
   const currentKey = () => { const m = currentModel(); return m ? modelKey(m) : modelId(draft()) || "default"; };
   const filteredModels = () => {
     const search = query().trim().toLowerCase();
-    return models().map((m, index) => ({
-      key: modelKey(m), index, title: draft().kernel === "pi" ? `${m.provider} / ${m.label}` : m.label,
-    })).filter(m => m.title.toLowerCase().includes(search));
+    return models().map((m, index) => {
+      const detail = piAuthLabel(draft().kernel, m.provider);
+      const title = draft().kernel === "pi" && !detail ? `${m.provider} / ${m.label}` : m.label;
+      return { key: modelKey(m), index, title, detail, provider: m.provider };
+    }).filter(m => `${m.provider} / ${m.title} ${m.detail}`.toLowerCase().includes(search));
   };
   function matches(engine: LocalEngine, settings: Settings) {
     return engine.kernel === settings.kernel && (engine.kernel !== "custom" ||
@@ -193,7 +195,7 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
           <EngineOption id="engine-model-default" label={t("默认模型", "Default model")} selected={currentKey() === "default"} disabled={saving()} press={() => chooseModel("default")} />
           <If when={modelUnavailable()}><Text style={{ fontSize: 13, color: color.error }}>{t(`${modelId(draft())} 已不可用，请重新选择模型。`, `${modelId(draft())} is unavailable. Choose another model.`)}</Text></If>
           <Each of={filteredModels()} key={m => m.key}>{m =>
-            <EngineOption id={`engine-model-${m().index}`} label={m().title} selected={currentKey() === m().key}
+            <EngineOption id={`engine-model-${m().index}`} label={m().title} detail={m().detail} selected={currentKey() === m().key}
               disabled={saving()} press={() => chooseModel(m().key)} />}
           </Each>
           <If when={query().trim() && !filteredModels().length}><Text style={{ fontSize: 13, color: c.muted }}>{t("没有匹配的模型", "No matching models")}</Text></If>

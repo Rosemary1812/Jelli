@@ -54,7 +54,7 @@ test("select a model after switching kernels and preserve the main assistant", a
   await app.waitFor("id:create-model--fixture-reasoner");
   await app.waitFor("id:create-kernel-pi");
   await app.press("id:create-kernel-pi");
-  await app.waitFor("id:create-model-openai-local");
+  await app.waitFor("id:create-model-openai-local >> OpenAI API Key");
   expect(app.shows("id:create-model--fixture-reasoner")).toBe(false);
   await app.press("id:create-model-openai-local");
   await app.waitFor("id:identity-preview");

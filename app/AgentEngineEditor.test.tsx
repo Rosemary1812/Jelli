@@ -1,4 +1,19 @@
 import { expect, open, test } from "nsh/test";
+import { piAuthLabel } from "./engine-labels";
+import { language } from "./i18n";
+
+test("Pi distinguishes API keys from Codex sign-in in both languages", () => {
+  const previous = language();
+  try {
+    language.set("zh-CN");
+    expect(piAuthLabel("pi", "openai")).toBe("OpenAI API Key");
+    expect(piAuthLabel("pi", "openai-codex")).toBe("Codex 登录");
+    language.set("en");
+    expect(piAuthLabel("pi", "openai-codex")).toBe("Codex sign-in");
+    expect(piAuthLabel("pi", "other")).toBe("");
+    expect(piAuthLabel("custom", "openai")).toBe("");
+  } finally { language.set(previous); }
+});
 
 // tests/engine_editor_ui.py provides isolated CLIs and checks persistence after a daemon restart.
 test("switch engines, save a model and its effort, then cancel a draft change", async () => {
@@ -10,7 +25,7 @@ test("switch engines, save a model and its effort, then cancel a draft change", 
   expect(app.shows("id:engine-effort")).toBe(false);
   expect(app.texts().join("").includes("连接可用")).toBe(false);
   await app.press("id:engine-choice-pi");
-  await app.waitFor("id:engine-dialog >> openai / local");
+  await app.waitFor("id:engine-dialog >> OpenAI API Key");
   expect(app.shows("id:engine-dialog >> Reasoner")).toBe(false);
   expect(app.texts().join("").includes("已读取模型")).toBe(false);
   await app.press("id:engine-choice-codex");
