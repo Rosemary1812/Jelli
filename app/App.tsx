@@ -509,7 +509,7 @@ function App(Jelli: typeof native = native) {
   });
   // Short threads shrink to fit between the dismissal targets. Lists need a bounded viewport.
   const longThread = computed<boolean>(previous =>
-    useThreadList(threadRows().length, followThreadEnd, previous));
+    useThreadList(threadRows().length, followThreadEnd, previous, earlier.page()?.start));
   const tasks = () => [...(state()?.tasks ?? [])].reverse();
   const runningTasks = computed(() => connectionError() ? [] : tasks().filter(t =>
     t.assigneeId === agentId() && canStopTask(t.status) && t.title.trim()
