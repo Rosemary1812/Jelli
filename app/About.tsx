@@ -94,12 +94,12 @@ export function About(p: { width: number; height: number }) {
         ctx.restore();
       }} />
     </View>
-    <Text style={{ marginTop: 13, fontSize: 16, lineHeight: 24, textAlign: "center", color: c.muted }}>A personal workspace for local AI agents.</Text>
+    <Text style={{ marginTop: 13, fontFamily: "Bradley Hand", fontSize: 19, lineHeight: 24, textAlign: "center", color: c.muted }}>A personal workspace for local AI agents.</Text>
     <View style={{ ...row, marginTop: 4, gap: 0, justifyContent: "center", flexWrap: "wrap" }}>
       <Text style={{ fontSize: 13, color: c.muted }}>Made by</Text>
       <Button accessibilityLabel="Rosemary1812" onPress={() => { void visit("https://github.com/Rosemary1812"); }}
         style={{ ...button, paddingHorizontal: 4 }} hoverStyle={{ backgroundColor: c.bubble }}>
-        <Text style={{ fontSize: 13, color: c.text }}>Rosemary1812</Text>
+        <Text style={{ fontFamily: "Bradley Hand", fontSize: 16, color: c.text }}>Rosemary1812</Text>
       </Button>
       <Text style={{ fontSize: 13, color: c.muted }}>{`   ·   Version ${manifest.version}`}</Text>
     </View>
