@@ -436,45 +436,100 @@ mod compatibility;
 pub use compatibility::{data_dir, database_path, env_os, env_var, is_database_file};
 
 pub fn request(method: &str, args: serde_json::Value) -> Result<serde_json::Value, String> {
+    observed_request(method, args, |_, _| {})
+}
+
+/// Report transport milestones without exposing request or response data.
+/// All durations are cumulative from the client start except daemon work.
+pub fn observed_request(
+    method: &str, args: serde_json::Value, observe: impl FnMut(&'static str, u64),
+) -> Result<serde_json::Value, String> {
+    let start = std::time::Instant::now();
     let endpoint: Endpoint = serde_json::from_slice(
         &fs::read(data_dir().join("endpoint.json"))
             .map_err(|_| "后台尚未启动，请使用 scripts/dev run".to_string())?,
     )
     .map_err(|e| e.to_string())?;
-    call(&endpoint, method, args)
+    exchange_rpc(&endpoint, method, args, timeout_for(method), start, observe)
 }
 pub fn call(
     endpoint: &Endpoint,
     method: &str,
     args: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    call_with_timeout(endpoint, method, args, timeout_for(method))
+}
+
+fn timeout_for(method: &str) -> Duration {
     // Codex probes can take 25 seconds, including while validating a new assistant.
     let seconds = match method {
         "create_assistant" | "diagnose_local_engine" | "connect_agent" | "engine_models" | "switch_engine" | "recover_session" => 30,
         _ => 10,
     };
-    call_with_timeout(endpoint, method, args, Duration::from_secs(seconds))
+    Duration::from_secs(seconds)
 }
 pub fn call_with_timeout(endpoint: &Endpoint, method: &str, args: serde_json::Value, timeout: Duration) -> Result<serde_json::Value,String> {
+    exchange_rpc(endpoint, method, args, timeout, std::time::Instant::now(), |_, _| {})
+}
+
+fn exchange_rpc(
+    endpoint: &Endpoint, method: &str, args: serde_json::Value, timeout: Duration,
+    start: std::time::Instant, mut observe: impl FnMut(&'static str, u64),
+) -> Result<serde_json::Value, String> {
+    let elapsed = || start.elapsed().as_millis() as u64;
+    observe("connect", elapsed());
     let mut socket = TcpStream::connect_timeout(
         &endpoint.address.parse().map_err(|_| "无效的后台地址")?,
         Duration::from_secs(2),
     )
     .map_err(|e| e.to_string())?;
+    observe("connected", elapsed());
     socket
         .set_read_timeout(Some(timeout))
         .map_err(|e| e.to_string())?;
     let body = serde_json::to_string(&serde_json::json!({"method":method,"args":args}))
         .map_err(|e| e.to_string())?;
     write!(socket,"POST /rpc HTTP/1.0\r\nHost: {}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",endpoint.address,endpoint.token,body.len(),body).map_err(|e| e.to_string())?;
+    observe("sent", elapsed());
     let mut response = String::new();
     socket
         .read_to_string(&mut response)
         .map_err(|e| e.to_string())?;
-    let (_, json) = response.split_once("\r\n\r\n").ok_or("无效的后台响应")?;
+    observe("received", elapsed());
+    let (headers, json) = response.split_once("\r\n\r\n").ok_or("无效的后台响应")?;
+    if let Some(ms) = headers.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        if name.eq_ignore_ascii_case("X-Jelli-Handler-Ms") { value.trim().parse().ok() } else { None }
+    }) {
+        observe("daemon", ms);
+    }
     let mut value: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     if let Some(error) = value.get("error") {
         return Err(error.as_str().unwrap_or("后台请求失败").to_string());
     }
     Ok(value.get_mut("result").map(serde_json::Value::take).unwrap_or_default())
+}
+
+#[test]
+fn rpc_progress_distinguishes_daemon_time_and_supports_old_daemons() {
+    for header in ["X-Jelli-Handler-Ms: 37\r\n", ""] {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = Endpoint { address: server.local_addr().unwrap().to_string(), token: "test".into() };
+        let worker = std::thread::spawn(move || {
+            let (mut socket, _) = server.accept().unwrap();
+            let mut data = Vec::new();
+            for byte in (&mut socket).bytes() {
+                data.push(byte.unwrap());
+                if data.ends_with(b"}}") || data.ends_with(b"\"status\"}") { break; }
+            }
+            write!(socket, "HTTP/1.0 200 OK\r\n{header}\r\n{{\"result\":42}}").unwrap();
+        });
+        let mut stages = vec![];
+        let value = exchange_rpc(&endpoint, "status", serde_json::json!({}), Duration::from_secs(2),
+            std::time::Instant::now(), |stage, ms| stages.push((stage, ms))).unwrap();
+        worker.join().unwrap();
+        assert_eq!(value, 42);
+        if !header.is_empty() { assert_eq!(stages.pop(), Some(("daemon", 37))); }
+        assert_eq!(stages.iter().map(|v| v.0).collect::<Vec<_>>(), ["connect", "connected", "sent", "received"]);
+    }
 }
