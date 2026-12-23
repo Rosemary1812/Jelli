@@ -295,7 +295,10 @@ def test():
             rpc("settings", agentId=aid, **acp_cfg(base, "AgentA", str(ws_a), "resumable", "A2"))
             chat_wait(aid, "CANARY_A_AFTER_SW ACT:REPLY:OK", "A2")
             p_sw = prompts("A2")[-1]
-            assert "内核交接历史" in p_sw["user_text"]
+            history, current = p_sw["user_text"].split("\n\n当前输入：\n", 1)
+            assert history.count("内核交接历史") == 1 and len(history) <= 16_000
+            assert "session_read" in history and "CANARY_A_USER" in history
+            assert current == "CANARY_A_AFTER_SW ACT:REPLY:OK"
             assert extract_context(p_sw["system_text"])["recent_messages"] == []
 
             # 5. Background task: separate session, zero main chat & zero cross-agent leak, cannot mutate owner memory/routines

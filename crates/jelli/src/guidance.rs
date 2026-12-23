@@ -31,7 +31,9 @@ impl Member {
         if self.sending() { return Err("请等待当前执行结束".into()); }
         if q.status == "not_sent" {
             self.require_connection()?;
-        } else {
+        } else if self.engine_for(Some(q)).0.kernel != "codex" {
+            // A manual ACP continuation can retry without native resume support.
+            // A Codex recovery must keep its selected fork or original thread.
             self.queue[index].require_resume = false;
         }
         self.delivery(mid, "queued");
