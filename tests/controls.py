@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real Codex interruption, per-directory exclusion, and approval forwarding."""
+"""Real Codex interruption and approval forwarding."""
 import json, os, pathlib, subprocess, time, urllib.request
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 HOME=ROOT/'.local'/('controls-'+time.strftime('%Y%m%d-%H%M%S'));HOME.mkdir(parents=True)
@@ -25,11 +25,8 @@ try:
  s=rpc('snapshot');cfg=s['settings'];cfg.update(provider='openai-codex',model='gpt-6.1-terra');rpc('settings',cfg)
  tid=rpc('task_start',{'title':'取消验证','goal':'请用终端执行 sleep 30，结束后只回复 SLEPT。不要修改任何文件。'})['id']
  wait(lambda s:bool(s['tasks'][0]['turn']))
- try:rpc('task_start',{'title':'并发写入','goal':'不要执行，这是排他验证。'})
- except RuntimeError as e:assert '已有执行中' in str(e)
- else:raise AssertionError('Concurrent directory writer was accepted')
  rpc('task_stop',{'id':tid});wait(lambda s:s['tasks'][0]['status']=='cancelled')
- print('PASS real turn interruption and workspace exclusion',flush=True)
+ print('PASS real turn interruption',flush=True)
  goal='审批界面联调。请用 exec_command 工具，sandbox_permissions=require_escalated，运行 /usr/bin/true。justification 写“允许执行无副作用的 true 以验证审批回传吗？” 如果被拒绝，不再请求，也不运行替代命令，只回复 APPROVAL_DECLINED。禁止修改文件。'
  tid=rpc('task_start',{'title':'审批拒绝验证','goal':goal})['id']
  s=wait(lambda s:any(a['task_id']==tid and a['status']=='pending'for a in s['approvals']))
@@ -43,7 +40,7 @@ try:
  except RuntimeError:pass
  else:raise AssertionError('Stale approval reused')
  print('PASS native command approval forwarding, decline, stale decision rejection',flush=True)
- (HOME/'controls-result.json').write_text(json.dumps({'passed':True,'state_dir':str(HOME),'checks':['real turn interruption','workspace exclusion','native command approval','decline forwarding','stale approval rejection']},indent=2))
+ (HOME/'controls-result.json').write_text(json.dumps({'passed':True,'state_dir':str(HOME),'checks':['real turn interruption','native command approval','decline forwarding','stale approval rejection']},indent=2))
 finally:
  try:rpc('shutdown');time.sleep(1);rpc('daemon_exit');process.wait(timeout=5)
  except Exception:process.terminate()

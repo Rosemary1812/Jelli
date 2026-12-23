@@ -14,7 +14,7 @@ The CLI, generated bindings and native host share the NSH checkout at `toolchain
 
 The loopback server uses a random capability token written in the owner's private data directory. The Pi extension receives a different token limited to coordinator tools. Neither token is sent to an LLM. HTTP is local only. The UI requests typed snapshots with a revision counter; streamed content is batched every 250–350 ms. This is a preview snapshot protocol, not an event-log replay protocol.
 
-A completed Codex turn enters review. Its result enters Pi's durable inbox after Pi's current turn settles. Pi explicitly records its review before accepting the task. This is review of the executor's report; it does not imply independent verification. Additional requirements increment the task revision and resume the same native Codex thread. Only one active writer per canonical project directory is allowed.
+A completed Codex turn enters review. Its result enters Pi's durable inbox after Pi's current turn settles. Pi explicitly records its review before accepting the task. This is review of the executor's report; it does not imply independent verification. Additional requirements increment the task revision and resume the same native Codex thread. Different agents can run in the same directory or in nested directories. Use separate worktrees to isolate overlapping edits.
 
 An interrupted daemon leaves unfinished tasks as unknown and pending approvals expired. It does not replay ambiguous work. The preview shows the trace for manual reconciliation; automated native-session reconciliation is deferred. Main inputs waiting in the inbox can resume; a recorded send with unknown acceptance is never automatically retried.
 

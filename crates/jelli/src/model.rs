@@ -425,8 +425,8 @@ pub struct Workspace {
     pub disabled_engines: std::collections::BTreeSet<String>,
     pub members: BTreeMap<String, Member>,
     pub tasks: Vec<Task>,
-    #[serde(default)]
-    pub uncertain_dirs: BTreeMap<PathBuf, String>,
+    #[serde(default, deserialize_with = "read_directory_reviews")]
+    pub uncertain_dirs: BTreeMap<PathBuf, Vec<String>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub event_rules: Vec<crate::events::EventRule>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -442,6 +442,25 @@ pub fn same_engine(old: &Settings, next: &Settings) -> bool {
             && old.acp_args == next.acp_args,
         _ => true,
     }
+}
+// Older workspaces stored only one interrupted input per directory.
+fn read_directory_reviews<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<PathBuf, Vec<String>>, D::Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Reviews {
+        One(String),
+        Many(Vec<String>),
+    }
+    let entries = BTreeMap::<PathBuf, Reviews>::deserialize(deserializer)?;
+    Ok(entries.into_iter().map(|(dir, reviews)| {
+        let ids = match reviews {
+            Reviews::One(id) => vec![id],
+            Reviews::Many(ids) => ids,
+        };
+        (dir, ids)
+    }).collect())
 }
 
 impl Workspace {
@@ -471,7 +490,7 @@ impl Workspace {
             event_log: vec![],
         }
     }
-    pub fn writer_blocked(&self, aid: &str) -> Option<String> {
+    pub fn pending_directory_review(&self, aid: &str) -> Option<String> {
         let a = &self.members[aid];
         let (next, _) = a.engine_for(a.queue.iter().find(|q| q.status == "queued"));
         if matches!(next.kernel.as_str(), "" | "pi") {
@@ -481,17 +500,10 @@ impl Workspace {
             .unwrap_or_else(|_| PathBuf::from(&settings.workspace));
         let dir = workspace(next);
         let overlaps = |other: &std::path::Path| dir.starts_with(other) || other.starts_with(&dir);
-        if let Some((_, held)) = self.uncertain_dirs.iter().find(|(path, _)| overlaps(path)) {
-            return Some(format!("项目有待核查执行（{}），确认后才能继续", held));
-        }
-        self.members
-            .values()
-            .find(|other| {
-                let (running, _) = other.running_engine();
-                other.id != aid && other.sending() && !matches!(running.kernel.as_str(), "" | "pi")
-                    && overlaps(&workspace(running))
-            })
-            .map(|other| format!("等待 {} 释放项目目录", other.settings.name))
+        self.uncertain_dirs.iter()
+            .find(|(path, _)| overlaps(path))
+            .and_then(|(_, ids)| ids.first())
+            .map(|held| format!("项目有待核查执行（{}），确认后才能继续", held))
     }
     pub fn outstanding(&self, aid: &str) -> String {
         handoff::tasks(self, aid)
@@ -1334,7 +1346,7 @@ impl Workspace {
         let (executed, _) = a.running_engine();
         if status == "unknown" && !matches!(executed.kernel.as_str(), "" | "pi") {
             if let Ok(dir) = fs::canonicalize(&executed.workspace) {
-                self.uncertain_dirs.insert(dir, q.id.clone());
+                self.uncertain_dirs.entry(dir).or_default().push(q.id.clone());
             }
         }
         // The first *delivered* input owns the handoff. A switch during
@@ -2304,8 +2316,8 @@ mod tests {
         begin(&mut w, &dev);
         w.recover();
         assert!(w.members[&dev].queue.is_empty());
-        assert!(w.writer_blocked(&dev).unwrap().contains("write"));
-        assert!(w.writer_blocked(&main).is_none());
+        assert!(w.pending_directory_review(&dev).unwrap().contains("write"));
+        assert!(w.pending_directory_review(&main).is_none());
         let a = &w.members[&dev];
         assert_eq!(a.messages.last().unwrap().status, "interrupted");
     }
