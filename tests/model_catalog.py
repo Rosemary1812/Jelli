@@ -57,7 +57,7 @@ def fixture(home, kernel, args):
 
     if kernel == 'qoder':
         time.sleep(float(os.environ.get('FIXTURE_QODER_DELAY', '0')))
-    if name == 'retry' and (home / 'fail').exists():
+    if name in ('retry', 'eof') and (home / 'fail').exists():
         return
     if name == 'concurrent':
         time.sleep(0.4)
@@ -69,6 +69,10 @@ def fixture(home, kernel, args):
             assert Path(msg['params']['cwd']).samefile(Path.cwd())
             options = [name, 'alternate', 'refused'] if kernel == 'qoder' else [name]
             result = dict(sessionId='fixture', models=dict(availableModels=[dict(modelId=m, name=m) for m in options]))
+            if kernel == 'qoder':
+                result['models']['currentModelId'] = 'qoder'
+        elif msg['method'] == 'session/set_model' and name == 'removed':
+            result = {}
         elif msg['method'] == 'session/set_model' and kernel == 'qoder':
             selection = msg['params']['modelId']
             with (home / 'selections').open('a') as log:
@@ -77,6 +81,11 @@ def fixture(home, kernel, args):
         else:
             raise AssertionError(msg['method'])
         print(json.dumps(dict(jsonrpc='2.0', id=msg['id'], result=result)), flush=True)
+        if name == 'eof' and msg['method'] == 'session/new':
+            os.close(1)
+            (home / 'closed').touch()
+            time.sleep(15)
+            return
 
 
 def test_switch():
@@ -103,13 +112,14 @@ def test_switch():
             measure('engine_models', qoder)
             measure('switch_engine', qoder)
             measure('switch_engine', dict(qoder, acp_model='alternate'))
+            measure('switch_engine', dict(qoder, acp_model=''))
             measure('switch_engine', cfg)
             measure('engine_models', qoder)
             measure('switch_engine', qoder)
             rejected(rpc, 'switch_engine', **dict(qoder, acp_model='refused'))
             assert rpc('snapshot')['settings']['acp_model'] == 'qoder'
             assert (home / 'starts').read_text().splitlines().count('qoder') == 1
-            assert (home / 'selections').read_text().splitlines() == ['qoder', 'alternate', 'qoder', 'refused']
+            assert (home / 'selections').read_text().splitlines() == ['qoder', 'alternate', 'qoder', 'qoder', 'refused']
             print('PASS one ACP initialization, validated reselection and rejection without mutation')
 
 
@@ -197,6 +207,18 @@ def test_catalog():
             assert custom('retry') == ['retry']
             assert starts().count('retry') == 2
             print('PASS custom argument isolation, concurrent reads and retry')
+
+            candidate = dict(cfg, kernel='custom', acp_command=str(home / 'custom'), acp_name='Fixture')
+            assert custom('eof') == ['eof']
+            until((home / 'closed').exists, 'discovery stdout closed', 5)
+            (home / 'fail').touch()
+            rejected(rpc, 'switch_engine', **dict(candidate, acp_args=['eof'], acp_model=''))
+            assert starts().count('eof') == 2
+            assert custom('removed') == ['removed']
+            (home / 'custom').unlink()
+            rejected(rpc, 'switch_engine', **dict(candidate, acp_args=['removed'], acp_model='removed'))
+            assert rpc('snapshot')['settings']['kernel'] == 'codex'
+            print('PASS disconnected default and removed executable both preserve the previous engine')
 
 
 if __name__ == '__main__':

@@ -53,6 +53,10 @@ pub(super) struct Acp<'a> {
     kernel: String,
     tools: HashMap<String, Value>,
 }
+pub(super) fn default_model(info: &Value) -> &str {
+    model_option(info).map(|o| field(o, "currentValue"))
+        .unwrap_or_else(|| field(&info["models"], "currentModelId"))
+}
 pub(super) fn choices(o: &Value) -> Vec<&Value> {
     items(&o["options"])
         .flat_map(|g| match g["options"].as_array() {
@@ -439,8 +443,7 @@ impl Turn {
         // Omitting set_model on a loaded session would retain the last override.
         // Remember the default reported before the first override instead.
         let default_model = if method == "session/new" {
-            model_option(&info).map(|o| field(o, "currentValue"))
-                .unwrap_or_else(|| field(&info["models"], "currentModelId")).to_owned()
+            default_model(&info).to_owned()
         } else {
             text(&self.state, "default_model")
         };

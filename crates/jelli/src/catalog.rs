@@ -46,7 +46,10 @@ struct Entry {
 }
 
 #[derive(Default)]
-pub struct Catalogs(Mutex<HashMap<Key, Entry>>, Mutex<Option<(Key, crate::engine::probe::Prepared)>>);
+pub struct Catalogs {
+    entries: Mutex<HashMap<Key, Entry>>,
+    prepared: Mutex<Option<(Key, crate::engine::probe::Prepared)>>,
+}
 
 impl Catalogs {
     pub fn read(self: &Arc<Self>, settings: Settings) -> Reply {
@@ -56,7 +59,7 @@ impl Catalogs {
             if !matches!(settings.kernel.as_str(), "pi" | "codex" | "claude") {
                 let (rows, prepared) = crate::engine::probe::prepare(settings)?;
                 // Keep at most one idle CLI, independently of the larger list cache.
-                *catalogs.1.lock().unwrap() = Some((key, prepared));
+                *catalogs.prepared.lock().unwrap() = Some((key, prepared));
                 return Ok((rows, true));
             }
             let (rows, complete) = connection::models(&settings)?;
@@ -66,10 +69,24 @@ impl Catalogs {
 
     pub fn verify_switch(&self, settings: &Settings) -> Result<(), String> {
         let key = Key::from(settings);
-        let prepared = self.1.lock().unwrap().as_ref()
+        if matches!(settings.kernel.as_str(), "pi" | "codex" | "claude") || !settings.thinking_effort.is_empty() {
+            return connection::probe(settings);
+        }
+        // The user may apply while discovery is still opening the session.
+        let pending = {
+            let mut entries = self.entries.lock().unwrap();
+            entries.get_mut(&key).and_then(|entry| entry.loading.as_mut()).map(|waiters| {
+                let (tx, rx) = mpsc::channel();
+                waiters.push(tx);
+                rx
+            })
+        };
+        if let Some(rx) = pending {
+            rx.recv().map_err(|_| "模型查询已停止")??;
+        }
+        let prepared = self.prepared.lock().unwrap().as_ref()
             .filter(|(k, _)| *k == key).map(|(_, p)| p.clone());
-        if settings.thinking_effort.is_empty()
-            && let Some(peer) = prepared
+        if let Some(peer) = prepared
             && let Some(result) = peer.check(&settings.acp_model)
         {
             return result;
@@ -82,7 +99,7 @@ impl Catalogs {
         key: Key,
         load: impl FnOnce() -> Result<(Value, bool), String> + Send + 'static,
     ) -> Reply {
-        let mut entries = self.0.lock().unwrap();
+        let mut entries = self.entries.lock().unwrap();
         entries.retain(|_, e| {
             e.loading.is_some()
                 || e.cached
@@ -123,7 +140,7 @@ impl Catalogs {
         let catalogs = Arc::clone(self);
         let run = move || {
             let result = load();
-            let mut entries = catalogs.0.lock().unwrap();
+            let mut entries = catalogs.entries.lock().unwrap();
             let entry = entries.get_mut(&key).unwrap();
             if let Ok((rows, true)) = &result {
                 entry.cached = Some((Instant::now(), rows.clone()));
@@ -159,7 +176,7 @@ mod tests {
         let key = Key::from(&Settings::default());
         cache.get(key.clone(), || Ok((json!(1), true))).unwrap();
         cache
-            .0
+            .entries
             .lock()
             .unwrap()
             .get_mut(&key)
@@ -177,13 +194,13 @@ mod tests {
         assert_eq!(cache.get(key.clone(), || unreachable!()), Ok(json!(1)));
         send.send(()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
-        while cache.0.lock().unwrap()[&key].loading.is_some() {
+        while cache.entries.lock().unwrap()[&key].loading.is_some() {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(cache.get(key.clone(), || unreachable!()), Ok(json!(2)));
         cache
-            .0
+            .entries
             .lock()
             .unwrap()
             .get_mut(&key)

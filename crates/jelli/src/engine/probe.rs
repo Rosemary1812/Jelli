@@ -199,6 +199,20 @@ impl Prepared {
     }
 }
 
+// A running process may outlive an uninstall or upgrade. The next turn
+// must still be able to launch the same executable from the same workspace.
+fn launch_identity(binary: &str, cwd: &Path) -> Option<(u64, u64, i64, i64)> {
+    use std::os::unix::fs::MetadataExt;
+    let path = if binary.contains('/') {
+        cwd.join(binary)
+    } else {
+        executable(binary)?
+    };
+    let meta = path.metadata().ok()?;
+    (meta.is_file() && meta.mode() & 0o111 != 0)
+        .then(|| (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()))
+}
+
 // Only the temporary, tool-free discovery session is shared. No chat binding,
 // prompt or approval state is carried over to the user's actual conversation.
 pub(crate) fn prepare(settings: jelli::Settings) -> std::result::Result<(Value, Prepared), String> {
@@ -210,6 +224,8 @@ pub(crate) fn prepare(settings: jelli::Settings) -> std::result::Result<(Value, 
             let deadline = Instant::now() + Duration::from_secs(timeout(k, "models"));
             let cwd = fs::canonicalize(&settings.workspace)?;
             let argv = command(k, &json!(settings))?;
+            let identity = launch_identity(&argv[0], &cwd)
+                .ok_or_else(|| format!("找不到 {}，请安装本地 Agent 或检查可执行文件路径", argv[0]))?;
             let mut peer = Peer::start(&argv, Some(deadline), |cmd| {
                 cmd.current_dir(&cwd);
                 Ok(())
@@ -220,18 +236,23 @@ pub(crate) fn prepare(settings: jelli::Settings) -> std::result::Result<(Value, 
             let rows = acp_models(&info);
             if ready.send(Ok(json!(rows))).is_err() { return Ok(()); }
             let expires = Instant::now() + Duration::from_secs(60);
-            let mut selected = false;
+            let default = acp::default_model(&info);
             while let Some(left) = expires.checked_duration_since(Instant::now()) {
                 let Ok((model, reply)) = requests.recv_timeout(left) else { break };
-                // An empty selection means the CLI default, never a previous override.
-                if (selected && model.is_empty()) || acp.peer.child.try_wait()?.is_some() { break; }
+                // Even a default selection needs a live acknowledgement. If the
+                // peer did not advertise its default, use a fresh handshake.
+                let model = if model.is_empty() { default } else { &model };
+                if model.is_empty() || fs::canonicalize(&settings.workspace).ok().as_ref() != Some(&cwd)
+                    || launch_identity(&argv[0], &cwd) != Some(identity)
+                {
+                    break;
+                }
                 acp.peer.deadline = Some(Instant::now() + Duration::from_secs(8));
-                let check = select_acp(&mut acp, &info, &rows, &model);
+                let check = select_acp(&mut acp, &info, &rows, model);
                 if acp.peer.lost { break; }
                 let failed = check.is_err();
                 let _ = reply.send(check.map_err(|e| e.to_string()));
                 if failed { break; }
-                selected = !model.is_empty();
             }
             Ok(())
         };

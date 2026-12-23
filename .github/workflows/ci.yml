@@ -52,7 +52,7 @@ jobs:
       - name: Check rules and local integrations
         run: |
           node --test rules/tests/records-review.mjs
-          for suite in connection acp recovery permission_workspace cli local_setup; do
+          for suite in connection model_catalog acp recovery permission_workspace cli local_setup; do
             echo "::group::$suite"
             python3 "tests/$suite.py"
             echo "::endgroup::"
