@@ -10,6 +10,8 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
     await app.waitFor("先看第二项。");
     await app.press("id:quote-quoted-followup");
     await app.waitFor("id:reply-panel");
+    expect(app.shows("id:thread-title")).toBe(true);
+    expect(app.shows("id:avatar")).toBe(false);
     await app.clear("id:reply-input");
     await app.type("id:reply-input", "独立引用草稿");
     await app.compose("id:reply-input", "中文候选");
@@ -23,6 +25,7 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
     await app.press("id:reply-assistant-17");
     expect(app.value("id:reply-input")).toBe("独立引用草稿\n");
     await app.press("关闭引用回复");
+    expect(app.shows("id:thread-title")).toBe(false);
     await app.press("id:avatar");
     await app.waitFor("id:task-panel");
     await app.waitFor("id:routines-section");

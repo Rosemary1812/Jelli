@@ -457,6 +457,7 @@ function App(Jelli: typeof native = native) {
   const headerHeight = 96;
   const transcriptTop = signal(headerHeight);
   // Keep the first message below the avatar at rest. Banners need their own space.
+  const threadTop = () => transcriptTop() === headerHeight ? titleBarHeight : transcriptTop();
   const underlap = () => transcriptTop() === headerHeight ? headerHeight : 0;
   const chatColumn = signal({ x: 0, width: 640 });
   const width = () => viewport().width >= 1024 ? 768 : 640;
@@ -962,7 +963,7 @@ function App(Jelli: typeof native = native) {
   function closePanel() { panel.set("closed"); mainInput?.focus(); }
   function animateThread(y: number) {
     if (sourceTop === undefined) return;
-    const distance = sourceTop - transcriptTop() - y - threadFade - 7;
+    const distance = sourceTop - threadTop() - y - threadFade - 7;
     sourceTop = undefined;
     if (!reduceMotion()) {
       threadOffset.set(distance);
@@ -1479,15 +1480,18 @@ function App(Jelli: typeof native = native) {
     <If when={state()?.setup === "ready"}><Composer /></If>
     </View>
     <If when={reply()}><View style={{ position: "absolute", top: transcriptTop() - underlap(), bottom: 0, right: 0, left: 0, pointerEvents: "none",
-      backdropFilter: "blur(3px)", maskImage: "linear-gradient(transparent, white 24px)" }} /></If>
+      backdropFilter: "blur(12px)", maskImage: "linear-gradient(transparent, white 24px)" }} /></If>
     <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: headerHeight, pointerEvents: "box-none", paddingTop: 8, alignItems: "center", justifyContent: "center" }}>
       <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, pointerEvents: "none",
         backgroundColor: c.paper, maskImage: "linear-gradient(white, #ffffff88 40%, transparent)" }} />
-      <If when={panel() !== "profile"}><View style={{ alignItems: "center", gap: 3 }}>
+      <If when={reply()}><View style={{ position: "absolute", top: 0, height: titleBarHeight, justifyContent: "center", pointerEvents: "none" }}>
+        <Text testID="thread-title" style={{ fontSize: 14, fontWeight: "600", color: c.text }}>{t("回复", "Replies")}</Text>
+      </View></If>
+      <If when={!reply() && panel() !== "profile"}><View style={{ alignItems: "center", gap: 3 }}>
         <View onFocusIn={() => avatarFocused.set(true)} onFocusOut={() => avatarFocused.set(false)}><Button testID="avatar" accessibilityLabel={t("打开助手面板", "Open agent panel")} onPress={() => ui.press("profile", openProfile)}><Avatar name={state()?.settings.name} photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} id="header-avatar" size={68} state={avatarActivity()} pauseIdle={pauseIdleAvatar()} engaged={avatarFocused()} /></Button></View>
         <Button disabled={state()?.setup !== "ready"} accessibilityLabel={t("编辑助手", "Edit agent")} hoverStyle={{ backgroundColor: c.bubble }} onPress={() => ui.press("edit", () => editing.set(appearance(agentId()) ?? null))} style={{ paddingHorizontal: 10, paddingVertical: 2, borderRadius: 12, backgroundColor: c.card }}><Text style={{ fontSize: 12, color: c.text }}>{state()?.settings.name ?? ""}</Text></Button>
       </View></If>
-      <If when={viewport().width < 640}><View style={{ position: "absolute", left: 8, top: 46 }}>
+      <If when={!reply() && viewport().width < 640}><View style={{ position: "absolute", left: 8, top: 46 }}>
         <Action label={t("切换 Agent", "Agents")} onPress={() => rosterOpen.set(!rosterOpen())} />
       </View></If>
     </View>
@@ -1521,7 +1525,7 @@ function App(Jelli: typeof native = native) {
       await readSnapshot();
     }} client={Jelli} developer={developer} settings={appSettings} viewport={viewport()} /></If>
     <If when={reply()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="reply-panel" accessibilityLabel={t("引用回复", "Reply in thread")} closeOnEscape={!searchOpen() && !composing()} onOpen={() => replyInput?.focus()} onClose={() => mainInput?.focus()} onOpenChange={e => { if (!e.open) closeReply(); }}
-      backdropStyle={{ backgroundColor: "transparent" }} style={{ position: "absolute", top: transcriptTop(), bottom: 0, left: chatColumn().x, width: chatColumn().width, backgroundColor: "transparent" }}>
+      backdropStyle={{ backgroundColor: "transparent" }} style={{ position: "absolute", top: threadTop(), bottom: 0, left: chatColumn().x, width: chatColumn().width, backgroundColor: "transparent" }}>
       <View style={{ flex: 1, justifyContent: "center" }}>
         <Button accessibilityLabel={t("关闭引用回复", "Close thread")} onPress={() => ui.press("reply", closeReply)} style={{ flex: longThread() ? 0 : 1, minHeight: 20 }} />
         <If when={longThread()} else={
