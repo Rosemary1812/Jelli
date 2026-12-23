@@ -52,8 +52,11 @@ def fixture(home, kernel, args):
             print(json.dumps(dict(id=msg['id'], type='response', success=True, data=data)), flush=True)
         return
     if kernel == 'codex':
+        if (home / 'pause-list').exists():
+            (home / 'refreshing').touch()
+            until(lambda: not (home / 'pause-list').exists(), 'release catalog read', 8)
         import connection
-        os.environ.update(FIXTURE_MODE=kernel, FIXTURE_PID=str(home / 'pid'))
+        os.environ.update(FIXTURE_MODE='no-login' if (home / 'logout').exists() else kernel, FIXTURE_PID=str(home / 'pid'))
         sys.argv = [kernel, *args]
         return connection.fixture()
 
@@ -94,7 +97,7 @@ def test_switch():
     with tempfile.TemporaryDirectory() as folder:
         home = Path(folder)
         env = {}
-        for kernel in ('pi', 'qoder'):
+        for kernel in ('pi', 'qoder', 'codex'):
             cli = home / kernel
             cmd = shlex.join([sys.executable, str(Path(__file__).resolve()), folder, kernel])
             cli.write_text('#!/bin/sh\nexec ' + cmd + ' "$@"\n')
@@ -115,6 +118,10 @@ def test_switch():
             measure('switch_engine', qoder)
             measure('switch_engine', dict(qoder, acp_model='alternate'))
             measure('switch_engine', dict(qoder, acp_model=''))
+            codex = dict(cfg, kernel='codex', codex_path=str(home / 'codex'), codex_model='fixture-reasoner')
+            measure('engine_models', codex)
+            measure('engine_models', cfg)
+            measure('switch_engine', codex)
             measure('switch_engine', cfg)
             measure('engine_models', qoder)
             measure('switch_engine', qoder)
@@ -122,7 +129,33 @@ def test_switch():
             assert rpc('snapshot')['settings']['acp_model'] == 'qoder'
             assert (home / 'starts').read_text().splitlines().count('qoder') == 1
             assert (home / 'selections').read_text().splitlines() == ['qoder', 'alternate', 'qoder', 'qoder', 'refused']
+            starts = (home / 'starts').read_text().splitlines()
+            assert starts.count('codex') == 1 and starts.count('pi') == 2, starts
+            assert Path(cfg['workspace'], 'account-read').exists()
+            assert rpc('daemon_exit')
             print('PASS one ACP initialization, validated reselection and rejection without mutation')
+
+
+        # A blocked refresh must not block the first paint after restart.
+        # Neither a cached model nor a valid login from the previous process
+        # can authorize a switch when the new live account check fails.
+        cache = home / 'model-catalogs' / 'codex.json'
+        assert cache.exists() and str(home) not in cache.read_text()
+        assert cache.stat().st_mode & 0o077 == 0
+        (home / 'pause-list').touch()
+        (home / 'logout').touch()
+        with patch.dict(os.environ, env), running(home) as rpc:
+            with ThreadPoolExecutor(1) as pool:
+                read = pool.submit(rpc, 'engine_models', **codex)
+                try:
+                    until((home / 'refreshing').exists, 'background refresh', 5)
+                    assert read.result(timeout=2)[0]['id'] == 'fixture-reasoner'
+                finally:
+                    (home / 'pause-list').unlink()
+            rejected(rpc, 'switch_engine', **codex)
+            assert rpc('snapshot')['settings']['kernel'] == 'qoder'
+            assert rpc('daemon_exit')
+            print('PASS fast restart display with live login rejection')
 
 
 def test_catalog():

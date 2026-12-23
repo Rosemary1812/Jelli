@@ -156,7 +156,20 @@ impl Catalogs {
         })
     }
 
-    pub fn verify_switch(&self, settings: &Settings) -> Result<(), String> {
+    pub fn verify_switch(self: &Arc<Self>, settings: &Settings) -> Result<(), String> {
+        // The client gives this RPC 30s. Discovery, verification and any
+        // fallback share ONE budget. A late result cannot reach the save.
+        let (tx, rx) = mpsc::channel();
+        let catalogs = self.clone();
+        let settings = settings.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(catalogs.verify(&settings));
+        });
+        rx.recv_timeout(Duration::from_secs(28))
+            .map_err(|_| "本地 Agent 连接超时，请稍后重试".to_owned())?
+    }
+
+    fn verify(&self, settings: &Settings) -> Result<(), String> {
         let key = Key::from(settings);
         if !reusable(settings) {
             return connection::probe(settings);
@@ -174,7 +187,10 @@ impl Catalogs {
                 })
         };
         if let Some(rx) = pending {
-            rx.recv().map_err(|_| "模型查询已停止")??;
+            // A default connection can still work if listing models failed.
+            if !matches!(rx.recv(), Ok(Ok(_))) {
+                return connection::probe(settings);
+            }
         }
         let prepared = self
             .prepared

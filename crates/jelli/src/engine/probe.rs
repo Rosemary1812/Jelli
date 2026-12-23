@@ -303,7 +303,11 @@ pub(crate) fn prepare(settings: jelli::Settings) -> std::result::Result<(Value, 
                         let model = if next.acp_model.is_empty() { acp::default_model(info) } else { &next.acp_model };
                         if model.is_empty() || !next.thinking_effort.is_empty() { break; }
                         acp.peer.deadline = Some(Instant::now() + Duration::from_secs(8));
-                        (select_acp(acp, info, &rows, model), acp.peer.lost)
+                        let selected = select_acp(acp, info, &rows, model);
+                        // Some peers advertise a default without implementing
+                        // set_model. A fresh handshake can verify that default.
+                        if next.acp_model.is_empty() && selected.is_err() { break; }
+                        (selected, acp.peer.lost)
                     }
                     Session::Native(peer) => {
                         let s = json!(next);
@@ -313,7 +317,14 @@ pub(crate) fn prepare(settings: jelli::Settings) -> std::result::Result<(Value, 
                             break;
                         }
                         peer.deadline = Some(Instant::now() + Duration::from_secs(timeout(k, "probe")));
-                        (peer.verify_native(&s), peer.lost)
+                        let check = if k == "codex" {
+                            // Recheck login on the live server. Validate against
+                            // this very server's discovery, never a disk snapshot.
+                            peer.codex_models(false, "").and_then(|_| check_selection(&s, &rows))
+                        } else {
+                            peer.verify_native(&s)
+                        };
+                        (check, peer.lost)
                     }
                 };
                 if lost { break; }
