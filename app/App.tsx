@@ -1134,8 +1134,12 @@ function App(Jelli: typeof native = native) {
       <If when={reconnectError()}><RecoveryLayout label={t("重新连接失败", "Reconnect failed")}
         detail={localizeError(reconnectError())} raw={reconnectError()}
         actions={<Action label={t("关闭", "Dismiss")} onPress={() => reconnectError.set("")} />} /></If>
-      <If when={otherError()}><RecoveryLayout label={t("操作未完成", "Action not completed")}
-        detail={localizeError(otherError())} raw={otherError()} actions={<></>} /></If>
+      <If when={otherError()}><RecoveryLayout
+        label={sessionProblem(otherError()).kind === "writer" ? sessionProblem(otherError()).label : t("操作未完成", "Action not completed")}
+        detail={sessionProblem(otherError()).kind === "writer" ? sessionProblem(otherError()).hint : localizeError(otherError())} raw={otherError()}
+        actions={<If when={sessionProblem(otherError()).kind === "writer" && state()?.mainStatus === "idle"}>
+          <Action target="reconnect" label={t("重新连接", "Reconnect")} disabled={!!connectionError() || reconnecting()} onPress={() => { void reconnect("agent"); }} />
+        </If>} /></If>
       <If when={state()?.mainStatus === "stopping"}><RecoveryLayout label={t("正在停止回复", "Stopping reply")}
         detail={t("无响应时可强制重连，未确认的输入不会重发。", "Force reconnect if needed. Unconfirmed input will not be resent.")}
         actions={<Action target="reconnect" id="reconnect" label={t("强制重连", "Force reconnect")} disabled={!!connectionError() || reconnecting()} onPress={() => { void reconnect("agent"); }} />} /></If>
