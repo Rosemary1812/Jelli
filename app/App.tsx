@@ -28,7 +28,7 @@ import { Button, Dialog, Input, Popover, Scrollbar, Tooltip } from "nsh/base";
 import { Application, currentWindow, Tray } from "nsh/desktop";
 import { Jelli as native } from "jelli/native";
 import { parseFiles } from "./media-data";
-import { MessageRetry, ResendButton } from "./MessageRetry";
+import { ResendButton } from "./MessageRetry";
 import { AttachmentPreview, Media } from "./Media";
 import { gear16, markGithub16 } from "./vendor/octicons/paths";
 import avatar from "./assets/avatar.svg";
@@ -1223,21 +1223,16 @@ function App(Jelli: typeof native = native) {
       finally { previewingFile.set(false); }
     }
     const motion = createMessageMotion(user(), (Boolean(p.thread) || !p.message().replyTo) && arrivals.take(p.message().id));
-    const confirmingResend = signal("");
     const retryPending = () => retrying()?.agent === agentId() && retrying()?.id === p.message().id;
     const replyCount = () => t(`${count()} 条回复`, count() === 1 ? "1 reply" : `${count()} replies`);
-    const showStatus = () => ["failed", "error", "unknown", "interrupted", "cancelled", "unconfirmed"].includes(p.message().status);
+    const retryOriginal = () => p.message().status === "not_sent" || (retryPending() && ["queued", "sending"].includes(p.message().status));
+    const showStatus = () => (user() && retryOriginal()) || ["failed", "error", "unknown", "interrupted", "cancelled", "unconfirmed"].includes(p.message().status);
     function FailureControls() {
-      return <View style={row}>
-        <If when={canResend(p.message()) && confirmingResend() !== p.message().id}>
-          <ResendButton id={`resend-${p.message().id}`} pending={retryPending()}
-            disabled={retryDisabled()} retry={() => {
-              if (p.message().status === "interrupted") confirmingResend.set(p.message().id);
-              else void retryMessage(p.message());
-            }} />
-        </If>
-        <MessageStatus message={p.message} />
-      </View>;
+      return <If when={retryOriginal() || canResend(p.message())} else={<MessageStatus message={p.message} />}>
+        <ResendButton id={`${retryOriginal() ? "retry" : "resend"}-${p.message().id}`} pending={retryPending()}
+          reason={localizeError(p.message().statusDetail || status(p.message().status))}
+          disabled={retryDisabled()} retry={() => { void retryMessage(p.message()); }} />
+      </If>;
     }
     return <View testID={`message-${p.message().id}`} onLayout={motion.start} style={{ ...motion.style, width: "100%", maxWidth: width(), alignSelf: "center", backgroundColor: highlightedMessage() === p.message().id ? c.card : "transparent", paddingHorizontal: narrowTable() ? 8 : 20, paddingVertical: 7, alignItems: user() ? "flex-end" : "flex-start" }}>
       <If when={source()}><View style={{ alignSelf: source()?.role === "user" ? "flex-end" : "flex-start", maxWidth: "88%" }}>
@@ -1263,19 +1258,7 @@ function App(Jelli: typeof native = native) {
         <Canvas style={{ width: 16, height: 16 }} draw={ctx => { ctx.strokeStyle = c.text; ctx.lineWidth = 1.4; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.beginPath(); ctx.moveTo(13, 3); ctx.lineTo(13, 7); ctx.quadraticCurveTo(13, 9, 11, 9); ctx.lineTo(3, 9); ctx.moveTo(6, 6); ctx.lineTo(3, 9); ctx.lineTo(6, 12); ctx.stroke(); }} />
       </Button></If>
       </View></If>
-      <If when={user() && (p.message().status === "not_sent" || (retryPending() && ["queued", "sending"].includes(p.message().status)))}>
-        <MessageRetry id={p.message().id} reason={p.message().statusDetail ?? ""} pending={retryPending()}
-          disabled={retryDisabled()} retry={() => { void retryMessage(p.message()); }} />
-      </If>
       <Each of={p.message().content ?? []}>{content => <If when={content().kind === "ui"} else={<Media outgoing={user()} caption={Boolean(p.message().text)} client={Jelli} content={content()} />}><GenUI client={Jelli} content={content} /></If>}</Each>
-      <If when={canResend(p.message()) && confirmingResend() === p.message().id}>
-        <Text style={{ fontSize: 12, color: c.muted }}>{t("上次操作可能已执行，仍要重新发送吗？", "The previous action may have run. Resend anyway?")}</Text>
-        <View style={row}>
-          <Action label={t("取消", "Cancel")} onPress={() => confirmingResend.set("")} />
-          <Action id={`confirm-resend-${p.message().id}`} label={t("确认重发", "Resend anyway")} disabled={retryDisabled()}
-            onPress={() => { confirmingResend.set(""); void retryMessage(p.message()); }} />
-        </View>
-      </If>
       <If when={!p.message().text && !user() && !p.thread && p.message().content?.length}>
         <Action target="reply" id={`reply-${p.message().id}`} label={t("引用回复", "Reply in thread")} icon="↩" onPress={() => { void quote(p.message(), anchor); }} />
       </If>
