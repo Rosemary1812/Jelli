@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Run checks that need no Rust bridge in an isolated, headless NSH project.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/toolchain.sh
+unit=$(mktemp -d)
+trap 'rm -rf "$unit"' EXIT
+cp -R app/*.ts app/*.tsx app/assets app/vendor app/avatar-reference.json app/tsconfig.json "$unit/"
+jq 'del(.rust)' app/nsh.json > "$unit/nsh.json"
+
+# Supply just the real native interface. NSH still checks every TS/TSX file.
+if [[ "${1:-}" == --check ]]; then
+  mkdir -p "$unit/node_modules/jelli"
+  cp app/.nsh/types/jelli/native.d.ts "$unit/node_modules/jelli/"
+  "$cli" check "$unit/App.tsx"
+fi
+
+# Keep the logic suites and the components that work without a native host.
+rm "$unit"/*.test.tsx
+cp app/{About,Avatar,ChatLinks}.test.tsx "$unit/"
+"$cli" test "$unit" -j 3
