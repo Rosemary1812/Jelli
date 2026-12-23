@@ -228,6 +228,12 @@ fn profile_identity(kernel: &str, cwd: &Path) -> Vec<Option<Identity>> {
     names.iter().map(|name| root.join(name).metadata().ok().map(identity)).collect()
 }
 
+pub(crate) fn catalog_identity(settings: &jelli::Settings) -> Option<(Identity, Vec<Option<Identity>>)> {
+    let cwd = Path::new(&settings.workspace);
+    let argv = probe_argv(&json!(settings)).ok()?;
+    Some((launch_identity(&argv[0], cwd)?, profile_identity(&settings.kernel, cwd)))
+}
+
 // Only the temporary, tool-free discovery session is shared. No chat binding,
 // prompt or approval state is carried over to the user's actual conversation.
 pub(crate) fn prepare(settings: jelli::Settings) -> std::result::Result<(Value, Prepared), String> {

@@ -46,6 +46,8 @@ def fixture(home, kernel, args):
                       errorMessage='401 Unauthorized: Bearer ' + key))), flush=True)
                 print(json.dumps(dict(type='agent_settled')), flush=True)
                 continue
+            if profile not in (str(home / 'openai-api'), str(home / 'pi-profile')):
+                active = api if (home / 'wrong-provider').exists() else local
             data = dict(model=active) if msg['type'] == 'get_state' else dict(models=rows)
             print(json.dumps(dict(id=msg['id'], type='response', success=True, data=data)), flush=True)
         return
