@@ -42,6 +42,7 @@ test("developer tools are opt-in and close when disabled", async () => {
   expect(app.count("允许一次")).toBe(1);
   await app.press("id:scene-审批断线");
   await app.waitFor("id:reconnect");
+  expect(app.count("id:reconnect")).toBe(1);
   await app.press("id:reconnect");
   await app.waitFor("id:reconnect", { state: "gone" });
   await app.press("允许一次");

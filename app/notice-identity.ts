@@ -8,3 +8,8 @@ export function sameNotice(first: string, second: string): boolean {
   const thread = writerThread(first);
   return !!thread && thread === writerThread(second);
 }
+
+export function reconnectId(scope: "backend" | "session" | "stopping", backendOffline: boolean): string {
+  if (scope === "backend" || !backendOffline) return "reconnect";
+  return `${scope}-reconnect`;
+}

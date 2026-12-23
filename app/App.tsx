@@ -18,7 +18,7 @@ import { exchangeTimeline, groupExchanges, peerOf } from "./exchange-groups";
 import { Exchange, ExchangeLink, type ExchangeTarget } from "./Exchange";
 import { usesOpenAi } from "./engine-labels";
 import { sessionProblem } from "./session-problem";
-import { sameNotice } from "./notice-identity";
+import { reconnectId, sameNotice } from "./notice-identity";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
 import { Storage, Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, lifecycle, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle, type JSX } from "nsh";
@@ -1088,7 +1088,7 @@ function App(Jelli: typeof native = native) {
           <Action target="engine" id="switch-engine" label={t("切换引擎", "Switch engine")} onPress={() => engineOpen.set(true)} />
         </If>
         <If when={!invalidKey()}>
-          <Action target="reconnect" id="reconnect" label={pending() ? t("正在连接…", "Connecting…") : t("重新连接", "Reconnect")} disabled={!!connectionError() || !!recovering() || sending()} onPress={() => { void recover(false); }} />
+          <Action target="reconnect" id={reconnectId("session", !!connectionError())} label={pending() ? t("正在连接…", "Connecting…") : t("重新连接", "Reconnect")} disabled={!!connectionError() || !!recovering() || sending()} onPress={() => { void recover(false); }} />
           <If when={probeError()}><Action target="reconnect" id="fresh-session" primary label={t("新建会话继续", "Continue in new session")} disabled={!!connectionError() || !!recovering() || sending()} onPress={() => { void recover(true); }} /></If>
         </If>
       </>} />;
@@ -1122,7 +1122,7 @@ function App(Jelli: typeof native = native) {
     return <>
       <If when={connectionError()}><RecoveryLayout label={t("无法连接后台", "Unable to connect")}
         detail={t("请检查后台连接后重试。", "Check the background connection and retry.")} raw={connectionError()}
-        actions={<Action target="reconnect" id="backend-reconnect" label={t("重新连接", "Reconnect")} disabled={reconnecting()} onPress={() => { void reconnect("backend"); }} />} /></If>
+        actions={<Action target="reconnect" id={reconnectId("backend", true)} label={t("重新连接", "Reconnect")} disabled={reconnecting()} onPress={() => { void reconnect("backend"); }} />} /></If>
       <If when={sessionError()}><SessionRecovery /></If>
       <If when={operationError()}><RecoveryLayout
         label={writer() ? sessionProblem(operationError()).label : t("操作未完成", "Action not completed")}
@@ -1142,7 +1142,7 @@ function App(Jelli: typeof native = native) {
         </If>} /></If>
       <If when={state()?.mainStatus === "stopping"}><RecoveryLayout label={t("正在停止回复", "Stopping reply")}
         detail={t("无响应时可强制重连，未确认的输入不会重发。", "Force reconnect if needed. Unconfirmed input will not be resent.")}
-        actions={<Action target="reconnect" id="reconnect" label={t("强制重连", "Force reconnect")} disabled={!!connectionError() || reconnecting()} onPress={() => { void reconnect("agent"); }} />} /></If>
+        actions={<Action target="reconnect" id={reconnectId("stopping", !!connectionError())} label={t("强制重连", "Force reconnect")} disabled={!!connectionError() || reconnecting()} onPress={() => { void reconnect("agent"); }} />} /></If>
     </>;
   }
   const canResend = (m: Message) => m.role === "user" && ["failed", "error", "interrupted"].includes(m.status)

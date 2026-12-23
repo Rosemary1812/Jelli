@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { sameNotice } from "./notice-identity";
+import { reconnectId, sameNotice } from "./notice-identity";
 
 test("deduplicates only the same known session error", () => {
   const error = "thread-store conflict: thread abc already has an active writer";
@@ -10,4 +10,13 @@ test("deduplicates only the same known session error", () => {
   expect(sameNotice("same error", "same error")).toBe(true);
   expect(sameNotice("failed", "another failed")).toBe(false);
   expect(sameNotice("", "")).toBe(false);
+});
+
+
+test("backend and agent recovery buttons stay uniquely selectable", () => {
+  expect(reconnectId("backend", true)).toBe("reconnect");
+  expect(reconnectId("session", true)).toBe("session-reconnect");
+  expect(reconnectId("stopping", true)).toBe("stopping-reconnect");
+  expect(reconnectId("session", false)).toBe("reconnect");
+  expect(reconnectId("stopping", false)).toBe("reconnect");
 });
