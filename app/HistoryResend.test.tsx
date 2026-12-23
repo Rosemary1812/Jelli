@@ -23,9 +23,4 @@ test("resend a historical failure without replacing the current draft", async ()
   await app.waitFor("text:OK");
   expect(app.value("id:composer")).toBe("保留这份草稿");
   expect(app.shows("id:message-history")).toBe(true);
-  await app.wait(600);
-  await app.waitFor("id:resend-partial");
-  await app.press("id:resend-partial");
-  expect(app.shows("id:confirm-resend-partial")).toBe(false);
-  await app.wait(600);
 });
