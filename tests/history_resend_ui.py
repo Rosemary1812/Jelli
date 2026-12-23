@@ -41,9 +41,10 @@ def main():
         cli = os.environ.get("NSH_BIN", str(ROOT / "toolchain/nsh/target/debug/nsh"))
         subprocess.run([cli, "test", "app/HistoryResend.test.tsx", *sys.argv[1:]],
                        cwd=ROOT, env=dict(os.environ, JELLI_HOME=str(probe.home)), check=True)
-        until(lambda: probe.rpc("snapshot")["main_status"] == "idle", "resend settled", 10)
-        partial, original, later, copied = [m for m in probe.rpc("snapshot")["messages"] if m["role"] == "user"]
+        until(lambda: len([m for m in probe.rpc("snapshot")["messages"] if m["role"] == "user"]) == 5 and probe.rpc("snapshot")["main_status"] == "idle", "resend settled", 10)
+        partial, original, later, copied, repeated = [m for m in probe.rpc("snapshot")["messages"] if m["role"] == "user"]
         assert partial["status"] == "interrupted"
+        assert repeated["id"] != partial["id"] and repeated["text"] == partial["text"]
         assert (original["id"], original["status"], later["id"]) == ("history", "failed", "later")
         assert copied["id"] != original["id"] and copied["status"] == "sent"
         assert copied["text"] == original["text"] == caption
@@ -51,7 +52,7 @@ def main():
         file, = json.loads(group["data"])["files"]
         assert file["path"] == str(attachment)
         prompt = (probe.home / "last-prompt").read_text()
-        assert caption in prompt and prompt.count(str(attachment)) == 1
+        assert partial["text"] in prompt
         assert "保留这份草稿" not in prompt
     finally:
         probe.doCleanups()
