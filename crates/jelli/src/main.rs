@@ -1057,7 +1057,10 @@ impl App {
                             && a.messages.iter().any(|m| m.id == q.id && m.role == "user")
                             && q.engine.as_ref().is_none_or(|e| e.session == session)
                         {
-                            if fresh || fork { q.engine = None; }
+                            if fresh || fork {
+                                q.engine = None;
+                                q.handoff = None;
+                            }
                             if fresh { q.require_resume = false; }
                             if fork || (!fresh && error.ends_with(" already has an active writer")) {
                                 q.require_resume = true;

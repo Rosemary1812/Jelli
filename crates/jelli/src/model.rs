@@ -225,23 +225,26 @@ impl Member {
         }
         self.queue.retain(|q| q.status != "handoff");
         if let Some(text) = handoff::history(self, &outstanding) {
-            let handoff = Input {
-                handoff: None,
-                standalone: false,
-                require_resume: false,
-                parent: String::new(),
-                joined: vec![],
-                id: id(),
-                text,
-                assignment: None,
-                engine: None,
-                permission_cap: None,
-                status: "handoff".into(),
-                revision: 0,
-                event_chain_depth: 0,
-            };
-            self.queue.insert(0, handoff);
+            self.queue_handoff(text);
         }
+    }
+    fn queue_handoff(&mut self, text: String) {
+        let handoff = Input {
+            handoff: None,
+            standalone: false,
+            require_resume: false,
+            parent: String::new(),
+            joined: vec![],
+            id: id(),
+            text,
+            assignment: None,
+            engine: None,
+            permission_cap: None,
+            status: "handoff".into(),
+            revision: 0,
+            event_chain_depth: 0,
+        };
+        self.queue.insert(0, handoff);
     }
     pub fn identity(&self) -> &str {
         if self.owner_id.is_empty() { &self.id } else { &self.owner_id }
@@ -1332,6 +1335,17 @@ impl Workspace {
             if let Ok(dir) = fs::canonicalize(&executed.workspace) {
                 self.uncertain_dirs.insert(dir, q.id.clone());
             }
+        }
+        // The first *delivered* input owns the handoff. A switch during
+        // startup may already have pinned this job to an older session, so
+        // consult the durable queue entry rather than the worker's snapshot.
+        if matches!(status, "not_sent" | "unsent")
+            && let Some(index) = a.queue.iter().position(|input| input.id == q.id)
+            && a.engine_for(Some(&a.queue[index])).1 == a.session
+            && let Some(history) = a.queue[index].handoff.take()
+            && !a.queue.iter().any(|input| input.status == "handoff")
+        {
+            a.queue_handoff(history);
         }
         if matches!(q.status.as_str(), "sending" | "queued") {
             a.finish_guidance(q, status);

@@ -816,6 +816,27 @@ mod retry_tests {
     }
 
     #[test]
+    fn failed_handoff_never_crosses_a_switch_or_replays_after_uncertain_delivery() {
+        for status in ["not_sent", "unknown"] {
+            let (mut w, aid, actor, mut job) = setup();
+            job.attach_handoff("old history".into());
+            w.member_mut(&aid).unwrap().queue[0] = job.clone();
+            if status == "not_sent" {
+                let mut next = actor.settings.clone();
+                next.kernel = "pi".into();
+                w.switch_engine(&aid, &actor.settings, next).unwrap();
+            }
+            w.finish(&aid, &job, "", status, "failed");
+            let a = &w.members[&aid];
+            assert!(!a.queue.iter().any(|q| q.status == "handoff"));
+            if status == "not_sent" {
+                assert_eq!(a.engine_for(a.queue.first()).1, actor.session);
+                assert!(a.queue[0].prompt_text().contains("old history"));
+            }
+        }
+    }
+
+    #[test]
     fn fresh_retry_replaces_handoff_without_truncating_or_nesting_current_input() {
         let (mut w, aid, _, mut input) = setup();
         let current = format!("引用原文和消息\n\n当前输入：\n{}", "🐟".repeat(20_000));

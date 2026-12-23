@@ -420,6 +420,29 @@ class ProtocolFaults(unittest.TestCase):
         self.assertEqual(after["main_status"], "idle")
         self.assertEqual(after["messages"], before["messages"])
 
+    def test_handoff_follows_first_delivered_input_after_failed_handshake(self):
+        self.start("complete")
+        self.rpc("chat", id="first", text="prior history")
+        until(lambda: self.rpc("snapshot")["main_status"] == "idle", "first reply", 8)
+        cfg = self.rpc("snapshot")["settings"]
+        self.rpc("settings", **dict(cfg, kernel="pi"))
+        self.rpc("settings", **cfg)
+        self.mode.write_text("bad-permission")
+        self.rpc("chat", id="unsent", text="retry later")
+        until(lambda: self.rpc("snapshot")["main_status"] == "error", "handshake failed", 8)
+        self.stop()
+        self.start("complete")
+        self.rpc("recover_session", session=self.rpc("snapshot")["pi_session"], fresh=False)
+        self.rpc("chat", id="other", text="send first")
+        until(lambda: self.rpc("snapshot")["main_status"] == "idle", "other reply", 8)
+        prompt = (self.home / "last-prompt").read_text()
+        self.assertEqual(prompt.count("prior history"), 1)
+        self.assertNotIn("retry later", prompt)
+        self.assertTrue(prompt.endswith("send first"))
+        self.rpc("resume_guidance", id="unsent")
+        until(lambda: self.rpc("snapshot")["main_status"] == "idle", "original reply", 8)
+        self.assertEqual((self.home / "last-prompt").read_text(), "retry later")
+
     def test_new_session_preserves_history_and_waits_for_resend(self):
         before = self.blocked_thread()
         session = before["pi_session"]
