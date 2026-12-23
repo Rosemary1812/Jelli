@@ -108,6 +108,8 @@ pub struct Input {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Member {
+    #[serde(skip)]
+    pub recovery: Option<crate::lifecycle::Recovery>,
     #[serde(default)]
     pub mascot: String,
     #[serde(default)]
@@ -190,6 +192,7 @@ impl Member {
             permission: Permission::Ask,
             effective_permission: None,
             permission_detail: String::new(),
+            recovery: None,
             session: id(),
             status: "idle".into(),
             activity: String::new(),

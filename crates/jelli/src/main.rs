@@ -26,6 +26,7 @@ mod roster;
 mod routines;
 mod runtime;
 mod storage;
+mod lifecycle;
 mod history;
 mod search;
 mod guidance;

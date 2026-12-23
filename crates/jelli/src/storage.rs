@@ -22,7 +22,11 @@ pub fn open(conn: &Connection, root: &Path) -> Result<Workspace> {
             .optional()?;
         let state = match raw {
             Some(raw) => serde_json::from_str(&raw)?,
-            None => Workspace::new(root),
+            None => {
+                let state = Workspace::new(root);
+                lifecycle::changed(&tx, None, &state.members[&state.main])?;
+                state
+            },
         };
         tx.execute_batch(include_str!("storage.sql"))?;
         (state, None)
@@ -179,6 +183,10 @@ pub fn save(
     }
     let mut put = tx.prepare_cached("INSERT OR REPLACE INTO workspace_messages VALUES(?,?,?)")?;
     for (id, member) in &mut members {
+        if let Some(before) = old {
+            lifecycle::changed(tx, before.members.get(id), member)?;
+        }
+        member.recovery = None;
         let messages = take(&mut member.messages);
         let activity = take(&mut member.activity);
         let last = take(&mut member.last_active_at);

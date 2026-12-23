@@ -575,6 +575,10 @@ fn run_turn(
                         body.push_str(&txt)
                     }
                 }
+                "session_binding" if member.settings.kernel != "pi" => {
+                    let db = app.db.lock().unwrap();
+                    lifecycle::binding(&db.conn, member, &v).map_err(|e| e.to_string())?;
+                }
                 "usage_report" => record_usage(app, aid, &q.id, &v["usage"])?,
                 "permission_mode" => {
                     let mode: model::Permission = serde_json::from_value(v["mode"].clone())
