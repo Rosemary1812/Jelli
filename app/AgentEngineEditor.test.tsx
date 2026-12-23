@@ -1,6 +1,31 @@
 import { expect, open, test } from "nsh/test";
 import { engineChoices } from "./engine-labels";
 
+test("slash menu navigates, dismisses without sending, and runs the filtered command", async () => {
+  const app = await open("./App.tsx", { platform: "macos", reducedMotion: true });
+  await app.waitFor("id:composer");
+  await app.type("id:composer", "/");
+  await app.waitFor("id:slash-model");
+  await app.keyboard.press("down");
+  await app.keyboard.press("enter");
+  await app.waitFor("id:permission-ask");
+  await app.keyboard.press("escape");
+  await app.type("id:composer", "/m");
+  await app.waitFor("id:slash-model");
+  expect(app.shows("id:slash-permissions")).toBe(false);
+  await app.keyboard.press("escape");
+  await app.waitFor("id:slash-menu", { state: "gone" });
+  expect(app.value("id:composer")).toBe("/m");
+  await app.keyboard.press("backspace");
+  await app.type("id:composer", "mo");
+  await app.waitFor("id:slash-model");
+  await app.keyboard.press("enter");
+  await app.waitFor("id:engine-model-0");
+  await app.press("id:engine-cancel");
+  expect(app.value("id:composer")).toBe("");
+  expect(app.shows("id:slash-menu")).toBe(false);
+}, 30000);
+
 test("Pi offers API access for saved keys and existing API sessions without adding a fake engine", async () => {
   const pi = { kernel: "pi", id: "pi", name: "Pi", enabled: true, detected: true, model: "", path: "", command: "", args: [] };
   const codex = { ...pi, kernel: "codex", id: "codex", name: "Codex" };
