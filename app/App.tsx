@@ -18,6 +18,7 @@ import { exchangeTimeline, groupExchanges, peerOf } from "./exchange-groups";
 import { Exchange, ExchangeLink, type ExchangeTarget } from "./Exchange";
 import { usesOpenAi } from "./engine-labels";
 import { sessionProblem } from "./session-problem";
+import { duplicateSessionNotice } from "./chat-notices";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
 import { Storage, Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, lifecycle, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
@@ -1096,7 +1097,7 @@ function App(Jelli: typeof native = native) {
   const operationNotice = computed(() => {
     const message = notice();
     const session = sessionError();
-    if (session && message && (message === session || message.includes(session))) return "";
+    if (duplicateSessionNotice(message, session)) return "";
     return message;
   });
   function ChatProblems() {
