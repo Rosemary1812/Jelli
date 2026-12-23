@@ -2,7 +2,7 @@ import { ActionTip, keys } from "./Shortcuts";
 import { t, localizeError } from "./i18n";
 import { c } from "./palette";
 import { cleanup, colorScheme, effect, keymap, Scroll, signal, Text, View, type ViewStyle } from "nsh";
-import { Button, Dialog, Input } from "nsh/base";
+import { Button, Dialog } from "nsh/base";
 import type { Jelli } from "jelli/native";
 import { engineChoices, kernelLabels, usesOpenAi } from "./engine-labels";
 import { EngineOption, PiAuth } from "./EngineOption";
@@ -42,11 +42,11 @@ const color = {
 };
 const row: ViewStyle = { flexDirection: "row", alignItems: "center", gap: 10 };
 
-function Command(p: { id: string; closesPanel?: boolean; label: string; title?: string; disabled?: boolean; primary?: boolean; link?: boolean; press: () => void }) {
+function Command(p: { id: string; closesPanel?: boolean; label: string; title?: string; disabled?: boolean; primary?: boolean; link?: boolean; inset?: boolean; press: () => void }) {
   return <Button testID={p.id} accessibilityLabel={p.label} disabled={p.disabled} onPress={p.press}
     tooltip={p.closesPanel ? <ActionTip label={p.label} shortcut={keys.close} onEscape={p.press} /> : undefined}
     hoverStyle={{ backgroundColor: p.primary ? c.accentHover : color.selected }} focusVisibleStyle={{ borderWidth: 2, borderColor: color.link }}
-    style={{ alignItems: "center", justifyContent: "center", minHeight: 34, paddingHorizontal: p.link ? 0 : 14,
+    style={{ alignItems: "center", justifyContent: "center", minHeight: 34, paddingHorizontal: p.inset ? 8 : p.link ? 0 : 14,
       borderRadius: 17, backgroundColor: p.primary ? c.muted : "transparent", opacity: p.disabled ? 0.5 : 1 }}>
     <Text style={{ fontSize: 13, fontWeight: "500", color: p.primary ? c.onAccent : p.link ? color.muted : color.ink }}>{p.title ?? p.label}</Text>
   </Button>;
@@ -64,18 +64,11 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
   cleanup(() => { active = false; });
   const width = () => Math.min(474, p.viewport.width - 32);
   const height = () => Math.min(426, p.viewport.height - 32);
-  const query = signal("");
   const models = (): Models => { const c = catalog(); return c.kind === "ready" ? c.models : []; };
   const modelKey = (m: Model) => JSON.stringify([m.provider, m.id]);
   const currentModel = () => models().find(m => m.id === modelId(draft()) && (draft().kernel !== "pi" || m.provider === draft().provider));
   const modelUnavailable = () => catalog().kind === "ready" && Boolean(modelId(draft())) && !currentModel();
   const currentKey = () => { const m = currentModel(); return m ? modelKey(m) : modelId(draft()) || "default"; };
-  const filteredModels = () => {
-    const search = query().trim().toLowerCase();
-    return models().map((m, index) => ({
-      key: modelKey(m), index, title: m.label,
-    })).filter(m => m.title.toLowerCase().includes(search));
-  };
   function matches(engine: LocalEngine, settings: Settings) {
     return engine.kernel === settings.kernel && (engine.kernel !== "custom" ||
       (engine.command === settings.acpCommand && engine.name === settings.acpName && JSON.stringify(engine.args) === JSON.stringify(settings.acpArgs)));
@@ -101,7 +94,6 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
     catch (e) { if (active) scanError.set(String(e)); }
   }
   async function probe() {
-    query.set("");
     const attempt = ++generation;
     catalog.set({ kind: "loading" });
     try {
@@ -205,23 +197,16 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
     </View>
     <View style={{ flex: 1, flexDirection: "row", gap: 8 }}>
       <Scroll style={{ width: "47%" }}><Each of={choices()} key={engine => engine.id}>{engineRow}</Each></Scroll>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <If when={models().length >= 12}>
-          <Input testID="engine-search" accessibilityLabel={t("搜索模型", "Search models")} placeholder={t("搜索模型", "Search models")} value={query()} onChange={e => query.set(e.value)}
-            style={{ height: 30, fontSize: 13, color: c.text, backgroundColor: c.well, borderRadius: 8, paddingHorizontal: 8 }} />
-        </If>
-        <Scroll testID="engine-model" style={{ flex: 1 }}>
-          <EngineOption id="engine-model-default" label={t("默认模型", "Default model")} selected={currentKey() === "default"} disabled={saving()} press={() => chooseModel("default")} />
-          <If when={modelUnavailable()}><Text style={{ fontSize: 13, color: color.error }}>{t(`${modelId(draft())} 已不可用，请重新选择模型。`, `${modelId(draft())} is unavailable. Choose another model.`)}</Text></If>
-          <Each of={filteredModels()} key={m => m.key}>{m =>
-            <EngineOption id={`engine-model-${m().index}`} label={m().title} selected={currentKey() === m().key}
-              disabled={saving()} press={() => chooseModel(m().key)} />}
-          </Each>
-          <If when={query().trim() && !filteredModels().length}><Text style={{ fontSize: 13, color: c.muted }}>{t("没有匹配的模型", "No matching models")}</Text></If>
-          <If when={problem()}><Text style={{ fontSize: 13, color: color.error }}>{localizeError(problem())}</Text>
-            <Command id="engine-retry" label={t("重新验证", "Check again")} link disabled={saving()} press={() => { void probe(); }} /></If>
-        </Scroll>
-      </View>
+      <Scroll testID="engine-model" style={{ flex: 1, minWidth: 0 }}>
+        <EngineOption id="engine-model-default" label={t("默认模型", "Default model")} selected={currentKey() === "default"} disabled={saving()} press={() => chooseModel("default")} />
+        <If when={modelUnavailable()}><Text style={{ fontSize: 13, color: color.error }}>{t(`${modelId(draft())} 已不可用，请重新选择模型。`, `${modelId(draft())} is unavailable. Choose another model.`)}</Text></If>
+        <Each of={models()} key={modelKey}>{(m, index) =>
+          <EngineOption id={`engine-model-${index()}`} label={m().label} selected={currentKey() === modelKey(m())}
+            disabled={saving()} press={() => chooseModel(modelKey(m()))} />}
+        </Each>
+        <If when={problem()}><Text style={{ fontSize: 13, color: color.error }}>{localizeError(problem())}</Text>
+          <Command id="engine-retry" label={t("重新验证", "Check again")} link disabled={saving()} press={() => { void probe(); }} /></If>
+      </Scroll>
     </View>
     <If when={error() || scanError()}><Scroll style={{ maxHeight: 54 }}><Text style={{ fontSize: 13, color: color.error }}>{localizeError(error() || scanError())}</Text></Scroll></If>
     <If when={currentModel()?.efforts.length}>
@@ -230,9 +215,9 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
       </View>
     </If>
     <View style={{ ...row, flexWrap: "wrap", justifyContent: "flex-end" }}>
-      <View style={{ flex: 1, alignItems: "flex-start" }}><Command id="engine-manage" label={t("管理本机引擎", "Manage engines")} title={t("管理本机引擎 ↗", "Manage engines ↗")} link disabled={saving()} press={manage} /></View>
+      <View style={{ flex: 1, alignItems: "flex-start" }}><Command id="engine-manage" label={t("管理本机引擎", "Manage engines")} title={t("管理本机引擎 ↗", "Manage engines ↗")} link inset disabled={saving()} press={manage} /></View>
       <Command id="engine-cancel" label={t("取消", "Cancel")} disabled={saving()} press={dismiss} />
-      <Command id="engine-apply" label={saving() ? t("正在验证…", "Checking…") : draft().kernel === original.kernel ? t("验证并保存", "Check and save") : t(`切换到 ${engineName(draft())}`, `Switch to ${engineName(draft())}`)} primary disabled={saving() || disabledDraft() || modelUnavailable()} press={() => { void apply(); }} />
+      <Command id="engine-apply" label={saving() ? t("正在验证引擎连接…", "Checking connection…") : draft().kernel === original.kernel ? t("验证并保存", "Check and save") : t(`切换到 ${engineName(draft())}`, `Switch to ${engineName(draft())}`)} primary disabled={saving() || disabledDraft() || modelUnavailable()} press={() => { void apply(); }} />
     </View>
   </Dialog></If>;
 }

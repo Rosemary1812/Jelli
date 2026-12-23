@@ -18,11 +18,12 @@ import { exchangeTimeline, groupExchanges, peerOf } from "./exchange-groups";
 import { Exchange, ExchangeLink, type ExchangeTarget } from "./Exchange";
 import { usesOpenAi } from "./engine-labels";
 import { sessionProblem } from "./session-problem";
+import { reconnectId, sameNotice } from "./notice-identity";
 import { createMessageArrivals } from "./message-arrivals";
 import { createMessageMotion } from "./MessageMotion";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
-import { Storage, Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, lifecycle, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
+import { Storage, Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, lifecycle, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle, type JSX } from "nsh";
 import { Button, Dialog, Input, Popover, Scrollbar, Tooltip } from "nsh/base";
 import { Application, currentWindow, Tray } from "nsh/desktop";
 import { Jelli as native } from "jelli/native";
@@ -1044,63 +1045,114 @@ function App(Jelli: typeof native = native) {
   };
   const sessionError = computed(() => {
     const s = state();
-    if (!s || s.mainStatus !== "error" || s.selectedAgentId !== agentId() || connectionError() || notice()) return "";
+    if (!s || s.mainStatus !== "error" || s.selectedAgentId !== agentId()) return "";
     if (sessionProblem(s.error).kind === "missing" && s.messages.some(m => m.status === "not_sent" && m.statusDetail === s.error)) return "";
     return s.error || t("执行失败", "Execution failed");
   });
   const writerConflict = () => state()?.settings.kernel === "codex" && sessionProblem(sessionError()).kind === "writer";
   async function recover(fresh: boolean, fork = false) {
-    const s = state(), key = recoveryKey();
-    if (!s || !sessionError() || recovering() || sending() || ((fresh || fork) && !probeError())) return;
+    const s = state(), key = recoveryKey(), resolvedError = sessionError();
+    if (!s || !resolvedError || connectionError() || recovering() || sending() || ((fresh || fork) && !probeError())) return;
     recovering.set(key);
     try {
       await Jelli.recoverSession(s.selectedAgentId, s.piSession, fresh, fork);
       failedProbe.set(null);
+      if (sameNotice(notice(), resolvedError)) notice.set("");
       await refresh();
     } catch (e) {
       failedProbe.set({ key, reason: String(e) });
     } finally { recovering.set(""); }
   }
-  function SessionRecovery() {
+  function RecoveryLayout(p: { label: string; detail: string; raw?: string; actions: JSX.Element; hideTooltip?: boolean }) {
     const narrow = () => Math.min(width(), chatColumn().width) < 560;
+    return <View style={{ alignSelf: "center", width: "100%", maxWidth: width(), paddingHorizontal: 32,
+      paddingVertical: 10, flexDirection: narrow() ? "column" : "row", alignItems: narrow() ? "stretch" : "center", gap: 8 }}>
+      <View style={{ flexGrow: 1, flexShrink: 1, gap: 4 }} tooltip={p.hideTooltip || !p.raw ? undefined : <Tooltip placement="top" style={{ maxWidth: 360, padding: 8, borderRadius: 8, backgroundColor: c.text }}>
+        <Text style={{ fontSize: 12, color: c.paper }}>{p.raw}</Text>
+      </Tooltip>}>
+        <Text style={{ fontSize: 14, fontWeight: "600", color: dark() ? "#ffad9d" : "#a7493e" }}>{p.label}</Text>
+        <Text style={{ fontSize: 12, color: c.muted }}>{p.detail}</Text>
+      </View>
+      <View style={{ ...row, flexWrap: "wrap", justifyContent: "flex-end", gap: 4 }}>{p.actions}</View>
+    </View>;
+  }
+  function SessionRecovery() {
     const problem = () => sessionProblem(probeError() || sessionError(), state()?.settings);
     const invalidKey = () => problem().kind === "apiKey";
     const api = () => usesOpenAi(state()?.settings ?? defaultSettings);
     const pending = () => recovering() === recoveryKey();
-    return <View style={{ alignSelf: "center", width: "100%", maxWidth: width(), paddingHorizontal: 32,
-      paddingVertical: 10, flexDirection: narrow() ? "column" : "row", alignItems: narrow() ? "stretch" : "center", gap: 8 }}>
-      <View style={{ flexGrow: 1, flexShrink: 1, gap: 4 }} tooltip={invalidKey() ? undefined : <Tooltip placement="top" style={{ maxWidth: 360, padding: 8, borderRadius: 8, backgroundColor: c.text }}>
-        <Text style={{ fontSize: 12, color: c.paper }}>{probeError() || sessionError()}</Text>
-      </Tooltip>}>
-        <Text style={{ fontSize: 14, fontWeight: "600", color: dark() ? "#ffad9d" : "#a7493e" }}>{probeError() && problem().kind === "writer" ? t("原会话仍被占用", "Session is still in use") : problem().label}</Text>
-        <Text style={{ fontSize: 12, color: c.muted }}>{probeError() && writerConflict() ?
-          (problem().kind === "writer" ? t("分支会保留原对话进度，未发送的消息需手动重发。", "A branch keeps your progress. Resend unsent messages manually.") : problem().hint)
-          : probeError() && !invalidKey() ?
-          t("新会话保留聊天记录，未发送的消息需手动重发。", "A new session keeps your history. Resend unsent messages manually.") : problem().hint}</Text>
-      </View>
-      <View style={{ ...row, flexWrap: "wrap", justifyContent: "flex-end", gap: 4 }}>
+    return <RecoveryLayout
+      raw={probeError() || sessionError()} hideTooltip={invalidKey()}
+      label={probeError() && problem().kind === "writer" ? t("原会话仍被占用", "Session is still in use") : problem().label}
+      detail={probeError() && writerConflict() ?
+        (problem().kind === "writer" ? t("分支会保留原对话进度，未发送的消息需手动重发。", "A branch keeps your progress. Resend unsent messages manually.") : problem().hint)
+        : probeError() && !invalidKey() ? t("新会话保留聊天记录，未发送的消息需手动重发。", "A new session keeps your history. Resend unsent messages manually.") : problem().hint}
+      actions={<>
         <If when={invalidKey()}>
-          <If when={api()}>
-            <Action target="settings" id="fix-api-key" label={t("设置密钥", "API key settings")} onPress={() => appSettings.open("engines", () => { void readSnapshot(); }, "pi")} />
-          </If>
+          <If when={api()}><Action target="settings" id="fix-api-key" label={t("设置密钥", "API key settings")} onPress={() => appSettings.open("engines", () => { void readSnapshot(); }, "pi")} /></If>
           <Action target="engine" id="switch-engine" label={t("切换引擎", "Switch engine")} onPress={() => engineOpen.set(true)} />
         </If>
         <If when={!invalidKey()}>
-          <Action target="reconnect" id="reconnect" label={pending() ? t("正在连接…", "Connecting…") : t("重新连接", "Reconnect")} disabled={!!recovering() || sending()} onPress={() => { void recover(false); }} />
+          <Action target="reconnect" id={reconnectId("session", !!connectionError())} label={pending() ? t("正在连接…", "Connecting…") : t("重新连接", "Reconnect")} disabled={!!connectionError() || !!recovering() || sending()} onPress={() => { void recover(false); }} />
           <If when={probeError() && writerConflict()}>
-            <Action target="reconnect" id="fork-session" primary label={t("在分支中继续", "Continue in a branch")} disabled={!!recovering() || sending()} onPress={() => { void recover(false, true); }} />
+            <Action target="reconnect" id="fork-session" primary label={t("在分支中继续", "Continue in a branch")} disabled={!!connectionError() || !!recovering() || sending()} onPress={() => { void recover(false, true); }} />
           </If>
-          <If when={probeError() && !writerConflict()}><Action target="reconnect" id="fresh-session" primary label={t("新建会话继续", "Continue in new session")} disabled={!!recovering() || sending()} onPress={() => { void recover(true); }} /></If>
+          <If when={probeError() && !writerConflict()}><Action target="reconnect" id="fresh-session" primary label={t("新建会话继续", "Continue in new session")} disabled={!!connectionError() || !!recovering() || sending()} onPress={() => { void recover(true); }} /></If>
         </If>
-      </View>
-    </View>;
+      </>} />;
   }
-  const bannerError = computed(() => {
+  const otherError = computed(() => {
     const snapshot = state();
     const error = snapshot?.error;
     if (!error || snapshot.mainStatus === "error" || snapshot.messages.some(m => m.role === "user" && m.status === "not_sent" && m.statusDetail === error)) return "";
     return error;
   });
+  const operationError = computed(() => {
+    const message = notice();
+    if (!message || sameNotice(message, sessionError()) || sameNotice(message, otherError()) ||
+      state()?.messages.some(m => m.role === "user" && m.status === "not_sent" && sameNotice(message, m.statusDetail))) return "";
+    return message;
+  });
+  const reconnecting = signal(false), reconnectError = signal("");
+  async function reconnect(kind: "backend" | "agent", clearNotice = "") {
+    if (reconnecting()) return;
+    reconnecting.set(true); reconnectError.set("");
+    try {
+      if (kind === "backend") await Jelli.start();
+      else await Jelli.reconnect(agentId());
+      if (clearNotice && notice() === clearNotice) notice.set("");
+      await refresh();
+    } catch (e) { reconnectError.set(String(e)); }
+    finally { reconnecting.set(false); }
+  }
+  function ChatRecovery() {
+    const writer = () => sessionProblem(operationError()).kind === "writer";
+    return <>
+      <If when={connectionError()}><RecoveryLayout label={t("无法连接后台", "Unable to connect")}
+        detail={t("请检查后台连接后重试。", "Check the background connection and retry.")} raw={connectionError()}
+        actions={<Action target="reconnect" id={reconnectId("backend", true)} label={t("重新连接", "Reconnect")} disabled={reconnecting()} onPress={() => { void reconnect("backend"); }} />} /></If>
+      <If when={sessionError()}><SessionRecovery /></If>
+      <If when={operationError()}><RecoveryLayout
+        label={writer() ? sessionProblem(operationError()).label : t("操作未完成", "Action not completed")}
+        detail={writer() ? sessionProblem(operationError()).hint : localizeError(operationError())} raw={operationError()}
+        actions={<>
+          <If when={writer() && !sessionError() && state()?.mainStatus === "idle"}><Action target="reconnect" label={t("重新连接", "Reconnect")} disabled={!!connectionError() || reconnecting()} onPress={() => { void reconnect("agent", operationError()); }} /></If>
+          <Action label={t("关闭", "Dismiss")} onPress={() => notice.set("")} />
+        </>} /></If>
+      <If when={reconnectError()}><RecoveryLayout label={t("重新连接失败", "Reconnect failed")}
+        detail={localizeError(reconnectError())} raw={reconnectError()}
+        actions={<Action label={t("关闭", "Dismiss")} onPress={() => reconnectError.set("")} />} /></If>
+      <If when={otherError()}><RecoveryLayout
+        label={sessionProblem(otherError()).kind === "writer" ? sessionProblem(otherError()).label : t("操作未完成", "Action not completed")}
+        detail={sessionProblem(otherError()).kind === "writer" ? sessionProblem(otherError()).hint : localizeError(otherError())} raw={otherError()}
+        actions={<If when={sessionProblem(otherError()).kind === "writer" && state()?.mainStatus === "idle"}>
+          <Action target="reconnect" label={t("重新连接", "Reconnect")} disabled={!!connectionError() || reconnecting()} onPress={() => { void reconnect("agent"); }} />
+        </If>} /></If>
+      <If when={state()?.mainStatus === "stopping"}><RecoveryLayout label={t("正在停止回复", "Stopping reply")}
+        detail={t("无响应时可强制重连，未确认的输入不会重发。", "Force reconnect if needed. Unconfirmed input will not be resent.")}
+        actions={<Action target="reconnect" id={reconnectId("stopping", !!connectionError())} label={t("强制重连", "Force reconnect")} disabled={!!connectionError() || reconnecting()} onPress={() => { void reconnect("agent"); }} />} /></If>
+    </>;
+  }
   const canResend = (m: Message) => m.role === "user" && ["failed", "error", "interrupted"].includes(m.status)
     && !m.id.startsWith("ui-event-") && (Boolean(m.text) || m.content?.some(group => group.kind === "files"));
   const retryDisabled = () => Boolean(retrying() || connectionError()) || permissionPending() || busy() || sending();
@@ -1445,7 +1497,7 @@ function App(Jelli: typeof native = native) {
       </View>
       <View style={{ flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "space-between", gap: compact() ? 6 : 4, paddingTop: 4 }}>
         <SidebarIcon kind="settings" label={t("设置", "Settings")} onPress={() => { appSettings.open(); ui.record("state", "settings"); }} />
-        <SidebarIcon kind="github" label={t("打开 GitHub 仓库", "Open GitHub repository")} onPress={() => { void openUrl("https://github.com/Rosemary1812/Jelli").then(result => { if (!result.opened) { appSettings.error.set("无法打开 GitHub，请检查默认浏览器"); appSettings.open(); } }).catch(() => { appSettings.error.set("无法打开 GitHub，请检查默认浏览器"); appSettings.open(); }); }} />
+        <SidebarIcon kind="github" label={t("打开 GitHub 仓库", "Open GitHub repository")} onPress={() => { void openUrl("https://github.com/Rosemary1812/Jelli").then(result => { if (!result.opened) { appSettings.fail(t("无法打开 GitHub，请检查默认浏览器", "Could not open GitHub. Check your default browser.")); appSettings.open(); } }).catch(() => { appSettings.fail(t("无法打开 GitHub，请检查默认浏览器", "Could not open GitHub. Check your default browser.")); appSettings.open(); }); }} />
       </View>
     </View></If>
     <If when={!channel.active()} else={<Channel press={ui.press} channel={channel} width={width()} fontSize={appSettings.fontSize()} narrow={viewport().width < 640}
@@ -1458,7 +1510,6 @@ function App(Jelli: typeof native = native) {
       <Text style={{ flex: 1, fontSize: 14, color: c.text }}>{t("这位助手需要更换本地 Agent 才能继续工作。", "Choose a new local agent to continue.")}</Text>
       <Action target="engine" id="migrate-agent" label={t("选择新连接", "Change connection")} primary onPress={() => { panel.set("closed"); reply.set(null); migrating.set(true); }} />
     </View></If>
-    <If when={state()?.setup === "ready" && (notice() || connectionError() || bannerError() || ["connecting", "stopping"].includes(state()?.mainStatus ?? ""))}><View style={{ ...row, paddingHorizontal: 20, paddingVertical: 8, backgroundColor: dark() ? "#392a28" : "#fbefec" }}><Text style={{ flex: 1, fontSize: 12, color: "#b45147", numberOfLines: 3 }}>{localizeError(notice() || connectionError() || bannerError()) || (state()?.mainStatus === "stopping" ? t("正在等待停止确认。无响应时可强制重连，未确认的输入不会重发。", "Waiting for stop confirmation. Force reconnect if needed. Unconfirmed input will not be resent.") : t("正在连接…", "Connecting…"))}</Text><Action target="reconnect" id="reconnect" label={state()?.mainStatus === "stopping" ? t("强制重连", "Force reconnect") : t("重连", "Reconnect")} onPress={() => { if (notice() && state()?.mainStatus === "error" && !connectionError()) { notice.set(""); void recover(false); } else void act(() => connectionError() ? Jelli.start() : Jelli.reconnect(agentId())); }} /><Action label={t("设置", "Settings")} onPress={() => { openProfile(); }} /></View></If>
     <View onLayout={e => transcriptTop.set(e.bounds.origin.y)} style={{ flex: 1, opacity: reply() ? 0.13 : 1,
       transitionProperty: "opacity", transitionDuration: reduceMotion() ? 0 : 280 }}>
     <If when={messages().length > 0}>
@@ -1467,7 +1518,7 @@ function App(Jelli: typeof native = native) {
     <ApprovalQueue queue={approvals()} width={Math.max(0, Math.min(width(), chatColumn().width) - 40)} task={tasks().find(task => task.id === approvals().first?.taskId)?.title}
       disabled={Boolean(connectionError()) || Boolean(deciding())}
       decide={(id, choice) => ui.press("approval", () => { void decide(id, choice); })} />
-    <If when={sessionError()}><SessionRecovery /></If>
+    <If when={!reply() && state()?.setup === "ready"}><ChatRecovery /></If>
     <If when={state()?.setup === "ready"}><Composer /></If>
     </View>
     <If when={reply()}><View style={{ position: "absolute", top: transcriptTop() - underlap(), bottom: 0, right: 0, left: 0, pointerEvents: "none",
@@ -1537,6 +1588,7 @@ function App(Jelli: typeof native = native) {
         </If>
         <Button accessibilityLabel={t("返回主对话", "Back to chat")} onPress={() => ui.press("reply", closeReply)} style={{ flex: longThread() ? 0 : 1, minHeight: 20 }} />
       </View>
+      <If when={state()?.setup === "ready"}><ChatRecovery /></If>
       <If when={state()?.setup === "ready"}><Composer inReply /></If>
     </Dialog></If>
     <If when={engineOpen() && state()}><AgentEngineEditor client={Jelli} refresh={readSnapshot} manage={resume => appSettings.open("engines", resume)} agentId={agentId()} viewport={viewport()} photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} value={state()?.settings ?? defaultSettings} close={() => engineOpen.set(false)} /></If>
