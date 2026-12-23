@@ -536,6 +536,10 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "development_key": {
+          "type": "string",
+          "description": "主对话发起跨会话开发时指定稳定标识（仓库和工作项，最多 160 字节）。同一发起者只能登记一次，后续用 task_read 核对原事项。不可与独立移交并用。"
+        },
         "target_id": {
           "type": "string",
           "description": "目标 Agent ID 或名称（省略则交给自己新建独立后台会话）"
@@ -580,6 +584,21 @@
     }
   },
   {
+    "name": "task_checkpoint",
+    "description": "仅已登记的开发任务执行者可覆盖自己的进度摘要，供本人和委托方接续。不会触发执行。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "note": {
+          "type": "string",
+          "description": "当前提交、PR、验证结果、阻塞和下一步，最多 2000 字，不含凭据或原始日志。"
+        }
+      },
+      "required": ["note"],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "task_read",
     "description": "查看有关事项及结果",
     "inputSchema": {
@@ -595,7 +614,7 @@
   },
   {
     "name": "task_continue",
-    "description": "按任务 ID 补充要求，排队或运行中的任务在同一执行上下文接续，已结束的事项可继续。",
+    "description": "按任务 ID 补充要求，排队或运行中的任务在同一执行上下文接续，已结束的事项可继续。已停止或已完成的登记开发任务只能由用户直接恢复。",
     "inputSchema": {
       "type": "object",
       "properties": {

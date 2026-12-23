@@ -1,6 +1,9 @@
 use super::*;
 use std::collections::BTreeMap;
 
+mod development;
+mod handoff;
+
 // Old workspaces stored execution details as prose alongside card metadata.
 // Project them without mutating the persisted evidence or matching user prose.
 pub fn chat_text(m: &Message) -> &str {
@@ -84,6 +87,9 @@ pub struct EngineBinding {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Input {
+    // Keep the original input intact across retries, recovery and follow-up turns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<String>,
     #[serde(default)]
     pub standalone: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -108,6 +114,10 @@ pub struct Input {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Member {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    development: Option<development::Development>,
+    #[serde(skip)]
+    pub recovery: Option<crate::lifecycle::Recovery>,
     #[serde(default)]
     pub mascot: String,
     #[serde(default)]
@@ -184,12 +194,14 @@ impl Member {
             avatar_id: String::new(),
             tint: String::new(),
             owner_id: String::new(),
+            development: None,
             worktree: None,
             in_flight: false,
             settings,
             permission: Permission::Ask,
             effective_permission: None,
             permission_detail: String::new(),
+            recovery: None,
             session: id(),
             status: "idle".into(),
             activity: String::new(),
@@ -207,7 +219,7 @@ impl Member {
             approvals: vec![],
         }
     }
-    pub fn start_session(&mut self, outstanding: Vec<Value>) {
+    pub fn start_session(&mut self, outstanding: String) {
         // Engine switches continue the same conversation under a new session.
         let previous = std::mem::replace(&mut self.session, id());
         for routine in &mut self.routines {
@@ -215,33 +227,28 @@ impl Member {
                 routine.plan.target_id.clone_from(&self.session);
             }
         }
-        let context = self.chat_messages().rev().filter(|m| !chat_text(m).is_empty() && guidance::delivered(m)).take(24).collect::<Vec<_>>();
-        let context = context
-            .into_iter()
-            .rev()
-            .map(|m| format!("{}: {}", m.role, m.text))
-            .collect::<Vec<_>>()
-            .join("\n");
-        if !context.is_empty() || !outstanding.is_empty() {
-            let handoff = Input {
-                standalone: false,
-                require_resume: false,
-                parent: String::new(),
-                joined: vec![],
-                id: id(),
-                text: format!(
-                    "内核交接历史（供衔接上下文，已完成的动作无需重复）：\n{context}\n未完成事项：{}" ,json!(outstanding)
-                ),
-                assignment: None,
-                engine: None,
-                permission_cap: None,
-                status: "handoff".into(),
-                revision: 0,
-                event_chain_depth: 0,
-            };
-            self.queue.retain(|q| q.status != "handoff");
-            self.queue.insert(0, handoff);
+        self.queue.retain(|q| q.status != "handoff");
+        if let Some(text) = handoff::history(self, &outstanding) {
+            self.queue_handoff(text);
         }
+    }
+    fn queue_handoff(&mut self, text: String) {
+        let handoff = Input {
+            handoff: None,
+            standalone: false,
+            require_resume: false,
+            parent: String::new(),
+            joined: vec![],
+            id: id(),
+            text,
+            assignment: None,
+            engine: None,
+            permission_cap: None,
+            status: "handoff".into(),
+            revision: 0,
+            event_chain_depth: 0,
+        };
+        self.queue.insert(0, handoff);
     }
     pub fn identity(&self) -> &str {
         if self.owner_id.is_empty() { &self.id } else { &self.owner_id }
@@ -315,17 +322,18 @@ impl Member {
             || matches!(m.status.as_str(), "paused" | "unconfirmed" | "failed" | "interrupted"))
     }
     pub fn summary(&self) -> Agent {
+        let replies = || self.chat_messages().rev().filter(|m| {
+            m.role == "assistant" && m.status == "sent" && !exchange::private(m)
+        });
         Agent {
             error: self.error.clone(),
             mascot: self.mascot.clone(),
             avatar_id: self.avatar_id.clone(),
             tint: self.tint.clone(),
-            last_incoming_id: self.chat_messages().rev().find(|m| {
-                m.role == "assistant" && m.status == "sent" && !exchange::private(m)
-                    && !m.id.is_empty() && (!m.content.is_empty() || !chat_text(m).trim().is_empty())
+            last_incoming_id: replies().find(|m| {
+                !m.id.is_empty() && (!m.content.is_empty() || !chat_text(m).trim().is_empty())
             }).map(|m| m.id.clone()).unwrap_or_default(),
-            last_message: self.chat_messages().rev().filter(|m| !exchange::private(m))
-                .map(chat_text).find(|text| !text.trim().is_empty())
+            last_message: replies().map(chat_text).find(|text| !text.trim().is_empty())
                 .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" ")
                     .chars().take(180).collect())
                 .unwrap_or_default(),
@@ -379,6 +387,7 @@ impl Member {
             ..Default::default()
         });
         self.queue.push(Input {
+            handoff: None,
             standalone: false,
             require_resume: false,
             parent: String::new(),
@@ -420,13 +429,44 @@ pub struct Workspace {
     pub disabled_engines: std::collections::BTreeSet<String>,
     pub members: BTreeMap<String, Member>,
     pub tasks: Vec<Task>,
-    #[serde(default)]
-    pub uncertain_dirs: BTreeMap<PathBuf, String>,
+    #[serde(default, deserialize_with = "read_directory_reviews")]
+    pub uncertain_dirs: BTreeMap<PathBuf, Vec<String>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub event_rules: Vec<crate::events::EventRule>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub event_log: Vec<crate::events::EventRecord>,
 }
+// A model is a turn option. Only changes that select another engine, account
+// or project need a new session and a history handoff.
+pub fn same_engine(old: &Settings, next: &Settings) -> bool {
+    old.kernel == next.kernel && old.workspace == next.workspace && match old.kernel.as_str() {
+        "codex" => old.codex_path == next.codex_path,
+        "pi" => old.pi_path == next.pi_path && old.provider == next.provider,
+        "custom" => old.acp_name == next.acp_name && old.acp_command == next.acp_command
+            && old.acp_args == next.acp_args,
+        _ => true,
+    }
+}
+// Older workspaces stored only one interrupted input per directory.
+fn read_directory_reviews<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<PathBuf, Vec<String>>, D::Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Reviews {
+        One(String),
+        Many(Vec<String>),
+    }
+    let entries = BTreeMap::<PathBuf, Reviews>::deserialize(deserializer)?;
+    Ok(entries.into_iter().map(|(dir, reviews)| {
+        let ids = match reviews {
+            Reviews::One(id) => vec![id],
+            Reviews::Many(ids) => ids,
+        };
+        (dir, ids)
+    }).collect())
+}
+
 impl Workspace {
     pub fn new(root: &std::path::Path) -> Self {
         let main = Member::new(Settings {
@@ -454,7 +494,7 @@ impl Workspace {
             event_log: vec![],
         }
     }
-    pub fn writer_blocked(&self, aid: &str) -> Option<String> {
+    pub fn pending_directory_review(&self, aid: &str) -> Option<String> {
         let a = &self.members[aid];
         let (next, _) = a.engine_for(a.queue.iter().find(|q| q.status == "queued"));
         if matches!(next.kernel.as_str(), "" | "pi") {
@@ -464,26 +504,16 @@ impl Workspace {
             .unwrap_or_else(|_| PathBuf::from(&settings.workspace));
         let dir = workspace(next);
         let overlaps = |other: &std::path::Path| dir.starts_with(other) || other.starts_with(&dir);
-        if let Some((_, held)) = self.uncertain_dirs.iter().find(|(path, _)| overlaps(path)) {
-            return Some(format!("项目有待核查执行（{}），确认后才能继续", held));
-        }
-        self.members
-            .values()
-            .find(|other| {
-                let (running, _) = other.running_engine();
-                other.id != aid && other.sending() && !matches!(running.kernel.as_str(), "" | "pi")
-                    && overlaps(&workspace(running))
-            })
-            .map(|other| format!("等待 {} 释放项目目录", other.settings.name))
+        self.uncertain_dirs.iter()
+            .find(|(path, _)| overlaps(path))
+            .and_then(|(_, ids)| ids.first())
+            .map(|held| format!("项目有待核查执行（{}），确认后才能继续", held))
     }
-    pub fn outstanding(&self, aid: &str) -> Vec<Value> {
-        self.tasks.iter().filter(|t| (t.requester_id == aid || t.assignee_id == aid)
-            && !matches!(t.status.as_str(), "completed" | "cancelled" | "failed"))
-            .map(|t| json!({"id":t.id, "title":t.title, "goal":t.goal, "status":t.status,
-                "revision":t.revision, "requester":t.requester_id, "assignee":t.assignee_id})).collect()
+    pub fn outstanding(&self, aid: &str) -> String {
+        handoff::tasks(self, aid)
     }
     pub fn switch_engine(&mut self, aid: &str, expected: &Settings, settings: Settings) -> Result<(), String> {
-        let outstanding = self.outstanding(aid);
+        let handoff = (!same_engine(expected, &settings)).then(|| self.outstanding(aid));
         let a = self.members.get_mut(aid).ok_or("Agent 不存在")?;
         if &a.settings != expected {
             return Err("此助手的设置已更改，请重新选择引擎".into());
@@ -507,10 +537,12 @@ impl Workspace {
             a.clear_key_error();
         }
         a.settings = settings;
-        a.start_session(outstanding);
-        if !a.queue.iter().any(|q| q.status == "sending") {
-            a.effective_permission = None;
-            a.permission_detail.clear();
+        if let Some(outstanding) = handoff {
+            a.start_session(outstanding);
+            if !a.sending() {
+                a.effective_permission = None;
+                a.permission_detail.clear();
+            }
         }
         Ok(())
     }
@@ -947,6 +979,9 @@ impl Workspace {
                     )?;
                     return Ok(json!({"id":tid,"agent_id":assignee,"status":"queued"}));
                 }
+                "cancelled" | "completed" if !user && self.development(t).is_some() => {
+                    return Err("开发任务已停止或已完成，只能由用户直接恢复".into());
+                }
                 "completed" | "review" | "failed" | "cancelled" => {
                     let mut cloned = t.clone();
                     if cloned.original_goal.is_empty() {
@@ -973,6 +1008,7 @@ impl Workspace {
                 _ => return Err("请先核查该事项的执行结果".into()),
             }
         } else {
+            let development = self.development_start(from, args)?;
             let to = match args.get("target_id") {
                 Some(value) => {
                     let raw = value.as_str().ok_or("target_id 必须是 Agent ID")?;
@@ -1037,6 +1073,7 @@ impl Workspace {
                     .workspace
                     .clone_from(&self.members[from].running_engine().0.workspace);
             }
+            context.development = development;
             context.id = task.id.clone();
             context.owner_id = to.to_owned();
             context.permission = effective_cap.unwrap_or(target_perm).min(target_perm);
@@ -1112,6 +1149,9 @@ impl Workspace {
                 visible, task.id, task.revision
             )
         };
+        if self.member(&target)?.development.is_some() {
+            body.push_str("\n这是已登记的开发任务，先用 task_read 核对本事项与上次进度，继续执行并用 task_checkpoint 保存进展。");
+        }
         if !warnings.is_empty() {
             body.push_str("\n\n环境提醒：\n");
             for w in &warnings {
@@ -1318,8 +1358,19 @@ impl Workspace {
         let (executed, _) = a.running_engine();
         if status == "unknown" && !matches!(executed.kernel.as_str(), "" | "pi") {
             if let Ok(dir) = fs::canonicalize(&executed.workspace) {
-                self.uncertain_dirs.insert(dir, q.id.clone());
+                self.uncertain_dirs.entry(dir).or_default().push(q.id.clone());
             }
+        }
+        // The first *delivered* input owns the handoff. A switch during
+        // startup may already have pinned this job to an older session, so
+        // consult the durable queue entry rather than the worker's snapshot.
+        if matches!(status, "not_sent" | "unsent")
+            && let Some(index) = a.queue.iter().position(|input| input.id == q.id)
+            && a.engine_for(Some(&a.queue[index])).1 == a.session
+            && let Some(history) = a.queue[index].handoff.take()
+            && !a.queue.iter().any(|input| input.status == "handoff")
+        {
+            a.queue_handoff(history);
         }
         if matches!(q.status.as_str(), "sending" | "queued") {
             a.finish_guidance(q, status);
@@ -1690,7 +1741,7 @@ mod tests {
         assert_eq!(view.messages[0].text, "问问你还差什么？");
         assert_eq!(view.messages[1].text, "移交结果：已完成核对");
         assert!(view.messages[2].text.is_empty());
-        assert_eq!(view.agents[0].last_message, "移交结果：已完成核对");
+        assert!(view.agents[0].last_message.is_empty());
         assert!(restored.search("内部路由信息").is_empty());
     }
 
@@ -1706,7 +1757,7 @@ mod tests {
             ("empty", "assistant", "sent", "  "),
             ("partial", "assistant", "interrupted", "中断"),
             ("private", "assistant", "sent", "内部"),
-            ("reply:2", "assistant", "streaming", "收到"),
+            ("reply:2", "assistant", "streaming", "好的"),
         ] {
             let mut m = Message {
                 id: id.into(), role: role.into(), status: status.into(), text: text.into(),
@@ -1717,21 +1768,27 @@ mod tests {
                 m.exchange_to = "other".into();
             }
             a.messages.push(m);
+            assert_eq!(a.summary().last_message, "收到", "{id}");
         }
         assert_eq!(a.summary().last_incoming_id, "reply:1");
         a.messages.last_mut().unwrap().status = "sent".into();
         let restored: Workspace = serde_json::from_value(json!(w)).unwrap();
-        assert_eq!(restored.view(&aid).unwrap().agents[0].last_incoming_id, "reply:2");
+        let view = restored.view(&aid).unwrap();
+        assert_eq!(view.agents[0].last_incoming_id, "reply:2");
+        assert_eq!(view.agents[0].last_message, "好的");
     }
 
     #[test]
-    fn sidebar_preview_skips_empty_streams_and_bounds_unicode() {
+    fn sidebar_preview_requires_a_reply_and_bounds_unicode() {
         let mut member = Member::new(Settings::default());
-        assert_eq!(member.summary().last_message, "");
-        member.messages.push(Message { text: "最近\n 回复\t内容".into(), ..Default::default() });
-        member.messages.push(Message { text: "  ".into(), status: "streaming".into(), ..Default::default() });
+        let sent = |role: &str, text: &str| Message {
+            role: role.into(), status: "sent".into(), text: text.into(), ..Default::default()
+        };
+        member.messages.push(sent("user", "你好"));
+        assert!(member.summary().last_message.is_empty());
+        member.messages.push(sent("assistant", "最近\n 回复\t内容"));
         assert_eq!(member.summary().last_message, "最近 回复 内容");
-        member.messages.push(Message { text: "海".repeat(200), ..Default::default() });
+        member.messages.push(sent("assistant", &"海".repeat(200)));
         assert_eq!(member.summary().last_message, "海".repeat(180));
     }
 
@@ -1806,6 +1863,40 @@ mod tests {
             "id",
         )
     }
+    #[test]
+    fn model_and_effort_are_turn_options_within_the_same_profile() {
+        for kernel in ["codex", "pi", "claude", "custom", "qoder"] {
+            let mut w = configured_workspace();
+            let aid = w.main.clone();
+            let a = w.member_mut(&aid).unwrap();
+            a.settings.kernel = kernel.into();
+            let old = a.settings.clone();
+            let session = a.session.clone();
+            a.enqueue("wait".into(), "original".into(), "original".into(), "user", String::new(), None);
+            let mut next = old.clone();
+            match kernel {
+                "codex" => next.codex_model = "new".into(),
+                "pi" | "claude" => next.model = "new".into(),
+                _ => next.acp_model = "new".into(),
+            }
+            w.switch_engine(&aid, &old, next.clone()).unwrap();
+            let restored: Workspace = serde_json::from_value(json!(w)).unwrap();
+            let a = &restored.members[&aid];
+            assert_eq!(a.session, session);
+            assert_eq!(a.queue.len(), 1);
+            assert!(a.engine_for(a.queue.first()).0 == &old);
+            assert!(a.settings == next);
+            let mut changed = next.clone();
+            match kernel {
+                "codex" => changed.codex_path.push_str("-other"),
+                "pi" => changed.provider = "openai".into(),
+                "custom" => changed.acp_args.push("--other".into()),
+                _ => changed.workspace.push_str("-other"),
+            }
+            assert!(!same_engine(&next, &changed));
+        }
+    }
+
     #[test]
     fn changing_provider_clears_only_the_stale_key_error() {
         let mut w = configured_workspace();
@@ -2237,8 +2328,8 @@ mod tests {
         begin(&mut w, &dev);
         w.recover();
         assert!(w.members[&dev].queue.is_empty());
-        assert!(w.writer_blocked(&dev).unwrap().contains("write"));
-        assert!(w.writer_blocked(&main).is_none());
+        assert!(w.pending_directory_review(&dev).unwrap().contains("write"));
+        assert!(w.pending_directory_review(&main).is_none());
         let a = &w.members[&dev];
         assert_eq!(a.messages.last().unwrap().status, "interrupted");
     }
