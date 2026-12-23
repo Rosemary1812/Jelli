@@ -18,7 +18,7 @@ import { exchangeTimeline, groupExchanges, peerOf } from "./exchange-groups";
 import { Exchange, ExchangeLink, type ExchangeTarget } from "./Exchange";
 import { usesOpenAi } from "./engine-labels";
 import { sessionProblem } from "./session-problem";
-import { duplicateSessionNotice } from "./chat-notices";
+import { duplicateSessionNotice, readySendMode } from "./chat-notices";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
 import { Storage, Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, lifecycle, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
@@ -983,6 +983,12 @@ function App(Jelli: typeof native = native) {
   const savingPermission = signal(false);
   const permissionPending = () => savingPermission() || windowRefresh.pending();
   const importing = signal<string[]>([]);
+  const modeBlocked = signal(false);
+  async function sendMode() {
+    const mode = await readySendMode(appSettings.modeReady, appSettings.knownMode, appSettings.changingMode, appSettings.sendMode);
+    modeBlocked.set(mode === undefined);
+    return mode;
+  }
   async function send(inReply = false) {
     const original = inReply ? replyDraft() : draft(), key = inReply ? reply()?.id : agentId();
     const { text, files } = unpackDraft(original);
@@ -997,8 +1003,9 @@ function App(Jelli: typeof native = native) {
     const complete = drafts.beginSend(key);
     try {
       const aid = agentId();
-      await appSettings.modeReady;
-      await Jelli.send(aid, Jelli.newId(), value, inReply ? key : "", appSettings.sendMode());
+      const mode = await sendMode();
+      if (!mode) return;
+      await Jelli.send(aid, Jelli.newId(), value, inReply ? key : "", mode);
       if (complete(true)) {
         if (!inReply && agentId() === aid) draft.set("");
         else if (inReply && reply()?.id === key) replyDraft.set("");
@@ -1102,6 +1109,10 @@ function App(Jelli: typeof native = native) {
   });
   function ChatProblems() {
     return <View style={{ alignSelf: "center", width: "100%", maxWidth: width(), paddingHorizontal: 32, gap: 8 }}>
+      <If when={modeBlocked() && (!appSettings.knownMode() || appSettings.changingMode())}><View style={{ ...row, gap: 8 }}>
+        <Text style={{ flex: 1, fontSize: 12, color: dark() ? "#ffad9d" : "#a7493e" }}>{t("无法确认发送方式，请在设置中重试或重新选择。", "Cannot confirm the send mode. Retry or choose a mode in Settings.")}</Text>
+        <Action target="settings" id="send-mode-settings" label={t("设置", "Settings")} onPress={() => appSettings.open("general")} />
+      </View></If>
       <If when={connectionError()}><View style={{ ...row, gap: 8 }}>
         <Text style={{ flex: 1, fontSize: 12, color: dark() ? "#ffad9d" : "#a7493e" }}>{localizeError(connectionError())}</Text>
         <Action target="reconnect" id="reconnect" label={t("重连", "Reconnect")} onPress={() => { void act(() => Jelli.start()); }} />
@@ -1135,9 +1146,11 @@ function App(Jelli: typeof native = native) {
       if (available.length !== paths.length || available.some((file, i) => file.missing || file.path !== paths[i]))
         throw new Error(t("原附件不可用，请重新添加后发送", "Original attachment unavailable. Attach it again to send."));
     }
-    await appSettings.modeReady;
-    await Jelli.send(aid, Jelli.newId(), [message.text, files].filter(Boolean).join("\n\n"), message.replyTo, appSettings.sendMode());
+    const mode = await sendMode();
+    if (!mode) return false;
+    await Jelli.send(aid, Jelli.newId(), [message.text, files].filter(Boolean).join("\n\n"), message.replyTo, mode);
     if (polling) await polling;
+    return true;
   }
   async function retryMessage(message: Message) {
     const resend = canResend(message);
@@ -1148,7 +1161,7 @@ function App(Jelli: typeof native = native) {
     // Keep fast local acknowledgements visible and absorb a second click.
     const feedback = new Promise<void>(resolve => setTimeout(resolve, 450));
     try {
-      if (resend) await resendHistory(aid, message);
+      if (resend) { if (!await resendHistory(aid, message)) return; }
       else await Jelli.resumeGuidance(aid, message.id);
       await refresh();
       if (resend && aid === agentId()) {

@@ -9,3 +9,10 @@ export function duplicateSessionNotice(message: string, session: string): boolea
   const sessionThread = writerThread(session);
   return !!noticeThread && noticeThread === sessionThread;
 }
+
+export async function readySendMode<T>(
+  ready: Promise<unknown>, known: () => boolean, changing: () => boolean, mode: () => T,
+): Promise<T | undefined> {
+  await ready;
+  return known() && !changing() ? mode() : undefined;
+}
