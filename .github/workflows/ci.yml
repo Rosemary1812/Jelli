@@ -83,7 +83,20 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
           source scripts/rust-env
-          toolchain=$( (rustc -V; xcodebuild -version) | shasum | cut -d' ' -f1)
+          # A new checkout would otherwise make unchanged NSH path dependencies look dirty.
+          # Only normalize the pinned external tree. Its exact commit is part of the cache key.
+          (
+            cd toolchain/nsh
+            export TZ=UTC
+            stamp=$(git log -1 --date=format-local:%Y%m%d%H%M.%S --format=%cd)
+            git ls-files -z crates | xargs -0 touch -h -t "$stamp"
+          )
+          toolchain=$({
+            rustc -V
+            xcodebuild -version
+            git -C toolchain/nsh rev-parse HEAD
+            cat scripts/ci-nsh-cargo
+          } | shasum | cut -d' ' -f1)
           echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
       - name: Reuse Cargo dependencies and native builds
         if: steps.rust.outcome == 'success'
@@ -94,7 +107,7 @@ jobs:
             ~/.cargo/registry/cache
             target
             app/target
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.toolchain }}-${{ steps.native.outputs.commit }}-${{ hashFiles('Cargo.lock', 'app/native/Cargo.lock') }}
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.toolchain }}-${{ hashFiles('Cargo.lock', 'app/native/Cargo.lock') }}
           # Cargo rechecks restored builds even when the lock file changes.
           restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.toolchain }}-
       - uses: actions/setup-python@v6
@@ -120,6 +133,7 @@ jobs:
       - name: Check NSH application
         if: "!cancelled() && steps.rust.outcome == 'success'"
         env:
+          CARGO: ${{ github.workspace }}/scripts/ci-nsh-cargo
           CARGO_TARGET_DIR: ${{ github.workspace }}/app/target
         run: ./scripts/dev check
       # The declaration now comes from either the exact cache hit or the native check.
@@ -129,6 +143,8 @@ jobs:
       - name: Verify Jelli navigation in a disposable workspace
         id: smoke
         if: "!cancelled() && steps.build.outcome == 'success'"
+        env:
+          CARGO: ${{ github.workspace }}/scripts/ci-nsh-cargo
         run: ./scripts/ci-smoke
       - name: Save navigation screenshots
         if: "!cancelled() && steps.smoke.outcome != 'skipped'"

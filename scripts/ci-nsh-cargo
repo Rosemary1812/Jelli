@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# NSH defaults to -O3 for all dev dependencies. Use quick builds for smoke tests
+# while keeping per-crate settings (including QuickJS, Taffy and the ObjC bridge).
+exec cargo --config 'profile.dev.package."*".opt-level=0' \
+  --config 'profile.dev.package."*".debug=0' "$@"
