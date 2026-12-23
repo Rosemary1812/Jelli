@@ -29,7 +29,7 @@ def acp(home):
             if (home / "models").exists():
                 result["models"] = {"currentModelId": "base", "availableModels": [{"modelId": "base"}, {"modelId": "other"}]}
                 runtime = bool(v["params"]["mcpServers"])
-                if runtime:
+                if runtime or (home / "received").exists():
                     record(home, [method, v["params"].get("sessionId")])
         elif method == "session/set_model":
             if runtime:

@@ -697,7 +697,8 @@ impl App {
             }
             "engine_models" | "switch_engine" => {
                 let mut candidate: Settings = serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
-                let selected = snapshot()?.settings;
+                let current = snapshot()?;
+                let selected = current.settings;
                 if selected.kernel.is_empty() {
                     return Err("请先完成本地 Agent 的连接".into());
                 }
@@ -710,7 +711,15 @@ impl App {
                 if method == "engine_models" {
                     return self.catalogs.read(candidate);
                 }
-                connection::probe(&candidate)?;
+                // An ACP probe opens a throwaway session. Validate a model change
+                // on the loaded session instead, before sending the next prompt.
+                let reuse_acp = !matches!(candidate.kernel.as_str(), "pi" | "codex" | "claude")
+                    && model::same_engine(&selected, &candidate)
+                    && self.root.join("agents").join(&aid)
+                        .join(format!("{}-{}.json", candidate.kernel, current.pi_session)).is_file();
+                if !reuse_acp {
+                    connection::probe(&candidate)?;
+                }
                 self.mutate(method,args,&aid,engine,|w| {
                     w.require_engine_enabled(&candidate)?;
                     connection::validate_change(&self.root, w.member(&aid)?, &candidate)?;

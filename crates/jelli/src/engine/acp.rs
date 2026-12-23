@@ -248,18 +248,26 @@ impl<'a> Acp<'a> {
         if model.is_empty() {
             return Ok(());
         }
-        if let Some(o) = model_option(info) {
+        let reply = if let Some(o) = model_option(info) {
             self.request(
                 "session/set_config_option",
                 json!({"sessionId":self.session,"configId":o["id"],"value":model}),
-            )?;
+            )?
         } else if info["models"].is_object() {
             self.request(
                 "session/set_model",
                 json!({"sessionId":self.session,"modelId":model}),
-            )?;
+            )?
         } else {
             return Err("此会话未提供模型选择，请清空模型 ID 使用 CLI 默认值".into());
+        };
+        // Legacy set_model returns an empty acknowledgement. A peer that
+        // explicitly reports a different selection must not receive the prompt.
+        let actual = model_option(&reply).and_then(|o| o["currentValue"].as_str())
+            .or_else(|| reply["models"]["currentModelId"].as_str())
+            .or_else(|| reply["currentModelId"].as_str());
+        if actual.is_some_and(|selected| selected != model) {
+            return Err("ACP 未使用所选模型，本轮未发送".into());
         }
         Ok(())
     }
