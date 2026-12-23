@@ -2,7 +2,7 @@ import { createWelcome } from "./welcome";
 import { WelcomeHint, welcomeHintWidth } from "./WelcomeHint";
 import { createInteraction, type InteractionTarget } from "./interaction";
 import { ActionTip, bindings, Keycaps, keys } from "./Shortcuts";
-import { insertSkill, matchingSkills, skillQuery, type AgentSkill } from "./slash-commands";
+import { editEnd, insertSkill, matchingSkills, skillQuery, type AgentSkill } from "./slash-commands";
 import { createSidePanels } from "./SidePanels";
 import { AgentConfirmation, AgentMenu, AgentActions, type AgentChange } from "./AgentMenu";
 import { manualUnread, sidebarAgents, restorePins, restoreReadState, rosterMarker, createReadTracker, type ReadState } from "./roster-read";
@@ -454,7 +454,7 @@ function App(Jelli: typeof native = native) {
   const workspaceBlocked = () => change() || creating() || editing() || engineOpen() || appSettings.section() || composing() || migrating();
   const savingPermission = signal(false), importing = signal<string[]>([]);
   const permissionPending = () => savingPermission() || windowRefresh.pending();
-  const slashOwner = signal("");
+  const slashOwner = signal(""), slashEnd = signal(0);
   const commandOwner = (inReply?: boolean) => inReply ? reply()?.id : agentId();
   const skillScope = computed(() => {
     const page = state(), owner = commandOwner(Boolean(reply()));
@@ -476,7 +476,7 @@ function App(Jelli: typeof native = native) {
   const slashMatches = computed(() => {
     const result = catalog();
     if (!result || result.scope !== skillScope()) return [];
-    return matchingSkills(unpackDraft(reply() ? replyDraft() : draft()).text, result.skills);
+    return matchingSkills(unpackDraft(reply() ? replyDraft() : draft()).text, result.skills, slashEnd());
   });
   const pickerActive = () => skillsLoading() || slashMatches().length > 0;
   effect(() => {
@@ -1436,10 +1436,11 @@ function App(Jelli: typeof native = native) {
     function choose(skill: AgentSkill) {
       if (!options().includes(skill)) return;
       slashOwner.set("");
-      const next = insertSkill(current().text, skill), input = p.inReply ? replyInput : mainInput;
+      const text = current().text, end = slashEnd();
+      const next = insertSkill(text, skill, end), input = p.inReply ? replyInput : mainInput;
       edit(next, p.inReply);
       input?.focus();
-      input?.setSelection(next.length);
+      input?.setSelection(next.length - (text.length - end));
     }
     function submit() {
       if (composing() || skillsLoading()) return;
@@ -1507,7 +1508,11 @@ function App(Jelli: typeof native = native) {
           <Action target="attach" label={t("添加文件", "Attach files")} icon="＋" onPress={() => { void attach(Boolean(p.inReply), () => Jelli.attachFiles()); }} />
           <Input ref={ref => { if (p.inReply) replyInput = ref; else mainInput = ref; }} autoFocus accessibilityLabel={p.inReply ? t("引用回复内容", "Thread reply") : t(`给${state()?.settings.name ?? ""}发消息`, `Message ${state()?.settings.name ?? ""}`)}
             testID={p.inReply ? "reply-input" : "composer"} value={current().text} onChange={e => {
-              edit(e.value, p.inReply); cursor.set(0); slashOwner.set(skillQuery(e.value) !== undefined ? commandOwner(p.inReply) ?? "" : "");
+              const end = editEnd(current().text, e.value);
+              edit(e.value, p.inReply); cursor.set(0); slashEnd.set(end);
+              slashOwner.set(skillQuery(e.value, end) !== undefined ? commandOwner(p.inReply) ?? "" : "");
+            }} onSelectionChange={e => {
+              if (slashOwner() === commandOwner(p.inReply) && (e.start !== slashEnd() || e.end !== e.start)) slashOwner.set("");
             }} placeholder={p.inReply ? t("回复这条消息…", "Reply to this message…") : t("发消息…", "Message…")}
             pasteBehavior="report" onPaste={({ text, files, uris }) => {
               if (!files.length && !uris.length) {
