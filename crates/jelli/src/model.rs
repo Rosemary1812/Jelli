@@ -1,6 +1,8 @@
 use super::*;
 use std::collections::BTreeMap;
 
+mod handoff;
+
 // Old workspaces stored execution details as prose alongside card metadata.
 // Project them without mutating the persisted evidence or matching user prose.
 pub fn chat_text(m: &Message) -> &str {
@@ -84,6 +86,9 @@ pub struct EngineBinding {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Input {
+    // Keep the original input intact across retries, recovery and follow-up turns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<String>,
     #[serde(default)]
     pub standalone: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -210,7 +215,7 @@ impl Member {
             approvals: vec![],
         }
     }
-    pub fn start_session(&mut self, outstanding: Vec<Value>) {
+    pub fn start_session(&mut self, outstanding: String) {
         // Engine switches continue the same conversation under a new session.
         let previous = std::mem::replace(&mut self.session, id());
         for routine in &mut self.routines {
@@ -218,23 +223,16 @@ impl Member {
                 routine.plan.target_id.clone_from(&self.session);
             }
         }
-        let context = self.chat_messages().rev().filter(|m| !chat_text(m).is_empty() && guidance::delivered(m)).take(24).collect::<Vec<_>>();
-        let context = context
-            .into_iter()
-            .rev()
-            .map(|m| format!("{}: {}", m.role, m.text))
-            .collect::<Vec<_>>()
-            .join("\n");
-        if !context.is_empty() || !outstanding.is_empty() {
+        self.queue.retain(|q| q.status != "handoff");
+        if let Some(text) = handoff::history(self, &outstanding) {
             let handoff = Input {
+                handoff: None,
                 standalone: false,
                 require_resume: false,
                 parent: String::new(),
                 joined: vec![],
                 id: id(),
-                text: format!(
-                    "内核交接历史（供衔接上下文，已完成的动作无需重复）：\n{context}\n未完成事项：{}" ,json!(outstanding)
-                ),
+                text,
                 assignment: None,
                 engine: None,
                 permission_cap: None,
@@ -242,7 +240,6 @@ impl Member {
                 revision: 0,
                 event_chain_depth: 0,
             };
-            self.queue.retain(|q| q.status != "handoff");
             self.queue.insert(0, handoff);
         }
     }
@@ -382,6 +379,7 @@ impl Member {
             ..Default::default()
         });
         self.queue.push(Input {
+            handoff: None,
             standalone: false,
             require_resume: false,
             parent: String::new(),
@@ -479,11 +477,8 @@ impl Workspace {
             })
             .map(|other| format!("等待 {} 释放项目目录", other.settings.name))
     }
-    pub fn outstanding(&self, aid: &str) -> Vec<Value> {
-        self.tasks.iter().filter(|t| (t.requester_id == aid || t.assignee_id == aid)
-            && !matches!(t.status.as_str(), "completed" | "cancelled" | "failed"))
-            .map(|t| json!({"id":t.id, "title":t.title, "goal":t.goal, "status":t.status,
-                "revision":t.revision, "requester":t.requester_id, "assignee":t.assignee_id})).collect()
+    pub fn outstanding(&self, aid: &str) -> String {
+        handoff::tasks(self, aid)
     }
     pub fn switch_engine(&mut self, aid: &str, expected: &Settings, settings: Settings) -> Result<(), String> {
         let outstanding = self.outstanding(aid);

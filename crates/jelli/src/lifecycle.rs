@@ -133,7 +133,7 @@ mod tests {
         let old = w.clone();
         let a = w.members.get_mut(&w.main).unwrap();
         a.settings.workspace = "private path".into();
-        a.start_session(vec![json!({"goal":"private goal"})]);
+        a.start_session("private goal".into());
         let read = || {
             db.query_row(
                 "SELECT body FROM events WHERE body->>'kind'='session' ORDER BY id DESC LIMIT 1",

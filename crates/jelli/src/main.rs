@@ -361,7 +361,7 @@ impl App {
                     let suppress = engine.is_some()
                         && (args["include_recent_messages"] == false
                             || actor.queue.iter().any(|q| {
-                                q.status == "sending" && q.text.starts_with("内核交接历史（")
+                                q.status == "sending" && (q.handoff.is_some() || q.text.starts_with("内核交接历史（"))
                             }));
                     if engine.is_some() {
                         if actor.queue.iter().any(|q| q.status == "sending" && q.standalone) {

@@ -215,7 +215,7 @@ fn admit(w: &mut Workspace) -> Result<Vec<(Member, Input)>, String> {
         } else { None };
         let q = member.queue.iter_mut().find(|q| q.id == queued_id).unwrap();
         if let Some(history) = handoff {
-            q.text = format!("{history}\n\n当前输入：\n{}", q.text);
+            q.attach_handoff(history);
         }
         let mode = q.permission_cap.unwrap_or(owner_permission)
             .min(owner_permission).min(member.permission).min(assigned_cap);
@@ -456,11 +456,12 @@ fn run_turn(
                     deadline = None;
                     sent = true;
                     submitted = true;
-                    let mut prompt = json!({"type":"prompt","id":q.id,"message":q.text});
+                    let message = q.prompt_text();
+                    let mut prompt = json!({"type":"prompt","id":q.id,"message":message});
                     if member.exchange_sender(q).is_some() {
                         prompt["message"] = json!(format!(
                             "[独立私信回合] 普通回复自动记入双方往来，发信方可查询，无需再调用 agent_message。若另需告知用户，请单独调用 message_user。\n{}",
-                            q.text
+                            message
                         ));
                     }
                     if q.require_resume { prompt["requireResume"] = json!(true); }
@@ -812,6 +813,32 @@ mod retry_tests {
         assert_eq!(failure_status(&a, &q, false, false), "unsent");
         q.id = "routine:one:123".into();
         assert_eq!(failure_status(&a, &q, false, false), "unstarted");
+    }
+
+    #[test]
+    fn fresh_retry_replaces_handoff_without_truncating_or_nesting_current_input() {
+        let (mut w, aid, _, mut input) = setup();
+        let current = format!("引用原文和消息\n\n当前输入：\n{}", "🐟".repeat(20_000));
+        let a = w.member_mut(&aid).unwrap();
+        a.queue[0].text = current.clone();
+        a.messages.push(Message {
+            id: id(), role: "assistant".into(), status: "sent".into(),
+            text: "历史示例".into(), ..Default::default()
+        });
+        for _ in 0..2 {
+            w.finish(&aid, &input, "", "not_sent", "会话已在别处打开");
+            w = serde_json::from_value(json!(w)).unwrap();
+            let a = w.member_mut(&aid).unwrap();
+            a.start_session(String::new());
+            a.status = "idle".into();
+            a.resume_input("m").unwrap();
+            input = admit(&mut w).unwrap().pop().unwrap().1;
+            let prompt = input.prompt_text();
+            assert_eq!(prompt.matches("内核交接历史（").count(), 1);
+            assert_eq!(prompt.matches("历史示例").count(), 1);
+            assert!(prompt.ends_with(&current));
+            assert_eq!(input.text, current);
+        }
     }
 
     #[test]
