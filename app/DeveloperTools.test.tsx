@@ -50,11 +50,15 @@ test("developer tools are opt-in and close when disabled", async () => {
   await app.waitFor("id:task-card-demo-task >> 需要你确认");
   expect(app.shows("查看审批 · 读取观测记录.csv")).toBe(false);
   expect(app.shows("id:task-card-demo-task >> 阿青")).toBe(true);
+  await app.waitFor("id:agent-阿青 >> 需要你确认");
+  await app.waitFor("id:trailing-pending-demo-helper");
   // A real chat in the main window can have the same display name.
   await app.press("id:roster-avatar-demo-helper");
   await app.waitFor("id:approval-card-approval-1");
   await app.press("允许一次");
   await app.waitFor("已获批准，正在汇总水温记录。");
+  await app.waitFor("id:agent-阿青 >> 已获批准，正在汇总水温记录。");
+  expect(app.shows("id:trailing-pending-demo-helper")).toBe(false);
   await app.press("id:scene-文件");
   await app.waitFor("水温汇总.pdf");
   await simulation.pressClose();

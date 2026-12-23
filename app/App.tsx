@@ -872,7 +872,7 @@ function App(Jelli: typeof native = native) {
       return marker() === "unread" ? name + t(" · 未读", " · Unread") : name;
     };
     const dotColor = () => marker() === "pending" ? (dark() ? "#E2C365" : "#B89330") : (dark() ? "#69A9FF" : "#3687E5");
-    const reply = () => p.agent().lastMessage;
+    const preview = () => waiting()?.kind === "approval" ? reason() : p.agent().lastMessage;
     const selected = () => !channel.active() && agentId() === p.agent().id;
     return <AgentMenu disabled={!appearance(mainAgentId())} onOpen={() => mainInput?.blur()} trigger={<Button onMouseEnter={track} onMouseMove={track} onMouseLeave={() => pointer.set(undefined)} testID={`${p.result ? "search-agent" : "agent"}-${p.agent().name}`} accessibilityLabel={label()} onPress={() => ui.press("agent", () => openAgent(p.agent().id))}
       tooltip={small() ? <Tooltip placement="right" delay={220} style={{ width: 268, paddingHorizontal: 10, paddingVertical: 9, gap: 4,
@@ -881,7 +881,7 @@ function App(Jelli: typeof native = native) {
           <Avatar id={`preview-avatar-${p.agent().id}`} name={p.agent().name} photo={agentPhoto(p.agent().id)} mascot={agentMascot(p.agent().id)} tint={agentTint(p.agent().id)} size={18} state={rosterState(p.agent())} static />
           <Text style={{ flexShrink: 1, color: c.text, fontSize: 14, fontWeight: "600", numberOfLines: 1 }}>{p.agent().name}</Text>
         </View>
-        <If when={reply()}><Text style={{ color: c.muted, fontSize: 14, lineHeight: 19, numberOfLines: 2 }}>{reply()}</Text></If>
+        <If when={preview()}><Text style={{ color: c.muted, fontSize: 14, lineHeight: 19, numberOfLines: 2 }}>{preview()}</Text></If>
       </Tooltip> : undefined}
       hoverStyle={{ backgroundColor: selected() ? c.rosterSelected : c.rosterHover }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }}
       style={{ flexDirection: p.primary || small() ? "column" : "row", alignItems: "center", gap: 9, padding: small() ? 5 : 10, minHeight: small() ? 52 : 66, borderRadius: small() ? 13 : 16, backgroundColor: selected() ? c.rosterSelected : "transparent", alignSelf: p.primary || small() ? "center" : "stretch", width: small() ? 52 : p.primary ? 108 : undefined }}>
@@ -893,7 +893,7 @@ function App(Jelli: typeof native = native) {
       </View>
       <If when={!small()}><View style={{ flex: p.primary ? undefined : 1, gap: 4 }}>
         <Text style={{ color: c.text, fontSize: p.primary ? 14 : 15, fontWeight: "500", numberOfLines: 1 }}>{p.agent().name}</Text>
-        <If when={!p.primary && reply()}><Text style={{ color: c.rosterMuted, fontSize: 13, numberOfLines: 1 }}>{reply()}</Text></If>
+        <If when={!p.primary && preview()}><Text style={{ color: c.rosterMuted, fontSize: 13, numberOfLines: 1 }}>{preview()}</Text></If>
       </View></If>
       <If when={marker() && !small() && !p.primary}><View testID={`trailing-${marker()}-${p.agent().id}`} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dotColor() }} /></If>
     </Button>}>
