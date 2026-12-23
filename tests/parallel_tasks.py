@@ -193,19 +193,21 @@ def check(run):
     approval_id = run.task("approval", worktree=str(run.project))
     run.wait(lambda s: any(a["status"] == "pending" and a["task_id"] == approval_id
                            for a in s["approvals"]), "waiting for native approval")
-    blocked = run.task("blocked", worktree=str(run.project))
-    view = run.wait(lambda s: s["running_session_count"] == 0 and
-                    any(t["id"] == blocked and t["status"] == "queued" for t in s["tasks"]), "directory mutex")
-    assert not run.marks("blocked")
+    shared = run.task("shared", worktree=str(run.project))
+    view = run.wait(lambda s: bool(run.marks("shared")) and
+                    any(a["status"] == "pending" and a["task_id"] == approval_id for a in s["approvals"]),
+                    "same-directory task starts during pending approval")
+    waiting, running = (run.marks(k)[0] for k in ("approval", "shared"))
+    assert waiting["session"] != running["session"]
+    assert Path(waiting["cwd"]) == Path(running["cwd"]) == run.project.resolve()
     approval = next(a for a in view["approvals"] if a["status"] == "pending" and a["task_id"] == approval_id)
     run.rpc("approval", id=approval["id"], decision="decline")
-    run.wait(lambda s: bool(run.marks("blocked")), "directory released")
     # The engine already observed this prompt when the daemon died. Never send it twice.
     run.stop()
     run.start()
-    view = run.wait(lambda s: any(t["id"] == blocked and t["status"] == "unknown" for t in s["tasks"]),
+    view = run.wait(lambda s: any(t["id"] == shared and t["status"] == "unknown" for t in s["tasks"]),
                     "interrupted task recovered")
-    assert view["running_session_count"] == 0 and len(run.marks("blocked")) == 1
+    assert view["running_session_count"] == 0 and len(run.marks("shared")) == 1
     tid = run.task("fault")
     run.wait(lambda s: bool(run.marks("fault")), "independent checkout after crash")
     (run.home / "fault.disconnect").touch()
@@ -213,10 +215,10 @@ def check(run):
              "engine failure visible")
     run.stop()
     run.start()
-    assert len(run.marks("blocked")) == len(run.marks("fault")) == 1
+    assert len(run.marks("shared")) == len(run.marks("fault")) == 1
     assert not run.marks("fourth")
     print("PASS MCP dispatch, two native ACP sessions, permission inheritance, capacity, targeted follow-up/stop, "
-          "directory exclusion, approval, report, crash recovery and disconnect")
+          "same-directory concurrency, approval, report, crash recovery and disconnect")
 
 
 def live(run, kernel):

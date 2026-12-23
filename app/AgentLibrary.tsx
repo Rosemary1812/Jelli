@@ -1,7 +1,6 @@
 import { t, localizeError } from "./i18n";
 import { Canvas, Path2D, computed, openUrl, Scroll, signal, Text, View } from "nsh";
 import { Button, Input, Tooltip } from "nsh/base";
-import { Menu } from "nsh/desktop";
 import type { Jelli } from "jelli/native";
 import { agentFiles, fileType, groupedFiles, type LibraryItem, type LibraryState } from "./library-data";
 import { dark, profile } from "./palette";
@@ -9,7 +8,6 @@ import { dark, profile } from "./palette";
 const well = () => dark() ? "#ffffff16" : "#1c1c1c0f";
 const paths = {
   search: "M14 8a6 6 0 1 1-12 0a6 6 0 1 1 12 0 M12.5 12.5l5.5 5.5",
-  filter: "M4 5h12 M7 10h6 M9 15h2",
   pr: "M5 7v6 M7 5a2 2 0 1 1-4 0a2 2 0 1 1 4 0 M7 15a2 2 0 1 1-4 0a2 2 0 1 1 4 0 M17 15a2 2 0 1 1-4 0a2 2 0 1 1 4 0 M15 13V8q0-3-3-3h-2 M12 3l-2 2 2 2",
 };
 function Icon(p: { name: keyof typeof paths }) {
@@ -18,20 +16,6 @@ function Icon(p: { name: keyof typeof paths }) {
     cx.lineWidth = 1.4; cx.lineCap = "round"; cx.lineJoin = "round";
     cx.stroke(new Path2D(paths[p.name]));
   }} />;
-}
-
-export type Filter = "all" | "file" | "image" | "pr";
-export function LibraryFilter(p: { value: Filter; onChange: (value: Filter) => void }) {
-  const options = () => ({ all: t("全部", "All"), file: t("其他文件", "Other files"), image: t("图片", "Images"), pr: "PR" });
-  return <Button testID="library-filter" accessibilityLabel={t("筛选", "Filter") + " · " + options()[p.value]}
-    onPress={() => void Menu.popup((Object.keys(options()) as Filter[]).map(key => ({
-      label: options()[key], checked: key === p.value, onSelect: () => p.onChange(key),
-    })))}
-    hoverStyle={{ backgroundColor: well() }}
-    style={{ position: "absolute", right: 5, top: 0, height: 27, width: 27, alignItems: "center", justifyContent: "center",
-      borderRadius: 14, backgroundColor: p.value === "all" ? "transparent" : well() }}>
-    <Icon name="filter" />
-  </Button>;
 }
 
 function category(item: LibraryItem) {
@@ -50,12 +34,12 @@ function title(item: LibraryItem) { return "pr" in item ? item.pr.title : item.f
 function key(item: LibraryItem) { return "pr" in item ? item.pr.url : item.file.path; }
 function detail(item: LibraryItem) { return "pr" in item ? item.pr.repo + " #" + item.pr.number : fileType(item.file); }
 
-export function AgentLibrary(p: { client: typeof Jelli; state: LibraryState; query: string; filter: Filter; onQuery: (value: string) => void }) {
+export function AgentLibrary(p: { client: typeof Jelli; state: LibraryState; query: string; onQuery: (value: string) => void }) {
   const error = signal(""), previewing = signal("");
   const library = computed(() => agentFiles(p.state));
   const filtered = computed(() => {
     const needle = p.query.trim().toLocaleLowerCase();
-    return groupedFiles(library().files.filter(item => (p.filter === "all" || category(item) === p.filter) &&
+    return groupedFiles(library().files.filter(item =>
       [title(item), detail(item), "pr" in item ? "PR " + item.pr.url : ""].join(" ").toLocaleLowerCase().includes(needle)));
   });
   async function preview(item: LibraryItem) {
@@ -102,7 +86,7 @@ export function AgentLibrary(p: { client: typeof Jelli; state: LibraryState; que
           }}</Each>
         </View>
       </View>}</Each>
-      <If when={!filtered().length}><Text style={{ color: profile.muted, fontSize: 13, paddingVertical: 12 }}>{p.query.trim() || p.filter !== "all" ? t("没有匹配的结果", "No matches") : t("暂无交付内容", "No deliveries yet")}</Text></If>
+      <If when={!filtered().length}><Text style={{ color: profile.muted, fontSize: 13, paddingVertical: 12 }}>{p.query.trim() ? t("没有匹配的结果", "No matches") : t("暂无交付内容", "No deliveries yet")}</Text></If>
       <If when={library().damaged}><Text style={{ color: profile.muted, fontSize: 12 }}>{t("部分记录无法读取", "Some records could not be read")}</Text></If>
     </Scroll>
   </View>;
