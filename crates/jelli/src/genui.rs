@@ -143,7 +143,7 @@ impl App {
                 let task = active
                     .and_then(|q| q.assignment.clone())
                     .unwrap_or_default();
-                let mid = id();
+                let mid = presentation::message_id(active);
                 member.messages.push(Message {
                     id: mid.clone(),
                     role: "assistant".into(),

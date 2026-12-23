@@ -6,6 +6,15 @@ type Input = Pick<PendingSend, "id" | "replyTo">;
 
 // Runtime replies carry the originating input ID. A queued follow-up may
 // precede the earlier answer in the transcript. Steering shares a turn.
+function belongsToInput(id: string, input: string) {
+  if (id === "reply:" + input) return true;
+  // A part or presentation has a unique token, then the full input ID.
+  // Only split off that token: input IDs can themselves contain colons.
+  const prefix = id.match(/^(?:reply:part|presentation):[^:]+:/);
+  if (prefix) return id.slice(prefix[0].length) === input;
+  return !id.startsWith("reply:");
+}
+
 function answerAfter(chat: Chat, index: number) {
   const input = chat.messages[index];
   const guided = input.status === "guided";
@@ -13,8 +22,7 @@ function answerAfter(chat: Chat, index: number) {
     const m = chat.messages[i];
     if (m.role !== "assistant" || m.status === "outdated" || m.exchangeFrom || m.exchangeTo || m.relatedTaskId ||
         m.replyTo !== input.replyTo || !(m.text.trim() || m.content?.length)) continue;
-    if (!guided && m.id.startsWith("reply:") && m.id !== "reply:" + input.id &&
-        !(m.id.startsWith("reply:part:") && m.id.endsWith(":" + input.id))) continue;
+    if (!guided && !belongsToInput(m.id, input.id)) continue;
     return m;
   }
 }

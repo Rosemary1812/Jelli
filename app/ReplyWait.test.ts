@@ -46,3 +46,18 @@ test("a result predating guided input cannot end the wait", () => {
   expect(firstReply(chat(guide, stale), guide)).toBe(undefined);
   expect(firstReply(chat(guide, stale, fresh), guide)?.id).toBe(fresh.id);
 });
+
+test("an earlier turn's image cannot dismiss the next wait, including IDs with a shared suffix", () => {
+  const photo = (turn: string) => ({
+    ...answer, id: "presentation:sample:" + turn, text: "", content: [{ kind: "files" }],
+  });
+  const earlier = photo("A:B"), own = photo(input.id);
+  for (const status of ["queued", "sending"]) {
+    const pending = chat({ ...input, status }, earlier);
+    expect(waitingInput(pending, null)?.id).toBe(input.id);
+    expect(firstReply(pending, input)).toBe(undefined);
+    const done = chat({ ...input, status }, earlier, own);
+    expect(firstReply(done, input)?.id).toBe(own.id);
+    expect(waitingInput(done, null)).toBe(undefined);
+  }
+});
