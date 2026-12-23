@@ -77,8 +77,7 @@ function FileCard(p: { client: typeof Jelli; file: MediaFile; width: number; gro
     return <View onContextMenu={showMenu} style={{ maxWidth: "100%", gap: 4, alignItems: p.outgoing ? "flex-end" : "flex-start" }}>
       <Button testID={`media-${p.file.id}`}
         accessibilityLabel={p.file.kind === "image" ? t(`预览 ${p.file.name}`, `Preview ${p.file.name}`) : t(`打开 ${p.file.name}`, `Open ${p.file.name}`)}
-        tooltip={<Tooltip placement={sentImage() ? "left" : "top"} delay={sentImage() ? 900 : 500}
-          style={{ maxWidth: sentImage() ? 200 : 320, padding: 8, backgroundColor: ink(), borderRadius: 7 }}>
+        tooltip={sentImage() ? undefined : <Tooltip style={{ maxWidth: 320, padding: 8, backgroundColor: ink(), borderRadius: 7 }}>
           <Text style={{ color: paper(), fontSize: 12 }}>{p.file.name} · {fileSize(p.file.size)}</Text>
         </Tooltip>}
         disabled={imageState() === "failed"} onPress={() => p.file.kind === "image" ? p.zoom() : void open(false)}
