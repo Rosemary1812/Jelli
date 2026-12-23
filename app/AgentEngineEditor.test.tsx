@@ -1,28 +1,15 @@
 import { expect, open, test } from "nsh/test";
 import { engineChoices } from "./engine-labels";
 
-test("slash menu navigates, dismisses without sending, and runs the filtered command", async () => {
+test("choose a real catalog entry without sending or opening settings", async () => {
   const app = await open("./App.tsx", { platform: "macos", reducedMotion: true });
   await app.waitFor("id:composer");
-  await app.type("id:composer", "/");
-  await app.waitFor("id:slash-model");
-  await app.keyboard.press("down");
+  await app.type("id:composer", "/tide");
+  await app.waitFor("id:slash-tide-chart");
   await app.keyboard.press("enter");
-  await app.waitFor("id:permission-ask");
-  await app.keyboard.press("escape");
-  await app.type("id:composer", "/m");
-  await app.waitFor("id:slash-model");
-  expect(app.shows("id:slash-permissions")).toBe(false);
-  await app.keyboard.press("escape");
-  await app.waitFor("id:slash-menu", { state: "gone" });
-  expect(app.value("id:composer")).toBe("/m");
-  await app.keyboard.press("backspace");
-  await app.type("id:composer", "mo");
-  await app.waitFor("id:slash-model");
-  await app.keyboard.press("enter");
-  await app.waitFor("id:engine-model-0");
-  await app.press("id:engine-cancel");
-  expect(app.value("id:composer")).toBe("");
+  expect(app.value("id:composer")).toBe("$tide-chart ");
+  await app.type("id:composer", "today");
+  expect(app.value("id:composer")).toBe("$tide-chart today");
   expect(app.shows("id:slash-menu")).toBe(false);
 }, 30000);
 

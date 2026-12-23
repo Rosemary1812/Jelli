@@ -2,6 +2,11 @@
 import { createSimulation } from "./simulation";
 
 export const Jelli = createSimulation("会话");
+// Test-only catalogs: neither the app nor its public preview supplies placeholder skills.
+Jelli.agentSkills = async id => id === "demo-main" ? [
+  { name: "sample", description: "Sample skill", reference: "$sample" },
+  { name: "tides", description: "Forecast tides", reference: "$tides" },
+] : [];
 Jelli.desktopSnapshot = async (id) => {
   const snapshot = await Jelli.snapshot(id);
   const count = snapshot.messages.length;

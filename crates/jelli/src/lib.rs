@@ -183,6 +183,13 @@ pub struct Settings {
 }
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
+pub struct AgentSkill {
+    pub name: String,
+    pub description: String,
+    pub reference: String,
+}
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "native", derive(JsObject))]
 pub struct EngineModel {
     pub id: String,
     pub provider: String,

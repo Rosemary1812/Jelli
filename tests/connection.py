@@ -36,6 +36,12 @@ def fixture():
             if mode == 'slow-account':
                 time.sleep(8.5)
             result = {'requiresOpenaiAuth': True, 'account': None if mode == 'no-login' else {'type': 'apiKey'}}
+        elif method == 'skills/list':
+            assert mode == 'codex' and msg['params']['cwds'] == [os.getcwd()]
+            entry = dict(name='tide-chart', description='Read tide observations', enabled=True)
+            result = {'data': [dict(cwd='/other', skills=[dict(entry, name='foreign')]),
+                               dict(cwd=os.getcwd(), skills=[entry, dict(entry, enabled=False, name='disabled'),
+                                    dict(entry, name='same'), dict(entry, name='same')])]}
         elif method == 'model/list':
             result = {'data': [{'model': 'fixture-reasoner', 'displayName': 'Reasoner',
                                'supportedReasoningEfforts': [{'reasoningEffort': 'high'}]}]}

@@ -193,6 +193,11 @@ impl Jelli {
                 .map_err(|e| e.to_string())
         }).await.map_err(|e| e.to_string())?
     }
+    /// Read the skills available to this assistant, never from a client-supplied directory.
+    pub async fn agent_skills(agent_id: String) -> Result<Vec<jelli::AgentSkill>, String> {
+        blocking(move || serde_json::from_value(request("agent_skills", json!({"agentId":agent_id}))?)
+            .map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?
+    }
     /// Read the models and reasoning levels reported by the selected engine.
     pub async fn engine_models(agent_id: String, settings: Settings) -> Result<Vec<EngineModel>, String> {
         blocking(move || {

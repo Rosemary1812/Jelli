@@ -33,11 +33,12 @@ chmod +x "${0%/*}/claude"
                        pi_path=str(home / 'pi'), codex_model='', thinking_effort='')
             proof = rpc('connect_agent', **cfg)
             rpc('complete_setup', **dict(cfg, name='小满', connection=proof))
+            assert rpc('agent_skills', workspace='/other') == [dict(name='tide-chart', description='Read tide observations', reference='$tide-chart')]
             subprocess.run([cli, 'test', 'app/AgentEngineEditor.test.tsx'], cwd=ROOT,
                            env=test_env, check=True)
         with running(home) as rpc:
             snapshot = rpc('snapshot')
-            assert not [m for m in snapshot['messages'] if m['role'] == 'user'], 'slash command sent as chat'
+            assert not [m for m in snapshot['messages'] if m['role'] == 'user'], 'choosing a skill sent a chat message'
             saved = snapshot['settings']
             assert not rpc("has_open_ai_key")
             assert (saved['kernel'], saved['codex_model'], saved['thinking_effort']) == (
