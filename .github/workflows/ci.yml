@@ -32,7 +32,11 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           mode=$(python3 scripts/ci_scope.py)
+          case $mode in docs|frontend|full) ;; *) exit 1 ;; esac
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          if ! git diff --quiet HEAD^1 HEAD -- examples/preview .github/workflows/ci.yml; then
+            echo "preview=true" >> "$GITHUB_OUTPUT"
+          fi
           echo "Jelli CI · $mode" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Verify CI scope rules
         if: steps.scope.outputs.mode == 'full'
@@ -52,9 +56,17 @@ jobs:
         with:
           path: app/.nsh/types/jelli/native.d.ts
           key: types-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml', 'Cargo.*', 'crates/**', 'extensions/**', 'app/native/**', 'app/nsh.json') }}
-      - name: Run headless frontend checks
-        if: steps.scope.outputs.mode != 'docs'
-        run: ./scripts/ci-frontend ${{ steps.types.outputs.cache-hit == 'true' && '--check' || '' }}
+      - uses: actions/setup-node@v6
+        if: steps.scope.outputs.mode == 'full' || (steps.scope.outputs.mode == 'frontend' && steps.scope.outputs.preview == 'true')
+        with:
+          node-version: 22
+      - name: Test browser preview when it or the workflow changes
+        if: steps.scope.outputs.mode != 'docs' && steps.scope.outputs.preview == 'true'
+        working-directory: examples/preview
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --only-shell chromium
+          npm test
       # A cold frontend PR runs nsh check to generate the missing declarations.
       - name: Check out NSH 0.10.1 for local Cargo dependencies
         id: native
@@ -82,11 +94,9 @@ jobs:
             ~/.cargo/registry/cache
             target
             app/target
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.toolchain }}-${{ hashFiles('Cargo.lock', 'app/native/Cargo.lock', 'toolchain/nsh/Cargo.lock', '.github/workflows/ci.yml') }}
-      - uses: actions/setup-node@v6
-        if: steps.scope.outputs.mode == 'full'
-        with:
-          node-version: 22
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.toolchain }}-${{ steps.native.outputs.commit }}-${{ hashFiles('Cargo.lock', 'app/native/Cargo.lock') }}
+          # Cargo rechecks restored builds even when the lock file changes.
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.toolchain }}-
       - uses: actions/setup-python@v6
         if: steps.scope.outputs.mode == 'full'
         with:
@@ -112,6 +122,10 @@ jobs:
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/app/target
         run: ./scripts/dev check
+      # The declaration now comes from either the exact cache hit or the native check.
+      - name: Type-check all frontend sources and run headless tests
+        if: steps.scope.outputs.mode != 'docs'
+        run: ./scripts/ci-frontend --check
       - name: Verify Jelli navigation in a disposable workspace
         id: smoke
         if: "!cancelled() && steps.build.outcome == 'success'"

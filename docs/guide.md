@@ -125,6 +125,14 @@ Pi 使用自己的 RPC、提供方配置与扩展。Claude Code 使用 stream-js
 
 ## 验证
 
+GitHub Actions 的 `macos` 必过检查会在摘要里写明本次范围。
+
+- `docs` 只改项目或浏览器预览的 README、图标说明或 `docs/` 下的 Markdown、PNG、GIF 和 SVG 时跳过构建。
+- `frontend` 在上述文档之外只新增或修改 `app/` 直属的 TS、TSX 文件、应用 SVG 或浏览器预览源码时，检查整个前端的类型，并运行逻辑、独立组件和示例工作区导航测试。命中原生接口缓存时省去 Rust 编译，缺失时执行 `./scripts/dev check` 生成声明。涉及浏览器预览或 CI 工作流时还会运行 Playwright 测试。
+- `full` 覆盖其他改动，包括删除或重命名前端文件、改动导航冒烟测试和原生接口。额外运行后台、集成和真实 macOS 导航测试。推送到 `main` 或在 Actions 里手动运行 Jelli CI 也会完整验证。
+
+本机用固定版本的 NSH、`jq` 和 `rsync` 运行 `./scripts/ci-frontend`。已有匹配当前原生代码的 `app/.nsh/types/jelli/native.d.ts` 时，加 `--check` 一起检查类型。原生代码变动后先用 `./scripts/dev check` 更新声明。
+
 使用隔离数据库对照后台性能时，执行以下命令。使用同一份测试脚本并传入 `--daemon <旧版后台路径>` 就能测量旧版。测试通过本机接口读取和更新示例会话，不会请求模型。普通计时到响应体收完为止，启动测试还包括后台启动、兼容性探测、首屏请求及 JSON 解析。
 
 ```sh

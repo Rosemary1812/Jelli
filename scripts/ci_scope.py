@@ -4,6 +4,16 @@ from pathlib import PurePosixPath
 import subprocess
 
 
+def frontend(path):
+    if path.parent == PurePosixPath("app"):
+        return path.suffix in (".ts", ".tsx") and path.name not in (
+            "VerifyLive.test.tsx", "verify-navigation.ts",
+        )
+    if path.parent == PurePosixPath("examples/preview"):
+        return path.name in ("bridge.tsx", "fixture.tsx", "build.mjs", "preview.test.mjs")
+    return path.parts[:2] == ("app", "assets") and path.suffix == ".svg"
+
+
 def scope(base, head):
     # Only a PR merge with the two expected parents is safe to narrow.
     if not base or not head:
@@ -24,13 +34,12 @@ def scope(base, head):
         return "full"
     for meta, name in zip(diff[::2], diff[1::2]):
         path = PurePosixPath(os.fsdecode(name))
-        if str(path) in ("README.md", "README.zh-CN.md") or (
+        _, mode_after, _, _, status = meta.split()
+        if str(path) in ("README.md", "README.zh-CN.md", "app/AGENT-MARKS.md", "examples/preview/README.md") or (
             path.parts[0] == "docs" and path.suffix in (".md", ".png", ".gif", ".svg")
         ):
             continue
-        if (path.parent != PurePosixPath("app") or path.suffix not in (".ts", ".tsx")
-                or path.name == "VerifyLive.test.tsx" or meta.split()[1] != b"100644"
-                or meta.split()[-1] not in (b"A", b"M")):
+        if not frontend(path) or mode_after != b"100644" or status not in (b"A", b"M"):
             return "full"
         mode = "frontend"
     return mode

@@ -48,6 +48,19 @@ class ScopeTest(unittest.TestCase):
         self.assertEqual(scope(None, None), "full")
         self.assertEqual(scope(head, self.base), "full")
 
+    def test_preview_and_logos(self):
+        Path("app/assets/agents").mkdir(parents=True)
+        Path("app/assets/agents/mark.svg").touch()
+        Path("examples/preview").mkdir(parents=True)
+        Path("examples/preview/preview.test.mjs").touch()
+        Path("app/App.tsx").write_text("edit")
+        self.assertEqual(scope(self.base, self.merge()), "frontend")
+
+    def test_dependencies(self):
+        Path("examples/preview").mkdir(parents=True)
+        Path("examples/preview/package-lock.json").touch()
+        self.assertEqual(scope(self.base, self.merge()), "full")
+
     def test_docs(self):
         Path("README.zh-CN.md").touch()
         self.assertEqual(scope(self.base, self.merge()), "docs")
@@ -60,6 +73,18 @@ class ScopeTest(unittest.TestCase):
 
     def test_rename_out_of_backend(self):
         Path("Cargo.toml").rename("app/new.ts")
+        self.assertEqual(scope(self.base, self.merge()), "full")
+
+    def test_ui_delete(self):
+        Path("app/App.tsx").unlink()
+        self.assertEqual(scope(self.base, self.merge()), "full")
+
+    def test_ui_symlink(self):
+        Path("app/new.ts").symlink_to("../Cargo.toml")
+        self.assertEqual(scope(self.base, self.merge()), "full")
+
+    def test_shared_navigation(self):
+        Path("app/verify-navigation.ts").touch()
         self.assertEqual(scope(self.base, self.merge()), "full")
 
     def test_smoke(self):
