@@ -1,6 +1,7 @@
 use super::*;
 use std::collections::BTreeMap;
 
+mod development;
 mod handoff;
 
 // Old workspaces stored execution details as prose alongside card metadata.
@@ -113,6 +114,8 @@ pub struct Input {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Member {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    development: Option<development::Development>,
     #[serde(skip)]
     pub recovery: Option<crate::lifecycle::Recovery>,
     #[serde(default)]
@@ -191,6 +194,7 @@ impl Member {
             avatar_id: String::new(),
             tint: String::new(),
             owner_id: String::new(),
+            development: None,
             worktree: None,
             in_flight: false,
             settings,
@@ -975,6 +979,9 @@ impl Workspace {
                     )?;
                     return Ok(json!({"id":tid,"agent_id":assignee,"status":"queued"}));
                 }
+                "cancelled" if !user && self.development(t).is_some() => {
+                    return Err("开发任务已停止，只能由用户直接恢复".into());
+                }
                 "completed" | "review" | "failed" | "cancelled" => {
                     let mut cloned = t.clone();
                     if cloned.original_goal.is_empty() {
@@ -1001,6 +1008,7 @@ impl Workspace {
                 _ => return Err("请先核查该事项的执行结果".into()),
             }
         } else {
+            let development = self.development_start(from, args)?;
             let to = match args.get("target_id") {
                 Some(value) => {
                     let raw = value.as_str().ok_or("target_id 必须是 Agent ID")?;
@@ -1065,6 +1073,7 @@ impl Workspace {
                     .workspace
                     .clone_from(&self.members[from].running_engine().0.workspace);
             }
+            context.development = development;
             context.id = task.id.clone();
             context.owner_id = to.to_owned();
             context.permission = effective_cap.unwrap_or(target_perm).min(target_perm);
@@ -1140,6 +1149,9 @@ impl Workspace {
                 visible, task.id, task.revision
             )
         };
+        if self.member(&target)?.development.is_some() {
+            body.push_str("\n这是已登记的开发任务，先用 task_read 核对本事项与上次进度，继续执行并用 task_checkpoint 保存进展。");
+        }
         if !warnings.is_empty() {
             body.push_str("\n\n环境提醒：\n");
             for w in &warnings {
