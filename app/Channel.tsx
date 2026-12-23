@@ -41,7 +41,7 @@ export function Channel(p: Props) {
     const source = () => ch.byId().get(m().reply_to);
     return <View testID={`channel-message-${m().id}`} onMouseEnter={() => hover.set(true)} onMouseLeave={() => hover.set(false)}
       style={{ ...row, alignItems: "flex-start", paddingHorizontal: 20, paddingVertical: 8, width: "100%", maxWidth: p.width, alignSelf: "center" }}>
-      <If when={!mine()}><Avatar size={36} state="idle" static name={name(m().agent_id)} photo={p.photo?.(m().agent_id)} mascot={p.mascot(m().agent_id)} tint={p.tint(m().agent_id)} /></If>
+      <If when={!mine()}><Avatar size={40} state="idle" static name={name(m().agent_id)} photo={p.photo?.(m().agent_id)} mascot={p.mascot(m().agent_id)} tint={p.tint(m().agent_id)} /></If>
       <View style={{ flex: 1, alignItems: mine() ? "flex-end" : "flex-start", gap: 4 }}>
         <If when={!mine()}><Text style={{ fontSize: 12, color: c.muted, paddingLeft: 8 }}>{name(m().agent_id)}</Text></If>
         <If when={source()}>{original => <Text style={{ color: c.muted, fontSize: 13, numberOfLines: 2, paddingHorizontal: 10 }}>↳ {original().text}</Text>}</If>

@@ -17,65 +17,138 @@ jobs:
   macos:
     runs-on: macos-15
     timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
+          fetch-depth: 2
           persist-credentials: false
-      - name: Check out NSH 0.10.1 for local Cargo dependencies
-        uses: actions/checkout@v4
-        with:
-          repository: longbridge/nsh
-          ref: b799cb02bf7b01ffec81b2d2df6b42fee56f9b74
-          path: toolchain/nsh
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Prepare Rust and Python
+      - name: Select checks from the PR merge
+        id: scope
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          rustup toolchain install stable --profile minimal --no-self-update
-          source scripts/rust-env
-          rustc --version
-          python3 --version
-      - name: Build daemon and CLI
-        id: build
-        run: |
-          source scripts/rust-env
-          cargo build --locked -p jelli
-      - name: Rust tests
-        run: |
-          source scripts/rust-env
-          cargo test --locked -p jelli
-      - name: Check rules and local integrations
-        run: |
-          node --test rules/tests/records-review.mjs
-          for suite in connection acp recovery permission_workspace cli local_setup; do
-            echo "::group::$suite"
-            python3 "tests/$suite.py"
-            echo "::endgroup::"
-          done
+          mode=$(python3 scripts/ci_scope.py)
+          case $mode in docs|frontend|full) ;; *) exit 1 ;; esac
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          if ! git diff --quiet HEAD^1 HEAD -- examples/preview .github/workflows/ci.yml; then
+            echo "preview=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Jelli CI · $mode" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Verify CI scope rules
+        if: steps.scope.outputs.mode == 'full'
+        run: python3 tests/test_ci_scope.py
       - name: Verify and unpack the NSH CLI
-        id: nsh
-        if: "${{ !cancelled() && steps.build.outcome == 'success' }}"
+        if: steps.scope.outputs.mode != 'docs'
         working-directory: ${{ runner.temp }}
         run: |
           curl -fsSL --retry 3 -o nsh.tar.gz https://github.com/longbridge/nsh/releases/download/v0.10.1/nsh-macos-arm64.tar.gz
           echo 'cc5d47a2b914517ccf87d1077562daf8c4f1849ae2bd5a885290642f1aa50678  nsh.tar.gz' | shasum -a 256 -c -
           tar -xzf nsh.tar.gz
           echo "NSH_BIN=$PWD/nsh/bin/nsh" >> "$GITHUB_ENV"
+      - name: Reuse the NSH native interface
+        id: types
+        if: steps.scope.outputs.mode != 'docs'
+        uses: actions/cache@v5
+        with:
+          path: app/.nsh/types/jelli/native.d.ts
+          key: types-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml', 'Cargo.*', 'crates/**', 'extensions/**', 'app/native/**', 'app/nsh.json') }}
+      - uses: actions/setup-node@v6
+        if: steps.scope.outputs.mode == 'full' || (steps.scope.outputs.mode == 'frontend' && steps.scope.outputs.preview == 'true')
+        with:
+          node-version: 22
+      - name: Test browser preview when it or the workflow changes
+        if: steps.scope.outputs.mode != 'docs' && steps.scope.outputs.preview == 'true'
+        working-directory: examples/preview
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --only-shell chromium
+          npm test
+      # A cold frontend PR runs nsh check to generate the missing declarations.
+      - name: Check out NSH 0.10.1 for local Cargo dependencies
+        id: native
+        if: steps.scope.outputs.mode == 'full' || (steps.scope.outputs.mode == 'frontend' && steps.types.outputs.cache-hit != 'true')
+        uses: actions/checkout@v6
+        with:
+          repository: longbridge/nsh
+          ref: b799cb02bf7b01ffec81b2d2df6b42fee56f9b74
+          path: toolchain/nsh
+          persist-credentials: false
+      - name: Prepare Rust
+        id: rust
+        if: steps.native.outcome == 'success'
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          source scripts/rust-env
+          # A new checkout would otherwise make unchanged NSH path dependencies look dirty.
+          # Only normalize the pinned external tree. Its exact commit is part of the cache key.
+          (
+            cd toolchain/nsh
+            export TZ=UTC
+            stamp=$(git log -1 --date=format-local:%Y%m%d%H%M.%S --format=%cd)
+            git ls-files -z crates | xargs -0 touch -h -t "$stamp"
+          )
+          toolchain=$({
+            rustc -V
+            xcodebuild -version
+            git -C toolchain/nsh rev-parse HEAD
+            cat scripts/ci-nsh-cargo
+          } | shasum | cut -d' ' -f1)
+          echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
+      - name: Reuse Cargo dependencies and native builds
+        if: steps.rust.outcome == 'success'
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+            app/target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.toolchain }}-${{ hashFiles('Cargo.lock', 'app/native/Cargo.lock') }}
+          # Cargo rechecks restored builds even when the lock file changes.
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.toolchain }}-
+      - uses: actions/setup-python@v6
+        if: steps.scope.outputs.mode == 'full'
+        with:
+          python-version: '3.11'
+      - name: Build daemon and CLI
+        id: build
+        if: steps.scope.outputs.mode == 'full'
+        run: |
+          source scripts/rust-env
+          cargo build --locked -p jelli
+      - name: Rust tests
+        if: steps.scope.outputs.mode == 'full'
+        run: |
+          source scripts/rust-env
+          cargo test --locked -p jelli
+      - name: Check rules and local integrations
+        if: steps.scope.outputs.mode == 'full'
+        run: |
+          node --test rules/tests/records-review.mjs
+          ./scripts/ci-integrations
       - name: Check NSH application
-        if: "${{ !cancelled() && steps.nsh.outcome == 'success' }}"
+        if: "!cancelled() && steps.rust.outcome == 'success'"
+        env:
+          CARGO: ${{ github.workspace }}/scripts/ci-nsh-cargo
+          CARGO_TARGET_DIR: ${{ github.workspace }}/app/target
         run: ./scripts/dev check
+      # The declaration now comes from either the exact cache hit or the native check.
+      - name: Type-check all frontend sources and run headless tests
+        if: steps.scope.outputs.mode != 'docs'
+        run: ./scripts/ci-frontend --check
       - name: Verify Jelli navigation in a disposable workspace
         id: smoke
-        if: "${{ !cancelled() && steps.nsh.outcome == 'success' }}"
+        if: "!cancelled() && steps.build.outcome == 'success'"
+        env:
+          CARGO: ${{ github.workspace }}/scripts/ci-nsh-cargo
         run: ./scripts/ci-smoke
       - name: Save navigation screenshots
-        if: "${{ !cancelled() && steps.smoke.outcome != 'skipped' }}"
-        uses: actions/upload-artifact@v4
+        if: "!cancelled() && steps.smoke.outcome != 'skipped'"
+        uses: actions/upload-artifact@v6
         with:
           name: navigation-${{ github.run_attempt }}
           path: .local/verification-evidence/live-*.png

@@ -2,6 +2,8 @@
 
 ## 界面设计准则
 
+Avoid unnecessary secondary labels and descriptions, let the layout do the explaining.
+
 能用图标清楚表达的操作，优先使用图标按钮，减少常驻文字，尤其注意中文界面的文字密度。同一操作复用已有按钮组件，保留悬停提示和无障碍名称。图标含义不明确或需要说明操作后果时，使用简短文字。
 
 ## 界面展示
