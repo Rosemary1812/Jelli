@@ -713,6 +713,7 @@ impl App {
                 connection::probe(&candidate)?;
                 self.mutate(method,args,&aid,engine,|w| {
                     w.require_engine_enabled(&candidate)?;
+                    connection::validate_change(&self.root, w.member(&aid)?, &candidate)?;
                     w.switch_engine(&aid, &selected, candidate)
                 })?;
                 self.wake_pending();
@@ -789,27 +790,30 @@ impl App {
                     {
                         return Err("已有同名 Agent".into());
                     }
-                    let outstanding = w.outstanding(&aid);
-                    let a = w.member_mut(&aid)?;
-                    if a.queue.iter().any(|q| q.status == "sending") {
+                    let previous = member.settings.clone();
+                    let sending = member.sending();
+                    if sending && (!model::same_engine(&previous, &settings)
+                        || settings.name != previous.name || settings.duty != previous.duty)
+                    {
                         return Err("请等待当前回合结束后切换设置".into());
                     }
-                    let changed_command = settings.kernel == "custom"
-                        && (a.settings.acp_command != settings.acp_command
-                            || a.settings.acp_args != settings.acp_args);
-                    let restore_default_model = !a.settings.acp_model.is_empty() && settings.acp_model.is_empty();
-                    if a.settings.kernel != settings.kernel
-                        || a.settings.workspace != settings.workspace
-                        || changed_command
-                        || restore_default_model
-                    {
+                    if completing {
+                        // Migrated queued work has no usable engine to freeze.
+                        let outstanding = w.outstanding(&aid);
+                        let a = w.member_mut(&aid)?;
+                        a.start_session(outstanding);
+                        a.settings = settings;
                         a.effective_permission = None;
                         a.permission_detail.clear();
-                        a.start_session(outstanding);
+                    } else {
+                        connection::validate_change(&self.root, member, &settings)?;
+                        w.switch_engine(&aid, &previous, settings)?;
                     }
-                    a.settings = settings;
-                    a.status = "idle".into();
-                    a.error.clear();
+                    if !sending {
+                        let a = w.member_mut(&aid)?;
+                        a.status = "idle".into();
+                        a.error.clear();
+                    }
                     Ok(())
                 })?;
                 if completing {

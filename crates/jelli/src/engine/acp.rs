@@ -375,6 +375,11 @@ impl Turn {
             && (matches!(self.kernel.as_str(), "dsh" | "goose")
                 || self.kernel == "opencode" && self.mode == "full");
         let previous_session = field(&self.state, "session").to_owned();
+        let requested = jelli::env_var("JELLI_ACP_MODEL").unwrap_or_default();
+        let model_changed = !previous_session.is_empty() && field(&self.state, "acp_model") != requested;
+        if model_changed && (fresh || !acp.resumable) {
+            return Err("此 ACP 无法在原会话切换模型，本轮未发送。请恢复原模型".into());
+        }
         let previous_fingerprint = text(&self.state, "context_fingerprint");
         let fingerprint = context_fingerprint(context);
         let history = text(&self.state, "history");
@@ -402,12 +407,12 @@ impl Turn {
             return Err("原会话无法恢复，补充尚未发送。请核查执行记录后再继续".into());
         }
         let info = acp.open(method, json!([server]), &previous_session)?;
-        if self.require_resume
+        if method != "session/new"
             && info
                 .get("sessionId")
                 .is_some_and(|actual| actual != previous_session.as_str())
         {
-            return Err("恢复的会话不匹配，补充尚未发送".into());
+            return Err("恢复的会话不匹配，本轮未发送".into());
         }
         let session = acp.session.clone();
         let send_system = tools::is_channel() || should_send_system(
@@ -417,15 +422,32 @@ impl Turn {
             &previous_fingerprint,
             &fingerprint,
         );
-        self.save(
-            &session,
-            json!({
-                "history": history,
-                "permission_mode": self.mode,
-                "context_fingerprint": if send_system { "" } else { previous_fingerprint.as_str() }
-            }),
-        )?;
-        acp.model(&info, &jelli::env_var("JELLI_ACP_MODEL").unwrap_or_default())?;
+        // Omitting set_model on a loaded session would retain the last override.
+        // Remember the default reported before the first override instead.
+        let default_model = if method == "session/new" {
+            model_option(&info).map(|o| field(o, "currentValue"))
+                .unwrap_or_else(|| field(&info["models"], "currentModelId")).to_owned()
+        } else {
+            text(&self.state, "default_model")
+        };
+        let model = if model_changed && requested.is_empty() {
+            if default_model.is_empty() {
+                return Err("此 ACP 未提供会话默认模型，请明确选择模型。本轮未发送".into());
+            }
+            &default_model
+        } else {
+            &requested
+        };
+        acp.model(&info, model)?;
+        let mut saved = json!({
+            "history": history,
+            "permission_mode": self.mode,
+            "context_fingerprint": if send_system { "" } else { previous_fingerprint.as_str() },
+            "acp_model": requested,
+            "default_model": default_model,
+            "resumable": acp.resumable
+        });
+        self.save(&session, saved.clone())?;
         acp.configure(&info, &self.mode, self.argv.iter().any(|s| s == "acp"))?;
         let prompt = if send_system {
             json!([{"type":"text","text":system},{"type":"text","text":message}])
@@ -447,14 +469,9 @@ impl Turn {
                 peer.cancelled = false;
                 let h = format!("{history}\n用户：{message}\n助手：{}", peer.body);
                 let start = h.char_indices().rev().nth(15999).map_or(0, |(i, _)| i);
-                self.save(
-                    &session,
-                    json!({
-                        "history": &h[start..],
-                        "permission_mode": self.mode,
-                        "context_fingerprint": fingerprint
-                    }),
-                )?;
+                saved["history"] = json!(&h[start..]);
+                saved["context_fingerprint"] = json!(fingerprint);
+                self.save(&session, saved)?;
             }
             reason => return Err(format!("ACP 回合未完成：{reason}").into()),
         }

@@ -72,6 +72,34 @@ pub fn probe(settings: &Settings) -> Result<(), String> {
     run("probe", settings, &serde_json::json!(settings)).map(|_| ())
 }
 
+// Probing ACP via session/new cannot prove the active session is resumable.
+// Check the recorded capabilities first, then let load/resume enforce them again.
+pub fn validate_change(root: &std::path::Path, a: &crate::model::Member, next: &Settings) -> Result<(), String> {
+    let old = &a.settings;
+    if !crate::model::same_engine(old, next) || matches!(next.kernel.as_str(), "codex" | "pi") {
+        return Ok(());
+    }
+    if old.thinking_effort != next.thinking_effort && !next.thinking_effort.is_empty() {
+        return Err("此内核不支持所选思考强度".into());
+    }
+    if next.kernel == "claude" || old.acp_model == next.acp_model {
+        return Ok(());
+    }
+    let path = root.join("agents").join(&a.id).join(format!("{}-{}.json", next.kernel, a.session));
+    let state: Value = match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.to_string()),
+    };
+    if state["resumable"] == false {
+        return Err("此 ACP 无法在原会话切换模型，请保留原模型".into());
+    }
+    if next.acp_model.is_empty() && state["default_model"].as_str().unwrap_or_default().is_empty() {
+        return Err("此 ACP 未提供会话默认模型，请明确选择模型".into());
+    }
+    Ok(())
+}
+
 pub fn reconnect(settings: &Settings, dir: &std::path::Path, session: &str) -> Result<(), String> {
     if settings.kernel == "codex" {
         let path = dir.join(format!("codex-{session}.json"));

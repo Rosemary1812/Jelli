@@ -428,6 +428,18 @@ pub struct Workspace {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub event_log: Vec<crate::events::EventRecord>,
 }
+// A model is a turn option. Only changes that select another engine, account
+// or project need a new session and a history handoff.
+pub fn same_engine(old: &Settings, next: &Settings) -> bool {
+    old.kernel == next.kernel && old.workspace == next.workspace && match old.kernel.as_str() {
+        "codex" => old.codex_path == next.codex_path,
+        "pi" => old.pi_path == next.pi_path && old.provider == next.provider,
+        "custom" => old.acp_name == next.acp_name && old.acp_command == next.acp_command
+            && old.acp_args == next.acp_args,
+        _ => true,
+    }
+}
+
 impl Workspace {
     pub fn new(root: &std::path::Path) -> Self {
         let main = Member::new(Settings {
@@ -481,7 +493,7 @@ impl Workspace {
         handoff::tasks(self, aid)
     }
     pub fn switch_engine(&mut self, aid: &str, expected: &Settings, settings: Settings) -> Result<(), String> {
-        let outstanding = self.outstanding(aid);
+        let handoff = (!same_engine(expected, &settings)).then(|| self.outstanding(aid));
         let a = self.members.get_mut(aid).ok_or("Agent 不存在")?;
         if &a.settings != expected {
             return Err("此助手的设置已更改，请重新选择引擎".into());
@@ -505,10 +517,12 @@ impl Workspace {
             a.clear_key_error();
         }
         a.settings = settings;
-        a.start_session(outstanding);
-        if !a.queue.iter().any(|q| q.status == "sending") {
-            a.effective_permission = None;
-            a.permission_detail.clear();
+        if let Some(outstanding) = handoff {
+            a.start_session(outstanding);
+            if !a.sending() {
+                a.effective_permission = None;
+                a.permission_detail.clear();
+            }
         }
         Ok(())
     }
@@ -1804,6 +1818,40 @@ mod tests {
             "id",
         )
     }
+    #[test]
+    fn model_and_effort_are_turn_options_within_the_same_profile() {
+        for kernel in ["codex", "pi", "claude", "custom", "qoder"] {
+            let mut w = configured_workspace();
+            let aid = w.main.clone();
+            let a = w.member_mut(&aid).unwrap();
+            a.settings.kernel = kernel.into();
+            let old = a.settings.clone();
+            let session = a.session.clone();
+            a.enqueue("wait".into(), "original".into(), "original".into(), "user", String::new(), None);
+            let mut next = old.clone();
+            match kernel {
+                "codex" => next.codex_model = "new".into(),
+                "pi" | "claude" => next.model = "new".into(),
+                _ => next.acp_model = "new".into(),
+            }
+            w.switch_engine(&aid, &old, next.clone()).unwrap();
+            let restored: Workspace = serde_json::from_value(json!(w)).unwrap();
+            let a = &restored.members[&aid];
+            assert_eq!(a.session, session);
+            assert_eq!(a.queue.len(), 1);
+            assert!(a.engine_for(a.queue.first()).0 == &old);
+            assert!(a.settings == next);
+            let mut changed = next.clone();
+            match kernel {
+                "codex" => changed.codex_path.push_str("-other"),
+                "pi" => changed.provider = "openai".into(),
+                "custom" => changed.acp_args.push("--other".into()),
+                _ => changed.workspace.push_str("-other"),
+            }
+            assert!(!same_engine(&next, &changed));
+        }
+    }
+
     #[test]
     fn changing_provider_clears_only_the_stale_key_error() {
         let mut w = configured_workspace();
