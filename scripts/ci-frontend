@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Run frontend checks in a disposable NSH project without compiling the native host.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/toolchain.sh
+unit=$(mktemp -d)
+trap 'rm -rf "$unit"' EXIT
+rsync -a --exclude='/.nsh' --exclude='/target' --exclude='/native' app/ "$unit/"
+for fixture in tests/frontend/*.ts*; do
+  dest="$unit/${fixture##*/}"
+  if [[ -e "$dest" || -L "$dest" ]]; then
+    echo "Frontend test fixture conflicts with app/${fixture##*/}" >&2
+    exit 1
+  fi
+  cp "$fixture" "$dest"
+done
+
+# Supply only the generated Rust interface. Check the original app and all TS/TSX tests
+# before enabling the simulation or selecting the suites that can run headlessly.
+if [[ "${1:-}" == --check ]]; then
+  mkdir -p "$unit/node_modules/jelli"
+  cp app/.nsh/types/jelli/native.d.ts "$unit/node_modules/jelli/"
+  jq 'del(.rust)' app/nsh.json > "$unit/nsh.json"
+  "$cli" check "$unit/App.tsx"
+fi
+
+rm "$unit"/*.test.tsx
+cp app/{About,Avatar,ChatLinks}.test.tsx tests/frontend/VerifyPreview.test.tsx "$unit/"
+jq 'del(.rust) | .resolve.alias["jelli/native"] = "./preview-native.ts"' app/nsh.json > "$unit/nsh.json"
+"$cli" test "$unit" -j 3

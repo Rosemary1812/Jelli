@@ -177,7 +177,7 @@ fn blocked(w: &Workspace, member: &Member) -> Option<String> {
     if active >= PROCESS_LIMIT || (member.id != crate::channel::COORDINATOR && !member.owner_id.is_empty() && background >= BACKGROUND_LIMIT) {
         return Some("等待空闲执行位置".into());
     }
-    w.writer_blocked(&member.id)
+    w.pending_directory_review(&member.id)
 }
 
 // Select and persist all admissions under the same lock. Only admitted contexts get
@@ -767,6 +767,40 @@ mod retry_tests {
         a.enqueue("m".into(), "引用原文和消息".into(), "消息".into(), "user", "source".into(), None);
         let (member, q) = admit(&mut w).unwrap().pop().unwrap();
         (w, aid, member, q)
+    }
+
+    #[test]
+    fn shared_codex_directory_allows_distinct_agents_but_not_two_turns_per_agent() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut w = Workspace::new(dir.path());
+        let main = w.main.clone();
+        let a = w.member_mut(&main).unwrap();
+        a.settings.kernel = "codex".into();
+        a.settings.name = "Mushroom".into();
+        a.settings.workspace = dir.path().to_string_lossy().into_owned();
+        let mut b = Member::new(a.settings.clone());
+        b.settings.name = "rosemary".into();
+        w.members.insert(b.id.clone(), b);
+        for m in w.members.values_mut() {
+            for n in 0..2 {
+                m.enqueue(format!("{}-{n}", m.id), "hello".into(), "hello".into(), "user", String::new(), None);
+            }
+        }
+        let jobs = admit(&mut w).unwrap();
+        assert_eq!(jobs.len(), 2);
+        assert_ne!(jobs[0].0.id, jobs[1].0.id);
+        assert!(admit(&mut w).unwrap().is_empty());
+
+        w.recover();
+        let mut saved = serde_json::to_value(&w).unwrap();
+        let restored: Workspace = serde_json::from_value(saved.clone()).unwrap();
+        let path = dir.path().canonicalize().unwrap();
+        let ids = &restored.uncertain_dirs[&path];
+        assert_eq!(ids.len(), 2);
+        assert!(jobs.iter().all(|(_, q)| ids.contains(&q.id)));
+        saved["uncertain_dirs"] = json!({ (path.to_str().unwrap()): "legacy" });
+        let legacy: Workspace = serde_json::from_value(saved).unwrap();
+        assert!(legacy.pending_directory_review(&main).unwrap().contains("legacy"));
     }
 
     #[test]
