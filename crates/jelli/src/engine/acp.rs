@@ -45,7 +45,7 @@ fn should_send_system(
 }
 pub(super) struct Acp<'a> {
     resumable: bool,
-    peer: &'a mut Peer,
+    pub(super) peer: &'a mut Peer,
     seq: u64,
     auth: Value,
     session: String,
@@ -232,7 +232,10 @@ impl<'a> Acp<'a> {
         Ok(v["agentCapabilities"].clone())
     }
     pub fn open(&mut self, method: &str, servers: Value, session: &str) -> Result<Value> {
-        let mut cfg = json!({"cwd":env::current_dir()?,"mcpServers":servers});
+        self.open_in(method, servers, session, &env::current_dir()?)
+    }
+    pub(super) fn open_in(&mut self, method: &str, servers: Value, session: &str, cwd: &Path) -> Result<Value> {
+        let mut cfg = json!({"cwd":cwd,"mcpServers":servers});
         if method != "session/new" {
             cfg["sessionId"] = json!(session)
         }

@@ -46,15 +46,35 @@ struct Entry {
 }
 
 #[derive(Default)]
-pub struct Catalogs(Mutex<HashMap<Key, Entry>>);
+pub struct Catalogs(Mutex<HashMap<Key, Entry>>, Mutex<Option<(Key, crate::engine::probe::Prepared)>>);
 
 impl Catalogs {
     pub fn read(self: &Arc<Self>, settings: Settings) -> Reply {
         let key = Key::from(&settings);
-        self.get(key, move || {
+        let catalogs = Arc::clone(self);
+        self.get(key.clone(), move || {
+            if !matches!(settings.kernel.as_str(), "pi" | "codex" | "claude") {
+                let (rows, prepared) = crate::engine::probe::prepare(settings)?;
+                // Keep at most one idle CLI, independently of the larger list cache.
+                *catalogs.1.lock().unwrap() = Some((key, prepared));
+                return Ok((rows, true));
+            }
             let (rows, complete) = connection::models(&settings)?;
             Ok((serde_json::json!(rows), complete))
         })
+    }
+
+    pub fn verify_switch(&self, settings: &Settings) -> Result<(), String> {
+        let key = Key::from(settings);
+        let prepared = self.1.lock().unwrap().as_ref()
+            .filter(|(k, _)| *k == key).map(|(_, p)| p.clone());
+        if settings.thinking_effort.is_empty()
+            && let Some(peer) = prepared
+            && let Some(result) = peer.check(&settings.acp_model)
+        {
+            return result;
+        }
+        connection::probe(settings)
     }
 
     fn get(

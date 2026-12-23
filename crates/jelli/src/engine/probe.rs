@@ -163,6 +163,84 @@ impl Peer {
             .collect())
     }
 }
+fn acp_models(info: &Value) -> Vec<Value> {
+    let (choices, key) = if let Some(o) = acp::model_option(info) {
+        (acp::choices(o), "value")
+    } else {
+        (
+            items(&info["models"]["availableModels"]).collect(),
+            "modelId",
+        )
+    };
+    choices
+        .into_iter()
+        .filter(|m| !field(m, key).is_empty())
+        .map(|m| model(field(m, key), field(m, "name"), "", json!([])))
+        .collect()
+}
+
+fn select_acp(acp: &mut acp::Acp<'_>, info: &Value, models: &[Value], requested: &str) -> Result<()> {
+    if !requested.is_empty() && !models.is_empty() && !models.iter().any(|m| m["id"] == requested) {
+        return Err("所选 ACP 模型已不可用，请重新选择".into());
+    }
+    acp.model(info, requested)
+}
+
+type Check = (String, mpsc::Sender<std::result::Result<(), String>>);
+#[derive(Clone)]
+pub(crate) struct Prepared(mpsc::SyncSender<Check>);
+
+impl Prepared {
+    // A busy, expired or disconnected peer cannot vouch for a new selection.
+    pub(crate) fn check(&self, model: &str) -> Option<std::result::Result<(), String>> {
+        let (tx, rx) = mpsc::channel();
+        self.0.try_send((model.to_owned(), tx)).ok()?;
+        rx.recv().ok()
+    }
+}
+
+// Only the temporary, tool-free discovery session is shared. No chat binding,
+// prompt or approval state is carried over to the user's actual conversation.
+pub(crate) fn prepare(settings: jelli::Settings) -> std::result::Result<(Value, Prepared), String> {
+    let (ready, result) = mpsc::channel();
+    let (send, requests) = mpsc::sync_channel::<Check>(1);
+    thread::spawn(move || {
+        let serve = || -> Result<()> {
+            let k = &settings.kernel;
+            let deadline = Instant::now() + Duration::from_secs(timeout(k, "models"));
+            let cwd = fs::canonicalize(&settings.workspace)?;
+            let argv = command(k, &json!(settings))?;
+            let mut peer = Peer::start(&argv, Some(deadline), |cmd| {
+                cmd.current_dir(&cwd);
+                Ok(())
+            })?;
+            let mut acp = acp::Acp::new(&mut peer, k);
+            acp.initialize()?;
+            let info = acp.open_in("session/new", json!([]), "", &cwd)?;
+            let rows = acp_models(&info);
+            if ready.send(Ok(json!(rows))).is_err() { return Ok(()); }
+            let expires = Instant::now() + Duration::from_secs(60);
+            let mut selected = false;
+            while let Some(left) = expires.checked_duration_since(Instant::now()) {
+                let Ok((model, reply)) = requests.recv_timeout(left) else { break };
+                // An empty selection means the CLI default, never a previous override.
+                if (selected && model.is_empty()) || acp.peer.child.try_wait()?.is_some() { break; }
+                acp.peer.deadline = Some(Instant::now() + Duration::from_secs(8));
+                let check = select_acp(&mut acp, &info, &rows, &model);
+                if acp.peer.lost { break; }
+                let failed = check.is_err();
+                let _ = reply.send(check.map_err(|e| e.to_string()));
+                if failed { break; }
+                selected = !model.is_empty();
+            }
+            Ok(())
+        };
+        if let Err(e) = serve() { let _ = ready.send(Err(e.to_string())); }
+    });
+    let rows = result.recv().map_err(|_| "模型查询已停止")??;
+    Ok((rows, Prepared(send)))
+}
+
 fn probe(s: &Value, list: bool, deadline: Instant) -> Result<Vec<Value>> {
     let k = field(s, "kernel");
     let mut argv = command(k, s)?;
@@ -218,28 +296,9 @@ fn probe(s: &Value, list: bool, deadline: Instant) -> Result<Vec<Value>> {
             let mut acp = acp::Acp::new(&mut peer, k);
             acp.initialize()?;
             let info = acp.open("session/new", json!([]), "")?;
-            let (choices, key) = if let Some(o) = acp::model_option(&info) {
-                (acp::choices(o), "value")
-            } else {
-                (
-                    items(&info["models"]["availableModels"]).collect(),
-                    "modelId",
-                )
-            };
-            let models: Vec<_> = choices
-                .into_iter()
-                .filter(|m| !field(m, key).is_empty())
-                .map(|m| model(field(m, key), field(m, "name"), "", json!([])))
-                .collect();
+            let models = acp_models(&info);
             if !list {
-                let requested = field(s, "acp_model");
-                if !requested.is_empty()
-                    && !models.is_empty()
-                    && !models.iter().any(|m| m["id"] == requested)
-                {
-                    return Err("所选 ACP 模型已不可用，请重新选择".into());
-                }
-                acp.model(&info, requested)?;
+                select_acp(&mut acp, &info, &models, field(s, "acp_model"))?;
             }
             models
         }
@@ -259,16 +318,18 @@ fn probe(s: &Value, list: bool, deadline: Instant) -> Result<Vec<Value>> {
     }
     Ok(models)
 }
-pub fn run(action: &str) -> Result<()> {
-    let mut s: Value = serde_json::from_reader(io::stdin())?;
-    let timeout = match field(&s, "kernel") {
+fn timeout(kernel: &str, action: &str) -> u64 {
+    match kernel {
         "codex" => 25,
-        "qoder" if action == "models" => 28,
+        "qoder" if matches!(action, "models" | "probe") => 28,
         // Pi may retry without a stale model and ACP initializes a session before listing.
         _ if action == "models" => 16,
         _ => 8,
-    };
-    let deadline = Instant::now() + Duration::from_secs(timeout);
+    }
+}
+pub fn run(action: &str) -> Result<()> {
+    let mut s: Value = serde_json::from_reader(io::stdin())?;
+    let deadline = Instant::now() + Duration::from_secs(timeout(field(&s, "kernel"), action));
     let value = match action {
         "metadata" => json!(metadata::read(&s)?),
         "discover" => inventory(&s, &Value::Null, true)?,

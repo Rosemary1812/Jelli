@@ -55,6 +55,8 @@ def fixture(home, kernel, args):
         sys.argv = [kernel, *args]
         return connection.fixture()
 
+    if kernel == 'qoder':
+        time.sleep(float(os.environ.get('FIXTURE_QODER_DELAY', '0')))
     if name == 'retry' and (home / 'fail').exists():
         return
     if name == 'concurrent':
@@ -64,10 +66,51 @@ def fixture(home, kernel, args):
         if msg['method'] == 'initialize':
             result = dict(protocolVersion=1, authMethods=[])
         elif msg['method'] == 'session/new':
-            result = dict(sessionId='fixture', models=dict(availableModels=[dict(modelId=name, name=name)]))
+            assert Path(msg['params']['cwd']).samefile(Path.cwd())
+            options = [name, 'alternate', 'refused'] if kernel == 'qoder' else [name]
+            result = dict(sessionId='fixture', models=dict(availableModels=[dict(modelId=m, name=m) for m in options]))
+        elif msg['method'] == 'session/set_model' and kernel == 'qoder':
+            selection = msg['params']['modelId']
+            with (home / 'selections').open('a') as log:
+                print(selection, file=log)
+            result = dict(currentModelId='other' if selection == 'refused' else selection)
         else:
             raise AssertionError(msg['method'])
         print(json.dumps(dict(jsonrpc='2.0', id=msg['id'], result=result)), flush=True)
+
+
+def test_switch():
+    with tempfile.TemporaryDirectory() as folder:
+        home = Path(folder)
+        env = {}
+        for kernel in ('pi', 'qoder'):
+            cli = home / kernel
+            cmd = shlex.join([sys.executable, str(Path(__file__).resolve()), folder, kernel])
+            cli.write_text('#!/bin/sh\nexec ' + cmd + ' "$@"\n')
+            cli.chmod(0o700)
+            env['JELLI_' + kernel.upper()] = str(cli)
+        with patch.dict(os.environ, env), running(home) as rpc:
+            cfg = dict(rpc('snapshot')['settings'], kernel='pi', pi_path=str(home / 'pi'))
+            proof = rpc('connect_agent', **cfg)
+            rpc('complete_setup', **dict(cfg, name='Test', connection=proof))
+            qoder = dict(cfg, kernel='qoder', acp_model='qoder')
+
+            def measure(method, settings):
+                start = time.monotonic()
+                rpc(method, **settings)
+                print(method, settings['kernel'], settings.get('acp_model'), round(time.monotonic()-start, 3))
+
+            measure('engine_models', qoder)
+            measure('switch_engine', qoder)
+            measure('switch_engine', dict(qoder, acp_model='alternate'))
+            measure('switch_engine', cfg)
+            measure('engine_models', qoder)
+            measure('switch_engine', qoder)
+            rejected(rpc, 'switch_engine', **dict(qoder, acp_model='refused'))
+            assert rpc('snapshot')['settings']['acp_model'] == 'qoder'
+            assert (home / 'starts').read_text().splitlines().count('qoder') == 1
+            assert (home / 'selections').read_text().splitlines() == ['qoder', 'alternate', 'qoder', 'refused']
+            print('PASS one ACP initialization, validated reselection and rejection without mutation')
 
 
 def test_catalog():
@@ -98,6 +141,8 @@ def test_catalog():
             for entry in PRESETS:
                 k = entry['kernel']
                 expected = {'codex': ['fixture-reasoner'], 'pi': ['local'], 'claude': []}.get(k, [k])
+                if k == 'qoder':
+                    expected = ['qoder', 'alternate', 'refused']
                 assert models(k) == expected, k
                 assert models(k) == expected, k
                 assert starts().count(k) == (0 if k == 'claude' else 1), (k, starts())
@@ -158,4 +203,5 @@ if __name__ == '__main__':
     if len(sys.argv) > 1:
         fixture(Path(sys.argv[1]), sys.argv[2], sys.argv[3:])
     else:
+        test_switch()
         test_catalog()

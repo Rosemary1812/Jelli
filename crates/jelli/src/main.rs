@@ -718,7 +718,7 @@ impl App {
                     && self.root.join("agents").join(&aid)
                         .join(format!("{}-{}.json", candidate.kernel, current.pi_session)).is_file();
                 if !reuse_acp {
-                    connection::probe(&candidate)?;
+                    self.catalogs.verify_switch(&candidate)?;
                 }
                 self.mutate(method,args,&aid,engine,|w| {
                     w.require_engine_enabled(&candidate)?;
