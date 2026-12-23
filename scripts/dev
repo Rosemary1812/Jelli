@@ -3,6 +3,9 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 source scripts/toolchain.sh
+case "${1:-}" in
+  harness|shots) exec python3 scripts/harness.py "$cli" "$@" ;;
+esac
 export JELLI_HOME="${JELLI_HOME:-${PERSONAL_HOME:-$root/.local/workspace-data}}"
 export JELLI_EXTENSION="$root/extensions/coordinator.mjs"
 action="${1:-run}"
@@ -23,5 +26,5 @@ case "$action" in
     cargo build -p jelli
     export JELLI_DAEMON="$root/target/debug/jelli-daemon"
     exec "$cli" run app/App.tsx --target macos "$@" ;;
-  *) echo 'Usage: scripts/dev {run|backend|use-codex-login|rpc|check|test|ui-test|avatar-test|document-test|acp-test|recovery-test|recovery-ui-test}' >&2; exit 2 ;;
+  *) echo 'Usage: scripts/dev {harness|shots|run|backend|use-codex-login|rpc|check|test|ui-test|avatar-test|document-test|acp-test|recovery-test|recovery-ui-test}' >&2; exit 2 ;;
 esac
