@@ -1042,7 +1042,7 @@ function App(Jelli: typeof native = native) {
   };
   const sessionError = computed(() => {
     const s = state();
-    if (!s || s.mainStatus !== "error" || s.selectedAgentId !== agentId() || connectionError() || notice()) return "";
+    if (!s || s.mainStatus !== "error" || s.selectedAgentId !== agentId() || connectionError()) return "";
     if (sessionProblem(s.error).kind === "missing" && s.messages.some(m => m.status === "not_sent" && m.statusDetail === s.error)) return "";
     return s.error || t("执行失败", "Execution failed");
   });
@@ -1087,12 +1087,42 @@ function App(Jelli: typeof native = native) {
       </View>
     </View>;
   }
-  const bannerError = computed(() => {
+  const otherError = computed(() => {
     const snapshot = state();
     const error = snapshot?.error;
     if (!error || snapshot.mainStatus === "error" || snapshot.messages.some(m => m.role === "user" && m.status === "not_sent" && m.statusDetail === error)) return "";
     return error;
   });
+  const operationNotice = computed(() => {
+    const message = notice();
+    const session = sessionError();
+    if (session && message && (message.includes(session) || (sessionProblem(message).kind === "writer" && sessionProblem(session).kind === "writer"))) return "";
+    return message;
+  });
+  function ChatProblems() {
+    return <View style={{ alignSelf: "center", width: "100%", maxWidth: width(), paddingHorizontal: 32, gap: 8 }}>
+      <If when={connectionError()}><View style={{ ...row, gap: 8 }}>
+        <Text style={{ flex: 1, fontSize: 12, color: dark() ? "#ffad9d" : "#a7493e" }}>{localizeError(connectionError())}</Text>
+        <Action target="reconnect" id="reconnect" label={t("重连", "Reconnect")} onPress={() => { void act(() => Jelli.start()); }} />
+      </View></If>
+      <If when={operationNotice()}><View style={{ ...row, gap: 8 }}>
+        <View style={{ flex: 1, gap: 4 }}>
+          <Text style={{ fontSize: 12, color: dark() ? "#ffad9d" : "#a7493e", numberOfLines: 3 }}>{sessionProblem(operationNotice()).kind === "writer" ? sessionProblem(operationNotice()).label : localizeError(operationNotice())}</Text>
+          <If when={sessionProblem(operationNotice()).kind === "writer"}><Text style={{ fontSize: 12, color: c.muted }}>{sessionProblem(operationNotice()).hint}</Text></If>
+        </View>
+        <If when={sessionProblem(operationNotice()).kind === "writer"}><Action target="reconnect" label={t("重连", "Reconnect")} onPress={() => { void act(() => Jelli.reconnect(agentId())); }} /></If>
+        <Action label={t("关闭", "Dismiss")} onPress={() => notice.set("")} />
+      </View></If>
+      <If when={otherError()}><Text style={{ fontSize: 12, color: dark() ? "#ffad9d" : "#a7493e", numberOfLines: 3 }}>{localizeError(otherError())}</Text></If>
+      <If when={state()?.mainStatus === "connecting" && !connectionError()}><View style={{ ...row, justifyContent: "flex-end" }}>
+        <Action target="reconnect" id="reconnect" label={t("重连", "Reconnect")} onPress={() => { void act(() => Jelli.reconnect(agentId())); }} />
+      </View></If>
+      <If when={state()?.mainStatus === "stopping"}><View style={{ ...row, gap: 8 }}>
+        <Text style={{ flex: 1, fontSize: 12, color: c.muted }}>{t("正在等待停止确认。无响应时可强制重连，未确认的输入不会重发。", "Waiting for stop confirmation. Force reconnect if needed. Unconfirmed input will not be resent.")}</Text>
+        <Action target="reconnect" id={connectionError() ? "force-reconnect" : "reconnect"} label={t("强制重连", "Force reconnect")} onPress={() => { void act(() => Jelli.reconnect(agentId())); }} />
+      </View></If>
+    </View>;
+  }
   const canResend = (m: Message) => m.role === "user" && ["failed", "error", "interrupted"].includes(m.status)
     && !m.id.startsWith("ui-event-") && (Boolean(m.text) || m.content?.some(group => group.kind === "files"));
   const retryDisabled = () => Boolean(retrying() || connectionError()) || permissionPending() || busy() || sending();
@@ -1457,7 +1487,6 @@ function App(Jelli: typeof native = native) {
       <Text style={{ flex: 1, fontSize: 14, color: c.text }}>{t("这位助手需要更换本地 Agent 才能继续工作。", "Choose a new local agent to continue.")}</Text>
       <Action target="engine" id="migrate-agent" label={t("选择新连接", "Change connection")} primary onPress={() => { panel.set("closed"); reply.set(null); migrating.set(true); }} />
     </View></If>
-    <If when={state()?.setup === "ready" && (notice() || connectionError() || bannerError() || ["connecting", "stopping"].includes(state()?.mainStatus ?? ""))}><View style={{ ...row, paddingHorizontal: 20, paddingVertical: 8, backgroundColor: dark() ? "#392a28" : "#fbefec" }}><Text style={{ flex: 1, fontSize: 12, color: "#b45147", numberOfLines: 3 }}>{localizeError(notice() || connectionError() || bannerError()) || (state()?.mainStatus === "stopping" ? t("正在等待停止确认。无响应时可强制重连，未确认的输入不会重发。", "Waiting for stop confirmation. Force reconnect if needed. Unconfirmed input will not be resent.") : t("正在连接…", "Connecting…"))}</Text><Action target="reconnect" id="reconnect" label={state()?.mainStatus === "stopping" ? t("强制重连", "Force reconnect") : t("重连", "Reconnect")} onPress={() => { if (notice() && state()?.mainStatus === "error" && !connectionError()) { notice.set(""); void recover(false); } else void act(() => connectionError() ? Jelli.start() : Jelli.reconnect(agentId())); }} /><Action label={t("设置", "Settings")} onPress={() => { openProfile(); }} /></View></If>
     <View onLayout={e => transcriptTop.set(e.bounds.origin.y)} style={{ flex: 1, opacity: reply() ? 0.13 : 1,
       transitionProperty: "opacity", transitionDuration: reduceMotion() ? 0 : 280 }}>
     <If when={messages().length > 0}>
@@ -1466,6 +1495,7 @@ function App(Jelli: typeof native = native) {
     <ApprovalQueue queue={approvals()} width={Math.max(0, Math.min(width(), chatColumn().width) - 40)} task={tasks().find(task => task.id === approvals().first?.taskId)?.title}
       disabled={Boolean(connectionError()) || Boolean(deciding())}
       decide={(id, choice) => ui.press("approval", () => { void decide(id, choice); })} />
+    <If when={state()?.setup === "ready"}><ChatProblems /></If>
     <If when={sessionError()}><SessionRecovery /></If>
     <If when={state()?.setup === "ready"}><Composer /></If>
     </View>
