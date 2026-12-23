@@ -26,7 +26,7 @@ export function createMessageMotion(kind: "first" | "send" | "reply" | "dive", a
     started = true;
     if (reduceMotion()) progress.set(kind === "dive" ? 350 : 1);
     else if (kind === "dive") progress.timing(350, { duration: 350, easing: Easing.linear });
-    else progress.timing(1, { delay: kind === "first" ? 92 : 0, duration: kind === "first" ? 265 : user ? 360 : 310, easing: Easing.out(Easing.cubic) });
+    else progress.timing(1, { delay: kind === "first" ? 360 : 0, duration: kind === "first" ? 265 : user ? 360 : 310, easing: Easing.out(Easing.cubic) });
   }
   const textOpacity = kind === "dive"
     ? progress?.interpolate({ inputRange: [0, 230, 350], outputRange: [0, 0, 1] })
