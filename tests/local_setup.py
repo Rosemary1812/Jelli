@@ -138,8 +138,9 @@ def test_setup():
                 member = json.loads(db.execute('SELECT body FROM agents_workspace').fetchone()[0])['members'][aid]
                 turn, = member['queue']
                 assert turn['id'] == 'queued-old' and turn['status'] == 'sending'
-                assert '旧对话内容' in turn['text'] and '核对旧事项' in turn['text']
-                assert '已创建 阿青' not in turn['text']
+                assert turn['text'] == '核对旧事项'
+                assert '旧对话内容' in turn['handoff'] and '核对旧事项' not in turn['handoff']
+                assert '已创建 阿青' not in turn['handoff']
             rpc('approval', id=approval['id'], decision='decline')
             until(lambda: rpc('snapshot')['main_status'] == 'idle', 'queued turn completed', 10)
 
