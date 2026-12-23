@@ -1011,7 +1011,13 @@ impl App {
                 // Never hold the workspace lock during a provider handshake.
                 let forked = if fresh { None } else {
                     self.require_engine_enabled(&settings)?;
-                    connection::reconnect(&settings, &dir, &session, permission, &error, fork)?
+                    connection::reconnect(&settings, &dir, &session, permission, &error, fork)
+                        .inspect_err(|reason| {
+                            let db = self.db.lock().unwrap();
+                            if let Ok(a) = db.state.member(&aid) && a.session == session {
+                                let _ = lifecycle::failed_recovery(&db.conn, a, fork, reason);
+                            }
+                        })?
                 };
                 self.edit(|w| {
                     if !fresh { w.require_engine_enabled(&settings)?; }

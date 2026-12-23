@@ -37,6 +37,26 @@ pub fn binding(conn: &Connection, a: &Member, event: &Value) -> rusqlite::Result
     )
 }
 
+pub fn failed_recovery(
+    conn: &Connection,
+    a: &Member,
+    fork: bool,
+    error: &str,
+) -> rusqlite::Result<()> {
+    let reason = if error.ends_with(" already has an active writer") {
+        "writer_conflict"
+    } else {
+        "recovery_failed"
+    };
+    record(
+        conn,
+        a,
+        &a.session,
+        json!({"action":if fork {"fork_failed"} else {"reconnect_failed"},
+        "source":"user","reason":reason}),
+    )
+}
+
 pub fn changed(conn: &Connection, old: Option<&Member>, a: &Member) -> rusqlite::Result<()> {
     for q in a.queue.iter().filter(|q| q.standalone) {
         if let Some(engine) = &q.engine
@@ -50,6 +70,18 @@ pub fn changed(conn: &Connection, old: Option<&Member>, a: &Member) -> rusqlite:
                 "reason":"standalone_routine","config":config(&engine.settings)}),
             )?;
         }
+    }
+    if a.status == "error"
+        && a.settings.kernel == "codex"
+        && a.error.ends_with(" already has an active writer")
+        && old.is_none_or(|prev| prev.status != a.status || prev.error != a.error)
+    {
+        record(
+            conn,
+            a,
+            &a.session,
+            json!({"action":"resume_failed","source":"adapter","reason":"writer_conflict"}),
+        )?;
     }
     let new_session = old.is_none_or(|p| p.session != a.session);
     let (source, reason) = if let Some(r) = &a.recovery {
@@ -84,6 +116,8 @@ pub fn changed(conn: &Connection, old: Option<&Member>, a: &Member) -> rusqlite:
             ("settings", "provider_changed")
         } else if s.workspace != t.workspace {
             ("settings", "workspace_changed")
+        } else if s.acp_name != t.acp_name {
+            ("settings", "profile_changed")
         } else if s.acp_command != t.acp_command
             || s.acp_args != t.acp_args
             || s.pi_path != t.pi_path
