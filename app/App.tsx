@@ -1,3 +1,5 @@
+import { createWelcome } from "./welcome";
+import { WelcomeHint, welcomeHintWidth } from "./WelcomeHint";
 import { createInteraction, type InteractionTarget } from "./interaction";
 import { ActionTip, bindings, Keycaps, keys } from "./Shortcuts";
 import { createSidePanels } from "./SidePanels";
@@ -348,7 +350,13 @@ function App(Jelli: typeof native = native) {
             if (!existing.has(m.id) && (!m.replyTo || m.replyTo === reply()?.id)) arrivals.set(m.id, now + 350);
           }
         }
-        state.set(next);
+        batch(() => {
+          if (!older && previous?.selectedAgentId === next.selectedAgentId && welcome.centered()) {
+            const first = next.messages.find(m => m.role === "user" && !m.replyTo && visibleMessage(m));
+            if (first) welcome.depart(first.id);
+          }
+          state.set(next);
+        });
         ui.applied("snapshot");
       }
       confirm();
@@ -1164,8 +1172,10 @@ function App(Jelli: typeof native = native) {
     }
     const expires = arrivals.get(p.message().id);
     arrivals.delete(p.message().id);
-    const lift = expires && expires > Date.now() && !reduceMotion() ? createAnimatedValue(user() ? 18 : 9) : undefined;
-    const fade = user() ? lift?.interpolate({ inputRange: [0, 18], outputRange: [1, 0.45] }) : undefined;
+    const firstSend = welcome.departure()?.id === p.message().id;
+    const distance = firstSend ? 31 : user() ? 18 : 9;
+    const lift = expires && expires > Date.now() && !reduceMotion() ? createAnimatedValue(distance) : undefined;
+    const fade = user() ? lift?.interpolate({ inputRange: [0, distance], outputRange: [1, firstSend ? 0 : 0.45] }) : undefined;
     let started = false;
     const confirmingResend = signal("");
     const retryPending = () => retrying()?.agent === agentId() && retrying()?.id === p.message().id;
@@ -1189,7 +1199,7 @@ function App(Jelli: typeof native = native) {
         if (!lift || started) return;
         started = true;
         if (reduceMotion()) lift.set(0);
-        else lift.timing(0, { duration: 220, easing: Easing.out(Easing.cubic) });
+        else lift.timing(0, { delay: firstSend ? 92 : 0, duration: firstSend ? 265 : 220, easing: Easing.out(Easing.cubic) });
       }} style={{ opacity: fade, transform: lift ? [{ translateY: lift }] : undefined, ...bubbleStyle(user()), ...(narrowTable() ? { maxWidth: "100%", paddingHorizontal: 10 } : {}) }}>
         <BubbleBody user={user()} text={p.message().text} streaming={p.message().status === "streaming"} size={appSettings.fontSize()} />
       </View>
@@ -1251,6 +1261,17 @@ function App(Jelli: typeof native = native) {
       </View></If>
     </View>;
   }
+  const welcome = createWelcome({
+    owner: agentId,
+    empty: () => state()?.setup === "ready" && !messages().length && !state()?.history?.start &&
+      !reply() && !exchange() && !channel.active() && panel() !== "profile" &&
+      !approvals().first && !sessionError() && !runningTasks().length,
+    height: () => viewport().height,
+    transcriptTop,
+    width: () => chatColumn().width,
+    hintWidth: welcomeHintWidth,
+    prompt: () => !draft() && !sending() && !composing() && !state()?.settings.duty.trim() && !appearance(agentId())?.duty.trim(),
+  });
   function Composer(p: { inReply?: boolean }) {
     const expandedTasks = signal(false);
     let composer: ViewRef | undefined;
@@ -1286,7 +1307,10 @@ function App(Jelli: typeof native = native) {
       : hasDraft() ? "ready" : "empty");
     effect(() => ui.record(p.inReply ? "replyAvailability" : "availability", availability()));
     const stopping = () => state()?.mainStatus === "stopping";
-    return <View ref={ref => { composer = ref; }} style={{ width: "100%", maxWidth: width(), alignSelf: "center", paddingHorizontal: 20, paddingBottom: 18, paddingTop: 8 }}>
+    return <View ref={ref => { composer = ref; }}
+      onLayout={e => { if (!p.inReply) welcome.footer.set(e.bounds.size.height); }}
+      style={{ marginBottom: p.inReply ? 0 : welcome.gap(), transform: p.inReply ? undefined : [{ translateY: welcome.descent }],
+        width: "100%", maxWidth: width(), alignSelf: "center", paddingHorizontal: 20, paddingBottom: 18, paddingTop: 8 }}>
       <If when={state()?.setup === "ready" && panel() !== "profile" && Boolean(p.inReply) === Boolean(reply()) && runningTasks().length > 0}>
         <View testID="running-tasks" style={{ paddingHorizontal: 8, paddingBottom: 4 }}>
           <Scroll style={{ maxHeight: 140 }}>
@@ -1471,13 +1495,25 @@ function App(Jelli: typeof native = native) {
     </View>
     <If when={reply()}><View style={{ position: "absolute", top: transcriptTop() - underlap(), bottom: 0, right: 0, left: 0, pointerEvents: "none",
       backdropFilter: "blur(3px)", maskImage: "linear-gradient(white, white)" }} /></If>
-    <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: headerHeight, pointerEvents: "box-none", paddingTop: 8, alignItems: "center", justifyContent: "center" }}>
-      <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, pointerEvents: "none",
+    <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, pointerEvents: "box-none" }}>
+      <View style={{ position: "absolute", top: 0, height: headerHeight, left: 0, right: 0, pointerEvents: "none",
         backgroundColor: c.paper, maskImage: "linear-gradient(white, #ffffff88 40%, transparent)" }} />
-      <If when={panel() !== "profile"}><View style={{ alignItems: "center", gap: 3 }}>
-        <View onFocusIn={() => avatarFocused.set(true)} onFocusOut={() => avatarFocused.set(false)}><Button testID="avatar" accessibilityLabel={t("打开助手面板", "Open agent panel")} onPress={() => ui.press("profile", openProfile)}><Avatar name={state()?.settings.name} photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} id="header-avatar" size={64} state={avatarActivity()} pauseIdle={pauseIdleAvatar()} engaged={avatarFocused()} /></Button></View>
-        <Button disabled={state()?.setup !== "ready"} accessibilityLabel={t("编辑助手", "Edit agent")} hoverStyle={{ backgroundColor: c.bubble }} onPress={() => ui.press("edit", () => editing.set(appearance(agentId()) ?? null))} style={{ paddingHorizontal: 10, paddingVertical: 2, borderRadius: 12, backgroundColor: c.card }}><Text style={{ fontSize: 12, color: c.text }}>{state()?.settings.name ?? ""}</Text></Button>
-      </View></If>
+      <If when={panel() !== "profile"}>
+        <View style={{ position: "absolute", top: welcome.top(),
+          left: 0, right: 0, height: headerHeight, paddingTop: 8, pointerEvents: "box-none",
+          alignItems: "center", justifyContent: "center", transform: [{ translateY: welcome.rise }, { translateX: welcome.sway }] }}>
+          <If when={welcome.visible()}>
+            <View style={{ position: "absolute", left: (chatColumn().width - welcome.width()) / 2 + 51,
+              top: -26, height: 132, justifyContent: "center", opacity: welcome.hintOpacity, pointerEvents: "none" }}>
+              <WelcomeHint width={welcome.width()} />
+            </View>
+          </If>
+          <View style={{ alignItems: "center", gap: 3, transform: [{ translateX: welcome.side }, { scale: welcome.centered() ? 1.5 : welcome.scale }] }}>
+            <View onFocusIn={() => avatarFocused.set(true)} onFocusOut={() => avatarFocused.set(false)}><Button testID="avatar" accessibilityLabel={t("打开助手面板", "Open agent panel")} onPress={() => ui.press("profile", openProfile)}><Avatar name={state()?.settings.name} photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} id="header-avatar" swimStart={welcome.departure()?.started ?? 0} size={64} state={avatarActivity()} pauseIdle={pauseIdleAvatar()} engaged={avatarFocused()} /></Button></View>
+            <Button disabled={state()?.setup !== "ready"} accessibilityLabel={t("编辑助手", "Edit agent")} hoverStyle={{ backgroundColor: c.bubble }} onPress={() => ui.press("edit", () => editing.set(appearance(agentId()) ?? null))} style={{ paddingHorizontal: 10, paddingVertical: 2, borderRadius: 12, backgroundColor: welcome.centered() ? "transparent" : c.card, maxWidth: welcome.centered() ? (welcome.visible() ? 76 : chatColumn().width / 2) : chatColumn().width }}><Text style={{ fontSize: 12, color: c.text, numberOfLines: 1 }}>{state()?.settings.name ?? ""}</Text></Button>
+          </View>
+        </View>
+      </If>
       <If when={viewport().width < 640}><View style={{ position: "absolute", left: 8, top: 46 }}>
         <Action label={t("切换 Agent", "Agents")} onPress={() => rosterOpen.set(!rosterOpen())} />
       </View></If>
