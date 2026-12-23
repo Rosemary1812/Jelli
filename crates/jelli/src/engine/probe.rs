@@ -54,7 +54,6 @@ impl Peer {
         self.result(json!({"id":2,"method":"account/read","params":{"refreshToken":false}}))
     }
     fn codex_models(&mut self, list: bool, selected: &str) -> Result<Vec<Value>> {
-        self.codex_init()?;
         // Catalog reads need no account round trip. Keep authentication on connection probes.
         if !list {
             let a = self.codex_account()?;
@@ -186,31 +185,47 @@ fn select_acp(acp: &mut acp::Acp<'_>, info: &Value, models: &[Value], requested:
     acp.model(info, requested)
 }
 
-type Check = (String, mpsc::Sender<std::result::Result<(), String>>);
+type Check = (jelli::Settings, mpsc::Sender<std::result::Result<(), String>>);
 #[derive(Clone)]
 pub(crate) struct Prepared(mpsc::SyncSender<Check>);
 
 impl Prepared {
     // A busy, expired or disconnected peer cannot vouch for a new selection.
-    pub(crate) fn check(&self, model: &str) -> Option<std::result::Result<(), String>> {
+    pub(crate) fn check(&self, settings: &jelli::Settings) -> Option<std::result::Result<(), String>> {
         let (tx, rx) = mpsc::channel();
-        self.0.try_send((model.to_owned(), tx)).ok()?;
+        self.0.try_send((settings.clone(), tx)).ok()?;
         rx.recv().ok()
     }
 }
 
 // A running process may outlive an uninstall or upgrade. The next turn
 // must still be able to launch the same executable from the same workspace.
-fn launch_identity(binary: &str, cwd: &Path) -> Option<(u64, u64, i64, i64)> {
+type Identity = (u64, u64, i64, i64);
+fn identity(meta: fs::Metadata) -> Identity {
     use std::os::unix::fs::MetadataExt;
+    (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec())
+}
+fn launch_identity(binary: &str, cwd: &Path) -> Option<Identity> {
     let path = if binary.contains('/') {
         cwd.join(binary)
     } else {
         executable(binary)?
     };
     let meta = path.metadata().ok()?;
-    (meta.is_file() && meta.mode() & 0o111 != 0)
-        .then(|| (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()))
+    (meta.is_file() && meta.permissions().mode() & 0o111 != 0).then(|| identity(meta))
+}
+
+// Native engines may load credentials or provider settings just once. Reopen
+// after a profile change, even if the old process can still answer requests.
+fn profile_identity(kernel: &str, cwd: &Path) -> Vec<Option<Identity>> {
+    let (var, fallback, names): (_, _, &[&str]) = match kernel {
+        "codex" => ("CODEX_HOME", ".codex", &["auth.json", "config.toml"]),
+        "pi" => ("PI_CODING_AGENT_DIR", ".pi/agent", &["auth.json", "settings.json", "models.json"]),
+        _ => return vec![],
+    };
+    let root = env::var_os(var).map(|v| cwd.join(v))
+        .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(fallback));
+    names.iter().map(|name| root.join(name).metadata().ok().map(identity)).collect()
 }
 
 // Only the temporary, tool-free discovery session is shared. No chat binding,
@@ -221,35 +236,81 @@ pub(crate) fn prepare(settings: jelli::Settings) -> std::result::Result<(Value, 
     thread::spawn(move || {
         let serve = || -> Result<()> {
             let k = &settings.kernel;
+            if k == "pi" && matches!(settings.provider.as_str(), "openai" | "openai-codex") {
+                return Err("请使用独立的 Pi 登录配置".into());
+            }
             let deadline = Instant::now() + Duration::from_secs(timeout(k, "models"));
             let cwd = fs::canonicalize(&settings.workspace)?;
-            let argv = command(k, &json!(settings))?;
-            let identity = launch_identity(&argv[0], &cwd)
-                .ok_or_else(|| format!("找不到 {}，请安装本地 Agent 或检查可执行文件路径", argv[0]))?;
-            let mut peer = Peer::start(&argv, Some(deadline), |cmd| {
-                cmd.current_dir(&cwd);
-                Ok(())
+            let mut cfg = json!(settings);
+            let profile = profile_identity(k, &cwd);
+            let (mut peer, argv, launch, native_rows) = with_pi_retry(&mut cfg, deadline, |s| {
+                let argv = probe_argv(s)?;
+                let launch = launch_identity(&argv[0], &cwd)
+                    .ok_or_else(|| format!("找不到 {}，请安装本地 Agent 或检查可执行文件路径", argv[0]))?;
+                let mut peer = Peer::start(&argv, Some(deadline), |cmd| {
+                    cmd.current_dir(&cwd);
+                    Ok(())
+                })?;
+                let rows = match k.as_str() {
+                    "pi" => {
+                        let mut rows = peer.pi_models(s, true)?;
+                        rows.retain(|m| m["provider"] != "openai");
+                        Some(rows)
+                    }
+                    "codex" => {
+                        peer.codex_init()?;
+                        Some(peer.codex_models(true, "")?)
+                    }
+                    _ => None,
+                };
+                Ok((peer, argv, launch, rows))
             })?;
-            let mut acp = acp::Acp::new(&mut peer, k);
-            acp.initialize()?;
-            let info = acp.open_in("session/new", json!([]), "", &cwd)?;
-            let rows = acp_models(&info);
+
+            enum Session<'a> {
+                Native(&'a mut Peer),
+                Acp(acp::Acp<'a>, Value),
+            }
+            let (rows, mut session) = if let Some(rows) = native_rows {
+                (rows, Session::Native(&mut peer))
+            } else {
+                let mut session = acp::Acp::new(&mut peer, k);
+                session.initialize()?;
+                let info = session.open_in("session/new", json!([]), "", &cwd)?;
+                let rows = acp_models(&info);
+                (rows, Session::Acp(session, info))
+            };
             if ready.send(Ok(json!(rows))).is_err() { return Ok(()); }
             let expires = Instant::now() + Duration::from_secs(60);
-            let default = acp::default_model(&info);
             while let Some(left) = expires.checked_duration_since(Instant::now()) {
-                let Ok((model, reply)) = requests.recv_timeout(left) else { break };
-                // Even a default selection needs a live acknowledgement. If the
-                // peer did not advertise its default, use a fresh handshake.
-                let model = if model.is_empty() { default } else { &model };
-                if model.is_empty() || fs::canonicalize(&settings.workspace).ok().as_ref() != Some(&cwd)
-                    || launch_identity(&argv[0], &cwd) != Some(identity)
+                let Ok((next, reply)) = requests.recv_timeout(left) else { break };
+                if next.kernel != *k || next.workspace != settings.workspace
+                    || probe_argv(&json!(next))? != argv
+                    || fs::canonicalize(&settings.workspace).ok().as_ref() != Some(&cwd)
+                    || launch_identity(&argv[0], &cwd) != Some(launch)
+                    || profile_identity(k, &cwd) != profile
                 {
                     break;
                 }
-                acp.peer.deadline = Some(Instant::now() + Duration::from_secs(8));
-                let check = select_acp(&mut acp, &info, &rows, model);
-                if acp.peer.lost { break; }
+                let (check, lost) = match &mut session {
+                    Session::Acp(acp, info) => {
+                        // A default selection also requires a live acknowledgement.
+                        let model = if next.acp_model.is_empty() { acp::default_model(info) } else { &next.acp_model };
+                        if model.is_empty() || !next.thinking_effort.is_empty() { break; }
+                        acp.peer.deadline = Some(Instant::now() + Duration::from_secs(8));
+                        (select_acp(acp, info, &rows, model), acp.peer.lost)
+                    }
+                    Session::Native(peer) => {
+                        let s = json!(next);
+                        // Stale Pi selections retry discovery with CLI defaults.
+                        // That fallback session cannot validate the original choice.
+                        if k == "pi" && (s["provider"] != cfg["provider"] || s["model"] != cfg["model"]) {
+                            break;
+                        }
+                        peer.deadline = Some(Instant::now() + Duration::from_secs(timeout(k, "probe")));
+                        (peer.verify_native(&s), peer.lost)
+                    }
+                };
+                if lost { break; }
                 let failed = check.is_err();
                 let _ = reply.send(check.map_err(|e| e.to_string()));
                 if failed { break; }
@@ -262,17 +323,10 @@ pub(crate) fn prepare(settings: jelli::Settings) -> std::result::Result<(Value, 
     Ok((rows, Prepared(send)))
 }
 
-fn probe(s: &Value, list: bool, deadline: Instant) -> Result<Vec<Value>> {
+fn probe_argv(s: &Value) -> Result<Vec<String>> {
     let k = field(s, "kernel");
     let mut argv = command(k, s)?;
-    if executable(&argv[0]).is_none() {
-        return Err(format!("找不到 {}，请安装本地 Agent 或检查可执行文件路径", argv[0]).into());
-    }
-    let selected = match k {
-        "pi" => field(s, "model"),
-        "codex" => field(s, "codex_model"),
-        _ => "",
-    };
+    let selected = field(s, "model");
     match k {
         "codex" => argv.push("app-server".into()),
         "claude" => argv.extend(["auth", "status", "--json"].map(String::from)),
@@ -303,7 +357,34 @@ fn probe(s: &Value, list: bool, deadline: Instant) -> Result<Vec<Value>> {
         }
         _ => {}
     }
+    Ok(argv)
+}
+
+impl Peer {
+    fn verify_native(&mut self, s: &Value) -> Result<()> {
+        let models = if s["kernel"] == "pi" {
+            self.pi_models(s, false)?
+        } else {
+            self.codex_models(false, field(s, "codex_model"))?
+        };
+        check_selection(s, &models)
+    }
+}
+
+fn probe(s: &Value, list: bool, deadline: Instant) -> Result<Vec<Value>> {
+    let k = field(s, "kernel");
+    let argv = probe_argv(s)?;
+    if executable(&argv[0]).is_none() {
+        return Err(format!("找不到 {}，请安装本地 Agent 或检查可执行文件路径", argv[0]).into());
+    }
     let mut peer = Peer::start(&argv, Some(deadline), |_| Ok(()))?;
+    if k == "codex" {
+        peer.codex_init()?;
+    }
+    if !list && matches!(k, "pi" | "codex") {
+        peer.verify_native(s)?;
+        return Ok(vec![]);
+    }
     let models = match k {
         "pi" => peer.pi_models(s, list)?,
         "claude" => {
@@ -312,7 +393,7 @@ fn probe(s: &Value, list: bool, deadline: Instant) -> Result<Vec<Value>> {
             }
             vec![]
         }
-        "codex" => peer.codex_models(list, selected)?,
+        "codex" => peer.codex_models(true, "")?,
         _ => {
             let mut acp = acp::Acp::new(&mut peer, k);
             acp.initialize()?;
@@ -325,19 +406,43 @@ fn probe(s: &Value, list: bool, deadline: Instant) -> Result<Vec<Value>> {
         }
     };
     if !list {
-        let picked = models
-            .iter()
-            .find(|m| m["id"] == selected && (k != "pi" || m["provider"] == s["provider"]));
-        if !selected.is_empty() && picked.is_none() {
-            return Err("所选模型已不可用，请重新选择".into());
-        }
-        let effort = field(s, "thinking_effort");
-        if !effort.is_empty() && !picked.is_some_and(|m| items(&m["efforts"]).any(|v| v == effort))
-        {
-            return Err("此模型不支持所选思考强度".into());
-        }
+        check_selection(s, &models)?;
     }
     Ok(models)
+}
+
+fn check_selection(s: &Value, models: &[Value]) -> Result<()> {
+    let k = field(s, "kernel");
+    let selected = match k {
+        "pi" => field(s, "model"),
+        "codex" => field(s, "codex_model"),
+        _ => "",
+    };
+    let picked = models
+        .iter()
+        .find(|m| m["id"] == selected && (k != "pi" || m["provider"] == s["provider"]));
+    if !selected.is_empty() && picked.is_none() {
+        return Err("所选模型已不可用，请重新选择".into());
+    }
+    let effort = field(s, "thinking_effort");
+    if !effort.is_empty() && !picked.is_some_and(|m| items(&m["efforts"]).any(|v| v == effort))
+    {
+        return Err("此模型不支持所选思考强度".into());
+    }
+    Ok(())
+}
+
+fn with_pi_retry<T>(s: &mut Value, deadline: Instant, mut read: impl FnMut(&Value) -> Result<T>) -> Result<T> {
+    match read(s) {
+        Err(_) if s["kernel"] == "pi" && !field(s, "model").is_empty() && Instant::now() < deadline => {
+            if s["provider"] != "openai" {
+                s["provider"] = json!("");
+            }
+            s["model"] = json!("");
+            read(s)
+        }
+        other => other,
+    }
 }
 fn timeout(kernel: &str, action: &str) -> u64 {
     match kernel {
@@ -356,20 +461,7 @@ pub fn run(action: &str) -> Result<()> {
         "discover" => inventory(&s, &Value::Null, true)?,
         "inventory" => inventory(&s["settings"], &s["profiles"], false)?,
         "models" if s["kernel"] == "claude" => json!([]),
-        "models" => match probe(&s, true, deadline) {
-            Err(_)
-                if s["kernel"] == "pi"
-                    && !field(&s, "model").is_empty()
-                    && Instant::now() < deadline =>
-            {
-                if s["provider"] != "openai" {
-                    s["provider"] = json!("");
-                }
-                s["model"] = json!("");
-                json!(probe(&s, true, deadline)?)
-            }
-            other => json!(other?),
-        },
+        "models" => json!(with_pi_retry(&mut s, deadline, |cfg| probe(cfg, true, deadline))?),
         "resume" | "fork" if s["kernel"] == "codex" => {
             // Native forks inherit dynamic tools. A stale schema cannot safely
             // be presented as current, nor silently replaced by thread/start.
