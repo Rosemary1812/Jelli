@@ -1495,8 +1495,8 @@ function App(Jelli: typeof native = native) {
     <ApprovalQueue queue={approvals()} width={Math.max(0, Math.min(width(), chatColumn().width) - 40)} task={tasks().find(task => task.id === approvals().first?.taskId)?.title}
       disabled={Boolean(connectionError()) || Boolean(deciding())}
       decide={(id, choice) => ui.press("approval", () => { void decide(id, choice); })} />
-    <If when={state()?.setup === "ready"}><ChatProblems /></If>
-    <If when={sessionError()}><SessionRecovery /></If>
+    <If when={!reply() && state()?.setup === "ready"}><ChatProblems /></If>
+    <If when={!reply() && sessionError()}><SessionRecovery /></If>
     <If when={state()?.setup === "ready"}><Composer /></If>
     </View>
     <If when={reply()}><View style={{ position: "absolute", top: transcriptTop() - underlap(), bottom: 0, right: 0, left: 0, pointerEvents: "none",
@@ -1563,6 +1563,8 @@ function App(Jelli: typeof native = native) {
         </If>
         <Button accessibilityLabel={t("返回主对话", "Back to chat")} onPress={() => ui.press("reply", closeReply)} style={{ flex: longThread() ? 0 : 1, minHeight: 20 }} />
       </View>
+      <If when={state()?.setup === "ready"}><ChatProblems /></If>
+      <If when={sessionError()}><SessionRecovery /></If>
       <If when={state()?.setup === "ready"}><Composer inReply /></If>
     </Dialog></If>
     <If when={engineOpen() && state()}><AgentEngineEditor client={Jelli} refresh={readSnapshot} manage={resume => appSettings.open("engines", resume)} agentId={agentId()} viewport={viewport()} photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} value={state()?.settings ?? defaultSettings} close={() => engineOpen.set(false)} /></If>
