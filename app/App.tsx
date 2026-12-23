@@ -1172,6 +1172,18 @@ function App(Jelli: typeof native = native) {
     const retryPending = () => retrying()?.agent === agentId() && retrying()?.id === p.message().id;
     const replyCount = () => t(`${count()} 条回复`, count() === 1 ? "1 reply" : `${count()} replies`);
     const showStatus = () => ["failed", "error", "unknown", "interrupted", "cancelled", "unconfirmed"].includes(p.message().status);
+    function FailureControls() {
+      return <View style={row}>
+        <If when={canResend(p.message()) && confirmingResend() !== p.message().id}>
+          <ResendButton id={`resend-${p.message().id}`} pending={retryPending()}
+            disabled={retryDisabled()} retry={() => {
+              if (p.message().status === "interrupted") confirmingResend.set(p.message().id);
+              else void retryMessage(p.message());
+            }} />
+        </If>
+        <MessageStatus message={p.message} />
+      </View>;
+    }
     return <View testID={`message-${p.message().id}`} style={{ width: "100%", maxWidth: width(), alignSelf: "center", backgroundColor: highlightedMessage() === p.message().id ? c.card : "transparent", paddingHorizontal: narrowTable() ? 8 : 20, paddingVertical: 7, alignItems: user() ? "flex-end" : "flex-start" }}>
       <If when={source()}><View style={{ alignSelf: source()?.role === "user" ? "flex-end" : "flex-start", maxWidth: "88%" }}>
         <Button ref={ref => { anchor = ref; }} testID={`quote-${p.message().id}`} accessibilityLabel={t("查看引用对话", "View thread")} onPress={() => ui.press("reply", () => { void quote(p.message(), anchor); })}
@@ -1182,10 +1194,10 @@ function App(Jelli: typeof native = native) {
           ...(source()?.role === "user" ? { borderRightWidth: 2, borderBottomRightRadius: 10 } : { borderLeftWidth: 2, borderBottomLeftRadius: 10 }) }} />
       </View></If>
       <If when={!p.message().text && user() && p.message().status === "paused"}><PausedResend message={p.message} /></If>
-      <If when={!p.message().text && user() && showStatus()}><MessageStatus message={p.message} /></If>
+      <If when={!p.message().text && user() && showStatus()}><FailureControls /></If>
       <If when={p.message().text}><View onMouseEnter={() => hovered.set(true)} onMouseLeave={() => hovered.set(false)} style={{ ...row, width: "100%", flexWrap: narrowTable() ? "wrap" : "nowrap", justifyContent: user() ? "flex-end" : "flex-start", gap: 8 }}>
       <If when={user() && p.message().status === "paused"}><PausedResend message={p.message} /></If>
-      <If when={user() && showStatus()}><MessageStatus message={p.message} /></If>
+      <If when={user() && showStatus()}><FailureControls /></If>
       <View ref={ref => { if (!source()) anchor = ref; }} onLayout={() => {
         if (!lift || started) return;
         started = true;
@@ -1206,21 +1218,13 @@ function App(Jelli: typeof native = native) {
           disabled={retryDisabled()} retry={() => { void retryMessage(p.message()); }} />
       </If>
       <Each of={p.message().content ?? []}>{content => <If when={content().kind === "ui"} else={<Media outgoing={user()} caption={Boolean(p.message().text)} client={Jelli} content={content()} />}><GenUI client={Jelli} content={content} /></If>}</Each>
-      <If when={canResend(p.message())}>
-        <If when={confirmingResend() === p.message().id} else={
-          <ResendButton id={`resend-${p.message().id}`} pending={retryPending()}
-            disabled={retryDisabled()} retry={() => {
-              if (p.message().status === "interrupted") confirmingResend.set(p.message().id);
-              else void retryMessage(p.message());
-            }} />
-        }>
-          <Text style={{ fontSize: 12, color: c.muted }}>{t("上次操作可能已执行，仍要重新发送吗？", "The previous action may have run. Resend anyway?")}</Text>
-          <View style={row}>
-            <Action label={t("取消", "Cancel")} onPress={() => confirmingResend.set("")} />
-            <Action id={`confirm-resend-${p.message().id}`} label={t("确认重发", "Resend anyway")} disabled={retryDisabled()}
-              onPress={() => { confirmingResend.set(""); void retryMessage(p.message()); }} />
-          </View>
-        </If>
+      <If when={canResend(p.message()) && confirmingResend() === p.message().id}>
+        <Text style={{ fontSize: 12, color: c.muted }}>{t("上次操作可能已执行，仍要重新发送吗？", "The previous action may have run. Resend anyway?")}</Text>
+        <View style={row}>
+          <Action label={t("取消", "Cancel")} onPress={() => confirmingResend.set("")} />
+          <Action id={`confirm-resend-${p.message().id}`} label={t("确认重发", "Resend anyway")} disabled={retryDisabled()}
+            onPress={() => { confirmingResend.set(""); void retryMessage(p.message()); }} />
+        </View>
       </If>
       <If when={!p.message().text && !user() && !p.thread && p.message().content?.length}>
         <Action target="reply" id={`reply-${p.message().id}`} label={t("引用回复", "Reply in thread")} icon="↩" onPress={() => { void quote(p.message(), anchor); }} />
@@ -1474,7 +1478,7 @@ function App(Jelli: typeof native = native) {
       <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, pointerEvents: "none",
         backgroundColor: c.paper, maskImage: "linear-gradient(white, #ffffff88 40%, transparent)" }} />
       <If when={panel() !== "profile"}><View style={{ alignItems: "center", gap: 3 }}>
-        <View onFocusIn={() => avatarFocused.set(true)} onFocusOut={() => avatarFocused.set(false)}><Button testID="avatar" accessibilityLabel={t("打开助手面板", "Open agent panel")} onPress={() => ui.press("profile", openProfile)}><Avatar name={state()?.settings.name} photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} id="header-avatar" size={64} state={avatarActivity()} pauseIdle={pauseIdleAvatar()} engaged={avatarFocused()} /></Button></View>
+        <View onFocusIn={() => avatarFocused.set(true)} onFocusOut={() => avatarFocused.set(false)}><Button testID="avatar" accessibilityLabel={t("打开助手面板", "Open agent panel")} onPress={() => ui.press("profile", openProfile)}><Avatar name={state()?.settings.name} photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} id="header-avatar" size={68} state={avatarActivity()} pauseIdle={pauseIdleAvatar()} engaged={avatarFocused()} /></Button></View>
         <Button disabled={state()?.setup !== "ready"} accessibilityLabel={t("编辑助手", "Edit agent")} hoverStyle={{ backgroundColor: c.bubble }} onPress={() => ui.press("edit", () => editing.set(appearance(agentId()) ?? null))} style={{ paddingHorizontal: 10, paddingVertical: 2, borderRadius: 12, backgroundColor: c.card }}><Text style={{ fontSize: 12, color: c.text }}>{state()?.settings.name ?? ""}</Text></Button>
       </View></If>
       <If when={viewport().width < 640}><View style={{ position: "absolute", left: 8, top: 46 }}>
