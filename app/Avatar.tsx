@@ -8,8 +8,7 @@ import { mascots, swimPeriod, swimmingPath, type Mascot } from "./sea-mascots";
 // Unit-width capsule, centered on the eye, 2.7 times as tall as it is wide.
 const eye = new Path2D("M-.5 -.85a.5 .5 0 0 1 1 0v1.7a.5 .5 0 0 1 -1 0Z");
 const paths = new Map<string, Path2D>();
-function bodyPath(kind: Mascot, time: number, moving: boolean) {
-  const period = swimPeriod[kind];
+function bodyPath(kind: Mascot, time: number, moving: boolean, period = swimPeriod[kind]) {
   const frame = moving ? Math.floor((time % period) * 48 / period) : -1;
   const key = kind + frame;
   let path = paths.get(key);
@@ -38,6 +37,9 @@ function subscribe(read: (now: number) => void) {
   timer ??= setInterval(() => { const now = Date.now(); for (const reader of readers) reader(now); }, 1000 / 30);
   return () => { readers.delete(read); if (!readers.size) { if (timer !== undefined) clearInterval(timer); timer = undefined; } };
 }
+
+export { bodyPath as avatarBodyPath, eye as avatarEye, subscribe as subscribeAvatarClock };
+
 type AvatarProps = { state: AvatarState; size: number; static?: boolean; pauseIdle?: boolean; rosterPointer?: Point; engaged?: boolean; id?: string; mascot?: Mascot; tint?: string; name?: string; photo?: string };
 
 const shakeDuration = 480;

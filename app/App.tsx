@@ -36,6 +36,8 @@ import { RoutinesSection } from "./RoutinesSection";
 import { GlobalSettings, createGlobalSettings } from "./GlobalSettings";
 import { AgentSetup } from "./AgentSetup";
 import { c, dark, profile, row } from "./palette";
+import { WaitingAvatar } from "./WaitingAvatar";
+import { firstReply, waitingInput, type PendingSend } from "./reply-wait";
 import { Avatar } from "./Avatar";
 import { AgentEngineEditor, engineSummary } from "./AgentEngineEditor";
 import { taskCards } from "./task-cards";
@@ -185,6 +187,18 @@ function App(Jelli: typeof native = native) {
   const drafts = createDraftWriter(Jelli, message => notice.set(message));
   const channel = createChannel(Jelli, drafts.save);
   const draft = signal(""), reply = signal<Message | null>(null), replyDraft = signal(""), sending = signal(false);
+  const pendingSend = signal<PendingSend | null>(null);
+  const waiting = computed(() => {
+    const chat = state();
+    if (!chat || connectionError() || chat.selectedAgentId !== agentId()) return;
+    return waitingInput(chat, pendingSend());
+  });
+  const diving = signal<{ id: string; replyTo: string } | null>(null);
+  effect(() => {
+    if (!diving()) return;
+    const timer = setTimeout(() => diving.set(null), 350);
+    return () => clearTimeout(timer);
+  });
   const viewport = signal({ width: 1000, height: 780 }), composing = signal(false), avatarFocused = signal(false);
   const { layout, compact, toggleRosterSize, Divider } =
     createSidePanels(() => viewport().width, () => panel() === "profile", rosterOpen, closePanel);
@@ -348,7 +362,16 @@ function App(Jelli: typeof native = native) {
             if (!existing.has(m.id) && (!m.replyTo || m.replyTo === reply()?.id)) arrivals.set(m.id, now + 350);
           }
         }
-        state.set(next);
+        const input = waiting();
+        const answer = !older && input && !reduceMotion() && previous?.selectedAgentId === next.selectedAgentId
+          && (!reply() || reply()?.id === input.replyTo) && firstReply(next, input);
+        batch(() => {
+          if (answer) {
+            arrivals.delete(answer.id);
+            diving.set({ id: answer.id, replyTo: answer.replyTo });
+          }
+          state.set(next);
+        });
         ui.applied("snapshot");
       }
       confirm();
@@ -601,6 +624,7 @@ function App(Jelli: typeof native = native) {
       channel.active.set(false); exchange.set(null); engineOpen.set(false); migrating.set(false);
       updateRoster(next);
       acknowledge(id);
+      diving.set(null); pendingSend.set(null);
       agentId.set(id); state.set(next); draft.set(Jelli.draft(id)); reply.set(null);
       panel.set("closed"); notice.set(""); connectionError.set("");
     });
@@ -911,6 +935,9 @@ function App(Jelli: typeof native = native) {
   function identity(id: string) {
     return { name: agentName(id) ?? t("已移除的 Agent", "Removed agent"), photo: agentPhoto(id), mascot: agentMascot(id), tint: agentTint(id) };
   }
+  // Estimate a single line (text + bubble insets + row padding). Reserving
+  // the same space for the swimmer keeps the bottom anchor during handoff.
+  const replyHeight = () => appSettings.fontSize() + 6 + 2 * (9 + 7);
   function Conversation(p: { owner: string }) {
     const owner = p.owner, anchor = positions.get(owner);
     const index = anchor ? grouped().indexOf(anchor.id) : -1;
@@ -919,7 +946,7 @@ function App(Jelli: typeof native = native) {
       <List testID="messages" ref={ref => {
         list = ref;
         if (anchor && index >= 0) ref.scrollToIndex({ index, viewOffset: -anchor.offset, animated: false });
-      }} onLoadMoreAtStart={() => { void loadOlder(); }} each={messages()} keyExtractor={m => m.id} estimatedItemSize={100} initialScrollAtEnd={index < 0}
+      }} onLoadMoreAtStart={() => { void loadOlder(); }} each={messages()} keyExtractor={m => m.id} estimatedItemSize={replyHeight()} initialScrollAtEnd={index < 0}
       onScroll={e => {
         if (owner !== agentId() || !list) return;
         const token = ++measurement;
@@ -992,12 +1019,15 @@ function App(Jelli: typeof native = native) {
     if (sending()) return ui.record("blocked", "sending");
     if (state()?.setup !== "ready") return ui.record("blocked", "setup");
     navigation++;
+    const request = { id: Jelli.newId(), agent: agentId(), replyTo: inReply ? key : "" };
+    diving.set(null);
+    pendingSend.set(request);
     sending.set(true); notice.set("");
     const complete = drafts.beginSend(key);
     try {
       const aid = agentId();
       await appSettings.modeReady;
-      await Jelli.send(aid, Jelli.newId(), value, inReply ? key : "", appSettings.sendMode());
+      await Jelli.send(aid, request.id, value, request.replyTo, appSettings.sendMode());
       if (complete(true)) {
         if (!inReply && agentId() === aid) draft.set("");
         else if (inReply && reply()?.id === key) replyDraft.set("");
@@ -1008,7 +1038,7 @@ function App(Jelli: typeof native = native) {
       if (agentId() !== aid || (inReply ? reply()?.id !== key : reply())) return;
       if (inReply) { replyList?.scrollToEnd({ animated: !reduceMotion() }); replyInput?.focus(); }
       else { list?.scrollToEnd({ animated: !reduceMotion() }); mainInput?.focus(); }
-    } catch (e) { ui.record("failed", "send"); notice.set(String(e)); } finally { complete(false); sending.set(false); }
+    } catch (e) { ui.record("failed", "send"); notice.set(String(e)); } finally { complete(false); pendingSend.set(null); sending.set(false); }
   }
   async function attach(inReply: boolean, load: () => Promise<string>) {
     const key = inReply ? reply()?.id : agentId();
@@ -1162,6 +1192,8 @@ function App(Jelli: typeof native = native) {
       try { await Jelli.previewMedia(path); } catch (e) { previewError.set(String(e)); }
       finally { previewingFile.set(false); }
     }
+    const reveal = diving()?.id === p.message().id && !reduceMotion() ? createAnimatedValue(0) : undefined;
+    if (reveal) reveal.timing(350, { duration: 350, easing: Easing.linear });
     const expires = arrivals.get(p.message().id);
     arrivals.delete(p.message().id);
     const lift = expires && expires > Date.now() && !reduceMotion() ? createAnimatedValue(user() ? 18 : 9) : undefined;
@@ -1190,8 +1222,11 @@ function App(Jelli: typeof native = native) {
         started = true;
         if (reduceMotion()) lift.set(0);
         else lift.timing(0, { duration: 220, easing: Easing.out(Easing.cubic) });
-      }} style={{ opacity: fade, transform: lift ? [{ translateY: lift }] : undefined, ...bubbleStyle(user()), ...(narrowTable() ? { maxWidth: "100%", paddingHorizontal: 10 } : {}) }}>
-        <BubbleBody user={user()} text={p.message().text} streaming={p.message().status === "streaming"} size={appSettings.fontSize()} />
+      }} style={{ opacity: reveal?.interpolate({ inputRange: [0, 90, 220, 350], outputRange: [0, 0, .75, 1] }) ?? fade,
+        transform: reveal ? [{ translateY: reveal.interpolate({ inputRange: [0, 90, 220, 350], outputRange: [6, 6, 1.5, 0] }) }] : lift ? [{ translateY: lift }] : undefined, ...bubbleStyle(user()), ...(narrowTable() ? { maxWidth: "100%", paddingHorizontal: 10 } : {}) }}>
+        <View style={{ opacity: reveal?.interpolate({ inputRange: [0, 230, 350], outputRange: [0, 0, 1] }) }}>
+          <BubbleBody user={user()} text={p.message().text} streaming={p.message().status === "streaming"} size={appSettings.fontSize()} />
+        </View>
       </View>
       <If when={!user() && showStatus()}><MessageStatus message={p.message} /></If>
       <If when={!p.thread && !user()}><Button testID={`reply-${p.message().id}`} accessibilityLabel={t("引用回复", "Reply in thread")} onPress={() => ui.press("reply", () => { void quote(p.message(), anchor); })}
@@ -1251,6 +1286,24 @@ function App(Jelli: typeof native = native) {
       </View></If>
     </View>;
   }
+  function ReplyIndicator(p: { inReply?: boolean }) {
+    const visible = () => p.inReply ? reply()?.id === (waiting() ?? diving())?.replyTo : !reply();
+    const progress = createAnimatedValue(0);
+    effect(() => {
+      if (diving() && !reduceMotion()) progress.timing(1, { duration: 300, easing: Easing.linear });
+      else progress.set(0);
+    });
+    return <If when={visible() && (waiting() || (diving() && !reduceMotion()))}>
+      <View testID={diving() ? "waiting-dive" : "waiting-input"} style={{ height: diving() ? 0 : Math.max(54, replyHeight()), pointerEvents: "none" }}>
+        <View style={{ position: "absolute", bottom: 0, left: -4,
+          opacity: progress.interpolate({ inputRange: [0, .25, .75, 1], outputRange: [1, .84, .16, 0] }),
+          transform: [{ translateY: progress.interpolate({ inputRange: [0, .5, 1], outputRange: [0, 3.5, 14] }) },
+            { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [1, .76] }) }] }}>
+          <WaitingAvatar mascot={agentMascot(agentId())} tint={agentTint(agentId())} photo={agentPhoto(agentId())} name={agentName(agentId())} />
+        </View>
+      </View>
+    </If>;
+  }
   function Composer(p: { inReply?: boolean }) {
     const expandedTasks = signal(false);
     let composer: ViewRef | undefined;
@@ -1287,6 +1340,7 @@ function App(Jelli: typeof native = native) {
     effect(() => ui.record(p.inReply ? "replyAvailability" : "availability", availability()));
     const stopping = () => state()?.mainStatus === "stopping";
     return <View ref={ref => { composer = ref; }} style={{ width: "100%", maxWidth: width(), alignSelf: "center", paddingHorizontal: 20, paddingBottom: 18, paddingTop: 8 }}>
+      <ReplyIndicator inReply={p.inReply} />
       <If when={state()?.setup === "ready" && panel() !== "profile" && Boolean(p.inReply) === Boolean(reply()) && runningTasks().length > 0}>
         <View testID="running-tasks" style={{ paddingHorizontal: 8, paddingBottom: 4 }}>
           <Scroll style={{ maxHeight: 140 }}>
@@ -1526,7 +1580,7 @@ function App(Jelli: typeof native = native) {
         }>
           <List ref={ref => { replyList = ref; }} testID="reply-messages" onLoadMoreAtStart={() => { void earlier.older(); }} each={threadRows()} keyExtractor={m => m.id}
             onScroll={e => { followThreadEnd = e.contentSize.height - e.size.height - e.offset.y <= 1; }}
-            initialScrollAtEnd estimatedItemSize={100} maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 1 }}
+            initialScrollAtEnd estimatedItemSize={replyHeight()} maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 1 }}
             onLayout={e => animateThread(e.bounds.origin.y)} style={{ flex: 1, transform: [{ translateY: threadOffset }] }}>
             {m => <MessageRow message={m} thread />}
           </List>
