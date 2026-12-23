@@ -41,6 +41,6 @@ Avoid unnecessary secondary labels and descriptions, let the layout do the expla
 
 交付时写明测试的分支和提交、客户端和后台来源、所用数据目录、实际走通的操作，以及仍待验证的部分。
 
-## Issue 标题
+## 标题
 
-Issue 标题先写英文，再写中文，用 ` / ` 分隔。例如 `Clarify paused message delivery and retry status / 暂停的消息只显示重发图标，无法判断是否送达`。
+Issue、提交和 PR 的标题先写英文，再写中文，用 ` / ` 分隔。例如 `Clarify paused message delivery and retry status / 暂停的消息只显示重发图标，无法判断是否送达`。
