@@ -1227,6 +1227,7 @@ impl App {
                 }) {
                     return Err("还有待处理回合".into());
                 }
+                engine::shutdown_peers();
                 std::thread::spawn(|| {
                     std::thread::sleep(Duration::from_millis(250));
                     std::process::exit(0)
