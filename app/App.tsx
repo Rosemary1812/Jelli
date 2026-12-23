@@ -40,7 +40,7 @@ import { Avatar } from "./Avatar";
 import { AgentEngineEditor, engineSummary } from "./AgentEngineEditor";
 import { taskCards } from "./task-cards";
 import { timestamp } from "./sidebar-dates";
-import { AgentLibrary, LibraryFilter, type Filter } from "./AgentLibrary";
+import { AgentLibrary } from "./AgentLibrary";
 import { avatarState, type AvatarState } from "./avatar-state";
 
 import { mergePage, recoverRemovedAgent, withContext, type DesktopState as State } from "./desktop-state";
@@ -200,7 +200,8 @@ function App(Jelli: typeof native = native) {
   let mounted = true, started = false, starting = false;
   const developer = createDeveloperTools(state, simulated ? undefined : App);
   const window = currentWindow();
-  effect(() => { window.set({ title: simulated ? t("水母 · 模拟数据", "Jelli · Sample data") : "Jelli", titleBar: { style: "hidden", height: 42 } }); });
+  const titleBarHeight = 42;
+  effect(() => { window.set({ title: simulated ? t("水母 · 模拟数据", "Jelli · Sample data") : "Jelli", titleBar: { style: "hidden", height: titleBarHeight } }); });
   if (!simulated) {
     window.on("closePress", () => { void drafts.flush(); window.hide(); });
     cleanup(Application.on("reopen", () => window.focus()));
@@ -1388,11 +1389,9 @@ function App(Jelli: typeof native = native) {
   function ProfileContent(p: { current: State }) {
     const tab = signal<"routines" | "library">("routines");
     const query = signal("");
-    const filter = signal<Filter>("all");
     const tabs = () => [{ id: "routines", label: t("定时任务", "Schedules") }, { id: "library", label: t("资料库", "Library") }] as const;
     return <View style={{ flex: 1, minHeight: 0, paddingHorizontal: tab() === "library" ? 16 : 24, paddingBottom: 18, gap: 18 }}>
       <View style={{ ...row, justifyContent: "center", gap: 2 }}>
-        <If when={tab() === "library"}><LibraryFilter value={filter()} onChange={value => filter.set(value)} /></If>
         <Each of={tabs()}>{item => {
           const active = () => tab() === item().id;
           return <Button testID={`profile-${item().id}`} accessibilityLabel={item().label} selected={active()}
@@ -1404,7 +1403,7 @@ function App(Jelli: typeof native = native) {
         }}</Each>
       </View>
       <If when={tab() === "routines"} else={
-        <AgentLibrary filter={filter()} client={Jelli} state={indexed() ?? p.current} query={query()} onQuery={value => query.set(value)} />
+        <AgentLibrary client={Jelli} state={indexed() ?? p.current} query={query()} onQuery={value => query.set(value)} />
       }>
         <Scroll style={{ flex: 1 }}>
           <RoutinesSection client={Jelli} viewport={viewport()} snapshot={state} refresh={refresh} />
@@ -1416,8 +1415,8 @@ function App(Jelli: typeof native = native) {
     <If when={state()} else={<View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12 }}><Text style={{ color: c.muted }}>{localizeError(startupError() || connectionError()) || t("正在打开 Jelli…", "Opening Jelli…")}</Text><If when={startupError()}><Action label={t("重试启动", "Try again")} primary onPress={() => { void start(); }} /></If></View>}>
     <If when={state()?.setup === "new" || (state()?.setup === "migration" && migrating())} else={<>
     <View style={{ flex: 1, flexDirection: "row" }}>
-    <If when={layout().left > 0}><View testID="agent-roster" style={{ width: layout().left, paddingTop: compact() ? 42 : 44, paddingHorizontal: compact() ? 9 : 10, paddingBottom: 14, borderRightWidth: 1, borderColor: c.line, backgroundColor: rosterBackground() }}>
-      <View style={{ flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "flex-end", gap: compact() ? 5 : 10, marginBottom: 18 }}>
+    <If when={layout().left > 0}><View testID="agent-roster" style={{ width: layout().left, paddingTop: compact() ? titleBarHeight : 0, paddingHorizontal: compact() ? 9 : 10, paddingBottom: 14, borderRightWidth: 1, borderColor: c.line, backgroundColor: rosterBackground() }}>
+      <View style={{ height: compact() ? undefined : titleBarHeight, flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "flex-end", gap: compact() ? 5 : 10, marginBottom: 18 }}>
         <SidebarIcon kind="collapse" label={compact() ? t("展开侧栏", "Expand sidebar") : t("收起侧栏", "Collapse sidebar")} onPress={toggleRosterSize} />
         <SidebarIcon kind="search" label={t("搜索工作区", "Search workspace")} onPress={() => { void openSearch(true); }} />
         <If when={state()?.setup === "ready"}><SidebarIcon kind="add" label={t("新建 Agent", "New agent")} onPress={startCreating} /></If>
@@ -1491,7 +1490,7 @@ function App(Jelli: typeof native = native) {
       <View testID="task-panel" style={{ width: layout().right, ...(layout().fullProfile ? { position: "absolute", top: 0, right: 0, bottom: 0 } : {}),
         borderLeftWidth: 1, borderColor: profile.line, backgroundColor: dark() ? profile.background : "#fbfbfb" }}>
         <View style={{ alignItems: "center", paddingTop: 24, paddingHorizontal: 24, paddingBottom: 16 }}>
-          <View style={{ position: "absolute", top: 44, right: 14 }}><Action target="profile" label={t("关闭助手面板", "Close agent panel")} icon="×" shortcut="close" onPress={closePanel} /></View>
+          <View style={{ position: "absolute", top: 14, right: 14 }}><Action target="profile" label={t("关闭助手面板", "Close agent panel")} icon="×" shortcut="close" onPress={closePanel} /></View>
           <Avatar photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} size={60} state={avatarActivity()} pauseIdle={pauseIdleAvatar()} />
           <Text style={{ fontSize: 21, fontWeight: "600", color: profile.text, numberOfLines: 1, maxWidth: "100%", marginTop: 4 }}>{current().settings.name}</Text>
           <If when={current().setup === "ready"} else={<Action label={t("选择新连接", "Change connection")} onPress={() => { closePanel(); migrating.set(true); }} />}>
