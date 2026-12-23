@@ -22,7 +22,7 @@ export function createMessageMotion(kind: "first" | "send" | "reply", active: bo
     if (!progress || started) return;
     started = true;
     if (reduceMotion()) progress.set(1);
-    else progress.timing(1, { delay: kind === "first" ? 92 : 0, duration: kind === "first" ? 265 : user ? 360 : 310, easing: Easing.out(Easing.cubic) });
+    else progress.timing(1, { delay: kind === "first" ? 360 : 0, duration: kind === "first" ? 265 : user ? 360 : 310, easing: Easing.out(Easing.cubic) });
   }
   return { style, start };
 }
