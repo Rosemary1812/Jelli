@@ -404,10 +404,19 @@ class ProtocolFaults(unittest.TestCase):
             self.rpc("recover_session", session=session, fresh=False)
         self.assertTrue((self.home / "resumed").exists())
         self.assertEqual(self.rpc("snapshot")["error"], before["error"])
+        failures = [e["detail"] for e in self.rpc("events", session_id=session)
+                    if e["kind"] == "session" and e["detail"].get("reason") == "writer_conflict"]
+        self.assertEqual(failures, [
+            {"action": "resume_failed", "source": "adapter", "reason": "writer_conflict"},
+            {"action": "reconnect_failed", "source": "user", "reason": "writer_conflict"},
+        ])
         self.mode.write_text("complete")
         self.rpc("recover_session", session=session, fresh=False)
         after = self.rpc("snapshot")
         self.assertEqual(after["pi_session"], session)
+        reconnects = [e["detail"] for e in self.rpc("events", session_id=session)
+                      if e["kind"] == "session" and e["detail"].get("reason") == "reconnect"]
+        self.assertEqual([(r["action"], r["source"]) for r in reconnects], [("reuse", "user")])
         self.assertEqual(after["main_status"], "idle")
         self.assertEqual(after["messages"], before["messages"])
 
