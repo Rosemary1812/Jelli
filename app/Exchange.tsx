@@ -71,7 +71,7 @@ export function Exchange(p: {
       <If when={heading()}><Text testID={`exchange-time-${m().id}`} style={{ alignSelf: "center", fontSize: 12, color: c.muted, paddingVertical: 14 }}>{heading()}</Text></If>
       <View style={{ ...row, alignItems: "flex-end", gap: 8, paddingVertical: 8 }}>
         <Button accessibilityLabel={t(`打开 ${sender().name} 的聊天`, `Open chat with ${sender().name}`)} onPress={() => p.open(m().exchangeFrom)} style={{ marginBottom: 5 }}>
-          <Avatar state="idle" static size={24} photo={sender().photo} mascot={sender().mascot} tint={sender().tint} />
+          <Avatar state="idle" static size={28} photo={sender().photo} mascot={sender().mascot} tint={sender().tint} />
         </Button>
         <View style={{ flex: 1, alignItems: "flex-start", gap: 5 }}>
           <Text style={{ fontSize: 12, color: c.muted, marginLeft: 12, numberOfLines: 1, maxWidth: "90%" }}>{sender().name}</Text>

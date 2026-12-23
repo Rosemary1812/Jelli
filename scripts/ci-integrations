@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""Run the local integration suites after building jelli-daemon."""
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SUITES = ("recovery", "local_setup", "connection", "model_catalog", "cli", "acp", "permission_workspace")
+
+
+def run(suite):
+    start = time.monotonic()
+    with tempfile.TemporaryDirectory() as home:
+        result = subprocess.run(
+            [sys.executable, "-B", f"tests/{suite}.py"],
+            cwd=ROOT, env=dict(os.environ, HOME=home),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )
+    return suite, result, time.monotonic() - start
+
+
+failed = False
+with ThreadPoolExecutor(max_workers=3) as pool:
+    for future in as_completed([pool.submit(run, suite) for suite in SUITES]):
+        name, result, elapsed = future.result()
+        print(f"::group::{name} ({elapsed:.1f}s, exit {result.returncode})")
+        print(result.stdout.decode(errors="replace"))
+        print("::endgroup::", flush=True)
+        if result.returncode:
+            print(f"::error::{name} failed", flush=True)
+            failed = True
+sys.exit(int(failed))
