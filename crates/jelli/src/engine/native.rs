@@ -2,7 +2,7 @@ use super::*;
 use sha2::{Digest, Sha256};
 
 const LEGACY_SCHEMA: &str = "6ef8fe0747e9a55b663c1354e66f25ed6dee9c47021df0c73cdd5e38ad368c93";
-fn schema_id() -> String {
+pub(super) fn schema_id() -> String {
     let compact = format!("{:x}", Sha256::digest(tools::SCHEMA.to_string()));
     // The same tools had a different JSON encoding in the Python adapter.
     if compact == "09aa5003385c7989a1448cabfb7d5a813105c4551b349bc554eb2dfc0996fca9" {
@@ -68,28 +68,151 @@ fn codex_replies(method: &str, rid: &Value, params: &Value) -> super::ApprovalRe
     }
 }
 
+pub(super) fn codex_options(mode: &str, model: &str) -> Result<Value> {
+    let (policy, reviewer, sandbox) = match mode {
+        "ask" => ("on-request", "user", "read-only"),
+        "auto" => ("on-request", "auto_review", "workspace-write"),
+        "full" => ("never", "user", "danger-full-access"),
+        _ => return Err("未知的对话权限".into()),
+    };
+    let mut opts = json!({"cwd":env::current_dir()?,"approvalPolicy":policy,
+        "approvalsReviewer":reviewer,"sandbox":sandbox});
+    if !model.is_empty() {
+        opts["model"] = json!(model);
+    }
+    Ok(opts)
+}
+
+fn validate_open(method: &str, opts: &Value, result: &Value) -> Result<String> {
+    let thread = required(&result["thread"], "id")?;
+    if method == "thread/resume" && opts["threadId"] != thread {
+        return Err("返回的会话编号不匹配".into());
+    }
+    if method == "thread/fork"
+        && (opts["threadId"] == thread || result["thread"]["forkedFromId"] != opts["threadId"])
+    {
+        return Err("Codex 未从指定会话创建分支，仍保留原会话".into());
+    }
+    let actual = match result["approvalsReviewer"].as_str() {
+        Some("guardian_subagent") => "auto_review",
+        Some(s) => s,
+        None => "user",
+    };
+    let sandbox = match field(opts, "sandbox") {
+        "read-only" => "readOnly",
+        "workspace-write" => "workspaceWrite",
+        "danger-full-access" => "dangerFullAccess",
+        _ => return Err("未知的沙盒配置".into()),
+    };
+    if result["approvalPolicy"] != opts["approvalPolicy"]
+        || opts["approvalsReviewer"] != actual || result["sandbox"]["type"] != sandbox
+    {
+        return Err("Codex 返回的实际权限与所选模式不符，本轮未发送".into());
+    }
+    if !opts["model"].is_null() && result["model"] != opts["model"] {
+        return Err("Codex 未使用所选模型，本轮未发送".into());
+    }
+    Ok(thread)
+}
+
+impl Peer {
+    // Only the pre-delivery resume handshake may be replayed. In particular, a
+    // missing turn/start response does not prove that the prompt was unsent.
+    pub(super) fn codex_open(&mut self, method: &str, opts: Value) -> Result<String> {
+        let source = field(&opts, "threadId");
+        let mut delays = [150, 450, 900].into_iter();
+        loop {
+            let packet = self.response(json!({"id":"thread","method":method,"params":opts}))?;
+            let Some(error) = packet.get("error") else {
+                return validate_open(method, &opts, &packet["result"]);
+            };
+            let message = text(error, "message");
+            let locked = method == "thread/resume" && error["code"] == -32600
+                && !source.is_empty() && message == crate::connection::writer_error(source);
+            if !locked {
+                if message.contains("already has an active writer") {
+                    return Err("Codex 返回了不匹配的会话占用错误，未切换会话".into());
+                }
+                return Err(message.into());
+            }
+            let Some(delay) = delays.next() else { return Err(message.into()) };
+            thread::sleep(Duration::from_millis(delay));
+        }
+    }
+
+    // Finish releasing our own writer before the daemon makes the next input
+    // runnable. Older peers may not implement unsubscribe. Peer::drop still
+    // terminates and waits for this exact app-server before reporting settlement.
+    pub(super) fn release_codex(&mut self, thread: &str) {
+        let deadline = Instant::now() + Duration::from_millis(500);
+        let request = json!({"id":"release","method":"thread/unsubscribe","params":{"threadId":thread}});
+        if writeln!(self.child.stdin.as_mut().unwrap(), "{request}").is_err() { return; }
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            match self.events.recv_timeout(left) {
+                Ok(Event::Packet(v)) => {
+                    if (v["method"] == "thread/closed" && v["params"]["threadId"] == thread)
+                        || (v["id"] == "release" && v["result"]["status"] != "unsubscribed")
+                    {
+                        break;
+                    }
+                }
+                Ok(Event::Lost) | Err(_) => break,
+                _ => {}
+            }
+        }
+    }
+}
+
 impl Turn {
     pub(super) fn codex(&mut self, peer: &mut Peer, message: &str, system: &str) -> Result<()> {
-        let (policy, reviewer, sandbox, expected) = match self.mode.as_str() {
-            "ask" => ("on-request", "user", "read-only", "readOnly"),
-            "auto" => (
-                "on-request",
-                "auto_review",
-                "workspace-write",
-                "workspaceWrite",
-            ),
-            "full" => ("never", "user", "danger-full-access", "dangerFullAccess"),
-            _ => unreachable!(),
-        };
         peer.deadline = Some(Instant::now() + Duration::from_secs(60));
-        peer.send(json!({"id":"init","method":"initialize","params":{"clientInfo":{"name":"jelli","version":"1"},"capabilities":{"experimentalApi":true}}}))?;
+        peer.codex_init()?;
         let schema = schema_id();
         let isolated = tools::is_channel();
-        let mut thread = String::new();
+        let model = jelli::env_var("JELLI_CODEX_MODEL").unwrap_or_default();
+        let mut opts = codex_options(&self.mode, &model)?;
+        opts["developerInstructions"] = json!(system);
+        let mut total = Value::Null;
+        let method = if !isolated && self.state["tool_schema"] == schema {
+            opts["threadId"] = json!(required(&self.state, "session")?);
+            opts["excludeTurns"] = json!(true);
+            total = self.state["reported_total"].clone();
+            "thread/resume"
+        } else {
+            if self.require_resume {
+                return Err("原会话或工具配置已变化，未发送消息，请重新选择恢复方式".into());
+            }
+            if isolated {
+                opts["baseInstructions"] = json!("Coordinate this channel only via the two dynamic tools.");
+                opts["environments"] = json!([]);
+                opts["isolatedDynamicTools"] = json!(true);
+                opts["ephemeral"] = json!(true);
+            }
+            let mut tools = tools::SCHEMA.clone();
+            for tool in tools.as_array_mut().unwrap() {
+                tool["type"] = json!("function")
+            }
+            opts["dynamicTools"] = tools;
+            "thread/start"
+        };
+        let thread = peer.codex_open(method, opts)?;
+        permission(&self.mode, "");
+        if !isolated {
+            self.save(&thread, json!({"tool_schema":schema,"reported_total":total}))?;
+        }
+        let mut params = json!({"threadId":thread,"input":[{"type":"text","text":message}]});
+        if !model.is_empty() {
+            params["model"] = json!(model);
+        }
+        if let Ok(effort) = jelli::env_var("JELLI_THINKING_EFFORT")
+            && !effort.is_empty()
+        {
+            params["effort"] = json!(effort)
+        }
+        peer.prompt(json!({"id":"turn","method":"turn/start","params":params}))?;
         let mut turn = String::new();
         let mut steering = None;
         let mut blocks = Vec::<(String, String)>::new();
-        let mut total = Value::Null;
         loop {
             let Some(v) = peer.receive_with(|peer, input| {
                 let key = format!("steer:{}", id());
@@ -100,9 +223,6 @@ impl Turn {
                 steering = Some((key, input["id"].clone()));
                 Ok(())
             })? else {
-                if thread.is_empty() {
-                    return Ok(());
-                }
                 if !turn.is_empty() {
                     interrupt(peer, &thread, &turn)?
                 }
@@ -120,56 +240,6 @@ impl Turn {
                     }
                 }
                 "" if v.get("error").is_some() => return Err(text(&v["error"], "message").into()),
-                "" if rid == "init" && thread.is_empty() => {
-                    peer.send(json!({"method":"initialized","params":{}}))?;
-                    let mut opts = json!({"cwd":env::current_dir()?,"approvalPolicy":policy,"approvalsReviewer":reviewer,"sandbox":sandbox,"developerInstructions":system});
-                    if let Ok(model) = jelli::env_var("JELLI_CODEX_MODEL")
-                        && !model.is_empty()
-                    {
-                        opts["model"] = json!(model)
-                    }
-                    if isolated {
-                        // Channel history comes from the daemon. Do not inherit a project,
-                        // agent files, a shell, MCP servers or a previous provider thread.
-                        opts["baseInstructions"] = json!("Coordinate this channel only via the two dynamic tools.");
-                        opts["environments"] = json!([]);
-                        opts["isolatedDynamicTools"] = json!(true);
-                        opts["ephemeral"] = json!(true);
-                    }
-                    let method = if !isolated && self.state["tool_schema"] == schema {
-                        opts["threadId"] = json!(required(&self.state, "session")?);
-                        total = self.state["reported_total"].clone();
-                        "thread/resume"
-                    } else {
-                        let mut tools = tools::SCHEMA.clone();
-                        for tool in tools.as_array_mut().unwrap() {
-                            tool["type"] = json!("function")
-                        }
-                        opts["dynamicTools"] = tools;
-                        "thread/start"
-                    };
-                    peer.send(json!({"id":"thread","method":method,"params":opts}))?;
-                }
-                "" if rid == "thread" && thread.is_empty() => {
-                    let actual = match r["approvalsReviewer"].as_str() {
-                        Some("guardian_subagent") => "auto_review",
-                        Some(s) => s,
-                        None => "user",
-                    };
-                    if r["approvalPolicy"] != policy || actual != reviewer || r["sandbox"]["type"] != expected {
-                        return Err("Codex 返回的实际权限与所选模式不符，本轮未发送".into());
-                    }
-                    permission(&self.mode, "");
-                    thread = required(&r["thread"], "id")?;
-                    if !isolated { self.save(&thread, json!({"tool_schema":schema,"reported_total":total}))?; }
-                    let mut params = json!({"threadId":thread,"input":[{"type":"text","text":message}]});
-                    if let Ok(effort) = jelli::env_var("JELLI_THINKING_EFFORT")
-                        && !effort.is_empty()
-                    {
-                        params["effort"] = json!(effort)
-                    }
-                    peer.prompt(json!({"id":"turn","method":"turn/start","params":params}))?;
-                }
                 "" if rid == "turn" => {
                     turn = required(&r["turn"], "id")?;
                     emit(json!({"type":"turn_started"}));
@@ -241,6 +311,7 @@ impl Turn {
                     for (key, content) in blocks {
                         peer.complete(&key, &content);
                     }
+                    if !isolated { peer.release_codex(&thread); }
                     match field(&p["turn"], "status") {
                         "interrupted" => peer.cancelled = true,
                         "completed" => peer.cancelled = false,

@@ -982,43 +982,76 @@ impl App {
             "recover_session" => {
                 let session = required(args, "session")?;
                 let fresh = args["fresh"].as_bool().ok_or("缺少恢复方式")?;
+                let fork = match args.get("fork") {
+                    None => false,
+                    Some(v) => v.as_bool().ok_or("无效的恢复方式")?,
+                };
+                if fork && fresh { return Err("不能同时创建分支和新会话".into()); }
                 let check = |a: &model::Member| {
                     if a.session != session || a.status != "error" || a.sending() || !a.owner_id.is_empty() {
                         return Err("会话状态已变化，请刷新后重试".to_string());
                     }
                     Ok(())
                 };
-                let (settings, error) = {
+                let dir = self.root.join("agents").join(&aid);
+                let (settings, error, permission, _guard) = {
                     let db = self.db.lock().unwrap();
                     let a = db.state.member(&aid)?;
                     check(a)?;
-                    (a.settings.clone(), a.error.clone())
+                    // A second click while the RPC is in flight must not mint
+                    // another native fork before the first one is committed.
+                    let guard = if a.settings.kernel == "codex" && dir.is_dir() {
+                        let file = OpenOptions::new().create(true).append(true)
+                            .open(dir.join("recovery.lock")).map_err(|e| e.to_string())?;
+                        file.try_lock_exclusive().map_err(|_| "会话正在恢复，请稍后重试")?;
+                        Some(file)
+                    } else { None };
+                    (a.settings.clone(), a.error.clone(), a.permission, guard)
                 };
                 // Never hold the workspace lock during a provider handshake.
-                if !fresh {
-                    connection::reconnect(&settings, &self.root.join("agents").join(&aid), &session)?;
-                }
+                let forked = if fresh { None } else {
+                    self.require_engine_enabled(&settings)?;
+                    connection::reconnect(&settings, &dir, &session, permission, &error, fork)?
+                };
                 self.edit(|w| {
-                    let outstanding = w.outstanding(&aid);
+                    if !fresh { w.require_engine_enabled(&settings)?; }
+                    let outstanding = if fresh { w.outstanding(&aid) } else { String::new() };
                     let a = w.member_mut(&aid)?;
                     check(a)?;
-                    if a.settings != settings || a.error != error {
+                    if a.settings != settings || a.error != error || a.permission != permission {
                         return Err("会话状态已变化，请刷新后重试".into());
                     }
-                    if fresh {
+                    if let Some(branch) = &forked {
+                        branch.save(&dir)?;
+                        a.session.clone_from(&branch.session);
+                        for routine in &mut a.routines {
+                            if routine.plan.target_id == session {
+                                routine.plan.target_id.clone_from(&a.session);
+                            }
+                        }
+                        a.queue.retain(|q| q.status != "handoff");
+                    } else if fresh {
                         a.start_session(outstanding);
+                    }
+                    if fresh || fork {
                         a.effective_permission = None;
                         a.permission_detail.clear();
-                        for q in &mut a.queue {
-                            if q.assignment.is_none() && matches!(q.status.as_str(), "paused" | "not_sent")
-                                && a.messages.iter().any(|m| m.id == q.id && m.role == "user")
-                                && q.engine.as_ref().is_none_or(|e| e.session == session)
-                            {
-                                q.engine = None;
-                                q.require_resume = false;
+                    }
+                    for q in &mut a.queue {
+                        if q.assignment.is_none() && matches!(q.status.as_str(), "paused" | "not_sent")
+                            && a.messages.iter().any(|m| m.id == q.id && m.role == "user")
+                            && q.engine.as_ref().is_none_or(|e| e.session == session)
+                        {
+                            if fresh || fork { q.engine = None; }
+                            if fresh { q.require_resume = false; }
+                            if fork || (!fresh && error.ends_with(" already has an active writer")) {
+                                q.require_resume = true;
                             }
                         }
                     }
+                    a.recovery = Some(crate::lifecycle::Recovery {
+                        fork: forked.as_ref().map(|f| (f.source_thread.clone(), f.thread.clone())), fresh,
+                    });
                     a.status = "idle".into();
                     a.activity.clear();
                     a.error.clear();

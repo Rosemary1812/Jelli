@@ -29,7 +29,7 @@ fn model(id: &str, label: &str, provider: &str, efforts: Value) -> Value {
     json!({"id":id,"label":if label.is_empty(){id}else{label},"provider":provider,"efforts":efforts})
 }
 impl Peer {
-    fn response(&mut self, request: Value) -> Result<Value> {
+    pub(super) fn response(&mut self, request: Value) -> Result<Value> {
         self.send(request.clone())?;
         loop {
             let v = self.receive()?.ok_or("已停止连接")?;
@@ -46,7 +46,7 @@ impl Peer {
         Ok(v.get("result").ok_or("连接请求失败")?.clone())
     }
     pub(super) fn codex_init(&mut self) -> Result<()> {
-        self.result(json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"jelli","version":"1"}}}))?;
+        self.result(json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"jelli","version":"1"},"capabilities":{"experimentalApi":true}}}))?;
         self.send(json!({"method":"initialized","params":{}}))?;
         Ok(())
     }
@@ -269,20 +269,28 @@ pub fn run(action: &str) -> Result<()> {
             }
             other => json!(other?),
         },
-        "resume" if s["kernel"] == "codex" => {
+        "resume" | "fork" if s["kernel"] == "codex" => {
+            // Native forks inherit dynamic tools. A stale schema cannot safely
+            // be presented as current, nor silently replaced by thread/start.
+            if s["tool_schema"] != native::schema_id() {
+                return Err("原会话的工具配置已变化，请选择新会话".into());
+            }
             let mut argv = command("codex", &s)?;
             argv.push("app-server".into());
             let mut peer = Peer::start(&argv, Some(deadline), |_| Ok(()))?;
             peer.codex_init()?;
-            let thread = required(&s, "resume_thread")?;
-            // Opening the original thread tests its writer lock without starting a turn.
-            let result = peer.result(json!({"id":2,"method":"thread/resume","params":{
-                "threadId":thread
-            }}))?;
-            if result["thread"]["id"] != thread {
-                return Err("返回的会话编号不匹配".into());
-            }
-            json!(true)
+            let mut opts = native::codex_options(field(&s, "permission"), field(&s, "codex_model"))?;
+            opts["threadId"] = json!(required(&s, "resume_thread")?);
+            opts["excludeTurns"] = json!(true);
+            let method = if action == "fork" {
+                opts["deferGoalContinuation"] = json!(true);
+                "thread/fork"
+            } else {
+                "thread/resume"
+            };
+            let thread = peer.codex_open(method, opts)?;
+            peer.release_codex(&thread);
+            json!(thread)
         }
         "probe" => {
             probe(&s, false, deadline)?;

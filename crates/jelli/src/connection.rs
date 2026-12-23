@@ -100,22 +100,65 @@ pub fn validate_change(root: &std::path::Path, a: &crate::model::Member, next: &
     Ok(())
 }
 
-pub fn reconnect(settings: &Settings, dir: &std::path::Path, session: &str) -> Result<(), String> {
-    if settings.kernel == "codex" {
-        let path = dir.join(format!("codex-{session}.json"));
-        match std::fs::read(path) {
-            Ok(bytes) => {
-                let state: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-                let thread = state["session"].as_str().filter(|id| !id.is_empty()).ok_or("缺少会话编号")?;
-                let mut input = serde_json::json!(settings);
-                input["resume_thread"] = serde_json::json!(thread);
-                return run("resume", settings, &input).map(|_| ());
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.to_string()),
-        }
+pub fn writer_error(thread: &str) -> String {
+    format!("thread {thread} already has an active writer")
+}
+
+pub struct CodexFork {
+    pub source_thread: String,
+    pub thread: String,
+    pub session: String,
+    schema: Value,
+}
+
+impl CodexFork {
+    pub fn save(&self, dir: &std::path::Path) -> Result<(), String> {
+        // The fork has native history and inherited dynamic tools, but no usage
+        // has been billed to this binding yet. Never overwrite the source file.
+        let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+        serde_json::to_writer(&mut tmp, &serde_json::json!({
+            "tool_schema": self.schema, "session": self.thread,
+        })).map_err(|e| e.to_string())?;
+        tmp.persist_noclobber(dir.join(format!("codex-{}.json", self.session)))
+            .map_err(|e| e.to_string())?;
+        Ok(())
     }
-    probe(settings)
+}
+
+pub fn reconnect(
+    settings: &Settings,
+    dir: &std::path::Path,
+    session: &str,
+    permission: crate::model::Permission,
+    error: &str,
+    fork: bool,
+) -> Result<Option<CodexFork>, String> {
+    if settings.kernel != "codex" {
+        if fork { return Err("只有 Codex 会话可以创建分支".into()); }
+        return probe(settings).map(|_| None);
+    }
+    let path = dir.join(format!("codex-{session}.json"));
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !fork
+            && !error.ends_with(" already has an active writer") => {
+            return probe(settings).map(|_| None);
+        }
+        Err(e) => return Err(format!("无法读取原会话：{e}")),
+    };
+    let state: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let source_thread = crate::required(&state, "session")?;
+    if (fork || error.ends_with(" already has an active writer")) && error != writer_error(&source_thread) {
+        return Err("会话占用状态已变化，请刷新后重试".into());
+    }
+    let mut input = serde_json::json!(settings);
+    input["resume_thread"] = serde_json::json!(source_thread);
+    input["permission"] = serde_json::json!(permission);
+    input["tool_schema"] = state["tool_schema"].clone();
+    let result = run(if fork { "fork" } else { "resume" }, settings, &input)?;
+    if !fork { return Ok(None); }
+    let thread = result.as_str().ok_or("缺少分支编号")?.to_owned();
+    Ok(Some(CodexFork { source_thread, thread, session: crate::id(), schema: input["tool_schema"].clone() }))
 }
 
 pub fn inventory(settings: &Settings, profiles: &[crate::local_settings::AcpProfile]) -> Result<Vec<jelli::LocalEngine>, String> {
