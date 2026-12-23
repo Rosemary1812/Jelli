@@ -68,6 +68,7 @@ test("manage installed engines without erasing a successful test on rescan", asy
   expect(app.shows("id:engine-test")).toBe(false);
   await app.press("id:engine-row-codex");
   await app.waitFor("id:engine-codex >> id:engine-test");
+  expect(app.shows("id:openai-configure")).toBe(false);
   await app.press("id:engine-row-pi");
   await app.waitFor("id:engine-pi >> id:engine-test");
   expect(app.shows("id:engine-codex >> id:engine-test")).toBe(false);
@@ -87,6 +88,9 @@ test("manage installed engines without erasing a successful test on rescan", asy
   await app.press("id:engine-toggle-pi");
   await app.waitFor("id:engine-row-pi >> 已安装");
   await app.waitFor("启动配置");
+  await app.waitFor("label:配置 OpenAI API");
+  expect(app.shows("id:openai-key")).toBe(false);
+  expect(app.shows("id:openai-save")).toBe(false);
   await app.press("id:engine-test");
   await app.waitFor("连接可用");
   await app.press("重新扫描");
@@ -111,6 +115,9 @@ test("OpenAI credentials are write-only and never change the Codex model list", 
   await app.press("id:settings-tab-engines");
   await app.waitFor("id:engine-row-pi");
   await app.press("id:engine-row-pi");
+  await app.waitFor("label:Configure OpenAI API");
+  expect(app.shows("id:openai-key")).toBe(false);
+  await app.press("id:openai-configure");
   await app.waitFor("id:openai-key");
   await app.type("id:openai-key", "sk-test-example-key-1234567890");
   await app.press("id:openai-save");
@@ -165,10 +172,21 @@ test("OpenAI credentials are write-only and never change the Codex model list", 
   await app.press("id:settings-tab-engines");
   await app.waitFor("id:engine-row-pi");
   await app.press("id:engine-row-pi");
+  await app.waitFor("label:OpenAI API · Key saved");
+  expect(app.shows("id:openai-key")).toBe(false);
+  await app.press("id:openai-configure");
   await app.waitFor("id:openai-remove");
+  await app.type("id:openai-key", "sk-other-example-key-1234567890");
+  await app.press("Update key");
+  await app.waitFor("Saved on this device. The key hasn’t been verified online.");
+  await app.type("id:openai-key", "unsaved-draft");
+  await app.press("id:openai-configure");
+  await app.waitFor("id:openai-key", { state: "gone" });
+  await app.press("id:openai-configure");
   expect(app.value("id:openai-key")).toBe("");
   await app.press("id:openai-remove");
   await app.press("id:openai-confirm-remove");
+  await app.waitFor("label:Configure OpenAI API");
   await app.waitFor("id:openai-remove", { state: "gone" });
 }, 45000);
 

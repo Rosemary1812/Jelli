@@ -144,6 +144,13 @@ export function LocalEngines(p: { client: typeof Jelli; initialEngine?: string; 
   const installs = engineInstalls(client, () => { void scan(); }, error.set);
   const available = computed(() => engines().filter(e => !e.detected && e.kernel !== "custom"));
 
+  // Only the initial visit from the “API key settings” recovery action opens the form.
+  let revealKeyOnMount = p.initialEngine === "pi";
+  function PiKeySettings() {
+    const initiallyExpanded = revealKeyOnMount;
+    revealKeyOnMount = false;
+    return <OpenAiSettings client={client} initiallyExpanded={initiallyExpanded} />;
+  }
   function EngineRow(p: { item: LocalEngine; available?: boolean }) {
     const id = () => p.item.id;
     const chosen = () => openId() === id();
@@ -200,7 +207,7 @@ export function LocalEngines(p: { client: typeof Jelli; initialEngine?: string; 
             : t(`安装 ${p.item.command} 后重新扫描。`, `Install ${p.item.command} and rescan.`)} />}>
             <Note text={command()} />
           </If>
-          <If when={chosen() && p.item.kernel === "pi"}><OpenAiSettings client={client} /></If>
+          <If when={chosen() && p.item.kernel === "pi"}><PiKeySettings /></If>
         </View>
       </If>
       <If when={!p.available && chosen()}><Detail item={p.item} /></If>
@@ -224,7 +231,7 @@ export function LocalEngines(p: { client: typeof Jelli; initialEngine?: string; 
         </If>
       </View>
       <If when={p.item.kernel === "codex"}><Note text={t("默认使用本机 Codex 登录。", "Uses your local Codex sign-in by default.")} /></If>
-      <If when={p.item.kernel === "pi"}><OpenAiSettings client={client} /></If>
+      <If when={p.item.kernel === "pi"}><PiKeySettings /></If>
       <View style={{ ...row, justifyContent: "space-between" }}>
         <SettingButton label={t("启动配置", "Launch settings")} text={(expanded() ? "⌄  " : "›  ") + t("启动配置", "Launch settings")}
           onPress={() => expanded.set(!expanded())} />

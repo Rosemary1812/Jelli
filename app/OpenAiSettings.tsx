@@ -1,11 +1,12 @@
-import { cleanup, signal, Text, View } from "nsh";
+import { cleanup, signal, View } from "nsh";
 import { Input } from "nsh/base";
 import type { Jelli } from "jelli/native";
 import { t } from "./i18n";
 import { c, row } from "./palette";
 import { Note, SettingButton } from "./SettingsControls";
 
-export function OpenAiSettings(p: { client: typeof Jelli }) {
+export function OpenAiSettings(p: { client: typeof Jelli; initiallyExpanded?: boolean }) {
+  const expanded = signal(p.initiallyExpanded ?? false);
   const key = signal(""), configured = signal(false), confirming = signal(false);
   const busy = signal(false), error = signal(""), notice = signal("");
   let active = true;
@@ -36,8 +37,17 @@ export function OpenAiSettings(p: { client: typeof Jelli }) {
   }
   void change("read");
 
-  return <View style={{ gap: 8, paddingTop: 6 }}>
-      <Text style={{ fontSize: 14, fontWeight: "600", color: c.text }}>{t("OpenAI API Key（可选）", "OpenAI API key (optional)")}</Text>
+  const label = () => configured() ? t("OpenAI API · 已保存密钥", "OpenAI API · Key saved") : t("配置 OpenAI API", "Configure OpenAI API");
+  function toggle() {
+    if (expanded()) { key.set(""); confirming.set(false); notice.set(""); }
+    expanded.set(!expanded());
+  }
+  return <View style={{ gap: 8 }}>
+    <View style={row}>
+      <SettingButton id="openai-configure" label={label()} text={(expanded() ? "⌄  " : "›  ") + label()}
+        disabled={busy()} onPress={toggle} />
+    </View>
+    <If when={expanded()}>
       <Note text={t("密钥单独保存在本机。保存后可在 Pi 下选择 OpenAI API，不影响 Codex 登录。",
         "Saved separately on this device. Choose OpenAI API under Pi to use this key. Codex sign-in stays unchanged.")} />
       <Input testID="openai-key" accessibilityLabel="OpenAI API Key" masked autoCapitalize="none" autoCorrect={false} autoComplete="off"
@@ -59,5 +69,6 @@ export function OpenAiSettings(p: { client: typeof Jelli }) {
           <SettingButton id="openai-confirm-remove" label={t("确认移除", "Confirm removal")} selected disabled={busy()} onPress={() => { void change("remove"); }} />
         </If>
       </View>
+    </If>
   </View>;
 }
