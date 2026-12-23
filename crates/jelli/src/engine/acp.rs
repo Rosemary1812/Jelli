@@ -384,7 +384,10 @@ impl Turn {
                 || self.kernel == "opencode" && self.mode == "full");
         let previous_session = field(&self.state, "session").to_owned();
         let requested = jelli::env_var("JELLI_ACP_MODEL").unwrap_or_default();
-        let model_changed = !previous_session.is_empty() && field(&self.state, "acp_model") != requested;
+        // Legacy bindings did not record the selected model. Do not mistake
+        // the first ordinary send after upgrade for a switch from default.
+        let model_changed = !previous_session.is_empty()
+            && self.state["acp_model"].as_str().is_some_and(|old| old != requested);
         if model_changed && (fresh || !acp.resumable) {
             return Err("此 ACP 无法在原会话切换模型，本轮未发送。请恢复原模型".into());
         }

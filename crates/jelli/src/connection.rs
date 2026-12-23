@@ -86,7 +86,7 @@ pub fn validate_change(root: &std::path::Path, a: &crate::model::Member, next: &
         return Ok(());
     }
     let path = root.join("agents").join(&a.id).join(format!("{}-{}.json", next.kernel, a.session));
-    let state: Value = match std::fs::read(path) {
+    let mut state: Value = match std::fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e.to_string()),
@@ -96,6 +96,17 @@ pub fn validate_change(root: &std::path::Path, a: &crate::model::Member, next: &
     }
     if next.acp_model.is_empty() && state["default_model"].as_str().unwrap_or_default().is_empty() {
         return Err("此 ACP 未提供会话默认模型，请明确选择模型".into());
+    }
+    // Older bindings have no selected-model field. Preserve the previous
+    // selection before changing it so the adapter can check live capabilities
+    // without creating a separate session or asking for a throwaway turn.
+    if state["acp_model"].is_null() {
+        if a.sending() { return Err("请等旧版会话的当前回合结束后再切换模型".into()); }
+        if !state.is_object() { return Err("原会话记录无效".into()); }
+        state["acp_model"] = serde_json::json!(old.acp_model);
+        let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap()).map_err(|e| e.to_string())?;
+        serde_json::to_writer(&mut tmp, &state).map_err(|e| e.to_string())?;
+        tmp.persist(&path).map_err(|e| e.to_string())?;
     }
     Ok(())
 }

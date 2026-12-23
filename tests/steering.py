@@ -193,6 +193,38 @@ class Steering(unittest.TestCase):
         self.assertEqual(self.log(), [["turn/start", key] for key in "ABC"])
         self.assertEqual([m["status"] for m in self.messages()], ["sent"] * 6)
 
+    def test_legacy_acp_binding_with_explicit_model_can_still_send(self):
+        (self.home / "models").touch()
+        (self.home / "unsafe").touch()
+        with running(self.home) as rpc:
+            cfg = custom(rpc("snapshot")["settings"])
+            cfg.update(acp_args=[str(Path(__file__).resolve()), "acp", str(self.home)], acp_model="other")
+            connect_assistant(rpc, cfg, "Fixture")
+            rpc("chat", id="first", text="first")
+            until(lambda: rpc("snapshot")["main_status"] == "idle", "first reply", 8)
+            view = rpc("snapshot")
+        path = self.home / "agents" / view["main_agent_id"] / f"custom-{view['pi_session']}.json"
+        data = json.loads(path.read_text())
+        for key in ("acp_model", "default_model", "resumable"):
+            del data[key]
+        path.write_text(json.dumps(data))
+        with running(self.home) as rpc:
+            rpc("chat", id="second", text="second")
+            until(lambda: rpc("snapshot")["main_status"] in ("idle", "error"), "second reply", 8)
+            self.assertEqual(rpc("snapshot")["main_status"], "idle", rpc("snapshot")["error"])
+            self.assertEqual(rpc("snapshot")["pi_session"], view["pi_session"])
+            self.assertEqual(self.log()[-1], ["session/prompt", "second"])
+            self.assertEqual(json.loads(path.read_text())["acp_model"], "other")
+        path.write_text(json.dumps(data))
+        (self.home / "unsafe").unlink()
+        with running(self.home) as rpc:
+            rpc("switch_engine", **dict(view["settings"], acp_model="base"))
+            rpc("chat", id="third", text="third")
+            until(lambda: rpc("snapshot")["main_status"] == "idle", "changed model", 8)
+            self.assertEqual(rpc("snapshot")["pi_session"], view["pi_session"])
+            self.assertIn(["session/load", "fixture"], self.log())
+            self.assertEqual(json.loads(path.read_text())["acp_model"], "base")
+
     def test_acp_switch_and_restore_default(self):
         (self.home / "models").touch()
         cfg = None
