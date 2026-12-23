@@ -133,7 +133,6 @@ const fixture = {
   newId: () => String(++serial),
   async send(id, _, text, replyTo) {
     histories.get(id).push(message(text, "user", replyTo));
-    agents.find((a) => a.id === id).lastMessage = text;
     sequence++;
   },
   async workspaceSearch(q) {

@@ -110,7 +110,7 @@ export function createSimulation(scene: string, names = { main: "小满", helper
       sequence, defaultAgentPermission, channelEnabled, channelPending: channelEnabled ? entries.filter(m => m.status === "pending").length : 0, setup: "ready", rosterId: main, mainAgentId, selectedAgentId: selected.id, messages,
       agents: agents.map(a => ({ ...a,
         lastIncomingId: chats[a.id].findLast(m => m.role === "assistant" && m.status === "completed")?.id ?? "",
-        lastMessage: chats[a.id].at(-1)?.text ?? "",
+        lastMessage: chats[a.id].findLast(m => m.role === "assistant" && m.status === "completed" && m.text.trim())?.text ?? "",
         error: problem(a.id),
         status: problem(a.id) ? "error" : approvals.some(r => r.agent === a.id) ? "approval" : a.id === helper && task?.status === "running" ? "running" : "idle" })),
       mainStatus: problem(selected.id) ? "error" : messages.some(m => m.status === "streaming") ? "running" : "idle",
