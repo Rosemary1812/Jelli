@@ -387,7 +387,7 @@ pub struct Endpoint {
     pub token: String,
 }
 // Earlier daemons cannot isolate OpenAI API credentials from Pi defaults.
-pub const DAEMON_PROTOCOL: u64 = 23;
+pub const DAEMON_PROTOCOL: u64 = 24;
 
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
