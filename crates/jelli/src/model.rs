@@ -315,17 +315,18 @@ impl Member {
             || matches!(m.status.as_str(), "paused" | "unconfirmed" | "failed" | "interrupted"))
     }
     pub fn summary(&self) -> Agent {
+        let replies = || self.chat_messages().rev().filter(|m| {
+            m.role == "assistant" && m.status == "sent" && !exchange::private(m)
+        });
         Agent {
             error: self.error.clone(),
             mascot: self.mascot.clone(),
             avatar_id: self.avatar_id.clone(),
             tint: self.tint.clone(),
-            last_incoming_id: self.chat_messages().rev().find(|m| {
-                m.role == "assistant" && m.status == "sent" && !exchange::private(m)
-                    && !m.id.is_empty() && (!m.content.is_empty() || !chat_text(m).trim().is_empty())
+            last_incoming_id: replies().find(|m| {
+                !m.id.is_empty() && (!m.content.is_empty() || !chat_text(m).trim().is_empty())
             }).map(|m| m.id.clone()).unwrap_or_default(),
-            last_message: self.chat_messages().rev().filter(|m| !exchange::private(m))
-                .map(chat_text).find(|text| !text.trim().is_empty())
+            last_message: replies().map(chat_text).find(|text| !text.trim().is_empty())
                 .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" ")
                     .chars().take(180).collect())
                 .unwrap_or_default(),
@@ -1690,7 +1691,7 @@ mod tests {
         assert_eq!(view.messages[0].text, "问问你还差什么？");
         assert_eq!(view.messages[1].text, "移交结果：已完成核对");
         assert!(view.messages[2].text.is_empty());
-        assert_eq!(view.agents[0].last_message, "移交结果：已完成核对");
+        assert!(view.agents[0].last_message.is_empty());
         assert!(restored.search("内部路由信息").is_empty());
     }
 
@@ -1706,7 +1707,7 @@ mod tests {
             ("empty", "assistant", "sent", "  "),
             ("partial", "assistant", "interrupted", "中断"),
             ("private", "assistant", "sent", "内部"),
-            ("reply:2", "assistant", "streaming", "收到"),
+            ("reply:2", "assistant", "streaming", "好的"),
         ] {
             let mut m = Message {
                 id: id.into(), role: role.into(), status: status.into(), text: text.into(),
@@ -1717,21 +1718,27 @@ mod tests {
                 m.exchange_to = "other".into();
             }
             a.messages.push(m);
+            assert_eq!(a.summary().last_message, "收到", "{id}");
         }
         assert_eq!(a.summary().last_incoming_id, "reply:1");
         a.messages.last_mut().unwrap().status = "sent".into();
         let restored: Workspace = serde_json::from_value(json!(w)).unwrap();
-        assert_eq!(restored.view(&aid).unwrap().agents[0].last_incoming_id, "reply:2");
+        let view = restored.view(&aid).unwrap();
+        assert_eq!(view.agents[0].last_incoming_id, "reply:2");
+        assert_eq!(view.agents[0].last_message, "好的");
     }
 
     #[test]
-    fn sidebar_preview_skips_empty_streams_and_bounds_unicode() {
+    fn sidebar_preview_requires_a_reply_and_bounds_unicode() {
         let mut member = Member::new(Settings::default());
-        assert_eq!(member.summary().last_message, "");
-        member.messages.push(Message { text: "最近\n 回复\t内容".into(), ..Default::default() });
-        member.messages.push(Message { text: "  ".into(), status: "streaming".into(), ..Default::default() });
+        let sent = |role: &str, text: &str| Message {
+            role: role.into(), status: "sent".into(), text: text.into(), ..Default::default()
+        };
+        member.messages.push(sent("user", "你好"));
+        assert!(member.summary().last_message.is_empty());
+        member.messages.push(sent("assistant", "最近\n 回复\t内容"));
         assert_eq!(member.summary().last_message, "最近 回复 内容");
-        member.messages.push(Message { text: "海".repeat(200), ..Default::default() });
+        member.messages.push(sent("assistant", &"海".repeat(200)));
         assert_eq!(member.summary().last_message, "海".repeat(180));
     }
 
