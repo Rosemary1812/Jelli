@@ -48,29 +48,36 @@ export function createGlobalSettings(simulated = false) {
   }
   function resolve(key: string) { failures = failures.filter(item => item.key !== key); showNext(); }
   function clearError() { if (failures[0]?.message === error()) failures.shift(); showNext(); }
-  function retry() { const current = failures[0]; if (current?.action && current.message === error()) void current.action(); }
-  const canRetry = () => Boolean(failures[0]?.action && failures[0]?.message === error());
+  const retrying = signal(false);
+  async function retry() {
+    const current = failures[0];
+    if (retrying() || !current?.action || current.message !== error()) return;
+    retrying.set(true);
+    try { await current.action(); } finally { retrying.set(false); }
+  }
+  const canRetry = () => Boolean(!retrying() && failures[0]?.action && failures[0]?.message === error());
   const revision = { language: 0, mode: 0, appearance: 0, size: 0 };
+  const reads = { language: 0, mode: 0, appearance: 0, size: 0 };
   async function readLanguage() {
     if (simulated) return;
-    const version = revision.language;
-    try { const value = await Storage.getItem("uiLanguage"); if (version !== revision.language) return; if (value === "en" || value === "zh-CN" || value === "system") language.set(value); knownLanguage.set(true); resolve("language"); }
-    catch { if (version === revision.language) { knownLanguage.set(false); fail(t("无法读取界面语言", "Could not load language"), readLanguage, "language"); } }
+    const version = revision.language, request = ++reads.language;
+    try { const value = await Storage.getItem("uiLanguage"); if (version !== revision.language || request !== reads.language) return; if (value === "en" || value === "zh-CN" || value === "system") language.set(value); knownLanguage.set(true); resolve("language"); }
+    catch { if (version === revision.language && request === reads.language) { knownLanguage.set(false); fail(t("无法读取界面语言", "Could not load language"), readLanguage, "language"); } }
   }
   async function readMode() {
-    const version = revision.mode;
-    try { const value = await Storage.getItem("chatSendMode"); if (version !== revision.mode) return; sendMode.set(value === "queue" ? "queue" : "steer"); knownMode.set(true); resolve("mode"); }
-    catch { if (version === revision.mode) { knownMode.set(false); fail(t("无法读取发送方式", "Could not load send mode"), readMode, "mode"); } }
+    const version = revision.mode, request = ++reads.mode;
+    try { const value = await Storage.getItem("chatSendMode"); if (version !== revision.mode || request !== reads.mode) return; sendMode.set(value === "queue" ? "queue" : "steer"); knownMode.set(true); resolve("mode"); }
+    catch { if (version === revision.mode && request === reads.mode) { knownMode.set(false); fail(t("无法读取发送方式", "Could not load send mode"), readMode, "mode"); } }
   }
   async function readAppearance() {
-    const version = revision.appearance;
-    try { const value = await Storage.getItem("appearance"); if (version !== revision.appearance) return; const next = value === "light" || value === "dark" ? value : "system"; appearance.set(next); if (!simulated) setColorScheme(next); knownAppearance.set(true); resolve("appearance"); }
-    catch { if (version === revision.appearance) { knownAppearance.set(false); fail(t("无法读取外观设置", "Could not load appearance"), readAppearance, "appearance"); } }
+    const version = revision.appearance, request = ++reads.appearance;
+    try { const value = await Storage.getItem("appearance"); if (version !== revision.appearance || request !== reads.appearance) return; const next = value === "light" || value === "dark" ? value : "system"; appearance.set(next); if (!simulated) setColorScheme(next); knownAppearance.set(true); resolve("appearance"); }
+    catch { if (version === revision.appearance && request === reads.appearance) { knownAppearance.set(false); fail(t("无法读取外观设置", "Could not load appearance"), readAppearance, "appearance"); } }
   }
   async function readSize() {
-    const version = revision.size;
-    try { const value = await Storage.getItem("chatFontSize"); if (version !== revision.size) return; const saved = sizes.find(size => String(size.value) === value); if (saved) fontSize.set(saved.value); knownSize.set(true); resolve("size"); }
-    catch { if (version === revision.size) { knownSize.set(false); fail(t("无法读取聊天字号", "Could not load text size"), readSize, "size"); } }
+    const version = revision.size, request = ++reads.size;
+    try { const value = await Storage.getItem("chatFontSize"); if (version !== revision.size || request !== reads.size) return; const saved = sizes.find(size => String(size.value) === value); if (saved) fontSize.set(saved.value); knownSize.set(true); resolve("size"); }
+    catch { if (version === revision.size && request === reads.size) { knownSize.set(false); fail(t("无法读取聊天字号", "Could not load text size"), readSize, "size"); } }
   }
   const initialEngine = signal("");
   let returnTo: (() => void) | undefined;
@@ -87,9 +94,10 @@ export function createGlobalSettings(simulated = false) {
       if (simulated) { fail(t("请在主窗口切换界面语言。", "Change language in the main window.")); return; }
       changingLanguage.set(true);
       await languageReady;
+      revision.language++;
       try {
         await Storage.setItem("uiLanguage", value);
-        revision.language++; language.set(value); knownLanguage.set(true); resolve("language");
+         language.set(value); knownLanguage.set(true); resolve("language");
       } catch { fail(t("无法保存界面语言，请重试", "Could not save language. Try again."), () => this.chooseLanguage(value), "language"); }
       finally { changingLanguage.set(false); }
     },
@@ -97,7 +105,8 @@ export function createGlobalSettings(simulated = false) {
       if (changingMode()) return;
       changingMode.set(true);
       await modeReady;
-      try { if (!simulated) await Storage.setItem("chatSendMode", value); revision.mode++; sendMode.set(value); knownMode.set(true); resolve("mode"); }
+      revision.mode++;
+      try { if (!simulated) await Storage.setItem("chatSendMode", value); sendMode.set(value); knownMode.set(true); resolve("mode"); }
       catch { fail(t("无法保存发送方式，请重试", "Could not save send mode. Try again."), () => this.chooseMode(value), "mode"); }
       finally { changingMode.set(false); }
     },
@@ -107,14 +116,16 @@ export function createGlobalSettings(simulated = false) {
       if (changingAppearance()) return;
       if (simulated) { fail(t("外观由主窗口控制，请在主窗口切换。", "Change appearance in the main window.")); return; }
       changingAppearance.set(true);
-      try { await Storage.setItem("appearance", value); revision.appearance++; appearance.set(value); setColorScheme(value); knownAppearance.set(true); resolve("appearance"); }
+      revision.appearance++;
+      try { await Storage.setItem("appearance", value); appearance.set(value); setColorScheme(value); knownAppearance.set(true); resolve("appearance"); }
       catch { fail(t("无法保存外观设置，请重试", "Could not save appearance. Try again."), () => this.chooseAppearance(value), "appearance"); }
       finally { changingAppearance.set(false); }
     },
     async chooseSize(value: number) {
       if (changingSize()) return;
       changingSize.set(true);
-      try { if (!simulated) await Storage.setItem("chatFontSize", String(value)); revision.size++; fontSize.set(value); knownSize.set(true); resolve("size"); }
+      revision.size++;
+      try { if (!simulated) await Storage.setItem("chatFontSize", String(value)); fontSize.set(value); knownSize.set(true); resolve("size"); }
       catch { fail(t("无法保存聊天字号，请重试", "Could not save text size. Try again."), () => this.chooseSize(value), "size"); }
       finally { changingSize.set(false); }
     },
