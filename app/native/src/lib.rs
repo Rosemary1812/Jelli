@@ -328,6 +328,14 @@ impl Jelli {
             }))?).map_err(|e| e.to_string())
         }).await.map_err(|e| e.to_string())?
     }
+    /// Read only the profile, never the long-term memory document.
+    pub async fn desktop_profile(agent_id: String) -> Result<String, String> {
+        blocking(move || request("desktop_profile", json!({"agentId":agent_id})).map(|v| v.to_string()))
+            .await.map_err(|e| e.to_string())?
+    }
+    pub async fn save_desktop_profile(agent_id: String, revision: String, bio: Option<String>, duty: Option<String>, preferences: Option<String>) -> Result<(), String> {
+        call("desktop_profile_save", json!({"agentId":agent_id, "revision":revision, "bio":bio, "duty":duty, "preferences":preferences})).await
+    }
     /// Save the assistant's identity without reconnecting the engine.
     pub async fn rename_agent(agent_id: String, name: String, mascot: String, tint: String, photo: Option<String>) -> Result<(), String> {
         blocking(move || {

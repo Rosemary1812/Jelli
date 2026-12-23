@@ -678,6 +678,18 @@ impl App {
                     Ok(json!(true))
                 })
             }
+            "desktop_profile" => {
+                let db = self.db.lock().unwrap();
+                documents::read_profile(&self.root, db.state.member(&aid)?)
+            }
+            "desktop_profile_save" => self.edit(|w| {
+                let member = w.member_mut(&aid)?;
+                let duty = args["duty"].as_str();
+                documents::write_profile(&self.root, member, Some(&required(args, "revision")?),
+                    args["bio"].as_str(), duty, args["preferences"].as_str())?;
+                if let Some(duty) = duty { member.settings.duty = duty.trim().into(); }
+                Ok(json!(true))
+            }),
             "rename_agent" => {
                 let name = required(args, "name")?;
                 self.mutate(method,args,&aid,engine,|w| {

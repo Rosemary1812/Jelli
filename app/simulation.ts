@@ -85,6 +85,7 @@ export function createSimulation(scene: string, names = { main: "小满", helper
     [helper]: multiple ? [message("ask", "assistant", "需要你确认后才能读取站点目录。")]
       : task ? [{ ...message("assignment", "assistant", task.result || task.error || task.goal), relatedTaskId: task.id }] : [],
   };
+  const profiles = new Map<string, { bio: string; preferences: string; revision: number }>();
   const drafts = new Map<string, string>();
   let defaultAgentPermission = "ask";
   const permissions = new Map<string, string>();
@@ -233,6 +234,18 @@ export function createSimulation(scene: string, names = { main: "小满", helper
       respond(id, summary);
     },
     changeSchedule: unsupported, createAssistant: unsupported,
+    async desktopProfile(id) {
+      const target = agent(id), fields = profiles.get(id) ?? { bio: "", preferences: "", revision: 0 };
+      const document = `# ${target.name}\n\n## 职责\n${target.duty}\n` + (fields.bio ? `\n## 简介\n${fields.bio}\n` : "") + (fields.preferences ? `\n## 偏好\n${fields.preferences}\n` : "");
+      return JSON.stringify({ ...fields, document, duty: target.duty, revision: String(fields.revision) });
+    },
+    async saveDesktopProfile(id, revision, bio, duty, preferences) {
+      const target = agent(id), old = profiles.get(id);
+      if (revision !== String(old?.revision ?? 0)) throw new Error("档案已更改，请重新打开后再编辑");
+      if (duty != null) target.duty = duty;
+      profiles.set(id, { bio: bio ?? old?.bio ?? "", preferences: preferences ?? old?.preferences ?? "", revision: Number(revision) + 1 });
+      sequence++;
+    },
     async renameAgent(id, name, mascot, tint) {
       const target = agent(id);
       name = name.trim();

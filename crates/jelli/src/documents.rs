@@ -94,6 +94,32 @@ pub fn update_profile(
     duty: Option<&str>,
     preferences: Option<&str>,
 ) -> Result<(), String> {
+    write_profile(root, member, None, bio, duty, preferences)
+}
+
+// Match only top-level document sections, never examples inside fenced blocks.
+fn section(doc: &str, heading: &str) -> Option<std::ops::Range<usize>> {
+    let mut start = None;
+    let mut pos = 0;
+    let mut fence = None;
+    for line in doc.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if let Some((ch, len)) = fence {
+            let n = trimmed.chars().take_while(|&c| c == ch).count();
+            if n >= len && trimmed[n..].trim().is_empty() { fence = None; }
+        } else if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            let ch = trimmed.chars().next().unwrap();
+            fence = Some((ch, trimmed.chars().take_while(|&c| c == ch).count()));
+        } else if line.starts_with("# ") || line.starts_with("## ") {
+            if let Some(start) = start { return Some(start..pos); }
+            if line.trim_end().strip_prefix("## ") == Some(heading) { start = Some(pos + line.len()); }
+        }
+        pos += line.len();
+    }
+    start.map(|s| s..doc.len())
+}
+
+fn open_profile(root: &Path, member: &Member) -> Result<(std::path::PathBuf, file::Snapshot), String> {
     let dir = root.join("agents").join(&member.id);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
@@ -110,6 +136,21 @@ pub fn update_profile(
         let _ = initialize(&marker, "1\n");
     }
     let current = file::read(&profile)?;
+    Ok((profile, current))
+}
+
+pub fn read_profile(root: &Path, member: &Member) -> Result<Value, String> {
+    let (_, current) = open_profile(root, member)?;
+    let mut text = current.content.ok_or(OVERSIZED)?;
+    sync_name(&mut text, &member.settings.name);
+    let field = |h| section(&text, h).map(|r| text[r].trim());
+    Ok(json!({"document": text, "revision": current.version, "bio": field("简介").unwrap_or(""),
+        "duty": field("职责").unwrap_or(&member.settings.duty), "preferences": field("偏好").unwrap_or("")}))
+}
+
+pub fn write_profile(root: &Path, member: &Member, revision: Option<&str>, bio: Option<&str>, duty: Option<&str>, preferences: Option<&str>) -> Result<(), String> {
+    let (profile, current) = open_profile(root, member)?;
+    if revision.is_some_and(|r| r != current.version) { return Err("档案已更改，请重新打开后再编辑".into()); }
     let mut text = match &current.content {
         Some(c) => c.clone(),
         None => {
@@ -118,36 +159,10 @@ pub fn update_profile(
     };
     sync_name(&mut text, &member.settings.name);
     fn upsert_section(doc: &mut String, heading: &str, body: &str) {
-        let header = format!("## {heading}\n");
         let clean = body.trim();
-        if let Some(pos) = doc.find(&header) {
-            let body_start = pos + header.len();
-            let rest = &doc[body_start..];
-            let mut offset = 0usize;
-            let mut body_end = doc.len();
-            let mut in_fence: Option<(char, usize)> = None;
-            for line in rest.split_inclusive('\n') {
-                let trimmed = line.trim_start();
-                if let Some((ch, min_len)) = in_fence {
-                    let count = trimmed.chars().take_while(|&c| c == ch).count();
-                    if count >= min_len && trimmed[count..].trim().is_empty() {
-                        in_fence = None;
-                    }
-                } else if trimmed.starts_with("```") {
-                    let count = trimmed.chars().take_while(|&c| c == '`').count();
-                    if !trimmed[count..].contains('`') {
-                        in_fence = Some(('`', count));
-                    }
-                } else if trimmed.starts_with("~~~") {
-                    let count = trimmed.chars().take_while(|&c| c == '~').count();
-                    in_fence = Some(('~', count));
-                } else if line.starts_with("# ") || line.starts_with("## ") {
-                    body_end = body_start + offset;
-                    break;
-                }
-                offset += line.len();
-            }
-            doc.replace_range(body_start..body_end, &format!("{clean}\n"));
+        if let Some(range) = section(doc, heading) {
+            let prefix = if doc[..range.start].ends_with('\n') { "" } else { "\n" };
+            doc.replace_range(range, &format!("{prefix}{clean}\n"));
         } else {
             if !doc.ends_with('\n') {
                 doc.push('\n');
@@ -164,6 +179,7 @@ pub fn update_profile(
     if let Some(p) = preferences {
         upsert_section(&mut text, "偏好", p);
     }
+    if text.len() > DOCUMENT_LIMIT { return Err("档案不能超过 64 KiB".into()); }
     file::replace(&profile, &current, &text)?;
     Ok(())
 }
@@ -337,6 +353,36 @@ fn initialize(path: &Path, content: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_profile_preserves_other_sections_and_rejects_stale_drafts() {
+        let root = std::env::temp_dir().join(id());
+        let member = Member::new(Settings { name: "Mira".into(), duty: "notes".into(), ..Settings::default() });
+        let first = read_profile(&root, &member).unwrap();
+        assert_eq!(first["duty"], "notes");
+        let dir = root.join("agents").join(&member.id);
+        assert!(!dir.join("MEMORY.md").exists());
+        fs::write(dir.join("MEMORY.md"), "private memory").unwrap();
+        let prefix = "自写前言\n```md\n## 简介\n举例\n```\n";
+        let suffix = "## 补充资料\n保留两个段落。\n\n第二段。\n";
+        fs::write(dir.join("PROFILE.md"), format!("{prefix}## 简介\n第一行\n第二行\n{suffix}")).unwrap();
+        let current = read_profile(&root, &member).unwrap();
+        assert_eq!(current["bio"], "第一行\n第二行");
+        assert!(!current.to_string().contains("private memory"));
+        let rev = current["revision"].as_str();
+        write_profile(&root, &member, rev, Some("新版"), None, Some("先讨论")).unwrap();
+        assert!(write_profile(&root, &member, rev, Some("旧草稿"), None, None).is_err());
+        let updated = read_profile(&root, &member).unwrap();
+        assert_eq!(updated["bio"], "新版");
+        assert_eq!(updated["preferences"], "先讨论");
+        let doc = updated["document"].as_str().unwrap();
+        assert!(doc.starts_with(prefix) && doc.contains(suffix));
+        assert_eq!(fs::read_to_string(dir.join("MEMORY.md")).unwrap(), "private memory");
+        let other = Member::new(Settings::default());
+        assert_eq!(read_profile(&root, &other).unwrap()["bio"], "");
+        assert!(write_profile(&root, &other, updated["revision"].as_str(), Some("错位"), None, None).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn repair_proven_duty_append_without_removing_user_authored_text() {

@@ -34,6 +34,7 @@ import { ResendButton } from "./MessageRetry";
 import { AttachmentPreview, Media } from "./Media";
 import { gear16, markGithub16 } from "./vendor/octicons/paths";
 import avatar from "./assets/avatar.svg";
+import { ProfileDocument } from "./ProfileDocument";
 import { IdentityEditor } from "./IdentityEditor";
 import { mascots, mascotForAgent, mascotTint, type Mascot } from "./sea-mascots";
 import { GenUI } from "./GenUI";
@@ -233,7 +234,7 @@ function App(Jelli: typeof native = native) {
   const primary = computed(() => roster().find(a => a.id === mainAgentId()));
   const others = computed(() => sidebarAgents(roster(), mainAgentId(), pins()));
   const change = signal<AgentChange | null>(null);
-  const editing = signal<Agent | null>(null);
+  const editing = signal<Agent | null>(null), documentAgent = signal<Agent | null>(null);
   let owner = "";
   let saving = Promise.resolve();
   function persist(prefix: string, value: ReadState | string[]) {
@@ -450,7 +451,7 @@ function App(Jelli: typeof native = native) {
     const focused = computed(() => window.state()?.focused);
     effect(() => { if (focused()) void checkRoute(); });
   }
-  const workspaceBlocked = () => change() || creating() || editing() || engineOpen() || appSettings.section() || composing() || migrating();
+  const workspaceBlocked = () => change() || creating() || documentAgent() || editing() || engineOpen() || appSettings.section() || composing() || migrating();
   effect(() => {
     if (workspaceBlocked() || (!searchOpen() && !exchange() && !reply() && panel() === "closed")) return;
     return keymap.bind(bindings.close, () => {
@@ -620,6 +621,7 @@ function App(Jelli: typeof native = native) {
     const previous = state(), id = next.selectedAgentId;
     recent.delete(id);
     if (previous && previous.selectedAgentId !== id) {
+      documentAgent.set(null);
       recent.set(previous.selectedAgentId, previous);
       if (recent.size > 5) recent.delete(recent.keys().next().value!);
     }
@@ -1626,7 +1628,10 @@ function App(Jelli: typeof native = native) {
         borderLeftWidth: 1, borderColor: profile.line, backgroundColor: dark() ? profile.background : "#fbfbfb" }}>
         <View style={{ alignItems: "center", paddingTop: 24, paddingHorizontal: 24, paddingBottom: 16 }}>
           <View style={{ position: "absolute", top: 14, right: 14 }}><Action target="profile" label={t("关闭助手面板", "Close agent panel")} icon="×" shortcut="close" onPress={closePanel} /></View>
-          <Avatar photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} size={60} state={avatarActivity()} pauseIdle={pauseIdleAvatar()} />
+          <View role="button" focusable testID="sidebar-profile-avatar" accessibilityLabel={t("打开 Agent 档案", "Open agent profile")} tooltip={<ActionTip label={t("双击查看档案", "Double-click to view profile")} />}
+            onPress={e => { if (e.clickCount === 2 || e.clickCount === 0) documentAgent.set(appearance(agentId()) ?? null); }} focusVisibleStyle={{ backgroundColor: c.bubble }} style={{ borderRadius: 32 }}>
+            <Avatar photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} size={60} state={avatarActivity()} pauseIdle={pauseIdleAvatar()} />
+          </View>
           <Text style={{ fontSize: 21, fontWeight: "600", color: profile.text, numberOfLines: 1, maxWidth: "100%", marginTop: 4 }}>{current().settings.name}</Text>
           <If when={current().setup === "ready"} else={<Action label={t("选择新连接", "Change connection")} onPress={() => { closePanel(); migrating.set(true); }} />}>
             <EngineSummary value={current().settings} open={() => ui.press("engine", () => engineOpen.set(true))} />
@@ -1678,6 +1683,7 @@ function App(Jelli: typeof native = native) {
         await polling;
         openAgent(id);
       }} close={() => creating.set(null)} />}</If>
+    <If when={documentAgent()}>{target => <ProfileDocument id={target().id} name={target().name} client={Jelli} viewport={viewport()} close={() => documentAgent.set(null)} identity={() => { editing.set(target()); documentAgent.set(null); }} />}</If>
     <If when={editing()}>{target => <IdentityEditor client={Jelli} viewport={viewport()} photo={agentPhoto(target().id)} mascot={agentMascot(target().id)} tint={agentTint(target().id)} name={target().name}
       save={async (name, mascot, tint, _engine, photo) => {
         await Jelli.renameAgent(target().id, name, mascot, tint, photo);
