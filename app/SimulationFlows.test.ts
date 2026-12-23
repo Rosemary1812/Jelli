@@ -26,7 +26,7 @@ test("failed recovery allows a fresh session without losing history or accepting
   const client = createSimulation("会话恢复");
   const before = await client.snapshot("");
   expect(before.mainStatus).toBe("error");
-  const recover = (fresh: boolean) => client.recoverSession(before.selectedAgentId, before.piSession, fresh);
+  const recover = (fresh: boolean) => client.recoverSession(before.selectedAgentId, before.piSession, fresh, false);
   expect(await rejected(recover(false))).toBe(true);
   await recover(true);
   const after = await client.snapshot("");

@@ -161,9 +161,9 @@ export function createSimulation(scene: string, names = { main: "小满", helper
       return channelState();
     },
     async start() { offline = false; },
-    async recoverSession(id, expected, fresh) {
+    async recoverSession(id, expected, fresh, fork) {
       if (!problem(id) || expected !== session) throw new Error("会话不存在或已切换");
-      if (!fresh) throw new Error(problem(id));
+      if (fresh === fork) throw new Error(problem(id));
       session = newId();
       sequence++;
     },
