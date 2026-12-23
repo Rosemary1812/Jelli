@@ -979,8 +979,8 @@ impl Workspace {
                     )?;
                     return Ok(json!({"id":tid,"agent_id":assignee,"status":"queued"}));
                 }
-                "cancelled" if !user && self.development(t).is_some() => {
-                    return Err("开发任务已停止，只能由用户直接恢复".into());
+                "cancelled" | "completed" if !user && self.development(t).is_some() => {
+                    return Err("开发任务已停止或已完成，只能由用户直接恢复".into());
                 }
                 "completed" | "review" | "failed" | "cancelled" => {
                     let mut cloned = t.clone();

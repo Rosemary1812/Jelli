@@ -59,9 +59,13 @@ impl Workspace {
             .ok_or("仅正在执行的开发任务可记录进度")?
             .revision;
         let worker = self.member_mut(aid)?;
-        if !worker.queue.iter().any(|q| {
-            q.status == "sending" && q.assignment.as_deref() == Some(aid) && q.revision == revision
-        }) {
+        if worker.status == "stopping"
+            || !worker.queue.iter().any(|q| {
+                q.status == "sending"
+                    && q.assignment.as_deref() == Some(aid)
+                    && q.revision == revision
+            })
+        {
             return Err("事项要求已更新或执行已结束".into());
         }
         let d = worker
@@ -83,6 +87,9 @@ impl Workspace {
             && let Some(d) = self.development(t)
         {
             record["development"] = json!(d);
+            if t.original_goal != t.goal {
+                record["original_goal"] = json!(t.original_goal);
+            }
         }
         record
     }
@@ -141,18 +148,30 @@ mod tests {
         );
         assert!(w.checkpoint(&tid, &note).is_err());
         assert_eq!(w.tasks[0].status, "review");
-        w.tasks[0].status = "cancelled".into();
-        assert!(w.outstanding(&main).is_empty());
-        assert!(w.assign(&main, &args, false, false, root.path()).is_err());
-        assert!(
-            w.assign(
-                &main,
-                &json!({"id":tid, "goal":"重试"}),
-                true,
-                false,
-                root.path()
-            )
-            .is_err()
-        );
+        for status in ["cancelled", "completed"] {
+            let mut terminal = w.clone();
+            terminal.tasks[0].status = status.into();
+            let followup = json!({"id":tid, "goal":"补充验证"});
+            assert!(terminal.outstanding(&main).is_empty());
+            assert!(
+                terminal
+                    .assign(&main, &args, false, false, root.path())
+                    .is_err()
+            );
+            assert!(
+                terminal
+                    .assign(&main, &followup, true, false, root.path())
+                    .is_err()
+            );
+            let resumed = terminal
+                .assign(&main, &followup, true, true, root.path())
+                .unwrap();
+            assert_eq!(resumed["id"], tid);
+            assert_eq!(terminal.tasks[0].revision, 2);
+            let latest = terminal.task_record(&tid, &terminal.tasks[0], true);
+            assert_eq!(latest["original_goal"], args["goal"]);
+            assert_eq!(latest["goal"], followup["goal"]);
+            assert_eq!(latest["development"]["revision"], 1);
+        }
     }
 }

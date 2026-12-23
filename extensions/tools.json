@@ -614,7 +614,7 @@
   },
   {
     "name": "task_continue",
-    "description": "按任务 ID 补充要求，排队或运行中的任务在同一执行上下文接续，已结束的事项可继续。",
+    "description": "按任务 ID 补充要求，排队或运行中的任务在同一执行上下文接续，已结束的事项可继续。已停止或已完成的登记开发任务只能由用户直接恢复。",
     "inputSchema": {
       "type": "object",
       "properties": {
