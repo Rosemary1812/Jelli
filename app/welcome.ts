@@ -5,6 +5,7 @@ const swim = Easing.bezier(.32, 0, .18, 1);
 export function createWelcome(p: {
   owner: () => string;
   empty: () => boolean;
+  sending: () => boolean;
   height: () => number;
   transcriptTop: () => number;
   width: () => number;
@@ -15,7 +16,12 @@ export function createWelcome(p: {
   const departure = linkedSignal<{ id: string; started: number } | null>(() => { p.owner(); return null; });
   const width = computed(() => Math.min(p.hintWidth(), p.width() - 144));
   // Leave space for the controls above and expand taller drafts around their center.
-  const room = () => p.height() - p.transcriptTop() - footer();
+  // Clearing a multiline draft can shrink the composer before the first message arrives.
+  const measured = computed<{ owner: string; height: number }>(last => {
+    const owner = p.owner();
+    return p.sending() && last?.owner === owner ? last : { owner, height: footer() };
+  });
+  const room = () => p.height() - p.transcriptTop() - measured().height;
   const centered = computed(() => p.empty() && room() >= 152);
   const gap = () => centered() ? Math.min(room() - 132, Math.round((room() + 24) / 2)) : 0;
   const top = () => centered() ? p.transcriptTop() + room() - gap() - 133 : 0;

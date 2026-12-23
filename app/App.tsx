@@ -1263,6 +1263,7 @@ function App(Jelli: typeof native = native) {
   }
   const welcome = createWelcome({
     owner: agentId,
+    sending,
     empty: () => state()?.setup === "ready" && !messages().length && !state()?.history?.start &&
       !reply() && !exchange() && !channel.active() && panel() !== "profile" &&
       !approvals().first && !sessionError() && !runningTasks().length,
