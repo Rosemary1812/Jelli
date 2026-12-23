@@ -1096,7 +1096,7 @@ function App(Jelli: typeof native = native) {
   const operationNotice = computed(() => {
     const message = notice();
     const session = sessionError();
-    if (session && message && (message.includes(session) || (sessionProblem(message).kind === "writer" && sessionProblem(session).kind === "writer"))) return "";
+    if (session && message && (message === session || message.includes(session))) return "";
     return message;
   });
   function ChatProblems() {
