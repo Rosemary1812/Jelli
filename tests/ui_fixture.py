@@ -52,17 +52,20 @@ with sqlite3.connect(home/'jelli.sqlite') as db:
     for task in tasks:
         task.update(requester_id=main, assignee_id=worker, parent_id='')
     data['tasks'] = tasks
-    if "--exchange" in sys.argv:
+    if "--exchange" in sys.argv or "--long-exchange" in sys.argv:
         worker_member["mascot"] = "moon"
         data['tasks'] = []
         def msg(i,role,text,**kw):
             return dict(id='msg-'+str(i), role=role,text=text,reply_to='',status='sent',at=f'2026-12-19T06:{i:02d}:00Z',**kw)
         worker_member['messages']=[msg(1,'user','帮我安排周六的摄影展。'),msg(2,'assistant','好，我找小满确认一下开馆时间。'),msg(9,'assistant','已经确认，周六上午十点开馆。')]
+        answer = '可以。周六十点开馆，逛完刚好去吃午饭。'
+        if "--long-exchange" in sys.argv:
+            answer = '\n\n'.join(f'第 {i} 站：参观摄影展，随后前往下一展厅。' for i in range(1, 41)) + '\n\n行程结束。'
         member['messages']=[
             msg(3,'user','查一下摄影展的开放时间，顺便告诉阿青。'),
             msg(4,'assistant','好，我来核对周末的安排。'),
             msg(5,'agent','周六上午能入场吗？想把摄影展排在午饭前。',agent_prose=True,related_agent_id=worker,exchange_from=worker,exchange_to=main),
-            msg(6,'assistant','可以。周六十点开馆，逛完刚好去吃午饭。',exchange_from=main,exchange_to=worker),
+            msg(6,'assistant',answer,exchange_from=main,exchange_to=worker),
             msg(7,'assistant','周六开放时间是 10:00 到 18:00。我已经告诉阿青了。'),
             msg(10,'user','好，帮我留出两个小时。'),
             msg(11,'assistant','已留出周六上午十点到十二点。')]
