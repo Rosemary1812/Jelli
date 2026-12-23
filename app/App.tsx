@@ -18,7 +18,6 @@ import { exchangeTimeline, groupExchanges, peerOf } from "./exchange-groups";
 import { Exchange, ExchangeLink, type ExchangeTarget } from "./Exchange";
 import { usesOpenAi } from "./engine-labels";
 import { sessionProblem } from "./session-problem";
-import { duplicateSessionNotice, readySendMode } from "./chat-notices";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
 import { Storage, Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, lifecycle, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
@@ -983,12 +982,6 @@ function App(Jelli: typeof native = native) {
   const savingPermission = signal(false);
   const permissionPending = () => savingPermission() || windowRefresh.pending();
   const importing = signal<string[]>([]);
-  const modeBlocked = signal(false);
-  async function sendMode() {
-    const mode = await readySendMode(appSettings.modeReady, appSettings.knownMode, appSettings.changingMode, appSettings.sendMode);
-    modeBlocked.set(mode === undefined);
-    return mode;
-  }
   async function send(inReply = false) {
     const original = inReply ? replyDraft() : draft(), key = inReply ? reply()?.id : agentId();
     const { text, files } = unpackDraft(original);
@@ -1003,9 +996,8 @@ function App(Jelli: typeof native = native) {
     const complete = drafts.beginSend(key);
     try {
       const aid = agentId();
-      const mode = await sendMode();
-      if (!mode) return;
-      await Jelli.send(aid, Jelli.newId(), value, inReply ? key : "", mode);
+      await appSettings.modeReady;
+      await Jelli.send(aid, Jelli.newId(), value, inReply ? key : "", appSettings.sendMode());
       if (complete(true)) {
         if (!inReply && agentId() === aid) draft.set("");
         else if (inReply && reply()?.id === key) replyDraft.set("");
@@ -1050,7 +1042,7 @@ function App(Jelli: typeof native = native) {
   };
   const sessionError = computed(() => {
     const s = state();
-    if (!s || s.mainStatus !== "error" || s.selectedAgentId !== agentId() || connectionError()) return "";
+    if (!s || s.mainStatus !== "error" || s.selectedAgentId !== agentId() || connectionError() || notice()) return "";
     if (sessionProblem(s.error).kind === "missing" && s.messages.some(m => m.status === "not_sent" && m.statusDetail === s.error)) return "";
     return s.error || t("执行失败", "Execution failed");
   });
@@ -1095,46 +1087,12 @@ function App(Jelli: typeof native = native) {
       </View>
     </View>;
   }
-  const otherError = computed(() => {
+  const bannerError = computed(() => {
     const snapshot = state();
     const error = snapshot?.error;
     if (!error || snapshot.mainStatus === "error" || snapshot.messages.some(m => m.role === "user" && m.status === "not_sent" && m.statusDetail === error)) return "";
     return error;
   });
-  const operationNotice = computed(() => {
-    const message = notice();
-    const session = sessionError();
-    if (duplicateSessionNotice(message, session)) return "";
-    return message;
-  });
-  function ChatProblems() {
-    return <View style={{ alignSelf: "center", width: "100%", maxWidth: width(), paddingHorizontal: 32, gap: 8 }}>
-      <If when={modeBlocked() && (!appSettings.knownMode() || appSettings.changingMode())}><View style={{ ...row, gap: 8 }}>
-        <Text style={{ flex: 1, fontSize: 12, color: dark() ? "#ffad9d" : "#a7493e" }}>{t("无法确认发送方式，请在设置中重试或重新选择。", "Cannot confirm the send mode. Retry or choose a mode in Settings.")}</Text>
-        <Action target="settings" id="send-mode-settings" label={t("设置", "Settings")} onPress={() => appSettings.open("general")} />
-      </View></If>
-      <If when={connectionError()}><View style={{ ...row, gap: 8 }}>
-        <Text style={{ flex: 1, fontSize: 12, color: dark() ? "#ffad9d" : "#a7493e" }}>{localizeError(connectionError())}</Text>
-        <Action target="reconnect" id="reconnect" label={t("重连", "Reconnect")} onPress={() => { void act(() => Jelli.start()); }} />
-      </View></If>
-      <If when={operationNotice()}><View style={{ ...row, gap: 8 }}>
-        <View style={{ flex: 1, gap: 4 }}>
-          <Text style={{ fontSize: 12, color: dark() ? "#ffad9d" : "#a7493e", numberOfLines: 3 }}>{sessionProblem(operationNotice()).kind === "writer" ? sessionProblem(operationNotice()).label : localizeError(operationNotice())}</Text>
-          <If when={sessionProblem(operationNotice()).kind === "writer"}><Text style={{ fontSize: 12, color: c.muted }}>{sessionProblem(operationNotice()).hint}</Text></If>
-        </View>
-        <If when={sessionProblem(operationNotice()).kind === "writer"}><Action target="reconnect" label={t("重连", "Reconnect")} onPress={() => { void act(() => Jelli.reconnect(agentId())); }} /></If>
-        <Action label={t("关闭", "Dismiss")} onPress={() => notice.set("")} />
-      </View></If>
-      <If when={otherError()}><Text style={{ fontSize: 12, color: dark() ? "#ffad9d" : "#a7493e", numberOfLines: 3 }}>{localizeError(otherError())}</Text></If>
-      <If when={state()?.mainStatus === "connecting" && !connectionError()}><View style={{ ...row, justifyContent: "flex-end" }}>
-        <Action target="reconnect" id="reconnect" label={t("重连", "Reconnect")} onPress={() => { void act(() => Jelli.reconnect(agentId())); }} />
-      </View></If>
-      <If when={state()?.mainStatus === "stopping"}><View style={{ ...row, gap: 8 }}>
-        <Text style={{ flex: 1, fontSize: 12, color: c.muted }}>{t("正在等待停止确认。无响应时可强制重连，未确认的输入不会重发。", "Waiting for stop confirmation. Force reconnect if needed. Unconfirmed input will not be resent.")}</Text>
-        <Action target="reconnect" id={connectionError() ? "force-reconnect" : "reconnect"} label={t("强制重连", "Force reconnect")} onPress={() => { void act(() => Jelli.reconnect(agentId())); }} />
-      </View></If>
-    </View>;
-  }
   const canResend = (m: Message) => m.role === "user" && ["failed", "error", "interrupted"].includes(m.status)
     && !m.id.startsWith("ui-event-") && (Boolean(m.text) || m.content?.some(group => group.kind === "files"));
   const retryDisabled = () => Boolean(retrying() || connectionError()) || permissionPending() || busy() || sending();
@@ -1146,11 +1104,9 @@ function App(Jelli: typeof native = native) {
       if (available.length !== paths.length || available.some((file, i) => file.missing || file.path !== paths[i]))
         throw new Error(t("原附件不可用，请重新添加后发送", "Original attachment unavailable. Attach it again to send."));
     }
-    const mode = await sendMode();
-    if (!mode) return false;
-    await Jelli.send(aid, Jelli.newId(), [message.text, files].filter(Boolean).join("\n\n"), message.replyTo, mode);
+    await appSettings.modeReady;
+    await Jelli.send(aid, Jelli.newId(), [message.text, files].filter(Boolean).join("\n\n"), message.replyTo, appSettings.sendMode());
     if (polling) await polling;
-    return true;
   }
   async function retryMessage(message: Message) {
     const resend = canResend(message);
@@ -1161,7 +1117,7 @@ function App(Jelli: typeof native = native) {
     // Keep fast local acknowledgements visible and absorb a second click.
     const feedback = new Promise<void>(resolve => setTimeout(resolve, 450));
     try {
-      if (resend) { if (!await resendHistory(aid, message)) return; }
+      if (resend) await resendHistory(aid, message);
       else await Jelli.resumeGuidance(aid, message.id);
       await refresh();
       if (resend && aid === agentId()) {
@@ -1501,6 +1457,7 @@ function App(Jelli: typeof native = native) {
       <Text style={{ flex: 1, fontSize: 14, color: c.text }}>{t("这位助手需要更换本地 Agent 才能继续工作。", "Choose a new local agent to continue.")}</Text>
       <Action target="engine" id="migrate-agent" label={t("选择新连接", "Change connection")} primary onPress={() => { panel.set("closed"); reply.set(null); migrating.set(true); }} />
     </View></If>
+    <If when={state()?.setup === "ready" && (notice() || connectionError() || bannerError() || ["connecting", "stopping"].includes(state()?.mainStatus ?? ""))}><View style={{ ...row, paddingHorizontal: 20, paddingVertical: 8, backgroundColor: dark() ? "#392a28" : "#fbefec" }}><Text style={{ flex: 1, fontSize: 12, color: "#b45147", numberOfLines: 3 }}>{localizeError(notice() || connectionError() || bannerError()) || (state()?.mainStatus === "stopping" ? t("正在等待停止确认。无响应时可强制重连，未确认的输入不会重发。", "Waiting for stop confirmation. Force reconnect if needed. Unconfirmed input will not be resent.") : t("正在连接…", "Connecting…"))}</Text><Action target="reconnect" id="reconnect" label={state()?.mainStatus === "stopping" ? t("强制重连", "Force reconnect") : t("重连", "Reconnect")} onPress={() => { if (notice() && state()?.mainStatus === "error" && !connectionError()) { notice.set(""); void recover(false); } else void act(() => connectionError() ? Jelli.start() : Jelli.reconnect(agentId())); }} /><Action label={t("设置", "Settings")} onPress={() => { openProfile(); }} /></View></If>
     <View onLayout={e => transcriptTop.set(e.bounds.origin.y)} style={{ flex: 1, opacity: reply() ? 0.13 : 1,
       transitionProperty: "opacity", transitionDuration: reduceMotion() ? 0 : 280 }}>
     <If when={messages().length > 0}>
@@ -1509,8 +1466,7 @@ function App(Jelli: typeof native = native) {
     <ApprovalQueue queue={approvals()} width={Math.max(0, Math.min(width(), chatColumn().width) - 40)} task={tasks().find(task => task.id === approvals().first?.taskId)?.title}
       disabled={Boolean(connectionError()) || Boolean(deciding())}
       decide={(id, choice) => ui.press("approval", () => { void decide(id, choice); })} />
-    <If when={!reply() && state()?.setup === "ready"}><ChatProblems /></If>
-    <If when={!reply() && sessionError()}><SessionRecovery /></If>
+    <If when={sessionError()}><SessionRecovery /></If>
     <If when={state()?.setup === "ready"}><Composer /></If>
     </View>
     <If when={reply()}><View style={{ position: "absolute", top: transcriptTop() - underlap(), bottom: 0, right: 0, left: 0, pointerEvents: "none",
@@ -1577,8 +1533,6 @@ function App(Jelli: typeof native = native) {
         </If>
         <Button accessibilityLabel={t("返回主对话", "Back to chat")} onPress={() => ui.press("reply", closeReply)} style={{ flex: longThread() ? 0 : 1, minHeight: 20 }} />
       </View>
-      <If when={state()?.setup === "ready"}><ChatProblems /></If>
-      <If when={sessionError()}><SessionRecovery /></If>
       <If when={state()?.setup === "ready"}><Composer inReply /></If>
     </Dialog></If>
     <If when={engineOpen() && state()}><AgentEngineEditor client={Jelli} refresh={readSnapshot} manage={resume => appSettings.open("engines", resume)} agentId={agentId()} viewport={viewport()} photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} value={state()?.settings ?? defaultSettings} close={() => engineOpen.set(false)} /></If>
