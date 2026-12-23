@@ -229,9 +229,8 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
         <If when={s.section() === "about"}><About width={width() - (compact() ? 20 : 272)} height={height()} /></If>
         <If when={s.section() === "shortcuts"}><ShortcutList /></If>
       </View>
-    </View>
-    <If when={s.error()}><View testID="settings-error-toast" style={{ position: "absolute", top: 12, width: Math.min(420, width() - (compact() ? 40 : 248)),
-      left: compact() ? (width() - Math.min(420, width() - 40)) / 2 : 208 + (width() - 208 - Math.min(420, width() - 248)) / 2,
+    <If when={s.error()}><View testID="settings-error-toast" style={{ position: "absolute", top: s.section() === "engines" ? 12 : 54, width: Math.min(320, width() - (compact() ? 40 : 248)),
+      left: (width() - (compact() ? 0 : 208) - Math.min(320, width() - (compact() ? 40 : 248))) / 2,
       ...row, gap: 12, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12,
       backgroundColor: dark() ? "#373437" : "#ffffff", borderWidth: 1, borderColor: c.line,
       boxShadow: "0 4px 18px rgba(0,0,0,0.16)" }}>
@@ -239,6 +238,7 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
       <If when={s.canRetry()}><SettingButton id="settings-error-retry" label={t("重试", "Retry")} onPress={s.retry} /></If>
       <SettingButton id="settings-error-dismiss" label={t("关闭提示", "Dismiss")} text="×" onPress={s.clearError} />
     </View></If>
+    </View>
   </Dialog>;
 }
 
