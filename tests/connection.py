@@ -46,6 +46,10 @@ def fixture():
         elif method == 'get_available_models':
             print(json.dumps({'id':msg['id'], 'type':'response', 'success':True, 'data':{'models':[model]}}), flush=True)
             continue
+        elif mode == 'model-ignored' and method in ('session/new', 'session/set_config_option'):
+            result = {'sessionId': 'check', 'configOptions': [{
+                'category': 'model', 'id': 'model', 'currentValue': 'old',
+                'options': [{'value': 'old'}, {'value': 'local'}]}]}
         elif method == 'session/new':
             assert msg['params'] == {'cwd': os.getcwd(), 'mcpServers': []}
             assert sys.argv[1:] == ['--arg with space']
@@ -100,6 +104,11 @@ class ConnectionTest(unittest.TestCase):
                 proc = self.check(kernel)
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 self.assertEqual(json.loads(proc.stdout), True)
+
+    def test_acp_refuses_explicit_model_mismatch(self):
+        proc = self.check('custom', 'model-ignored')
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn('未使用所选模型', proc.stderr)
 
     def test_model_capabilities_and_unavailable_selection(self):
         catalog = self.check('codex', action='models')

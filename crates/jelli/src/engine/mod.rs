@@ -309,6 +309,17 @@ impl Turn {
         let mut temp = tempfile::NamedTempFile::new_in(self.path.parent().unwrap())?;
         serde_json::to_writer(&mut temp, &data)?;
         temp.persist(&self.path)?;
+        if self.state["session"] != session {
+            let reason = if self.state["session"].is_null() {
+                "initial_binding"
+            } else if self.kernel == "codex" && self.state["tool_schema"] != data["tool_schema"] {
+                "tool_schema_changed"
+            } else {
+                "adapter_rebound"
+            };
+            emit(json!({"type":"session_binding","reason":reason,
+                "previous":self.state["session"],"current":session}));
+        }
         self.state = data;
         Ok(())
     }

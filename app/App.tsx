@@ -1046,12 +1046,13 @@ function App(Jelli: typeof native = native) {
     if (sessionProblem(s.error).kind === "missing" && s.messages.some(m => m.status === "not_sent" && m.statusDetail === s.error)) return "";
     return s.error || t("执行失败", "Execution failed");
   });
-  async function recover(fresh: boolean) {
+  const writerConflict = () => state()?.settings.kernel === "codex" && sessionProblem(sessionError()).kind === "writer";
+  async function recover(fresh: boolean, fork = false) {
     const s = state(), key = recoveryKey();
-    if (!s || !sessionError() || recovering() || sending() || (fresh && !probeError())) return;
+    if (!s || !sessionError() || recovering() || sending() || ((fresh || fork) && !probeError())) return;
     recovering.set(key);
     try {
-      await Jelli.recoverSession(s.selectedAgentId, s.piSession, fresh);
+      await Jelli.recoverSession(s.selectedAgentId, s.piSession, fresh, fork);
       failedProbe.set(null);
       await refresh();
     } catch (e) {
@@ -1070,7 +1071,9 @@ function App(Jelli: typeof native = native) {
         <Text style={{ fontSize: 12, color: c.paper }}>{probeError() || sessionError()}</Text>
       </Tooltip>}>
         <Text style={{ fontSize: 14, fontWeight: "600", color: dark() ? "#ffad9d" : "#a7493e" }}>{probeError() && problem().kind === "writer" ? t("原会话仍被占用", "Session is still in use") : problem().label}</Text>
-        <Text style={{ fontSize: 12, color: c.muted }}>{probeError() && !invalidKey() ?
+        <Text style={{ fontSize: 12, color: c.muted }}>{probeError() && writerConflict() ?
+          (problem().kind === "writer" ? t("分支会保留原对话进度，未发送的消息需手动重发。", "A branch keeps your progress. Resend unsent messages manually.") : problem().hint)
+          : probeError() && !invalidKey() ?
           t("新会话保留聊天记录，未发送的消息需手动重发。", "A new session keeps your history. Resend unsent messages manually.") : problem().hint}</Text>
       </View>
       <View style={{ ...row, flexWrap: "wrap", justifyContent: "flex-end", gap: 4 }}>
@@ -1082,7 +1085,10 @@ function App(Jelli: typeof native = native) {
         </If>
         <If when={!invalidKey()}>
           <Action target="reconnect" id="reconnect" label={pending() ? t("正在连接…", "Connecting…") : t("重新连接", "Reconnect")} disabled={!!recovering() || sending()} onPress={() => { void recover(false); }} />
-          <If when={probeError()}><Action target="reconnect" id="fresh-session" primary label={t("新建会话继续", "Continue in new session")} disabled={!!recovering() || sending()} onPress={() => { void recover(true); }} /></If>
+          <If when={probeError() && writerConflict()}>
+            <Action target="reconnect" id="fork-session" primary label={t("在分支中继续", "Continue in a branch")} disabled={!!recovering() || sending()} onPress={() => { void recover(false, true); }} />
+          </If>
+          <If when={probeError() && !writerConflict()}><Action target="reconnect" id="fresh-session" primary label={t("新建会话继续", "Continue in new session")} disabled={!!recovering() || sending()} onPress={() => { void recover(true); }} /></If>
         </If>
       </View>
     </View>;
