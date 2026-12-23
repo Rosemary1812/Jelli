@@ -3,11 +3,11 @@ import { t } from "./i18n";
 export function sessionProblem(reason: string, settings?: { kernel: string; provider: string }) {
   if (reason.includes("请在设置中填写 OpenAI API Key"))
     return { kind: "apiKey", label: t("尚未设置 OpenAI API Key", "OpenAI API key required"),
-      hint: t("请添加密钥，或切换到已登录的 Codex。", "Add a key or switch to your local Codex sign-in.") };
+      hint: t("请切换到其他可用的引擎。", "Switch to another available engine.") };
   if (/\binvalid_api_key\b|\b(?:incorrect|invalid) api key\b|\bapi key is invalid\b/i.test(reason))
     return { kind: "apiKey", label: t("API Key 无效", "Invalid API key"),
       hint: settings?.kernel === "pi" && settings.provider === "openai"
-        ? t("请更新 OpenAI API Key，或切换到已登录的 Codex。", "Update your OpenAI API key or switch to your local Codex sign-in.")
+        ? t("请切换到其他可用的引擎。", "Switch to another available engine.")
         : t("请更新当前引擎的 API Key，或切换模型。", "Update your engine’s API key or switch models.") };
   if (/already has (?:an active|a live local) writer/i.test(reason))
     return { kind: "writer", label: t("会话被占用", "Session in use"),
