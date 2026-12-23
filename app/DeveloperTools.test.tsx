@@ -41,10 +41,12 @@ test("developer tools are opt-in and close when disabled", async () => {
   await app.waitFor("id:approval-card-approval-1");
   expect(app.count("允许一次")).toBe(1);
   await app.press("id:scene-审批断线");
-  await app.waitFor("id:reconnect");
-  await app.press("id:reconnect");
-  await app.waitFor("id:reconnect", { state: "gone" });
-  await app.press("允许一次");
+  const simulatedReconnect = "id:developer-simulation-content >> id:reconnect";
+  await app.waitFor(simulatedReconnect);
+  expect(app.count(simulatedReconnect)).toBe(1);
+  await app.press(simulatedReconnect);
+  await app.waitFor(simulatedReconnect, { state: "gone" });
+  await app.press("id:developer-simulation-content >> 允许一次");
   await app.waitFor("已批准本次读取。");
   await app.press("id:scene-任务委派");
   await app.waitFor("id:task-card-demo-task >> 需要你确认");
