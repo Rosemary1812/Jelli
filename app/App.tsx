@@ -1225,15 +1225,14 @@ function App(Jelli: typeof native = native) {
     const motion = createMessageMotion(user(), (Boolean(p.thread) || !p.message().replyTo) && arrivals.take(p.message().id));
     const retryPending = () => retrying()?.agent === agentId() && retrying()?.id === p.message().id;
     const replyCount = () => t(`${count()} 条回复`, count() === 1 ? "1 reply" : `${count()} replies`);
-    const showStatus = () => ["not_sent", "failed", "error", "unknown", "interrupted", "cancelled", "unconfirmed"].includes(p.message().status) || (retryPending() && ["queued", "sending"].includes(p.message().status));
+    const retryOriginal = () => p.message().status === "not_sent" || (retryPending() && ["queued", "sending"].includes(p.message().status));
+    const showStatus = () => (user() && retryOriginal()) || ["failed", "error", "unknown", "interrupted", "cancelled", "unconfirmed"].includes(p.message().status);
     function FailureControls() {
-      return <View style={row}>
-        <If when={canResend(p.message()) || p.message().status === "not_sent" || retryPending()}>
-          <ResendButton id={`${p.message().status === "not_sent" || (retryPending() && ["queued", "sending"].includes(p.message().status)) ? "retry" : "resend"}-${p.message().id}`} pending={retryPending()}
-            disabled={retryDisabled()} retry={() => { void retryMessage(p.message()); }} />
-        </If>
-        <If when={!retryPending()}><MessageStatus message={p.message} /></If>
-      </View>;
+      return <If when={retryOriginal() || canResend(p.message())} else={<MessageStatus message={p.message} />}>
+        <ResendButton id={`${retryOriginal() ? "retry" : "resend"}-${p.message().id}`} pending={retryPending()}
+          reason={localizeError(p.message().statusDetail || status(p.message().status))}
+          disabled={retryDisabled()} retry={() => { void retryMessage(p.message()); }} />
+      </If>;
     }
     return <View testID={`message-${p.message().id}`} onLayout={motion.start} style={{ ...motion.style, width: "100%", maxWidth: width(), alignSelf: "center", backgroundColor: highlightedMessage() === p.message().id ? c.card : "transparent", paddingHorizontal: narrowTable() ? 8 : 20, paddingVertical: 7, alignItems: user() ? "flex-end" : "flex-start" }}>
       <If when={source()}><View style={{ alignSelf: source()?.role === "user" ? "flex-end" : "flex-start", maxWidth: "88%" }}>
