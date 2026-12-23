@@ -353,7 +353,7 @@ class ProtocolFaults(unittest.TestCase):
         self.assertEqual(len(self.calls("turn/start")), 1)
         self.assertEqual(len(self.calls("thread/fork")), 4)
 
-    def test_paused_follow_up_after_writer_conflict(self):
+    def blocked_with_follow_up(self):
         self.start("complete")
         self.rpc("chat", id="first", text="history")
         until(lambda: self.rpc("snapshot")["main_status"] == "idle", "first reply", 8)
@@ -366,6 +366,27 @@ class ProtocolFaults(unittest.TestCase):
         before = self.rpc("snapshot")
         self.assertEqual(before["messages"][-1]["status"], "paused")
         self.mode.write_text("active-writer")
+        return before
+
+    def test_forked_follow_up_requires_native_binding(self):
+        before = self.blocked_with_follow_up()
+        self.rpc("recover_session", session=before["pi_session"], fresh=False, fork=True)
+        branch = self.rpc("snapshot")
+        binding = self.home / "agents" / before["main_agent_id"] / f"codex-{branch['pi_session']}.json"
+        backup = binding.rename(binding.with_suffix(".backup"))
+        self.rpc("resume_guidance", id="follow")
+        until(lambda: self.rpc("snapshot")["main_status"] == "error", "missing fork", 8)
+        self.assertEqual(self.rpc("snapshot")["messages"][-1]["status"], "paused")
+        self.assertEqual(len(self.calls("thread/start")), 1)
+        self.assertEqual(len(self.calls("turn/start")), 1)
+        backup.rename(binding)
+        self.rpc("resume_guidance", id="follow")
+        until(lambda: self.rpc("snapshot")["main_status"] == "idle", "fork restored", 8)
+        self.assertEqual(self.calls("turn/start")[-1][0], "fixture-fork")
+        self.assertEqual(len(self.calls("turn/start")), 2)
+
+    def test_paused_follow_up_after_writer_conflict(self):
+        before = self.blocked_with_follow_up()
         with self.assertRaisesRegex(ValueError, "active writer"):
             self.rpc("recover_session", session=before["pi_session"], fresh=False)
         self.rpc("recover_session", session=before["pi_session"], fresh=True)
