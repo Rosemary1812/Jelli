@@ -21,7 +21,7 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
     await app.hover("id:agent-小满");
     await app.wait(350);
     expect(app.shows("id:agent-preview-小满")).toBe(true);
-    expect(app.shows("先看第二项。")).toBe(true);
+    expect(app.shows("text:/^第 18 项已经整理好了。 - 保留主聊天/")).toBe(true);
     await app.hover("id:agent-阿青");
     expect(app.shows("id:agent-preview-阿青")).toBe(true);
     expect(app.shows("id:agent-preview-小满")).toBe(false);
@@ -55,7 +55,8 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
     await app.waitFor("id:agent-search-input");
     await app.clear("id:agent-search-input");
     await app.type("id:agent-search-input", "先看第二项");
-    await app.waitFor("id:search-agent-小满");
+    await app.waitFor("id:search-message-quoted-followup");
+    expect(app.shows("id:search-agent-小满")).toBe(false);
     expect(app.shows("id:search-agent-阿青")).toBe(false);
     await app.keyboard.press("escape");
   });
