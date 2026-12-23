@@ -294,6 +294,11 @@ class ProtocolFaults(unittest.TestCase):
         self.assertEqual(len(self.calls("thread/resume")), 4)
         self.assertFalse(self.calls("thread/fork"))
         session = before["pi_session"]
+        original = self.rpc("events", session_id=session)
+        blocked = [e for e in original if e["kind"] == "message" and e["detail"]["id"] == "blocked"
+                   and e["detail"]["status"] == "not_sent"]
+        self.assertEqual(len(blocked), 1)
+        self.assertFalse(any(e["kind"] == "session" and e["detail"]["action"] == "fork" for e in original))
         source = self.home / "agents" / before["main_agent_id"] / f"codex-{session}.json"
         old_bytes = source.read_bytes()
         with self.assertRaises(ValueError):
@@ -325,6 +330,15 @@ class ProtocolFaults(unittest.TestCase):
         self.assertEqual(self.calls("turn/start"), [["fixture-thread", "selected-model"],
                                                    ["fixture-fork", "selected-model"]])
         self.assertEqual((self.home / "last-prompt").read_text(), "retry me")
+        events = self.rpc("events", session_id=after["pi_session"])
+        forks = [e["detail"] for e in events if e["kind"] == "session" and e["detail"]["action"] == "fork"]
+        self.assertEqual(len(forks), 1)
+        self.assertEqual((forks[0]["source"], forks[0]["reason"]), ("user", "writer_conflict"))
+        self.assertEqual(forks[0]["previous_session"], session)
+        self.assertEqual((forks[0]["previous_thread"], forks[0]["thread"]), ("fixture-thread", "fixture-fork"))
+        self.assertEqual(forks[0]["config"]["model"], "selected-model")
+        self.assertEqual(forks[0]["handoff_chars"], 0)
+        self.assertNotIn("retry me", json.dumps(events))
 
     def test_failed_fork_retains_source_and_unsent_text(self):
         before = self.blocked_thread(model="selected-model")
