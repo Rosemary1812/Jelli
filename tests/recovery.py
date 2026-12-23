@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the real daemon with deterministic protocol faults, without model calls."""
 from legacy_workspace import write_legacy_workspace
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -83,26 +84,54 @@ def send(**packet):
 
 
 def codex(home, mode):
+    resumes = 0
     assert not any(k.startswith(("JELLI_", "PERSONAL_", "TIDEPOOL_")) for k in os.environ if k not in ("JELLI_ENGINE", "TIDEPOOL_ENGINE"))
     for line in sys.stdin:
         packet = json.loads(line)
         method, params = packet.get("method"), packet.get("params", {})
+        if method in ("thread/start", "thread/resume", "thread/fork", "thread/unsubscribe", "turn/start"):
+            with (home / "codex-calls").open("a") as log:
+                log.write(json.dumps([method, params.get("threadId"), params.get("model")]) + "\n")
         if method == "initialize":
             send(id=packet["id"], result={})
         elif method == "account/read":
             send(id=packet["id"], result={"account": {"type": "apiKey"}})
-        elif method in ("thread/start", "thread/resume"):
-            if method == "thread/resume":
+        elif method == "model/list":
+            send(id=packet["id"], result={"data": [{"model": "selected-model"}]})
+        elif method == "thread/unsubscribe":
+            send(id=packet["id"], result={"status": "unsubscribed"})
+            if mode == "slow-close":
+                time.sleep(.12)
+                (home / "closed").touch()
+            send(method="thread/closed", params={"threadId": params["threadId"]})
+        elif method in ("thread/start", "thread/resume", "thread/fork"):
+            thread = {"id": params.get("threadId", "fixture-thread")}
+            if method == "thread/resume" and params["threadId"] != "fixture-fork":
                 assert params["threadId"] == "fixture-thread"
+                resumes += 1
                 (home / "resumed").touch()
                 if mode == "writer-wait":
                     until((home / "release").exists, "allow writer rejection", 12)
-                if mode in ("active-writer", "writer-wait"):
-                    send(id=packet["id"], error={"code": -1, "message": "thread fixture-thread already has an active writer"})
+                if mode in ("active-writer", "writer-wait", "wrong-thread", "wrong-code") or (
+                    mode == "transient-writer" and resumes < 3
+                ):
+                    source = "other" if mode == "wrong-thread" else "fixture-thread"
+                    send(id=packet["id"], error={"code": -1 if mode == "wrong-code" else -32600,
+                        "message": f"thread {source} already has an active writer"})
                     continue
-            send(id=packet["id"], result={"sandbox": {"type": "readOnly"},
-                 "approvalsReviewer": "user", "approvalPolicy": "on-request",
-                 "thread": {"id": "fixture-thread"}})
+            if method == "thread/fork":
+                assert params["threadId"] == "fixture-thread" and params["deferGoalContinuation"]
+                assert params["sandbox"] == "read-only" and params["approvalPolicy"] == "on-request"
+                if mode == "fork-wait":
+                    (home / "fork-open").touch()
+                    until((home / "fork-release").exists, "finish fork", 10)
+                if mode == "unsupported":
+                    send(id=packet["id"], error={"code": -32601, "message": "fork unsupported"})
+                    continue
+                thread = {"id": "fixture-fork", "forkedFromId": "other" if mode == "bad-source" else "fixture-thread"}
+            send(id=packet["id"], result={"sandbox": {"type": "dangerFullAccess" if mode == "bad-permission" else "readOnly"},
+                 "model": "other" if mode == "bad-model" else params.get("model", "default"),
+                 "approvalsReviewer": "user", "approvalPolicy": "on-request", "thread": thread})
         elif method == "turn/start":
             (home / "last-prompt").write_text(params["input"][0]["text"])
             if "事项编号" in params["input"][0]["text"]:
@@ -169,14 +198,14 @@ class ProtocolFaults(unittest.TestCase):
         self.program.chmod(0o700)
         self.mode = self.home / "mode"
 
-    def start(self, mode, kernel="codex"):
+    def start(self, mode, kernel="codex", model=""):
         self.mode.write_text(mode)
         self.ctx = running(self.home)
         self.rpc = self.ctx.__enter__()
         self.addCleanup(self.stop)
         view = self.rpc("snapshot")
         if view["setup"] != "ready":
-            cfg = dict(view["settings"], kernel="codex", codex_path=str(self.program), pi_path=str(self.program))
+            cfg = dict(view["settings"], kernel="codex", codex_path=str(self.program), pi_path=str(self.program), codex_model=model)
             connect_assistant(self.rpc, cfg, "Fixture")
             if kernel == "pi":
                 self.rpc("settings", **dict(cfg, name="Fixture", kernel="pi"))
@@ -216,8 +245,8 @@ class ProtocolFaults(unittest.TestCase):
         messages = self.rpc("snapshot")["messages"]
         self.assertEqual([m["text"] for m in messages], ["first", "OK", "retry me", "OK"])
 
-    def blocked_thread(self):
-        self.start("complete")
+    def blocked_thread(self, model=""):
+        self.start("complete", model=model)
         self.rpc("chat", id="first", text="history")
         until(lambda: self.rpc("snapshot")["main_status"] == "idle", "first reply", 8)
         self.mode.write_text("active-writer")
@@ -225,6 +254,90 @@ class ProtocolFaults(unittest.TestCase):
         until(lambda: self.rpc("snapshot")["main_status"] == "error", "writer conflict", 8)
         (self.home / "resumed").unlink()
         return self.rpc("snapshot")
+
+    def calls(self, method):
+        return [row[1:] for line in (self.home / "codex-calls").read_text().splitlines()
+                if (row := json.loads(line))[0] == method]
+
+    def test_wait_for_release_and_retry_only_the_resume_handshake(self):
+        self.start("slow-close")
+        self.rpc("chat", id="one", text="first")
+        until(lambda: self.rpc("snapshot")["main_status"] == "idle", "released", 8)
+        self.assertTrue((self.home / "closed").exists())
+        self.mode.write_text("transient-writer")
+        self.rpc("chat", id="two", text="second")
+        until(lambda: self.rpc("snapshot")["main_status"] == "idle", "resumed", 8)
+        self.assertEqual(self.calls("thread/resume"), [["fixture-thread", None]] * 3)
+        self.assertEqual(len(self.calls("thread/start")), 1)
+        self.assertFalse(self.calls("thread/fork"))
+        self.assertEqual(len(self.calls("turn/start")), 2)
+
+    def test_writer_requires_exact_code_and_thread(self):
+        self.start("complete")
+        self.rpc("chat", id="first", text="first")
+        until(lambda: self.rpc("snapshot")["main_status"] == "idle", "ready", 8)
+        for count, mode in enumerate(("wrong-thread", "wrong-code"), 1):
+            self.mode.write_text(mode)
+            self.rpc("chat", id=mode, text="unsent")
+            until(lambda: self.rpc("snapshot")["main_status"] == "error", "wrong writer", 8)
+            current = self.rpc("snapshot")
+            self.assertNotIn("active writer", current["error"])
+            self.assertEqual(len(self.calls("thread/resume")), count)
+            with self.assertRaises(ValueError):
+                self.rpc("recover_session", session=current["pi_session"], fresh=False, fork=True)
+            self.rpc("main_restart")
+        self.assertEqual(len(self.calls("turn/start")), 1)
+        self.assertFalse(self.calls("thread/fork"))
+
+    def test_native_fork_is_explicit_durable_and_never_replays(self):
+        before = self.blocked_thread(model="selected-model")
+        self.assertEqual(len(self.calls("thread/resume")), 4)
+        self.assertFalse(self.calls("thread/fork"))
+        session = before["pi_session"]
+        source = self.home / "agents" / before["main_agent_id"] / f"codex-{session}.json"
+        old_bytes = source.read_bytes()
+        with self.assertRaises(ValueError):
+            self.rpc("recover_session", session=session, fresh=True, fork=True)
+        self.mode.write_text("fork-wait")
+        with ThreadPoolExecutor() as pool:
+            fork = pool.submit(self.rpc, "recover_session", session=session, fresh=False, fork=True)
+            until((self.home / "fork-open").exists, "fork started", 8)
+            try:
+                with self.assertRaises(ValueError):
+                    self.rpc("recover_session", session=session, fresh=False, fork=True)
+            finally:
+                (self.home / "fork-release").touch()
+            fork.result()
+        self.assertEqual(self.calls("thread/fork"), [["fixture-thread", "selected-model"]])
+        self.assertEqual(len(self.calls("turn/start")), 1)
+        self.assertEqual(source.read_bytes(), old_bytes)
+        self.stop()
+        self.start("active-writer")
+        after = self.rpc("snapshot")
+        self.assertNotEqual(after["pi_session"], session)
+        self.assertEqual(after["messages"], before["messages"])
+        new = json.loads(source.with_name(f"codex-{after['pi_session']}.json").read_text())
+        self.assertEqual(new["session"], "fixture-fork")
+        self.assertEqual(new["tool_schema"], json.loads(old_bytes)["tool_schema"])
+        self.rpc("resume_guidance", id="blocked")
+        until(lambda: self.rpc("snapshot")["main_status"] == "idle", "fork reply", 8)
+        self.assertEqual(self.calls("thread/resume")[-1], ["fixture-fork", "selected-model"])
+        self.assertEqual(self.calls("turn/start"), [["fixture-thread", "selected-model"],
+                                                   ["fixture-fork", "selected-model"]])
+        self.assertEqual((self.home / "last-prompt").read_text(), "retry me")
+
+    def test_failed_fork_retains_source_and_unsent_text(self):
+        before = self.blocked_thread(model="selected-model")
+        for mode in ("unsupported", "bad-permission", "bad-model", "bad-source"):
+            self.mode.write_text(mode)
+            with self.assertRaises(ValueError):
+                self.rpc("recover_session", session=before["pi_session"], fresh=False, fork=True)
+            after = self.rpc("snapshot")
+            for key in ("pi_session", "messages", "error", "main_status"):
+                self.assertEqual(after[key], before[key])
+        self.assertEqual(len(self.calls("thread/start")), 1)
+        self.assertEqual(len(self.calls("turn/start")), 1)
+        self.assertEqual(len(self.calls("thread/fork")), 4)
 
     def test_paused_follow_up_after_writer_conflict(self):
         self.start("complete")
