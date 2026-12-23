@@ -101,6 +101,10 @@ test("sidebar icons show a single hint and dismiss it on pointer exit", async ()
 test("dragging either divider can fold the panel and both can reopen", async () => {
   const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1200, height: 680 });
   await app.waitFor("id:left-divider");
+  for (const label of ["收起侧栏", "搜索工作区", "新建 Agent"]) {
+    const icon = app.layout(label)!;
+    expect(icon.y + icon.height / 2).toBe(21);
+  }
   await app.drag("id:left-divider", { x: -120, y: 0 });
   await app.waitFor("展开侧栏");
   await app.drag("id:left-divider", { x: 200, y: 0 });
