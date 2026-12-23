@@ -81,6 +81,8 @@ def peer(directory):
                 finish(rid, "收到。")
                 continue
             key = markers[-1]
+            if key == "continuity":
+                call_tool("task_checkpoint", {"note": "PR 123, CI pending"})
             if key == "delivery":
                 output = Path("交付说明.md")
                 output.write_text("来自独立后台任务")
@@ -190,6 +192,13 @@ def check(run):
     run.wait(lambda s: s["running_session_count"] == 0 and s["main_status"] == "idle" and
              any(t["id"] == tasks["first"] and "DONE_amended" in t["result"] for t in s["tasks"]), "final report")
 
+    dev = run.task("continuity", development_key="fixture/123")
+    run.wait(lambda s: bool(run.marks("continuity")), "development checkpoint via MCP")
+    assert run.rpc("task_read", id=dev)["development"]["checkpoint"] == "PR 123, CI pending"
+    run.release("continuity")
+    run.wait(lambda s: any(t["id"] == dev and t["status"] == "review" for t in s["tasks"]),
+             "requester receives development result")
+
     approval_id = run.task("approval", worktree=str(run.project))
     run.wait(lambda s: any(a["status"] == "pending" and a["task_id"] == approval_id
                            for a in s["approvals"]), "waiting for native approval")
@@ -208,6 +217,13 @@ def check(run):
     view = run.wait(lambda s: any(t["id"] == shared and t["status"] == "unknown" for t in s["tasks"]),
                     "interrupted task recovered")
     assert view["running_session_count"] == 0 and len(run.marks("shared")) == 1
+    assert run.rpc("task_read", id=dev)["development"]["checkpoint"] == "PR 123, CI pending"
+    try:
+        run.task("continuity", development_key="fixture/123")
+        raise AssertionError("repeated development task was dispatched")
+    except RuntimeError as err:
+        assert dev in str(err), err
+    assert len(run.marks("continuity")) == 1
     tid = run.task("fault")
     run.wait(lambda s: bool(run.marks("fault")), "independent checkout after crash")
     (run.home / "fault.disconnect").touch()

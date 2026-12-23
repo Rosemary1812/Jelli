@@ -19,11 +19,23 @@ pub(super) fn tasks(w: &Workspace, aid: &str) -> String {
     let mut lines = String::new();
     let mut left = MAX_TASK_CHARS - "\n…".chars().count();
     for task in w.tasks.iter().rev().filter(|t| {
-        (t.requester_id == aid || t.assignee_id == aid)
-            && !matches!(t.status.as_str(), "completed" | "cancelled" | "failed")
+        w.visible_task(t, aid)
+            && !matches!(t.status.as_str(), "completed" | "cancelled")
+            && (t.status != "failed" || w.development(t).is_some())
     }) {
         let title = prefix(&task.title, 120);
-        let line = format!("\n{} [{}] {title}", task.id, task.status);
+        let kind = if w.development(task).is_some() {
+            if task.id == aid {
+                "开发执行 · "
+            } else if task.requester_id == aid {
+                "开发跟进 · "
+            } else {
+                "开发受托 · "
+            }
+        } else {
+            ""
+        };
+        let line = format!("\n{} [{}] {kind}{title}", task.id, task.status);
         let chars = line.chars().count();
         if chars > left {
             lines.push_str("\n…");
