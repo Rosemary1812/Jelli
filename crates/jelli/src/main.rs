@@ -254,6 +254,7 @@ impl App {
                     | "agent_message_status"
                     | "task_start"
                     | "task_read"
+                    | "task_checkpoint"
                     | "task_continue"
                     | "task_review"
                     | "task_stop"
@@ -837,22 +838,16 @@ impl App {
                 self.wake_pending();
                 Ok(out)
             }
+            "task_checkpoint" => self.mutate(method, args, &aid, engine, |w| w.checkpoint(&aid, args)),
             "task_read" => {
-                let s = snapshot()?;
+                let db = self.db.lock().unwrap();
+                let s = db.state.view(&aid)?;
                 let tid = text(args, "id");
+                let record = |t: &Task| db.state.task_record(&aid, t, engine.is_some());
                 if tid.is_empty() {
-                    if engine.is_some() {
-                        Ok(json!(s.tasks.iter().map(ModelTask::from).collect::<Vec<_>>()))
-                    } else {
-                        Ok(json!(s.tasks))
-                    }
+                    Ok(Value::Array(s.tasks.iter().map(record).collect()))
                 } else {
-                    let found = s.tasks.iter().find(|t| t.id == tid).ok_or("事项不存在")?;
-                    if engine.is_some() {
-                        Ok(json!(ModelTask::from(found)))
-                    } else {
-                        Ok(json!(found))
-                    }
+                    Ok(record(s.tasks.iter().find(|t| t.id == tid).ok_or("事项不存在")?))
                 }
             }
             "event_rule_create" => {
