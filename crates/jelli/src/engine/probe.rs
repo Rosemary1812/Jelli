@@ -54,17 +54,37 @@ impl Peer {
         self.result(json!({"id":2,"method":"account/read","params":{"refreshToken":false}}))
     }
     fn codex_models(&mut self, list: bool, selected: &str) -> Result<Vec<Value>> {
-        // Catalog reads need no account round trip. Keep authentication on connection probes.
-        if !list {
-            let a = self.codex_account()?;
-            if a["account"].is_null() && a["requiresOpenaiAuth"] != false {
-                return Err("请先在终端运行 codex login，然后重新连接".into());
-            }
-            if selected.is_empty() {
-                return Ok(vec![]);
+        if list {
+            return Ok(self.codex_catalog(None)?.0);
+        }
+        // Both checks must be live, but neither depends on the other. Codex
+        // can return the first model page while account/read is still waiting.
+        self.send(json!({"id":2,"method":"account/read","params":{"refreshToken":false}}))?;
+        if !selected.is_empty() {
+            self.send(json!({"id":3,"method":"model/list","params":{"cursor":null}}))?;
+        }
+        let mut authenticated = false;
+        let mut page = None;
+        while !authenticated || (!selected.is_empty() && page.is_none()) {
+            let reply = self.receive()?.ok_or("已停止连接")?;
+            if reply.get("method").is_some() { continue; }
+            match reply["id"].as_u64() {
+                Some(2) => {
+                    if let Some(e) = reply.get("error") {
+                        return Err(text(e, "message").into());
+                    }
+                    let a = reply.get("result").ok_or("连接请求失败")?;
+                    if a["account"].is_null() && a["requiresOpenaiAuth"] != false {
+                        return Err("请先在终端运行 codex login，然后重新连接".into());
+                    }
+                    authenticated = true;
+                }
+                Some(3) if !selected.is_empty() => page = Some(reply),
+                _ => {}
             }
         }
-        Ok(self.codex_catalog()?.0)
+        if selected.is_empty() { return Ok(vec![]); }
+        Ok(self.codex_catalog(page)?.0)
     }
     pub(super) fn codex_default_model(&mut self) -> Result<Option<String>> {
         let response = self.response(json!({"id":"defaults","method":"config/read",
@@ -76,16 +96,18 @@ impl Peer {
         if !model.is_empty() {
             return Ok(Some(model.to_owned()));
         }
-        Ok(self.codex_catalog()?.1)
+        Ok(self.codex_catalog(None)?.1)
     }
-    fn codex_catalog(&mut self) -> Result<(Vec<Value>, Option<String>)> {
+    fn codex_catalog(&mut self, mut first: Option<Value>) -> Result<(Vec<Value>, Option<String>)> {
         let mut models = vec![];
         let mut default = None;
         let mut cursor = Value::Null;
         let mut seen = std::collections::HashSet::new();
         loop {
-            let v =
-                self.response(json!({"id":3,"method":"model/list","params":{"cursor":cursor}}))?;
+            let v = match first.take() {
+                Some(page) => page,
+                None => self.response(json!({"id":3,"method":"model/list","params":{"cursor":cursor}}))?,
+            };
             if v["error"]["code"] == -32601 {
                 break;
             }
@@ -317,14 +339,7 @@ pub(crate) fn prepare(settings: jelli::Settings) -> std::result::Result<(Value, 
                             break;
                         }
                         peer.deadline = Some(Instant::now() + Duration::from_secs(timeout(k, "probe")));
-                        let check = if k == "codex" {
-                            // Recheck login on the live server. Validate against
-                            // this very server's discovery, never a disk snapshot.
-                            peer.codex_models(false, "").and_then(|_| check_selection(&s, &rows))
-                        } else {
-                            peer.verify_native(&s)
-                        };
-                        (check, peer.lost)
+                        (peer.verify_native(&s), peer.lost)
                     }
                 };
                 if lost { break; }

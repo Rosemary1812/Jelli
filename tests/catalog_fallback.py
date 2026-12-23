@@ -11,6 +11,7 @@ from local_setup import custom, rejected, running, until
 
 
 def fixture(home):
+    waiting = None
     for line in sys.stdin:
         request = json.loads(line)
         method = request['method']
@@ -24,6 +25,12 @@ def fixture(home):
                 availableModels=[dict(modelId='x', name='X')], currentModelId='x'))
         elif method == 'session/set_model':
             reply['error'] = dict(code=-32601, message='set_model not supported')
+        elif method == 'account/read' and (home / 'pipeline').exists():
+            waiting = request['id']
+            continue
+        elif method == 'model/list' and (home / 'pipeline').exists():
+            item = 'x' if not (home / 'withdrawn').exists() else 'y'
+            reply['result'] = dict(data=[dict(model=item, displayName=item)])
         elif method == 'account/read':
             (home / 'checked').touch()
             reply['result'] = dict(account=dict(type='chatgpt'))
@@ -34,6 +41,9 @@ def fixture(home):
         else:
             raise AssertionError(method)
         print(json.dumps(reply), flush=True)
+        if waiting is not None:
+            print(json.dumps(dict(id=waiting, result=dict(account=dict(type='chatgpt')))), flush=True)
+            waiting = None
 
 
 def test_defaults():
@@ -65,6 +75,14 @@ def test_defaults():
             assert (home / 'checked').exists()
             assert rpc('snapshot')['settings']['kernel'] == 'codex'
             print('PASS Codex default checks the account despite a concurrent model list error')
+
+            (home / 'pipeline').touch()
+            assert rpc('engine_models', **codex)[0]['id'] == 'x'
+            assert rpc('switch_engine', **dict(codex, codex_model='x'))
+            (home / 'withdrawn').touch()
+            rejected(rpc, 'switch_engine', **dict(codex, codex_model='x'))
+            assert rpc('snapshot')['settings']['codex_model'] == 'x'
+            print('PASS out-of-order Codex replies and live model withdrawal')
 
 
 if __name__ == '__main__':
