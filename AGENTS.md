@@ -40,3 +40,7 @@ Avoid unnecessary secondary labels and descriptions, let the layout do the expla
 按改动选最短的真实用户路径。调整已有控件时同时验证原有交互，例如移动回复按钮后，点击它应进入聚焦视图，还能返回主对话。涉及持久化就重开验证，涉及真实内核就核对实际响应。视觉或动效修改保存同一场景的前后截图或 GIF，并打开文件检查画面。
 
 交付时写明测试的分支和提交、客户端和后台来源、所用数据目录、实际走通的操作，以及仍待验证的部分。
+
+## 标题
+
+Issue、提交和 PR 的标题先写英文，再写中文，用 ` / ` 分隔。例如 `Clarify paused message delivery and retry status / 暂停的消息只显示重发图标，无法判断是否送达`。
