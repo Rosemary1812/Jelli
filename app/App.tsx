@@ -1475,7 +1475,7 @@ function App(Jelli: typeof native = native) {
       </View>
       <View style={{ flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "space-between", gap: compact() ? 6 : 4, paddingTop: 4 }}>
         <SidebarIcon kind="settings" label={t("设置", "Settings")} onPress={() => { appSettings.open(); ui.record("state", "settings"); }} />
-        <SidebarIcon kind="github" label={t("打开 GitHub 仓库", "Open GitHub repository")} onPress={() => { void openUrl("https://github.com/Rosemary1812/Jelli").then(result => { if (!result.opened) { appSettings.error.set("无法打开 GitHub，请检查默认浏览器"); appSettings.open(); } }).catch(() => { appSettings.error.set("无法打开 GitHub，请检查默认浏览器"); appSettings.open(); }); }} />
+        <SidebarIcon kind="github" label={t("打开 GitHub 仓库", "Open GitHub repository")} onPress={() => { void openUrl("https://github.com/Rosemary1812/Jelli").then(result => { if (!result.opened) { appSettings.fail(t("无法打开 GitHub，请检查默认浏览器", "Could not open GitHub. Check your default browser.")); appSettings.open(); } }).catch(() => { appSettings.fail(t("无法打开 GitHub，请检查默认浏览器", "Could not open GitHub. Check your default browser.")); appSettings.open(); }); }} />
       </View>
     </View></If>
     <If when={!channel.active()} else={<Channel press={ui.press} channel={channel} width={width()} fontSize={appSettings.fontSize()} narrow={viewport().width < 640}
