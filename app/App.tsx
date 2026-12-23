@@ -447,6 +447,12 @@ function App(Jelli: typeof native = native) {
     if (!workspaceBlocked() && !searchOpen() && !reply() && !exchange()) startCreating();
   }, { when: "always" }));
   const threadOffset = createAnimatedValue(0);
+  // Keep the first row clear of the fade at the start of either scroll viewport.
+  const threadFade = 24;
+  const threadStyle = {
+    maskImage: `linear-gradient(transparent, #ffffff24 6px, #ffffffdb 18px, white ${threadFade}px)`,
+    transform: [{ translateY: threadOffset }],
+  };
   let sourceTop: number | undefined, followThreadEnd = true;
   const headerHeight = 96;
   const transcriptTop = signal(headerHeight);
@@ -956,7 +962,7 @@ function App(Jelli: typeof native = native) {
   function closePanel() { panel.set("closed"); mainInput?.focus(); }
   function animateThread(y: number) {
     if (sourceTop === undefined) return;
-    const distance = sourceTop - transcriptTop() - y - 7;
+    const distance = sourceTop - transcriptTop() - y - threadFade - 7;
     sourceTop = undefined;
     if (!reduceMotion()) {
       threadOffset.set(distance);
@@ -1473,7 +1479,7 @@ function App(Jelli: typeof native = native) {
     <If when={state()?.setup === "ready"}><Composer /></If>
     </View>
     <If when={reply()}><View style={{ position: "absolute", top: transcriptTop() - underlap(), bottom: 0, right: 0, left: 0, pointerEvents: "none",
-      backdropFilter: "blur(3px)", maskImage: "linear-gradient(white, white)" }} /></If>
+      backdropFilter: "blur(3px)", maskImage: "linear-gradient(transparent, white 24px)" }} /></If>
     <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: headerHeight, pointerEvents: "box-none", paddingTop: 8, alignItems: "center", justifyContent: "center" }}>
       <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, pointerEvents: "none",
         backgroundColor: c.paper, maskImage: "linear-gradient(white, #ffffff88 40%, transparent)" }} />
@@ -1521,7 +1527,7 @@ function App(Jelli: typeof native = native) {
         <If when={longThread()} else={
           <Scroll ref={ref => { replyList = ref; }} testID="reply-messages" onScroll={e => {
             followThreadEnd = e.contentSize.height - e.size.height - e.offset.y <= 1;
-          }} onLayout={e => animateThread(e.bounds.origin.y)} style={{ flexShrink: 1, transform: [{ translateY: threadOffset }] }}>
+          }} onLayout={e => animateThread(e.bounds.origin.y)} style={{ flexShrink: 1, ...threadStyle }} contentStyle={{ paddingTop: threadFade }}>
             <View onLayout={() => { if (followThreadEnd) replyList?.scrollToEnd({ animated: false }); }}>
               <Each of={threadRows()} key={m => m.id}>{m => <MessageRow message={m} thread />}</Each>
             </View>
@@ -1530,7 +1536,7 @@ function App(Jelli: typeof native = native) {
           <List ref={ref => { replyList = ref; }} testID="reply-messages" onLoadMoreAtStart={() => { void earlier.older(); }} each={threadRows()} keyExtractor={m => m.id}
             onScroll={e => { followThreadEnd = e.contentSize.height - e.size.height - e.offset.y <= 1; }}
             initialScrollAtEnd estimatedItemSize={100} maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 1 }}
-            onLayout={e => animateThread(e.bounds.origin.y)} style={{ flex: 1, transform: [{ translateY: threadOffset }] }}>
+            onLayout={e => animateThread(e.bounds.origin.y)} style={{ flex: 1, ...threadStyle }} contentStyle={{ paddingTop: threadFade }}>
             {m => <MessageRow message={m} thread />}
           </List>
         </If>
