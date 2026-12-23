@@ -979,10 +979,14 @@ impl App {
                 let input = required(args, "input_id")?;
                 self.edit(|w| {
                     let directory = w.uncertain_dirs.iter().find(|(dir, held)| {
-                        *held == &input && w.members.values().any(|m| (m.id == aid || m.owner_id == aid)
+                        held.contains(&input) && w.members.values().any(|m| (m.id == aid || m.owner_id == aid)
                             && fs::canonicalize(&m.settings.workspace).ok().as_ref() == Some(*dir))
                     }).map(|(dir, _)| dir.clone()).ok_or("核查记录与当前目录不匹配")?;
-                    w.uncertain_dirs.remove(&directory);
+                    let ids = w.uncertain_dirs.get_mut(&directory).unwrap();
+                    ids.retain(|id| id != &input);
+                    if ids.is_empty() {
+                        w.uncertain_dirs.remove(&directory);
+                    }
                     Ok(())
                 })?;
                 self.wake_pending();

@@ -77,8 +77,13 @@ test("workspace, settings and onboarding", async (t) => {
   await id(chat, "composer").fill("海边散步");
   await id(chat, "composer").press("Enter");
   await id(chat, "messages").getByText("海边散步", { exact: true }).waitFor();
+  assert.equal(await id(chat, "agent-海月水母").textContent(), "海月水母");
   await press(id(chat, "agent-鳐鱼"));
   await chat.getByLabel("给鳐鱼发消息").waitFor();
+  await id(chat, "composer").fill("再找一篇");
+  await id(chat, "composer").press("Enter");
+  await id(chat, "messages").getByText("再找一篇", { exact: true }).waitFor();
+  assert.equal(await id(chat, "agent-鳐鱼").textContent(), "鳐鱼两篇文章已经整理好。");
   await press(chat.getByLabel("收起侧栏"));
   await press(chat.getByLabel("展开侧栏"));
   await press(id(chat, "permission"));
