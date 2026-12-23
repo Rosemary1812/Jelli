@@ -42,11 +42,11 @@ const color = {
 };
 const row: ViewStyle = { flexDirection: "row", alignItems: "center", gap: 10 };
 
-function Command(p: { id: string; closesPanel?: boolean; label: string; title?: string; disabled?: boolean; primary?: boolean; link?: boolean; press: () => void }) {
+function Command(p: { id: string; closesPanel?: boolean; label: string; title?: string; disabled?: boolean; primary?: boolean; link?: boolean; inset?: boolean; press: () => void }) {
   return <Button testID={p.id} accessibilityLabel={p.label} disabled={p.disabled} onPress={p.press}
     tooltip={p.closesPanel ? <ActionTip label={p.label} shortcut={keys.close} onEscape={p.press} /> : undefined}
     hoverStyle={{ backgroundColor: p.primary ? c.accentHover : color.selected }} focusVisibleStyle={{ borderWidth: 2, borderColor: color.link }}
-    style={{ alignItems: "center", justifyContent: "center", minHeight: 34, paddingHorizontal: p.link ? 0 : 14,
+    style={{ alignItems: "center", justifyContent: "center", minHeight: 34, paddingHorizontal: p.inset ? 8 : p.link ? 0 : 14,
       borderRadius: 17, backgroundColor: p.primary ? c.muted : "transparent", opacity: p.disabled ? 0.5 : 1 }}>
     <Text style={{ fontSize: 13, fontWeight: "500", color: p.primary ? c.onAccent : p.link ? color.muted : color.ink }}>{p.title ?? p.label}</Text>
   </Button>;
@@ -215,7 +215,7 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
       </View>
     </If>
     <View style={{ ...row, flexWrap: "wrap", justifyContent: "flex-end" }}>
-      <View style={{ flex: 1, alignItems: "flex-start" }}><Command id="engine-manage" label={t("管理本机引擎", "Manage engines")} title={t("管理本机引擎 ↗", "Manage engines ↗")} link disabled={saving()} press={manage} /></View>
+      <View style={{ flex: 1, alignItems: "flex-start" }}><Command id="engine-manage" label={t("管理本机引擎", "Manage engines")} title={t("管理本机引擎 ↗", "Manage engines ↗")} link inset disabled={saving()} press={manage} /></View>
       <Command id="engine-cancel" label={t("取消", "Cancel")} disabled={saving()} press={dismiss} />
       <Command id="engine-apply" label={saving() ? t("正在验证引擎连接…", "Checking connection…") : draft().kernel === original.kernel ? t("验证并保存", "Check and save") : t(`切换到 ${engineName(draft())}`, `Switch to ${engineName(draft())}`)} primary disabled={saving() || disabledDraft() || modelUnavailable()} press={() => { void apply(); }} />
     </View>
