@@ -18,6 +18,8 @@ import { exchangeTimeline, groupExchanges, peerOf } from "./exchange-groups";
 import { Exchange, ExchangeLink, type ExchangeTarget } from "./Exchange";
 import { usesOpenAi } from "./engine-labels";
 import { sessionProblem } from "./session-problem";
+import { createMessageArrivals } from "./message-arrivals";
+import { createMessageMotion } from "./MessageMotion";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
 import { Storage, Canvas, Path2D, mount, batch, cleanup, openUrl, createAnimatedValue, Easing, lifecycle, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
@@ -194,8 +196,7 @@ function App(Jelli: typeof native = native) {
   const pauseIdleAvatar = computed(() => lifecycle() !== "active");
   const avatarActivity = computed(() => avatarState(state(), sending(), Boolean(connectionError())));
   let list: ListRef | undefined, replyList: ScrollRef | ListRef | undefined, mainInput: InputRef | undefined, replyInput: InputRef | undefined;
-  // A virtualized row mounted later while browsing history should appear at rest.
-  const arrivals = new Map<string, number>();
+  const arrivals = createMessageArrivals();
   const startupError = signal("");
   let mounted = true, started = false, starting = false;
   const developer = createDeveloperTools(state, simulated ? undefined : App);
@@ -339,16 +340,7 @@ function App(Jelli: typeof native = native) {
         agentId.set(next.selectedAgentId); draft.set(Jelli.draft(next.selectedAgentId));
       }
       if (older || next.sequence !== previous?.sequence || next.selectedAgentId !== previous?.selectedAgentId || next.runningSessionCount !== previous?.runningSessionCount) {
-        if (older || previous?.selectedAgentId !== next.selectedAgentId || reduceMotion()) arrivals.clear();
-        else if (previous.messages !== next.messages) {
-          // The next update may arrive before the preceding send has mounted.
-          const now = Date.now();
-          for (const [id, expires] of arrivals) if (expires <= now) arrivals.delete(id);
-          const existing = new Set(previous.messages.map(m => m.id));
-          for (const m of next.messages) {
-            if (!existing.has(m.id) && (!m.replyTo || m.replyTo === reply()?.id)) arrivals.set(m.id, now + 350);
-          }
-        }
+        arrivals.update(previous, next, { older, reducedMotion: reduceMotion(), replyTo: reply()?.id });
         state.set(next);
         ui.applied("snapshot");
       }
@@ -1009,8 +1001,15 @@ function App(Jelli: typeof native = native) {
       if (polling) await polling;
       await refresh();
       if (agentId() !== aid || (inReply ? reply()?.id !== key : reply())) return;
-      if (inReply) { replyList?.scrollToEnd({ animated: !reduceMotion() }); replyInput?.focus(); }
-      else { list?.scrollToEnd({ animated: !reduceMotion() }); mainInput?.focus(); }
+      // The list already follows appends near its end. Only scroll explicitly
+      // when sending from history, so the arrival has a single moving anchor.
+      if (inReply) {
+        if (!followThreadEnd) replyList?.scrollToEnd({ animated: !reduceMotion() });
+        replyInput?.focus();
+      } else {
+        if (positions.has(aid)) list?.scrollToEnd({ animated: !reduceMotion() });
+        mainInput?.focus();
+      }
     } catch (e) { ui.record("failed", "send"); notice.set(String(e)); } finally { complete(false); sending.set(false); }
   }
   async function attach(inReply: boolean, load: () => Promise<string>) {
@@ -1171,11 +1170,7 @@ function App(Jelli: typeof native = native) {
       try { await Jelli.previewMedia(path); } catch (e) { previewError.set(String(e)); }
       finally { previewingFile.set(false); }
     }
-    const expires = arrivals.get(p.message().id);
-    arrivals.delete(p.message().id);
-    const lift = expires && expires > Date.now() && !reduceMotion() ? createAnimatedValue(user() ? 18 : 9) : undefined;
-    const fade = user() ? lift?.interpolate({ inputRange: [0, 18], outputRange: [1, 0.45] }) : undefined;
-    let started = false;
+    const motion = createMessageMotion(user(), (Boolean(p.thread) || !p.message().replyTo) && arrivals.take(p.message().id));
     const confirmingResend = signal("");
     const retryPending = () => retrying()?.agent === agentId() && retrying()?.id === p.message().id;
     const replyCount = () => t(`${count()} 条回复`, count() === 1 ? "1 reply" : `${count()} replies`);
@@ -1192,7 +1187,7 @@ function App(Jelli: typeof native = native) {
         <MessageStatus message={p.message} />
       </View>;
     }
-    return <View testID={`message-${p.message().id}`} style={{ width: "100%", maxWidth: width(), alignSelf: "center", backgroundColor: highlightedMessage() === p.message().id ? c.card : "transparent", paddingHorizontal: narrowTable() ? 8 : 20, paddingVertical: 7, alignItems: user() ? "flex-end" : "flex-start" }}>
+    return <View testID={`message-${p.message().id}`} onLayout={motion.start} style={{ ...motion.style, width: "100%", maxWidth: width(), alignSelf: "center", backgroundColor: highlightedMessage() === p.message().id ? c.card : "transparent", paddingHorizontal: narrowTable() ? 8 : 20, paddingVertical: 7, alignItems: user() ? "flex-end" : "flex-start" }}>
       <If when={source()}><View style={{ alignSelf: source()?.role === "user" ? "flex-end" : "flex-start", maxWidth: "88%" }}>
         <Button ref={ref => { anchor = ref; }} testID={`quote-${p.message().id}`} accessibilityLabel={t("查看引用对话", "View thread")} onPress={() => ui.press("reply", () => { void quote(p.message(), anchor); })}
           style={{ borderWidth: 1, borderColor: c.line, borderRadius: 15, paddingHorizontal: 12, paddingVertical: 5 }} focusVisibleStyle={{ borderColor: c.accent }}>
@@ -1206,12 +1201,7 @@ function App(Jelli: typeof native = native) {
       <If when={p.message().text}><View onMouseEnter={() => hovered.set(true)} onMouseLeave={() => hovered.set(false)} style={{ ...row, width: "100%", flexWrap: narrowTable() ? "wrap" : "nowrap", justifyContent: user() ? "flex-end" : "flex-start", gap: 8 }}>
       <If when={user() && p.message().status === "paused"}><PausedResend message={p.message} /></If>
       <If when={user() && showStatus()}><FailureControls /></If>
-      <View ref={ref => { if (!source()) anchor = ref; }} onLayout={() => {
-        if (!lift || started) return;
-        started = true;
-        if (reduceMotion()) lift.set(0);
-        else lift.timing(0, { duration: 220, easing: Easing.out(Easing.cubic) });
-      }} style={{ opacity: fade, transform: lift ? [{ translateY: lift }] : undefined, ...bubbleStyle(user()), ...(narrowTable() ? { maxWidth: "100%", paddingHorizontal: 10 } : {}) }}>
+      <View ref={ref => { if (!source()) anchor = ref; }} style={{ ...bubbleStyle(user()), ...(narrowTable() ? { maxWidth: "100%", paddingHorizontal: 10 } : {}) }}>
         <BubbleBody user={user()} text={p.message().text} streaming={p.message().status === "streaming"} size={appSettings.fontSize()} />
       </View>
       <If when={!user() && showStatus()}><MessageStatus message={p.message} /></If>
