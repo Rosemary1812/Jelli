@@ -73,7 +73,10 @@ def peer(home):
             if mode == "models":
                 record(home, [method, v["params"].get("threadId"), v["params"].get("model")])
             recovery.send(id=v["id"], result={"sandbox": {"type": "readOnly"},
-                "approvalPolicy": "on-request", "thread": {"id": "thread"}})
+                "approvalPolicy": "on-request", "model": v["params"].get("model"), "thread": {"id": "thread"}})
+        elif method == "thread/unsubscribe":
+            recovery.send(id=v["id"], result={"status": "unsubscribed"})
+            recovery.send(method="thread/closed", params={"threadId": v["params"]["threadId"]})
         elif method == "turn/start":
             recovery.send(id=v["id"], result={"turn": {"id": "turn"}})
             if mode == "midstream":
