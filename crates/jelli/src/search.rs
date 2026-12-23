@@ -16,7 +16,7 @@ impl Workspace {
         let mut hits = Vec::new();
         for member in self.members.values().filter(|m| m.owner_id.is_empty()) {
             let a = member.summary();
-            let matched = [&a.name, &a.activity, &a.last_message]
+            let matched = [&a.name, &a.last_message]
                 .into_iter()
                 .find_map(|s| excerpt(s, &query));
             if let Some(context) = matched {
@@ -128,11 +128,15 @@ mod tests {
             let member = workspace.members.get_mut(id).unwrap();
             member.messages.push(Message {
                 id: "original".into(),
+                role: "user".into(),
+                status: "sent".into(),
                 text: "上周的航班".into(),
                 ..Default::default()
             });
             member.messages.push(Message {
                 id: "reply".into(),
+                role: "assistant".into(),
+                status: "sent".into(),
                 text: "需要修改日期".into(),
                 reply_to: "original".into(),
                 content: vec![Presentation {
@@ -146,11 +150,10 @@ mod tests {
                 ..Default::default()
             });
         }
-        workspace.members.get_mut(&worker).unwrap().activity = "正在整理相册".into();
-        let active = workspace.search("相册");
-        assert_eq!(active.len(), 1);
-        assert_eq!(active[0].agent_id, worker);
-        assert_eq!(active[0].kind, "agent");
+        workspace.members.get_mut(&worker).unwrap().activity = "正在调用 github.create_issue".into();
+        assert!(workspace.search("github.create_issue").is_empty());
+        assert_eq!(workspace.search("阿青")[0].agent_id, worker);
+        assert!(workspace.search("修改日期").iter().any(|h| h.kind == "agent" && h.agent_id == worker));
         let old = workspace.search("航班");
         assert_eq!(old.len(), 2);
         assert!(

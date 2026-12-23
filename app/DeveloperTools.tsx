@@ -113,7 +113,7 @@ function Tools(p: { render: RenderClient; snapshot: () => Snapshot | null; event
   const windowId = "developer-simulation";
   function simulate(scene: string) {
     session.set([{ id: ++sequence, scene }]);
-    Window.open(() => <View style={{ flex: 1 }}>
+    Window.open(() => <View testID="developer-simulation-content" style={{ flex: 1 }}>
       <Each of={session()} key={s => s.id}>{s => <Simulation scene={s().scene} render={p.render} />}</Each>
     </View>, {
       id: windowId, title: t("水母 · 模拟数据", "Jelli · Simulated data"), defaultSize: { width: 1000, height: 780 }, closeOnPress: true,

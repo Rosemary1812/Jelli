@@ -1,4 +1,5 @@
 import { Text, View } from "nsh";
+import { t } from "./i18n";
 import { Button, Input, Select, Switch } from "nsh/base";
 import { ActionTip, keys } from "./Shortcuts";
 import { c, dark, row } from "./palette";
@@ -16,7 +17,7 @@ export function SettingChoice(p: {
       itemStyle={{ paddingHorizontal: 10, paddingVertical: 7, color: c.text, fontSize: 13 }}
       trigger={<View style={{ ...row, width: 148, height: 32, paddingHorizontal: 10, borderRadius: 7,
         borderWidth: 1, borderColor: dark() ? "#575757" : "#d4d4d8", opacity: p.disabled ? 0.55 : 1 }}>
-        <Text style={{ flex: 1, fontSize: 13, color: c.text }}>{p.items.find(item => item.value === p.value)?.title}</Text>
+        <Text style={{ flex: 1, fontSize: 13, color: c.text }}>{p.items.find(item => item.value === p.value)?.title ?? t("未读取", "Not loaded")}</Text>
         <Text style={{ color: c.muted, fontSize: 14 }}>⌄</Text>
       </View>} />
   </View>;

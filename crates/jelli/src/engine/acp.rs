@@ -45,13 +45,17 @@ fn should_send_system(
 }
 pub(super) struct Acp<'a> {
     resumable: bool,
-    peer: &'a mut Peer,
+    pub(super) peer: &'a mut Peer,
     seq: u64,
     auth: Value,
     session: String,
     full: bool,
     kernel: String,
     tools: HashMap<String, Value>,
+}
+pub(super) fn default_model(info: &Value) -> &str {
+    model_option(info).map(|o| field(o, "currentValue"))
+        .unwrap_or_else(|| field(&info["models"], "currentModelId"))
 }
 pub(super) fn choices(o: &Value) -> Vec<&Value> {
     items(&o["options"])
@@ -232,7 +236,10 @@ impl<'a> Acp<'a> {
         Ok(v["agentCapabilities"].clone())
     }
     pub fn open(&mut self, method: &str, servers: Value, session: &str) -> Result<Value> {
-        let mut cfg = json!({"cwd":env::current_dir()?,"mcpServers":servers});
+        self.open_in(method, servers, session, &env::current_dir()?)
+    }
+    pub(super) fn open_in(&mut self, method: &str, servers: Value, session: &str, cwd: &Path) -> Result<Value> {
+        let mut cfg = json!({"cwd":cwd,"mcpServers":servers});
         if method != "session/new" {
             cfg["sessionId"] = json!(session)
         }
@@ -248,18 +255,26 @@ impl<'a> Acp<'a> {
         if model.is_empty() {
             return Ok(());
         }
-        if let Some(o) = model_option(info) {
+        let reply = if let Some(o) = model_option(info) {
             self.request(
                 "session/set_config_option",
                 json!({"sessionId":self.session,"configId":o["id"],"value":model}),
-            )?;
+            )?
         } else if info["models"].is_object() {
             self.request(
                 "session/set_model",
                 json!({"sessionId":self.session,"modelId":model}),
-            )?;
+            )?
         } else {
             return Err("此会话未提供模型选择，请清空模型 ID 使用 CLI 默认值".into());
+        };
+        // Legacy set_model returns an empty acknowledgement. A peer that
+        // explicitly reports a different selection must not receive the prompt.
+        let actual = model_option(&reply).and_then(|o| o["currentValue"].as_str())
+            .or_else(|| reply["models"]["currentModelId"].as_str())
+            .or_else(|| reply["currentModelId"].as_str());
+        if actual.is_some_and(|selected| selected != model) {
+            return Err("ACP 未使用所选模型，本轮未发送".into());
         }
         Ok(())
     }
@@ -375,6 +390,14 @@ impl Turn {
             && (matches!(self.kernel.as_str(), "dsh" | "goose")
                 || self.kernel == "opencode" && self.mode == "full");
         let previous_session = field(&self.state, "session").to_owned();
+        let requested = jelli::env_var("JELLI_ACP_MODEL").unwrap_or_default();
+        // Legacy bindings did not record the selected model. Do not mistake
+        // the first ordinary send after upgrade for a switch from default.
+        let model_changed = !previous_session.is_empty()
+            && self.state["acp_model"].as_str().is_some_and(|old| old != requested);
+        if model_changed && (fresh || !acp.resumable) {
+            return Err("此 ACP 无法在原会话切换模型，本轮未发送。请恢复原模型".into());
+        }
         let previous_fingerprint = text(&self.state, "context_fingerprint");
         let fingerprint = context_fingerprint(context);
         let history = text(&self.state, "history");
@@ -402,12 +425,12 @@ impl Turn {
             return Err("原会话无法恢复，补充尚未发送。请核查执行记录后再继续".into());
         }
         let info = acp.open(method, json!([server]), &previous_session)?;
-        if self.require_resume
+        if method != "session/new"
             && info
                 .get("sessionId")
                 .is_some_and(|actual| actual != previous_session.as_str())
         {
-            return Err("恢复的会话不匹配，补充尚未发送".into());
+            return Err("恢复的会话不匹配，本轮未发送".into());
         }
         let session = acp.session.clone();
         let send_system = tools::is_channel() || should_send_system(
@@ -417,15 +440,31 @@ impl Turn {
             &previous_fingerprint,
             &fingerprint,
         );
-        self.save(
-            &session,
-            json!({
-                "history": history,
-                "permission_mode": self.mode,
-                "context_fingerprint": if send_system { "" } else { previous_fingerprint.as_str() }
-            }),
-        )?;
-        acp.model(&info, &jelli::env_var("JELLI_ACP_MODEL").unwrap_or_default())?;
+        // Omitting set_model on a loaded session would retain the last override.
+        // Remember the default reported before the first override instead.
+        let default_model = if method == "session/new" {
+            default_model(&info).to_owned()
+        } else {
+            text(&self.state, "default_model")
+        };
+        let model = if model_changed && requested.is_empty() {
+            if default_model.is_empty() {
+                return Err("此 ACP 未提供会话默认模型，请明确选择模型。本轮未发送".into());
+            }
+            &default_model
+        } else {
+            &requested
+        };
+        acp.model(&info, model)?;
+        let mut saved = json!({
+            "history": history,
+            "permission_mode": self.mode,
+            "context_fingerprint": if send_system { "" } else { previous_fingerprint.as_str() },
+            "acp_model": requested,
+            "default_model": default_model,
+            "resumable": acp.resumable
+        });
+        self.save(&session, saved.clone())?;
         acp.configure(&info, &self.mode, self.argv.iter().any(|s| s == "acp"))?;
         let prompt = if send_system {
             json!([{"type":"text","text":system},{"type":"text","text":message}])
@@ -447,14 +486,9 @@ impl Turn {
                 peer.cancelled = false;
                 let h = format!("{history}\n用户：{message}\n助手：{}", peer.body);
                 let start = h.char_indices().rev().nth(15999).map_or(0, |(i, _)| i);
-                self.save(
-                    &session,
-                    json!({
-                        "history": &h[start..],
-                        "permission_mode": self.mode,
-                        "context_fingerprint": fingerprint
-                    }),
-                )?;
+                saved["history"] = json!(&h[start..]);
+                saved["context_fingerprint"] = json!(fingerprint);
+                self.save(&session, saved)?;
             }
             reason => return Err(format!("ACP 回合未完成：{reason}").into()),
         }

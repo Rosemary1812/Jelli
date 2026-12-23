@@ -1,19 +1,19 @@
 mod acp;
 mod native;
 mod metadata;
-mod probe;
+pub(crate) mod probe;
 pub mod prompt;
 pub mod tools;
 use crate::{id, required, text};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     env, fs,
     io::{self, BufRead, BufReader, Write},
     os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
-    sync::mpsc,
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::{Mutex, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -114,8 +114,44 @@ impl ApprovalReplies {
     }
 }
 
+// The daemon exits without running thread destructors. Keep ownership of each
+// unreaped child here from spawn through cleanup, including during handshakes.
+// None closes admission permanently before the daemon exits.
+static PEERS: Mutex<Option<BTreeMap<u32, Child>>> = Mutex::new(Some(BTreeMap::new()));
+
+struct PeerProcess {
+    id: u32,
+    stdin: Option<ChildStdin>,
+}
+
+fn terminate_peer(mut child: Child) {
+    // process_group(0) makes the unreaped child's own PID its group ID.
+    unsafe {
+        libc::killpg(child.id() as i32, libc::SIGKILL);
+    }
+    let _ = child.wait();
+}
+
+pub(crate) fn shutdown_peers() {
+    let mut registry = PEERS.lock().unwrap();
+    if let Some(children) = registry.take() {
+        for child in children.into_values() {
+            terminate_peer(child);
+        }
+    }
+}
+
+impl Drop for PeerProcess {
+    fn drop(&mut self) {
+        let mut peers = PEERS.lock().unwrap();
+        if let Some(child) = peers.as_mut().and_then(|peers| peers.remove(&self.id)) {
+            terminate_peer(child);
+        }
+    }
+}
+
 struct Peer {
-    child: Child,
+    child: PeerProcess,
     events: mpsc::Receiver<Event>,
     tx: mpsc::Sender<Event>,
     deadline: Option<Instant>,
@@ -126,14 +162,6 @@ struct Peer {
     last_message: String,
     completed: std::collections::HashSet<String>,
     approvals: HashMap<String, ApprovalReplies>,
-}
-impl Drop for Peer {
-    fn drop(&mut self) {
-        unsafe {
-            libc::killpg(self.child.id() as i32, libc::SIGKILL);
-        }
-        let _ = self.child.wait();
-    }
 }
 impl Peer {
     fn start(
@@ -152,9 +180,16 @@ impl Peer {
             cmd.stderr(Stdio::null());
         }
         setup(&mut cmd)?;
-        let mut child = cmd.spawn()?;
+        let (child, output) = {
+            let mut registry = PEERS.lock().unwrap();
+            let peers = registry.as_mut().ok_or("后台正在退出")?;
+            let mut child = cmd.spawn()?;
+            let output = child.stdout.take().unwrap();
+            let process = PeerProcess { id: child.id(), stdin: child.stdin.take() };
+            peers.insert(process.id, child);
+            (process, output)
+        };
         let (tx, events) = mpsc::channel();
-        let output = child.stdout.take().unwrap();
         let sender = tx.clone();
         thread::spawn(move || {
             for packet in
@@ -309,6 +344,17 @@ impl Turn {
         let mut temp = tempfile::NamedTempFile::new_in(self.path.parent().unwrap())?;
         serde_json::to_writer(&mut temp, &data)?;
         temp.persist(&self.path)?;
+        if self.state["session"] != session {
+            let reason = if self.state["session"].is_null() {
+                "initial_binding"
+            } else if self.kernel == "codex" && self.state["tool_schema"] != data["tool_schema"] {
+                "tool_schema_changed"
+            } else {
+                "adapter_rebound"
+            };
+            emit(json!({"type":"session_binding","reason":reason,
+                "previous":self.state["session"],"current":session}));
+        }
         self.state = data;
         Ok(())
     }

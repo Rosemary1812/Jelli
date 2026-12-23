@@ -30,70 +30,103 @@ const sendModes = [{ value: "steer", label: () => t("立即引导", "Steer") }, 
 type SendMode = typeof sendModes[number]["value"];
 const sizes = [{ value: 14, label: () => t("小", "Small") }, { value: 16, label: () => t("标准", "Default") }, { value: 19, label: () => t("大", "Large") }] as const;
 
-export function createGlobalSettings(simulated = false) {
+export function createGlobalSettings(simulated = false, storage: Pick<typeof Storage, "getItem" | "setItem"> = Storage) {
   const section = signal<Section | null>(null), error = signal("");
   const appearance = signal<Appearance>("system"), fontSize = signal<number>(16);
   const changingAppearance = signal(false), changingSize = signal(false);
   const sendMode = signal<SendMode>("steer"), changingMode = signal(false);
   const changingLanguage = signal(false);
-  const languageReady = simulated ? Promise.resolve() : Storage.getItem("uiLanguage").then(value => {
-    if (value === "en" || value === "zh-CN" || value === "system") language.set(value);
-  }).catch(() => error.set(t("无法读取界面语言", "Could not load language")));
-  const modeReady = Storage.getItem("chatSendMode").then(value => {
-    if (value === "queue") sendMode.set(value);
-  }).catch(() => error.set(t("无法读取发送方式", "Could not load send mode")));
+  const knownLanguage = signal(simulated), knownMode = signal(false), knownAppearance = signal(false), knownSize = signal(false);
+  type Failure = { key: string; message: string; action?: () => void | Promise<void> };
+  let failures: Failure[] = [];
+  function showNext() { error.set(failures[0]?.message ?? ""); }
+  function fail(message: string, action?: () => void | Promise<void>, key = message) {
+    const index = failures.findIndex(item => item.key === key);
+    const failure = { key, message, action };
+    if (index < 0) failures.push(failure); else failures[index] = failure;
+    showNext();
+  }
+  function resolve(key: string) { failures = failures.filter(item => item.key !== key); showNext(); }
+  function clearError() { if (failures[0]?.message === error()) failures.shift(); showNext(); }
+  const retrying = signal(false);
+  async function retry() {
+    const current = failures[0];
+    if (retrying() || !current?.action || current.message !== error()) return;
+    retrying.set(true);
+    try { await current.action(); } finally { retrying.set(false); }
+  }
+  const canRetry = () => Boolean(!retrying() && failures[0]?.action && failures[0]?.message === error());
+  const revision = { language: 0, mode: 0, appearance: 0, size: 0 };
+  const reads = { language: 0, mode: 0, appearance: 0, size: 0 };
+  async function readLanguage() {
+    if (simulated) return;
+    const version = revision.language, request = ++reads.language;
+    try { const value = await storage.getItem("uiLanguage"); if (version !== revision.language || request !== reads.language) return; if (value === "en" || value === "zh-CN" || value === "system") language.set(value); knownLanguage.set(true); resolve("language"); }
+    catch { if (version === revision.language && request === reads.language) { knownLanguage.set(false); fail(t("无法读取界面语言", "Could not load language"), readLanguage, "language"); } }
+  }
+  async function readMode() {
+    const version = revision.mode, request = ++reads.mode;
+    try { const value = await storage.getItem("chatSendMode"); if (version !== revision.mode || request !== reads.mode) return; sendMode.set(value === "queue" ? "queue" : "steer"); knownMode.set(true); resolve("mode"); }
+    catch { if (version === revision.mode && request === reads.mode) { knownMode.set(false); fail(t("无法读取发送方式", "Could not load send mode"), readMode, "mode"); } }
+  }
+  async function readAppearance() {
+    const version = revision.appearance, request = ++reads.appearance;
+    try { const value = await storage.getItem("appearance"); if (version !== revision.appearance || request !== reads.appearance) return; const next = value === "light" || value === "dark" ? value : "system"; appearance.set(next); if (!simulated) setColorScheme(next); knownAppearance.set(true); resolve("appearance"); }
+    catch { if (version === revision.appearance && request === reads.appearance) { knownAppearance.set(false); fail(t("无法读取外观设置", "Could not load appearance"), readAppearance, "appearance"); } }
+  }
+  async function readSize() {
+    const version = revision.size, request = ++reads.size;
+    try { const value = await storage.getItem("chatFontSize"); if (version !== revision.size || request !== reads.size) return; const saved = sizes.find(size => String(size.value) === value); if (saved) fontSize.set(saved.value); knownSize.set(true); resolve("size"); }
+    catch { if (version === revision.size && request === reads.size) { knownSize.set(false); fail(t("无法读取聊天字号", "Could not load text size"), readSize, "size"); } }
+  }
   const initialEngine = signal("");
   let returnTo: (() => void) | undefined;
-  let appearanceTouched = false, sizeTouched = false;
-  void Storage.getItem("appearance").then(value => {
-    if (!appearanceTouched && (value === "system" || value === "light" || value === "dark")) {
-      appearance.set(value); if (!simulated) setColorScheme(value);
-    }
-  }).catch(() => error.set(t("无法读取外观设置", "Could not load appearance")));
-  void Storage.getItem("chatFontSize").then(value => {
-    const saved = sizes.find(size => String(size.value) === value);
-    if (!sizeTouched && saved) fontSize.set(saved.value);
-  }).catch(() => error.set(t("无法读取聊天字号", "Could not load text size")));
+  const languageReady = readLanguage();
+  const modeReady = readMode();
+  void readAppearance();
+  void readSize();
   return {
     initialEngine, section, error, appearance, fontSize, changingAppearance, changingSize,
     sendMode, changingMode, modeReady,
-    changingLanguage,
+    changingLanguage, knownLanguage, knownMode, knownAppearance, knownSize, canRetry, retry, clearError, fail, resolve,
     async chooseLanguage(value: Language) {
       if (changingLanguage()) return;
-      if (simulated) { error.set(t("请在主窗口切换界面语言。", "Change language in the main window.")); return; }
+      if (simulated) { fail(t("请在主窗口切换界面语言。", "Change language in the main window.")); return; }
       changingLanguage.set(true);
       await languageReady;
-      error.set("");
+      revision.language++;
       try {
-        await Storage.setItem("uiLanguage", value);
-        language.set(value);
-      } catch { error.set(t("无法保存界面语言，请重试", "Could not save language. Try again.")); }
+        await storage.setItem("uiLanguage", value);
+         language.set(value); knownLanguage.set(true); resolve("language");
+      } catch { fail(t("无法保存界面语言，请重试", "Could not save language. Try again."), () => this.chooseLanguage(value), "language"); }
       finally { changingLanguage.set(false); }
     },
     async chooseMode(value: SendMode) {
       if (changingMode()) return;
       changingMode.set(true);
       await modeReady;
-      error.set("");
-      try { if (!simulated) await Storage.setItem("chatSendMode", value); sendMode.set(value); }
-      catch { error.set(t("无法保存发送方式，请重试", "Could not save send mode. Try again.")); }
+      revision.mode++;
+      try { if (!simulated) await storage.setItem("chatSendMode", value); sendMode.set(value); knownMode.set(true); resolve("mode"); }
+      catch { fail(t("无法保存发送方式，请重试", "Could not save send mode. Try again."), () => this.chooseMode(value), "mode"); }
       finally { changingMode.set(false); }
     },
     open(target: Section = "general", onReturn?: () => void, engine = "") { initialEngine.set(engine); returnTo = onReturn; section.set(target); },
     close() { if (!section()) return; section.set(null); const back = returnTo; returnTo = undefined; back?.(); },
     async chooseAppearance(value: Appearance) {
       if (changingAppearance()) return;
-      if (simulated) { error.set(t("外观由主窗口控制，请在主窗口切换。", "Change appearance in the main window.")); return; }
-      appearanceTouched = true; changingAppearance.set(true); error.set("");
-      try { await Storage.setItem("appearance", value); appearance.set(value); setColorScheme(value); }
-      catch { error.set(t("无法保存外观设置，请重试", "Could not save appearance. Try again.")); }
+      if (simulated) { fail(t("外观由主窗口控制，请在主窗口切换。", "Change appearance in the main window.")); return; }
+      changingAppearance.set(true);
+      revision.appearance++;
+      try { await storage.setItem("appearance", value); appearance.set(value); setColorScheme(value); knownAppearance.set(true); resolve("appearance"); }
+      catch { fail(t("无法保存外观设置，请重试", "Could not save appearance. Try again."), () => this.chooseAppearance(value), "appearance"); }
       finally { changingAppearance.set(false); }
     },
     async chooseSize(value: number) {
       if (changingSize()) return;
-      sizeTouched = true; changingSize.set(true); error.set("");
-      try { if (!simulated) await Storage.setItem("chatFontSize", String(value)); fontSize.set(value); }
-      catch { error.set(t("无法保存聊天字号，请重试", "Could not save text size. Try again.")); }
+      changingSize.set(true);
+      revision.size++;
+      try { if (!simulated) await storage.setItem("chatFontSize", String(value)); fontSize.set(value); knownSize.set(true); resolve("size"); }
+      catch { fail(t("无法保存聊天字号，请重试", "Could not save text size. Try again."), () => this.chooseSize(value), "size"); }
       finally { changingSize.set(false); }
     },
   };
@@ -105,18 +138,16 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
   async function choosePermission(mode: string) {
     if (savingPermission() || mode === p.defaultAgentPermission) return;
     savingPermission.set(true);
-    s.error.set("");
-    try { await p.setDefaultAgentPermission(mode); }
-    catch (error) { s.error.set(String(error)); }
+    try { await p.setDefaultAgentPermission(mode); s.resolve("permission"); }
+    catch (error) { s.fail(String(error), () => choosePermission(mode), "permission"); }
     finally { savingPermission.set(false); }
   }
   const savingChannel = signal(false);
   async function toggleChannel(enabled: boolean) {
     if (savingChannel()) return;
     savingChannel.set(true);
-    s.error.set("");
-    try { await p.setChannelEnabled(enabled); }
-    catch (error) { s.error.set(String(error)); }
+    try { await p.setChannelEnabled(enabled); s.resolve("channel"); }
+    catch (error) { s.fail(String(error), () => toggleChannel(enabled), "channel"); }
     finally { savingChannel.set(false); }
   }
   const width = () => Math.min(880, p.viewport.width - 24);
@@ -152,25 +183,24 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
         <SettingButton label={t("关闭应用设置", "Close settings")} text="×" closesPanel onPress={() => p.press("settings", s.close)} />
       </View></If>
       <View style={{ flex: 1, gap: 10, paddingHorizontal: compact() ? 10 : 32, paddingVertical: 16 }}>
-        <If when={s.error()}><Note error text={localizeError(s.error())} /></If>
         <If when={s.section() === "engines"}><LocalEngines close={() => p.press("settings", s.close)} initialEngine={s.initialEngine()} client={p.client} /></If>
         <If when={s.section() === "general"}><Scroll style={{ flex: 1 }} contentStyle={{ gap: 10 }}>
           <Text style={heading()}>{t("界面", "Interface")}</Text>
           <View style={group()}>
-            <SettingChoice first id="language" label={t("界面语言", "Language")} value={language()} disabled={s.changingLanguage()}
+            <SettingChoice first id="language" label={t("界面语言", "Language")} value={s.knownLanguage() ? language() : ""} disabled={s.changingLanguage()}
               items={[{ value: "system", title: t("跟随系统", "System") }, { value: "zh-CN", title: "简体中文" }, { value: "en", title: "English" }]}
               change={value => p.press("settings", () => { void s.chooseLanguage(value as Language); })} />
-            <SettingChoice id="appearance" label={t("外观", "Appearance")} value={s.appearance()} disabled={s.changingAppearance()}
+            <SettingChoice id="appearance" label={t("外观", "Appearance")} value={s.knownAppearance() ? s.appearance() : ""} disabled={s.changingAppearance()}
               items={appearances.map(item => ({ value: item.value, title: item.label() }))}
               change={value => p.press("settings", () => { void s.chooseAppearance(value as Appearance); })} />
-            <SettingChoice id="chat-font" label={t("聊天字号", "Chat text size")} value={String(s.fontSize())} disabled={s.changingSize()}
+            <SettingChoice id="chat-font" label={t("聊天字号", "Chat text size")} value={s.knownSize() ? String(s.fontSize()) : ""} disabled={s.changingSize()}
               items={sizes.map(item => ({ value: String(item.value), title: item.label() }))}
               change={value => p.press("settings", () => { void s.chooseSize(Number(value)); })} />
-            <Text testID="font-preview" style={{ paddingHorizontal: 16, paddingBottom: 14, fontSize: s.fontSize(), lineHeight: s.fontSize() + 6, color: c.muted }}>{t("今天，想一起处理什么？", "What would you like to work on today?")}</Text>
+            <Text testID="font-preview" style={{ opacity: s.knownSize() ? 1 : 0.5, paddingHorizontal: 16, paddingBottom: 14, fontSize: s.fontSize(), lineHeight: s.fontSize() + 6, color: c.muted }}>{t("今天，想一起处理什么？", "What would you like to work on today?")}</Text>
           </View>
           <Text style={{ ...heading(), marginTop: 12 }}>{t("聊天", "Chat")}</Text>
           <View style={group()}>
-            <SettingChoice first id="chat-mode" label={t("Agent 工作时发送消息", "Messages sent while an agent is busy")} value={s.sendMode()} disabled={s.changingMode()}
+            <SettingChoice first id="chat-mode" label={t("Agent 工作时发送消息", "Messages sent while an agent is busy")} value={s.knownMode() ? s.sendMode() : ""} disabled={s.changingMode()}
               items={sendModes.map(item => ({ value: item.value, title: item.label() }))}
               change={value => p.press("settings", () => { void s.chooseMode(value as SendMode); })} />
             <SettingChoice id="default-permission" label={t("新建 Agent 的默认权限", "Default permissions for new agents")} value={p.defaultAgentPermission} disabled={savingPermission()}
@@ -199,6 +229,15 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
         <If when={s.section() === "about"}><About width={width() - (compact() ? 20 : 272)} height={height()} /></If>
         <If when={s.section() === "shortcuts"}><ShortcutList /></If>
       </View>
+    <If when={s.error()}><View testID="settings-error-toast" style={{ position: "absolute", top: s.section() === "engines" ? 12 : 54, width: Math.min(320, width() - (compact() ? 40 : 248)),
+      left: (width() - (compact() ? 0 : 208) - Math.min(320, width() - (compact() ? 40 : 248))) / 2,
+      ...row, gap: 12, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12,
+      backgroundColor: dark() ? "#373437" : "#ffffff", borderWidth: 1, borderColor: c.line,
+      boxShadow: "0 4px 18px rgba(0,0,0,0.16)" }}>
+      <Text style={{ flexShrink: 1, fontSize: 13, color: c.text }}>{localizeError(s.error())}</Text>
+      <If when={s.canRetry()}><SettingButton id="settings-error-retry" label={t("重试", "Retry")} onPress={s.retry} /></If>
+      <SettingButton id="settings-error-dismiss" label={t("关闭提示", "Dismiss")} text="×" onPress={s.clearError} />
+    </View></If>
     </View>
   </Dialog>;
 }

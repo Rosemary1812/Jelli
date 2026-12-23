@@ -76,6 +76,7 @@ impl Workspace {
             if self
                 .uncertain_dirs
                 .values()
+                .flatten()
                 .any(|id| m.messages.iter().any(|msg| msg.id == *id))
             {
                 blocked.push("请先在聊天中核查中断的执行".into());

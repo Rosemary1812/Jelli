@@ -26,6 +26,14 @@ def acp(home):
             result = {"protocolVersion": 1, "agentCapabilities": {"loadSession": not (home / "unsafe").exists()}}
         elif method in ("session/new", "session/load"):
             result = {"sessionId": "fixture", "modes": {"currentModeId": "ask", "availableModes": [{"id": "ask", "name": "Ask"}]}}
+            if (home / "models").exists():
+                result["models"] = {"currentModelId": "base", "availableModels": [{"modelId": "base"}, {"modelId": "other"}]}
+                runtime = bool(v["params"]["mcpServers"])
+                if runtime or (home / "received").exists():
+                    record(home, [method, v["params"].get("sessionId")])
+        elif method == "session/set_model":
+            if runtime:
+                record(home, [method, v["params"]["modelId"]])
         elif method == "session/prompt":
             prompt = v["id"]
             message = v["params"]["prompt"][-1]["text"]
@@ -58,9 +66,26 @@ def peer(home):
             recovery.send(id=v["id"], result={})
         elif method == "account/read":
             recovery.send(id=v["id"], result={"account": {"type": "apiKey"}})
+        elif method == "config/read":
+            record(home, [method])
+            config = {} if (home / "no-config-model").exists() else {"model": "configured"}
+            recovery.send(id=v["id"], result={"config": config})
+        elif method == "model/list":
+            if (home / "no-config-model").exists():
+                more = v["params"].get("cursor") == "more"
+                rows = [{"model": "catalog", "isDefault": True}] if more else [{"model": "reasoner"}]
+                recovery.send(id=v["id"], result={"data": rows, "nextCursor": None if more else "more"})
+                continue
+            recovery.send(id=v["id"], result={"data": [{"model": "reasoner",
+                "supportedReasoningEfforts": [{"reasoningEffort": "high"}]}]})
         elif method in ("thread/start", "thread/resume"):
+            if mode == "models":
+                record(home, [method, v["params"].get("threadId"), v["params"].get("model")])
             recovery.send(id=v["id"], result={"sandbox": {"type": "readOnly"},
-                "approvalPolicy": "on-request", "thread": {"id": "thread"}})
+                "approvalPolicy": "on-request", "model": v["params"].get("model"), "thread": {"id": "thread"}})
+        elif method == "thread/unsubscribe":
+            recovery.send(id=v["id"], result={"status": "unsubscribed"})
+            recovery.send(method="thread/closed", params={"threadId": v["params"]["threadId"]})
         elif method == "turn/start":
             recovery.send(id=v["id"], result={"turn": {"id": "turn"}})
             if mode == "midstream":
@@ -68,7 +93,9 @@ def peer(home):
             if mode == "progress":
                 output("FIRST")
             record(home, [method, v["params"]["input"][0]["text"]])
-            if mode == "queue":
+            if mode == "models":
+                record(home, ["options", v["params"].get("model"), v["params"].get("effort")])
+            if mode in ("queue", "models"):
                 if v["params"]["input"][0]["text"] == "A":
                     until((home / "release").exists, "release first turn", 10)
                 output("DONE")
@@ -165,6 +192,113 @@ class Steering(unittest.TestCase):
         until(lambda: len(self.log()) == 3 and self.rpc("snapshot")["main_status"] == "idle", "queue drained", 10)
         self.assertEqual(self.log(), [["turn/start", key] for key in "ABC"])
         self.assertEqual([m["status"] for m in self.messages()], ["sent"] * 6)
+
+    def test_legacy_acp_binding_with_explicit_model_can_still_send(self):
+        (self.home / "models").touch()
+        (self.home / "unsafe").touch()
+        with running(self.home) as rpc:
+            cfg = custom(rpc("snapshot")["settings"])
+            cfg.update(acp_args=[str(Path(__file__).resolve()), "acp", str(self.home)], acp_model="other")
+            connect_assistant(rpc, cfg, "Fixture")
+            rpc("chat", id="first", text="first")
+            until(lambda: rpc("snapshot")["main_status"] == "idle", "first reply", 8)
+            view = rpc("snapshot")
+        path = self.home / "agents" / view["main_agent_id"] / f"custom-{view['pi_session']}.json"
+        data = json.loads(path.read_text())
+        for key in ("acp_model", "default_model", "resumable"):
+            del data[key]
+        path.write_text(json.dumps(data))
+        with running(self.home) as rpc:
+            rpc("chat", id="second", text="second")
+            until(lambda: rpc("snapshot")["main_status"] in ("idle", "error"), "second reply", 8)
+            self.assertEqual(rpc("snapshot")["main_status"], "idle", rpc("snapshot")["error"])
+            self.assertEqual(rpc("snapshot")["pi_session"], view["pi_session"])
+            self.assertEqual(self.log()[-1], ["session/prompt", "second"])
+            self.assertEqual(json.loads(path.read_text())["acp_model"], "other")
+        path.write_text(json.dumps(data))
+        (self.home / "unsafe").unlink()
+        with running(self.home) as rpc:
+            rpc("switch_engine", **dict(view["settings"], acp_model="base"))
+            rpc("chat", id="third", text="third")
+            until(lambda: rpc("snapshot")["main_status"] == "idle", "changed model", 8)
+            self.assertEqual(rpc("snapshot")["pi_session"], view["pi_session"])
+            self.assertIn(["session/load", "fixture"], self.log())
+            self.assertEqual(json.loads(path.read_text())["acp_model"], "base")
+
+    def test_acp_switch_and_restore_default(self):
+        (self.home / "models").touch()
+        cfg = None
+        for index, (method, model) in enumerate([("connect_agent", ""), ("switch_engine", "other"), ("settings", "")]):
+            with running(self.home) as rpc:
+                if index == 0:
+                    cfg = custom(rpc("snapshot")["settings"])
+                    cfg["acp_args"] = [str(Path(__file__).resolve()), "acp", str(self.home)]
+                    connect_assistant(rpc, cfg, "Fixture")
+                    cfg = rpc("snapshot")["settings"]
+                    session = rpc("snapshot")["pi_session"]
+                else:
+                    rpc(method, **dict(cfg, acp_model=model))
+                self.assertEqual(rpc("snapshot")["pi_session"], session)
+                rpc("chat", id=str(index), text=str(index))
+                until(lambda: rpc("snapshot")["main_status"] == "idle", "ACP model change", 8)
+        self.assertEqual(self.log(), [
+            ["session/new", None], ["session/prompt", "0"],
+            ["session/load", "fixture"], ["session/set_model", "other"], ["session/prompt", "1"],
+            ["session/load", "fixture"], ["session/set_model", "base"], ["session/prompt", "2"]])
+        (self.home / "unsafe").touch()
+        with running(self.home) as rpc:
+            rpc("switch_engine", **dict(cfg, acp_model="other"))
+            rpc("chat", id="fail", text="do not fork")
+            until(lambda: rpc("snapshot")["main_status"] == "error", "refuse new session", 8)
+            self.assertEqual(rpc("snapshot")["pi_session"], session)
+            self.assertEqual(len(self.log()), 8)
+
+    def test_switch_model_and_effort_in_place(self):
+        self.start("models")
+        until(lambda: len(self.log()) == 3, "first turn", 5)
+        before = self.rpc("snapshot")
+        self.rpc("chat", id="B", text="B", sendMode="queue")
+        model = dict(before["settings"], codex_model="reasoner")
+        self.rpc("switch_engine", **model)
+        self.rpc("chat", id="C", text="C", sendMode="queue")
+        self.rpc("settings", **dict(model, thinking_effort="high"))
+        self.assertEqual(self.rpc("snapshot")["pi_session"], before["pi_session"])
+        self.rpc("chat", id="D", text="D", sendMode="queue")
+        (self.home / "release").touch()
+        until(lambda: self.rpc("snapshot")["main_status"] == "idle", "queue drained", 12)
+        expected = []
+        for key, model, effort in [("A", None, None), ("B", None, None),
+                                   ("C", "reasoner", None), ("D", "reasoner", "high")]:
+            expected.append(["thread/start", None, None] if key == "A" else ["thread/resume", "thread", model])
+            expected.extend([["turn/start", key], ["options", model, effort]])
+        self.assertEqual(self.log(), expected)
+
+    def test_codex_restore_defaults_on_the_existing_thread(self):
+        (self.home / "release").touch()
+        self.start("models")
+        until(lambda: self.rpc("snapshot")["main_status"] == "idle", "first reply", 8)
+        before = self.rpc("snapshot")
+        cfg = before["settings"]
+        def ask(key, model="", effort=""):
+            self.rpc("settings", **dict(cfg, codex_model=model, thinking_effort=effort))
+            self.rpc("chat", id=key, text=key)
+            until(lambda: self.rpc("snapshot")["main_status"] == "idle", key, 8)
+
+        ask("B", "reasoner", "high")
+        ask("C")
+        ask("D")
+        ask("E", effort="high")
+        (self.home / "no-config-model").touch()
+        ask("F")
+        self.assertEqual(self.rpc("snapshot")["pi_session"], before["pi_session"])
+        self.assertEqual([row for row in self.log() if row[0] != "turn/start"], [
+            ["thread/start", None, None], ["options", None, None],
+            ["thread/resume", "thread", "reasoner"], ["options", "reasoner", "high"],
+            ["config/read"], ["thread/resume", "thread", "configured"], ["options", "configured", None],
+            ["thread/resume", "thread", None], ["options", None, None],
+            ["thread/resume", "thread", None], ["options", None, "high"],
+            ["config/read"], ["thread/resume", "thread", "catalog"], ["options", "catalog", None],
+        ])
 
     def test_direct(self):
         self.start("direct")

@@ -253,8 +253,8 @@ impl Jelli {
         call("set_default_agent_permission", json!({"mode": mode})).await
     }
     /// Verify an existing session or explicitly continue under a new binding.
-    pub async fn recover_session(agent_id: String, session: String, fresh: bool) -> Result<(), String> {
-        call("recover_session", json!({"agentId":agent_id,"session":session,"fresh":fresh})).await
+    pub async fn recover_session(agent_id: String, session: String, fresh: bool, fork: bool) -> Result<(), String> {
+        call("recover_session", json!({"agentId":agent_id,"session":session,"fresh":fresh,"fork":fork})).await
     }
     /// Set the requested permission mode for future turns of this chat.
     pub async fn set_permission(agent_id: String, mode: String) -> Result<(), String> {
