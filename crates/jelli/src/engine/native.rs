@@ -169,11 +169,26 @@ impl Turn {
         peer.codex_init()?;
         let schema = schema_id();
         let isolated = tools::is_channel();
-        let model = jelli::env_var("JELLI_CODEX_MODEL").unwrap_or_default();
+        let mut model = jelli::env_var("JELLI_CODEX_MODEL").unwrap_or_default();
+        let effort = jelli::env_var("JELLI_THINKING_EFFORT").unwrap_or_default();
+        let overrides = json!({"model":!model.is_empty(), "effort":!effort.is_empty()});
+        let resuming = !isolated && self.state["tool_schema"] == schema;
+        // Without an explicit model, Codex resumes the previous turn's model
+        // AND effort. Passing the configured model restores its default effort.
+        let last = &self.state["overrides"];
+        if resuming && model.is_empty()
+            && (last.is_null() || last["model"] == true || (last["effort"] == true && effort.is_empty()))
+        {
+            match peer.codex_default_model()? {
+                Some(default) => model = default,
+                None if last.is_null() => {} // Legacy peer and binding with no recorded overrides.
+                None => return Err("无法确定 Codex 默认模型，请明确选择模型，本轮未发送".into()),
+            }
+        }
         let mut opts = codex_options(&self.mode, &model)?;
         opts["developerInstructions"] = json!(system);
         let mut total = Value::Null;
-        let method = if !isolated && self.state["tool_schema"] == schema {
+        let method = if resuming {
             opts["threadId"] = json!(required(&self.state, "session")?);
             opts["excludeTurns"] = json!(true);
             total = self.state["reported_total"].clone();
@@ -197,16 +212,18 @@ impl Turn {
         };
         let thread = peer.codex_open(method, opts)?;
         permission(&self.mode, "");
-        if !isolated {
-            self.save(&thread, json!({"tool_schema":schema,"reported_total":total}))?;
+        // A rejected turn/start may leave the original override in the rollout.
+        // Clear the reset only once the new turn has been accepted.
+        let reset = overrides["model"] == false && !model.is_empty();
+        let binding = |total: &Value| json!({"tool_schema":schema,"reported_total":total,"overrides":overrides});
+        if !isolated && !reset {
+            self.save(&thread, binding(&total))?;
         }
         let mut params = json!({"threadId":thread,"input":[{"type":"text","text":message}]});
         if !model.is_empty() {
             params["model"] = json!(model);
         }
-        if let Ok(effort) = jelli::env_var("JELLI_THINKING_EFFORT")
-            && !effort.is_empty()
-        {
+        if !effort.is_empty() {
             params["effort"] = json!(effort)
         }
         peer.prompt(json!({"id":"turn","method":"turn/start","params":params}))?;
@@ -243,6 +260,7 @@ impl Turn {
                 "" if rid == "turn" => {
                     turn = required(&r["turn"], "id")?;
                     emit(json!({"type":"turn_started"}));
+                    if reset { self.save(&thread, binding(&total))?; }
                     if peer.cancelled {
                         interrupt(peer, &thread, &turn)?
                     }
@@ -304,7 +322,7 @@ impl Turn {
                     if !u["total"].is_null() && u["total"] != total {
                         usage(&u["last"], "turn");
                         total = u["total"].clone();
-                        if !isolated { self.save(&thread, json!({"tool_schema":schema,"reported_total":total}))?; }
+                        if !isolated { self.save(&thread, binding(&total))?; }
                     }
                 }
                 "turn/completed" if !turn.is_empty() && (p["turn"].get("id").is_none() || p["turn"]["id"] == turn) => {

@@ -109,6 +109,7 @@ pub struct CodexFork {
     pub thread: String,
     pub session: String,
     schema: Value,
+    overrides: Value,
 }
 
 impl CodexFork {
@@ -117,7 +118,7 @@ impl CodexFork {
         // has been billed to this binding yet. Never overwrite the source file.
         let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
         serde_json::to_writer(&mut tmp, &serde_json::json!({
-            "tool_schema": self.schema, "session": self.thread,
+            "tool_schema": self.schema, "session": self.thread, "overrides":self.overrides,
         })).map_err(|e| e.to_string())?;
         tmp.persist_noclobber(dir.join(format!("codex-{}.json", self.session)))
             .map_err(|e| e.to_string())?;
@@ -158,7 +159,8 @@ pub fn reconnect(
     let result = run(if fork { "fork" } else { "resume" }, settings, &input)?;
     if !fork { return Ok(None); }
     let thread = result.as_str().ok_or("缺少分支编号")?.to_owned();
-    Ok(Some(CodexFork { source_thread, thread, session: crate::id(), schema: input["tool_schema"].clone() }))
+    Ok(Some(CodexFork { source_thread, thread, session: crate::id(), schema: input["tool_schema"].clone(),
+        overrides: state["overrides"].clone() }))
 }
 
 pub fn inventory(settings: &Settings, profiles: &[crate::local_settings::AcpProfile]) -> Result<Vec<jelli::LocalEngine>, String> {

@@ -66,7 +66,16 @@ def peer(home):
             recovery.send(id=v["id"], result={})
         elif method == "account/read":
             recovery.send(id=v["id"], result={"account": {"type": "apiKey"}})
+        elif method == "config/read":
+            record(home, [method])
+            config = {} if (home / "no-config-model").exists() else {"model": "configured"}
+            recovery.send(id=v["id"], result={"config": config})
         elif method == "model/list":
+            if (home / "no-config-model").exists():
+                more = v["params"].get("cursor") == "more"
+                rows = [{"model": "catalog", "isDefault": True}] if more else [{"model": "reasoner"}]
+                recovery.send(id=v["id"], result={"data": rows, "nextCursor": None if more else "more"})
+                continue
             recovery.send(id=v["id"], result={"data": [{"model": "reasoner",
                 "supportedReasoningEfforts": [{"reasoningEffort": "high"}]}]})
         elif method in ("thread/start", "thread/resume"):
@@ -231,6 +240,33 @@ class Steering(unittest.TestCase):
             expected.append(["thread/start", None, None] if key == "A" else ["thread/resume", "thread", model])
             expected.extend([["turn/start", key], ["options", model, effort]])
         self.assertEqual(self.log(), expected)
+
+    def test_codex_restore_defaults_on_the_existing_thread(self):
+        (self.home / "release").touch()
+        self.start("models")
+        until(lambda: self.rpc("snapshot")["main_status"] == "idle", "first reply", 8)
+        before = self.rpc("snapshot")
+        cfg = before["settings"]
+        def ask(key, model="", effort=""):
+            self.rpc("settings", **dict(cfg, codex_model=model, thinking_effort=effort))
+            self.rpc("chat", id=key, text=key)
+            until(lambda: self.rpc("snapshot")["main_status"] == "idle", key, 8)
+
+        ask("B", "reasoner", "high")
+        ask("C")
+        ask("D")
+        ask("E", effort="high")
+        (self.home / "no-config-model").touch()
+        ask("F")
+        self.assertEqual(self.rpc("snapshot")["pi_session"], before["pi_session"])
+        self.assertEqual([row for row in self.log() if row[0] != "turn/start"], [
+            ["thread/start", None, None], ["options", None, None],
+            ["thread/resume", "thread", "reasoner"], ["options", "reasoner", "high"],
+            ["config/read"], ["thread/resume", "thread", "configured"], ["options", "configured", None],
+            ["thread/resume", "thread", None], ["options", None, None],
+            ["thread/resume", "thread", None], ["options", None, "high"],
+            ["config/read"], ["thread/resume", "thread", "catalog"], ["options", "catalog", None],
+        ])
 
     def test_direct(self):
         self.start("direct")

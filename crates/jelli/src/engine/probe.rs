@@ -65,7 +65,23 @@ impl Peer {
                 return Ok(vec![]);
             }
         }
+        Ok(self.codex_catalog()?.0)
+    }
+    pub(super) fn codex_default_model(&mut self) -> Result<Option<String>> {
+        let response = self.response(json!({"id":"defaults","method":"config/read",
+            "params":{"cwd":env::current_dir()?,"includeLayers":false}}))?;
+        if let Some(e) = response.get("error") && e["code"] != -32601 {
+            return Err("无法读取 Codex 的默认模型，本轮未发送".into());
+        }
+        let model = field(&response["result"]["config"], "model");
+        if !model.is_empty() {
+            return Ok(Some(model.to_owned()));
+        }
+        Ok(self.codex_catalog()?.1)
+    }
+    fn codex_catalog(&mut self) -> Result<(Vec<Value>, Option<String>)> {
         let mut models = vec![];
+        let mut default = None;
         let mut cursor = Value::Null;
         let mut seen = std::collections::HashSet::new();
         loop {
@@ -80,6 +96,9 @@ impl Peer {
             for m in items(&v["result"]["data"]) {
                 let id = field(m, "model");
                 if m["hidden"] != true && !id.is_empty() {
+                    if m["isDefault"] == true {
+                        default = Some(id.to_owned());
+                    }
                     let efforts = items(&m["supportedReasoningEfforts"])
                         .map(|e| e["reasoningEffort"].clone())
                         .collect();
@@ -99,7 +118,7 @@ impl Peer {
                 return Err("Codex 返回重复的模型分页".into());
             }
         }
-        Ok(models)
+        Ok((models, default))
     }
     fn pi_state(&mut self, cmd: &str) -> Result<Value> {
         let v = self.response(json!({"type":cmd,"id":cmd}))?;
