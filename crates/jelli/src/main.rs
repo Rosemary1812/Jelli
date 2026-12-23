@@ -26,6 +26,7 @@ mod roster;
 mod routines;
 mod runtime;
 mod storage;
+mod lifecycle;
 mod history;
 mod search;
 mod guidance;
@@ -360,7 +361,7 @@ impl App {
                     let suppress = engine.is_some()
                         && (args["include_recent_messages"] == false
                             || actor.queue.iter().any(|q| {
-                                q.status == "sending" && q.text.starts_with("内核交接历史（")
+                                q.status == "sending" && (q.handoff.is_some() || q.text.starts_with("内核交接历史（"))
                             }));
                     if engine.is_some() {
                         if actor.queue.iter().any(|q| q.status == "sending" && q.standalone) {
@@ -696,7 +697,8 @@ impl App {
             }
             "engine_models" | "switch_engine" => {
                 let mut candidate: Settings = serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
-                let selected = snapshot()?.settings;
+                let current = snapshot()?;
+                let selected = current.settings;
                 if selected.kernel.is_empty() {
                     return Err("请先完成本地 Agent 的连接".into());
                 }
@@ -709,9 +711,18 @@ impl App {
                 if method == "engine_models" {
                     return self.catalogs.read(candidate);
                 }
-                connection::probe(&candidate)?;
+                // An ACP probe opens a throwaway session. Validate a model change
+                // on the loaded session instead, before sending the next prompt.
+                let reuse_acp = !matches!(candidate.kernel.as_str(), "pi" | "codex" | "claude")
+                    && model::same_engine(&selected, &candidate)
+                    && self.root.join("agents").join(&aid)
+                        .join(format!("{}-{}.json", candidate.kernel, current.pi_session)).is_file();
+                if !reuse_acp {
+                    connection::probe(&candidate)?;
+                }
                 self.mutate(method,args,&aid,engine,|w| {
                     w.require_engine_enabled(&candidate)?;
+                    connection::validate_change(&self.root, w.member(&aid)?, &candidate)?;
                     w.switch_engine(&aid, &selected, candidate)
                 })?;
                 self.wake_pending();
@@ -788,27 +799,30 @@ impl App {
                     {
                         return Err("已有同名 Agent".into());
                     }
-                    let outstanding = w.outstanding(&aid);
-                    let a = w.member_mut(&aid)?;
-                    if a.queue.iter().any(|q| q.status == "sending") {
+                    let previous = member.settings.clone();
+                    let sending = member.sending();
+                    if sending && (!model::same_engine(&previous, &settings)
+                        || settings.name != previous.name || settings.duty != previous.duty)
+                    {
                         return Err("请等待当前回合结束后切换设置".into());
                     }
-                    let changed_command = settings.kernel == "custom"
-                        && (a.settings.acp_command != settings.acp_command
-                            || a.settings.acp_args != settings.acp_args);
-                    let restore_default_model = !a.settings.acp_model.is_empty() && settings.acp_model.is_empty();
-                    if a.settings.kernel != settings.kernel
-                        || a.settings.workspace != settings.workspace
-                        || changed_command
-                        || restore_default_model
-                    {
+                    if completing {
+                        // Migrated queued work has no usable engine to freeze.
+                        let outstanding = w.outstanding(&aid);
+                        let a = w.member_mut(&aid)?;
+                        a.start_session(outstanding);
+                        a.settings = settings;
                         a.effective_permission = None;
                         a.permission_detail.clear();
-                        a.start_session(outstanding);
+                    } else {
+                        connection::validate_change(&self.root, member, &settings)?;
+                        w.switch_engine(&aid, &previous, settings)?;
                     }
-                    a.settings = settings;
-                    a.status = "idle".into();
-                    a.error.clear();
+                    if !sending {
+                        let a = w.member_mut(&aid)?;
+                        a.status = "idle".into();
+                        a.error.clear();
+                    }
                     Ok(())
                 })?;
                 if completing {
@@ -977,43 +991,85 @@ impl App {
             "recover_session" => {
                 let session = required(args, "session")?;
                 let fresh = args["fresh"].as_bool().ok_or("缺少恢复方式")?;
+                let fork = match args.get("fork") {
+                    None => false,
+                    Some(v) => v.as_bool().ok_or("无效的恢复方式")?,
+                };
+                if fork && fresh { return Err("不能同时创建分支和新会话".into()); }
                 let check = |a: &model::Member| {
                     if a.session != session || a.status != "error" || a.sending() || !a.owner_id.is_empty() {
                         return Err("会话状态已变化，请刷新后重试".to_string());
                     }
                     Ok(())
                 };
-                let (settings, error) = {
+                let dir = self.root.join("agents").join(&aid);
+                let (settings, error, permission, _guard) = {
                     let db = self.db.lock().unwrap();
                     let a = db.state.member(&aid)?;
                     check(a)?;
-                    (a.settings.clone(), a.error.clone())
+                    // A second click while the RPC is in flight must not mint
+                    // another native fork before the first one is committed.
+                    let guard = if a.settings.kernel == "codex" && dir.is_dir() {
+                        let file = OpenOptions::new().create(true).append(true)
+                            .open(dir.join("recovery.lock")).map_err(|e| e.to_string())?;
+                        file.try_lock_exclusive().map_err(|_| "会话正在恢复，请稍后重试")?;
+                        Some(file)
+                    } else { None };
+                    (a.settings.clone(), a.error.clone(), a.permission, guard)
                 };
                 // Never hold the workspace lock during a provider handshake.
-                if !fresh {
-                    connection::reconnect(&settings, &self.root.join("agents").join(&aid), &session)?;
-                }
+                let forked = if fresh { None } else {
+                    self.require_engine_enabled(&settings)?;
+                    connection::reconnect(&settings, &dir, &session, permission, &error, fork)
+                        .inspect_err(|reason| {
+                            let db = self.db.lock().unwrap();
+                            if let Ok(a) = db.state.member(&aid) && a.session == session {
+                                let _ = lifecycle::failed_recovery(&db.conn, a, fork, reason);
+                            }
+                        })?
+                };
                 self.edit(|w| {
-                    let outstanding = w.outstanding(&aid);
+                    if !fresh { w.require_engine_enabled(&settings)?; }
+                    let outstanding = if fresh { w.outstanding(&aid) } else { String::new() };
                     let a = w.member_mut(&aid)?;
                     check(a)?;
-                    if a.settings != settings || a.error != error {
+                    if a.settings != settings || a.error != error || a.permission != permission {
                         return Err("会话状态已变化，请刷新后重试".into());
                     }
-                    if fresh {
+                    if let Some(branch) = &forked {
+                        branch.save(&dir)?;
+                        a.session.clone_from(&branch.session);
+                        for routine in &mut a.routines {
+                            if routine.plan.target_id == session {
+                                routine.plan.target_id.clone_from(&a.session);
+                            }
+                        }
+                        a.queue.retain(|q| q.status != "handoff");
+                    } else if fresh {
                         a.start_session(outstanding);
+                    }
+                    if fresh || fork {
                         a.effective_permission = None;
                         a.permission_detail.clear();
-                        for q in &mut a.queue {
-                            if q.assignment.is_none() && matches!(q.status.as_str(), "paused" | "not_sent")
-                                && a.messages.iter().any(|m| m.id == q.id && m.role == "user")
-                                && q.engine.as_ref().is_none_or(|e| e.session == session)
-                            {
+                    }
+                    for q in &mut a.queue {
+                        if q.assignment.is_none() && matches!(q.status.as_str(), "paused" | "not_sent")
+                            && a.messages.iter().any(|m| m.id == q.id && m.role == "user")
+                            && q.engine.as_ref().is_none_or(|e| e.session == session)
+                        {
+                            if fresh || fork {
                                 q.engine = None;
-                                q.require_resume = false;
+                                q.handoff = None;
+                            }
+                            if fresh { q.require_resume = false; }
+                            if fork || (!fresh && error.ends_with(" already has an active writer")) {
+                                q.require_resume = true;
                             }
                         }
                     }
+                    a.recovery = Some(crate::lifecycle::Recovery {
+                        fork: forked.as_ref().map(|f| (f.source_thread.clone(), f.thread.clone())), fresh,
+                    });
                     a.status = "idle".into();
                     a.activity.clear();
                     a.error.clear();
@@ -1424,7 +1480,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let result=app.api(&method,&request["args"],engine.as_deref(),None);
                 respond(req,result);
             });
-        } else if matches!(method.as_str(), "create_assistant" | "diagnose_local_engine" | "engine_metadata" | "local_engines" | "connect_agent" | "engine_models" | "switch_engine") && engine.is_none() {
+        } else if matches!(method.as_str(), "create_assistant" | "diagnose_local_engine" | "engine_metadata" | "local_engines" | "connect_agent" | "engine_models" | "switch_engine" | "recover_session") && engine.is_none() {
             // A CLI handshake can take seconds. Keep snapshots and active engines responsive.
             let app = app.clone();
             std::thread::spawn(move || respond(req, app.api(&method, &request["args"], None, None)));
