@@ -220,6 +220,7 @@ for line in sys.stdin:
   self.wait(lambda: len(worker_files()) == 1)
   self.wait(lambda: self.rpc('snapshot', {'agentId':worker})['main_status']=='idle')
   private = worker_files()[0]['id']
+  self.assertRegex(private, r'^presentation:[^:]+:private-turn$')
   tid = self.rpc('task_start', {'target_id':worker, 'title':'Deliver', 'goal':'Show the file'})['id']
   self.wait(lambda: len(worker_files()) == 2)
   shared = worker_files()[1]['id']

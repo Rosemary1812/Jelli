@@ -8,8 +8,7 @@ import { mascots, swimPeriod, swimmingPath, type Mascot } from "./sea-mascots";
 // Unit-width capsule, centered on the eye, 2.7 times as tall as it is wide.
 const eye = new Path2D("M-.5 -.85a.5 .5 0 0 1 1 0v1.7a.5 .5 0 0 1 -1 0Z");
 const paths = new Map<string, Path2D>();
-function bodyPath(kind: Mascot, time: number, moving: boolean) {
-  const period = swimPeriod[kind];
+function bodyPath(kind: Mascot, time: number, moving: boolean, period = swimPeriod[kind]) {
   const frame = moving ? Math.floor((time % period) * 48 / period) : -1;
   const key = kind + frame;
   let path = paths.get(key);
@@ -38,7 +37,10 @@ function subscribe(read: (now: number) => void) {
   timer ??= setInterval(() => { const now = Date.now(); for (const reader of readers) reader(now); }, 1000 / 30);
   return () => { readers.delete(read); if (!readers.size) { if (timer !== undefined) clearInterval(timer); timer = undefined; } };
 }
-type AvatarProps = { state: AvatarState; size: number; static?: boolean; pauseIdle?: boolean; rosterPointer?: Point; engaged?: boolean; id?: string; mascot?: Mascot; tint?: string; name?: string; photo?: string };
+
+export { bodyPath as avatarBodyPath, eye as avatarEye, subscribe as subscribeAvatarClock };
+
+type AvatarProps = { swimStart?: number; state: AvatarState; size: number; static?: boolean; pauseIdle?: boolean; rosterPointer?: Point; engaged?: boolean; id?: string; mascot?: Mascot; tint?: string; name?: string; photo?: string };
 
 const shakeDuration = 480;
 export function photoPose(state: AvatarState, ms: number) {
@@ -110,7 +112,7 @@ function MarineAvatar(props: { avatar: AvatarProps }) {
   const enabled = computed(() => !p.static && !reduceMotion() && (window.state()?.visible ?? true) && !(window.state()?.minimized ?? false));
   // A resting gaze lets an idle avatar sleep, so only external pauses reset the gaze.
   const gaze = linkedSignal(() => { enabled(); return { x: 0, y: 0, attention: 0 }; });
-  const awake = computed(() => !p.pauseIdle || p.state !== "idle" || !!target() || gaze().attention > 0);
+  const awake = computed(() => !!p.swimStart || !p.pauseIdle || p.state !== "idle" || !!target() || gaze().attention > 0);
   const live = computed(() => enabled() && awake());
   const elapsed = linkedSignal(() => { live(); return 0; });
   const motion = createAvatarMotion(p.state);
@@ -134,19 +136,23 @@ function MarineAvatar(props: { avatar: AvatarProps }) {
       const look = gaze(), focus = look.attention;
       const zoom = kind === "ray" ? .99 : 1 + .02 * focus;
       const stroke = Math.sin(time * 2 * Math.PI / swimPeriod[kind]);
+      // Use the existing canvas clock and each species' own fin or arm motion.
+      const ms = moving && p.swimStart ? Date.now() - p.swimStart : Infinity;
+      const kick = ms < 485 ? Math.sin(Math.PI * Math.max(0, ms - 60) / 425) : 0;
+      const blink = ms < 110 ? 1 - .85 * Math.sin(Math.PI * ms / 110) : 1;
       cx.save();
       cx.scale(p.size / 118, p.size / 118);
       cx.translate(59 + pose.x, 61 + pose.y - focus * (2 + stroke));
       cx.rotate((pose.angle + look.x * (kind === "star" ? 7 : 3)) * Math.PI / 180);
-      cx.scale(zoom, zoom);
+      cx.scale(zoom * (1 - .04 * kick), zoom * (1 + .05 * kick));
       cx.translate(-53, -55);
       cx.fillStyle = marinePaint(p.tint ?? art.fill);
-      cx.fill(bodyPath(kind, time, moving));
+      cx.fill(bodyPath(kind, time + .30 * swimPeriod[kind] * kick, moving));
       cx.fillStyle = "#292337";
       for (const [x, y] of art.eyes) {
         cx.save();
         cx.translate(x + pose.gazeX * (1 - focus) + 6 * look.x, y + pose.gazeY * (1 - focus) + 4 * look.y);
-        cx.scale(art.eyeWidth, art.eyeWidth * pose.eyeHeight * (1 + .16 * focus));
+        cx.scale(art.eyeWidth, art.eyeWidth * pose.eyeHeight * blink * (1 + .16 * focus));
         cx.fill(eye);
         cx.restore();
       }
