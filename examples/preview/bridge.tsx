@@ -42,7 +42,7 @@ export function If(p) {
   );
 }
 export function Each(p) {
-  return <Index each={p.of}>{p.children}</Index>;
+  return <Index each={p.of}>{(item, index) => p.children(item, () => index)}</Index>;
 }
 function style(s = {}, flex = true) {
   const out = flex
@@ -66,7 +66,7 @@ function style(s = {}, flex = true) {
       if (typeof x === "function") out.transform = `translateX(${x()}px)`;
       continue;
     }
-    if (v === "box-none") continue;
+    if (v === "box-none") { out["pointer-events"] = "none"; continue; }
     if (key === "marginHorizontal") key = "marginInline";
     if (key === "marginVertical") key = "marginBlock";
     if (key === "paddingHorizontal") key = "paddingInline";
@@ -187,25 +187,17 @@ function viewRef(el) {
   };
 }
 export function View(p) {
-  let el;
-  if (p.onLayout)
-    onMount(() => {
-      const observer = new ResizeObserver(() =>
-        p.onLayout({
-          bounds: {
-            origin: { x: el.offsetLeft, y: el.offsetTop },
-            size: { width: el.clientWidth, height: el.clientHeight },
-          },
-        }),
-      );
-      observer.observe(el);
-      onCleanup(() => observer.disconnect());
-    });
   return (
     <div
       ref={(v) => {
-        el = v;
         p.ref?.(viewRef(v));
+        if (p.onLayout) {
+          const observer = new ResizeObserver(() => p.onLayout({
+            bounds: { origin: { x: v.offsetLeft, y: v.offsetTop }, size: { width: v.clientWidth, height: v.clientHeight } },
+          }));
+          observer.observe(v);
+          onCleanup(() => observer.disconnect());
+        }
       }}
       onPointerDown={p.onTouchStartCapture}
       onPointerMove={p.onTouchMoveCapture}
@@ -215,6 +207,7 @@ export function View(p) {
       onMouseEnter={mouseHandler(p.onMouseEnter)}
       onMouseMove={mouseHandler(p.onMouseMove)}
       onMouseLeave={p.onMouseLeave}
+      data-box-none={p.style?.pointerEvents === "box-none" ? "" : undefined}
       data-layer={p.role === "image" ? "Avatar" : "View"}
       data-id={p.testID}
       data-source={p.source}
@@ -288,7 +281,7 @@ export function Button(p) {
 export function Input(p) {
   let input;
   onMount(() => {
-    if (p.autoFocus) input.focus();
+    if (p.autoFocus) input?.focus();
   });
   const props = {
     ref: (el) => {
@@ -333,18 +326,16 @@ export function Input(p) {
   return p.multiline ? <textarea {...props} /> : <input {...props} />;
 }
 export function Canvas(p) {
-  let el;
-  createEffect(() => {
-    const ctx = el.getContext("2d");
-    ctx.reset();
-    ctx.scale(2, 2);
-    p.draw(ctx, p.style);
-  });
   return (
     <canvas
       data-layer="Canvas"
       data-source={p.source}
-      ref={el}
+      ref={(el) => createEffect(() => {
+        const ctx = el.getContext("2d");
+        ctx.reset();
+        ctx.scale(2, 2);
+        p.draw(ctx, p.style);
+      })}
       width={p.style.width * 2}
       height={p.style.height * 2}
       style={style(p.style, false)}
@@ -363,8 +354,20 @@ export const Application = {
 export const Scrollbar = { setTheme() {} };
 export const Tray = { set() {} },
   platform = { os: "browser" },
-  Easing = {},
-  createAnimatedValue = signal;
+  Easing = { bezier: () => (t) => t, out: (fn) => (t) => 1 - fn(1 - t), cubic: (t) => t ** 3, linear: (t) => t },
+  createAnimatedValue = (value) => {
+    const current = signal(value);
+    current.interpolate = ({ inputRange, outputRange }) => () => {
+      const x = current();
+      let i = 0;
+      while (i < inputRange.length - 2 && x > inputRange[i + 1]) i++;
+      const fraction = Math.max(0, Math.min(1, (x - inputRange[i]) / (inputRange[i + 1] - inputRange[i])));
+      return outputRange[i] + (outputRange[i + 1] - outputRange[i]) * fraction;
+    };
+    current.timing = (target) => { current.set(target); return Promise.resolve({ finished: true }); };
+    current.keyframes = (frames) => current.timing(frames.at(-1));
+    return current;
+  };
 export const openUrl = async () => ({ opened: false });
 export const nativeComponent = () => () => null,
   Video = () => null,

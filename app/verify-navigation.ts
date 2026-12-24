@@ -10,7 +10,7 @@ export function verifyNavigation(workspace: string, capture?: (app: App, path: s
     await app.press("id:profile-library");
     await app.waitFor("id:agent-library");
     expect(app.shows("id:routines-section")).toBe(false);
-    expect(app.shows("活动")).toBe(false);
+    expect(app.shows("id:profile-activity")).toBe(false);
     await capture?.(app, ".local/verification-evidence/live-library.png");
     await app.press("关闭助手面板");
     await app.waitUntil(() => !app.shows("id:task-panel"));

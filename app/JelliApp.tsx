@@ -802,13 +802,13 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   }
   const rosterBackground = () => dark() ? c.sidebar : compact() ? "#f5f5f5" : "#f7f7f7";
   const rosterFade = 24;
-  function SidebarIcon(p: { kind: "add" | "search" | "collapse" | "settings" | "github"; label: string; onPress: () => void }) {
+  function SidebarIcon(p: { kind: "add" | "search" | "collapse" | "settings" | "github"; label: string; onPress: () => void; id?: string }) {
     const paths = { add: "M5 11h12M11 5v12", search: "M14.5 9.5a5 5 0 1 1-10 0a5 5 0 0 1 10 0M13 13L17 17", collapse: "M5 6h12v10H5ZM8 6v10", settings: gear16, github: markGithub16 };
     const path = new Path2D(paths[p.kind]);
     const round = () => !compact() && (p.kind === "search" || p.kind === "add");
     const footer = p.kind === "settings" || p.kind === "github";
     const size = p.kind === "settings" ? 19 : p.kind === "github" ? 17 : 22;
-    return <Button ref={ref => { if (p.kind === "search") searchButton = ref; }} accessibilityLabel={p.label} onPress={() => ui.press(p.kind, p.onPress)}
+    return <Button testID={p.id} ref={ref => { if (p.kind === "search") searchButton = ref; }} accessibilityLabel={p.label} onPress={() => ui.press(p.kind, p.onPress)}
       tooltip={<ActionTip label={p.label} placement={compact() ? "right" : footer ? "top" : "bottom"}
         shortcut={p.kind === "add" ? keys.create : p.kind === "search" ? keys.search : undefined} />}
       hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }} style={{ width: compact() ? 38 : 36, height: compact() && !footer ? 38 : 36, borderRadius: compact() ? 10 : 18, alignItems: "center", justifyContent: "center",
@@ -1517,24 +1517,95 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   function ProfileContent(p: { current: State }) {
     const tab = signal<"routines" | "library">("routines");
     const query = signal("");
-    const tabs = () => [{ id: "routines", label: t("定时任务", "Schedules") }, { id: "library", label: t("资料库", "Library") }] as const;
-    return <View style={{ flex: 1, minHeight: 0, paddingHorizontal: tab() === "library" ? 16 : 24, paddingBottom: 18, gap: 18 }}>
-      <View style={{ ...row, justifyContent: "center", gap: 2 }}>
+    const expanded = signal<string[]>([]), selected = signal(""), sessionError = signal("");
+    const tabs = () => [{ id: "routines", label: t("活动", "Activity") }, { id: "library", label: t("资料库", "Library") }] as const;
+    const ownTasks = computed(() => tasks().filter(task => task.title.trim() && (task.assigneeId === agentId() || task.requesterId === agentId())));
+    // A task is the daemon's background-session record; don't duplicate it as another list row.
+    async function locateTask(taskId: string) {
+      const ticket = ++navigation, owner = agentId();
+      const current = () => mounted && ticket === navigation && panel() === "profile" && owner === agentId() && !sending();
+      sessionError.set("");
+      try {
+        const opened = await visitDestination(() => readTaskPage(owner, taskId, current), revision, current, ({ page, target }) => {
+          if (!page.messages.some(m => m.id === target)) return false;
+          openAgent(page.selectedAgentId, page);
+          return revealMessage(page.selectedAgentId, target);
+        });
+        if (!opened && current()) sessionError.set(t("没有可定位的聊天记录，仍可在此查看事项详情。", "No linked chat record is available. Task details are still shown here."));
+      } catch (error) { if (current()) sessionError.set(localizeError(String(error))); }
+    }
+    const ended = (task: State["tasks"][number]) => ["completed", "cancelled", "failed"].includes(task.status);
+    const attention = (task: State["tasks"][number]) => ["approval", "review", "unknown"].includes(task.status) ||
+      (state()?.attention ?? []).some(item => item.taskId === task.id && item.kind === "approval");
+    function ActivityGroup(p: { done: boolean }) {
+      const key = p.done ? "completed" : "ongoing";
+      const items = () => ownTasks().filter(task => ended(task) === p.done);
+      const more = () => expanded().includes(key);
+      return <If when={items().length}>
+        <View testID={`activity-${key}`} style={{ gap: 4 }}>
+          <Text style={{ fontSize: 14, fontWeight: "500", color: profile.muted, paddingHorizontal: 4, paddingVertical: 6 }}>{p.done ? t("已完成", "Completed") : t("进行中", "In progress")}</Text>
+          <Each of={more() ? items() : items().slice(0, 8)} key={item => item.id}>{item => {
+            const needs = () => attention(item()), done = () => ended(item());
+            const color = () => needs() ? "#efac00" : done() ? profile.muted : c.line;
+            return <View>
+              <Button testID={`activity-task-${item().id}`} accessibilityLabel={item().title} onPress={() => { selected.set(selected() === item().id ? "" : item().id); sessionError.set(""); }}
+                hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
+                style={{ ...row, gap: 12, paddingHorizontal: 8, paddingVertical: 10, borderRadius: 12, backgroundColor: selected() === item().id ? c.bubble : "transparent", alignItems: "flex-start" }}>
+                <Canvas style={{ width: 15, height: 15, marginTop: 3 }} draw={ctx => {
+                  ctx.strokeStyle = color(); ctx.fillStyle = color(); ctx.lineWidth = 1.25;
+                  ctx.beginPath(); ctx.arc(7.5, 7.5, 6.25, 0, Math.PI * 2);
+                  if (needs() || done()) {
+                    ctx.fill(); ctx.strokeStyle = c.paper; ctx.lineCap = "round"; ctx.lineJoin = "round";
+                    ctx.stroke(new Path2D(item().status === "completed" ? "M4.5 7.5l2 2 4-4" : "M4.7 7.5h5.6"));
+                  } else ctx.stroke();
+                }} />
+                <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
+                  <Text style={{ fontSize: 15, fontWeight: "500", lineHeight: 20, color: profile.text, numberOfLines: 1 }}>{item().title}</Text>
+                  <Text style={{ fontSize: 13, lineHeight: 18, color: profile.muted, numberOfLines: 1 }}>{[needs() ? t("需要关注", "Needs attention") : taskStatus(item().status), item().requesterId === agentId() ? t("发起的会话", "Started session") : t("接收的会话", "Assigned session"), agentName(item().assigneeId), item().result || item().error || item().goal].filter(Boolean).join(" · ")}</Text>
+                </View>
+              </Button>
+              <If when={selected() === item().id}>
+                <View style={{ gap: 8, paddingLeft: 36, paddingRight: 8, paddingBottom: 8 }}>
+                  <Text style={{ fontSize: 13, lineHeight: 19, color: profile.text }}>{item().result || item().error || item().goal}</Text>
+                  <Action id={`activity-open-${item().id}`} label={t("定位聊天记录", "Locate in chat")} disabled={sending()} onPress={() => { void locateTask(item().id); }} />
+                  <If when={sessionError()}><Text style={{ fontSize: 12, color: profile.muted }}>{sessionError()}</Text></If>
+                  <If when={item().assigneeId === agentId() && canStopTask(item().status)}>
+                    <Action label={t("停止事项", "Stop task")} onPress={() => { void act(() => Jelli.stopTask(agentId(), item().id)); }} />
+                  </If>
+                </View>
+              </If>
+            </View>;
+          }}</Each>
+          <If when={items().length > 8}>
+            <Button onPress={() => expanded.set(more() ? expanded().filter(value => value !== key) : [...expanded(), key])}
+              style={{ paddingLeft: 35, paddingVertical: 6 }}><Text style={{ fontSize: 13, color: profile.muted }}>{more() ? t("收起", "Show less") : t("查看更多", "Show more")}</Text></Button>
+          </If>
+        </View>
+      </If>;
+    }
+    return <View style={{ flex: 1, minHeight: 0, paddingHorizontal: 12, paddingBottom: 18, gap: 22 }}>
+      <View style={{ ...row, justifyContent: "center", gap: 3 }}>
         <Each of={tabs()}>{item => {
           const active = () => tab() === item().id;
           return <Button testID={`profile-${item().id}`} accessibilityLabel={item().label} selected={active()}
-            onPress={() => ui.press("tab", () => tab.set(item().id))} hoverStyle={{ backgroundColor: active() ? c.selected : c.bubble }}
-            style={{ paddingHorizontal: 9, height: 27, justifyContent: "center", borderRadius: 14,
+            onPress={() => ui.press("tab", () => tab.set(item().id))} hoverStyle={{ backgroundColor: c.bubble }}
+            focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
+            style={{ paddingHorizontal: 12, height: 34, justifyContent: "center", borderRadius: 18,
               backgroundColor: active() ? c.selected : "transparent" }}>
-            <Text style={{ fontSize: 13, color: active() ? profile.text : profile.muted }}>{item().label}</Text>
+            <Text style={{ fontSize: 14, fontWeight: active() ? "500" : "400", color: active() ? profile.text : profile.muted }}>{item().label}</Text>
           </Button>;
         }}</Each>
       </View>
       <If when={tab() === "routines"} else={
         <AgentLibrary client={Jelli} state={indexed() ?? p.current} query={query()} onQuery={value => query.set(value)} />
       }>
-        <Scroll style={{ flex: 1 }}>
-          <RoutinesSection client={Jelli} viewport={viewport()} snapshot={state} refresh={refresh} />
+        <Scroll testID="profile-activity" style={{ flex: 1 }} contentStyle={{ gap: 20, paddingBottom: 12 }}>
+          <View style={{ gap: 5 }}>
+            <Text style={{ fontSize: 14, fontWeight: "500", color: profile.muted, paddingHorizontal: 4 }}>{t("定时任务", "Schedules")}</Text>
+            <RoutinesSection client={Jelli} viewport={viewport()} snapshot={state} refresh={refresh} />
+          </View>
+          <ActivityGroup done={false} />
+          <ActivityGroup done />
         </Scroll>
       </If>
     </View>;
@@ -1630,11 +1701,11 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     </If>
     <If when={panel() === "profile" ? state() : null}>{current =>
       <View testID="task-panel" style={{ width: layout().right, ...(layout().fullProfile ? { position: "absolute", top: 0, right: 0, bottom: 0 } : {}),
-        borderLeftWidth: 1, borderColor: profile.line, backgroundColor: dark() ? profile.background : "#fbfbfb" }}>
-        <View style={{ alignItems: "center", paddingTop: 24, paddingHorizontal: 24, paddingBottom: 16 }}>
-          <View style={{ position: "absolute", top: 14, right: 14 }}><Action target="profile" label={t("关闭助手面板", "Close agent panel")} icon="×" shortcut="close" onPress={closePanel} /></View>
-          <Avatar photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} size={60} state={avatarActivity()} pauseIdle={pauseIdleAvatar()} />
-          <Text style={{ fontSize: 21, fontWeight: "600", color: profile.text, numberOfLines: 1, maxWidth: "100%", marginTop: 4 }}>{current().settings.name}</Text>
+        borderLeftWidth: 1, borderColor: profile.line, backgroundColor: dark() ? c.paper : "#ffffff" }}>
+        <View style={{ alignItems: "center", paddingTop: 38, paddingHorizontal: 20, paddingBottom: 22 }}>
+          <View style={{ ...row, gap: 4, position: "absolute", top: 14, right: 14 }}><If when={current().setup === "ready"}><SidebarIcon id="profile-edit" kind="settings" label={t("编辑助手", "Edit agent")} onPress={() => { const target = appearance(agentId()); if (target) editing.set(target); }} /></If><Action target="profile" label={t("关闭助手面板", "Close agent panel")} icon="×" shortcut="close" onPress={closePanel} /></View>
+          <Avatar photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} size={76} state={avatarActivity()} pauseIdle={pauseIdleAvatar()} />
+          <Text style={{ fontSize: 26, fontWeight: "600", color: profile.text, numberOfLines: 1, maxWidth: "100%", marginTop: 4 }}>{current().settings.name}</Text>
           <If when={current().setup === "ready"} else={<Action label={t("选择新连接", "Change connection")} onPress={() => { closePanel(); migrating.set(true); }} />}>
             <EngineSummary value={current().settings} open={() => ui.press("engine", () => engineOpen.set(true))} />
           </If>
