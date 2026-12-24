@@ -40,24 +40,16 @@ def check(run):
     assert run.marks("amended")[0]["session"] == run.marks("first")[0]["session"]
     run.task("approval", worktree=str(run.project))
     run.wait(lambda s: s["approval_session_count"] == 1, "approval pending")
-    # Sharing a directory no longer queues tasks. Fill the other two background slots.
-    fillers = [run.task(name) for name in ("alpha", "beta")]
-    run.wait(lambda s: all(run.marks(name) for name in ("alpha", "beta")), "all slots occupied")
-    blocked = run.task("blocked", worktree=str(run.project))
-    run.wait(lambda s: s["queued_session_count"] == 1, "sibling queued")
-    assert not run.marks("blocked")
-    native("approve while a sibling waits")
-    run.wait(lambda s: len(run.marks("blocked")) == 1, "queued task started after approval")
-    for task_id in fillers:
-        run.rpc("task_stop", id=task_id)
-    run.wait(lambda s: all(t["status"] == "cancelled" for t in s["tasks"] if t["id"] in fillers),
-             "background slots released")
+    shared = run.task("shared", worktree=str(run.project))
+    run.wait(lambda s: s["approval_session_count"] == 1 and run.marks("shared"), "sibling running during approval")
+    native("approve while a sibling runs")
+    assert len(run.marks("shared")) == 1
     run.stop()
     run.start()
-    run.wait(lambda s: any(t["id"] == blocked and t["status"] == "unknown" for t in s["tasks"]),
+    run.wait(lambda s: any(t["id"] == shared and t["status"] == "unknown" for t in s["tasks"]),
              "interrupted task recovered")
     native("inspect the interrupted task")
-    assert len(run.marks("blocked")) == 1
+    assert len(run.marks("shared")) == 1
 
     parent = run.task("parent")
     native("stop a parent")
