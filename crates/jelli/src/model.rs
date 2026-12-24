@@ -1964,6 +1964,51 @@ mod tests {
         q
     }
     #[test]
+    fn resume_stopped_message_queues_a_quoted_continuation_once() {
+        let mut w = configured_workspace();
+        let aid = w.main.clone();
+        w.chat(&aid, "original".into(), "整理报告".into(), String::new(), String::new(), SendMode::Queue).unwrap();
+        let turn = begin(&mut w, &aid);
+        w.finish(&aid, &turn, "", "cancelled", "执行已停止");
+        w.resume_message(&aid, "original").unwrap();
+        w.resume_message(&aid, "original").unwrap();
+        let member = w.member(&aid).unwrap();
+        assert_eq!(member.queue.len(), 1);
+        assert_ne!(member.queue[0].id, turn.id);
+        assert!(member.queue[0].text.contains("引用消息 [original]"));
+        assert!(member.queue[0].text.contains("避免重复已完成的操作"));
+        let original = member.messages.iter().find(|m| m.id == "original").unwrap();
+        assert_eq!(original.status, "cancelled");
+        assert_eq!(original.status_detail, "执行已停止，已继续");
+        assert!(member.messages.iter().any(|m| m.reply_to == "original"));
+    }
+
+    #[test]
+    fn resume_stopped_message_keeps_saved_guidance_and_ignores_queue_cancellation() {
+        let mut w = configured_workspace();
+        let aid = w.main.clone();
+        w.chat(&aid, "original".into(), "整理报告".into(), String::new(), String::new(), SendMode::Queue).unwrap();
+        let turn = begin(&mut w, &aid);
+        w.chat(&aid, "guidance".into(), "加上测试结果".into(), String::new(), String::new(), SendMode::Steer).unwrap();
+        w.finish(&aid, &turn, "", "cancelled", "执行已停止");
+        assert_eq!(w.member(&aid).unwrap().queue[0].status, "paused");
+        w.resume_message(&aid, "original").unwrap();
+        w.resume_message(&aid, "original").unwrap();
+        let member = w.member(&aid).unwrap();
+        assert_eq!(member.queue.len(), 1);
+        assert_eq!(member.queue[0].id, "guidance");
+        assert_eq!(member.queue[0].status, "queued");
+        assert!(member.queue[0].text.contains("加上测试结果"));
+        let mut w = configured_workspace();
+        let aid = w.main.clone();
+        w.chat(&aid, "queued".into(), "没有发送".into(), String::new(), String::new(), SendMode::Queue).unwrap();
+        let turn = w.member(&aid).unwrap().queue[0].clone();
+        w.finish(&aid, &turn, "", "cancelled", "用户取消排队输入");
+        w.resume_message(&aid, "queued").unwrap();
+        assert!(w.member(&aid).unwrap().queue.is_empty());
+    }
+
+    #[test]
     fn ordinary_chat_does_not_answer_a_lone_background_question() {
         for mode in [SendMode::Steer, SendMode::Queue] {
             let mut w = configured_workspace();

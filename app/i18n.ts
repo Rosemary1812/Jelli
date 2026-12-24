@@ -34,6 +34,8 @@ const errors: Record<string, string> = {
   "头像图片过大，请缩小后重试": "Resize the image and try again.",
   "头像已失效，请重新选择图片": "Select the avatar image again.",
   "头像文件不可用，请重新选择图片": "This avatar is unavailable. Choose another image.",
+  "执行已停止": "Execution stopped",
+  "执行已停止，已继续": "Execution stopped; continued",
   "无效的头像编号": "Invalid avatar ID.",
   "请在图片内裁剪头像": "Keep the crop inside the image.",
   "请粘贴不超过 20 MB 的非空图片": "Paste a nonempty image up to 20 MB.",

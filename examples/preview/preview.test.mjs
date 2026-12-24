@@ -279,3 +279,25 @@ test("Jelli attachment menu selects or dismisses inside the board", async (t) =>
   await frame.getByText("pending:closed").waitFor();
   assert.equal(await frame.getByRole("menu").count(), 0);
 });
+
+
+test("stopped message becomes a stable continue control on hover", async (t) => {
+  const { scenes } = await open(t);
+  const retry = scenes[11];
+  const id = key => retry.locator(`[data-id="${key}"]`);
+  await id("composer").fill("草稿");
+  const stopped = id("status-stopped");
+  assert.equal(await stopped.getAttribute("aria-label"), "继续执行");
+  const idle = await stopped.locator("canvas").evaluate(el => el.toDataURL());
+  const position = await id("message-stopped").boundingBox();
+  await stopped.hover();
+  await retry.waitForFunction(({ idle }) => document.querySelector('[data-id="status-stopped"] canvas').toDataURL() !== idle, { idle });
+  assert.deepEqual(await id("message-stopped").boundingBox(), position);
+  await id("composer").hover();
+  await retry.waitForFunction(({ idle }) => document.querySelector('[data-id="status-stopped"] canvas').toDataURL() === idle, { idle });
+  await stopped.click();
+  await retry.getByText("继续执行，请先核对当前实际进度，避免重复已完成的操作。", { exact: true }).waitFor();
+  assert.equal(await id("composer").inputValue(), "草稿");
+  assert.equal(await stopped.getAttribute("aria-label"), "执行已停止，已继续");
+  assert.equal(await id("retry-unsent").count(), 1);
+});

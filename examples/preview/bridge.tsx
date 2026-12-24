@@ -66,7 +66,7 @@ function style(s = {}, flex = true) {
       if (typeof x === "function") out.transform = `translateX(${x()}px)`;
       continue;
     }
-    if (v === "box-none") continue;
+    if (key === "pointerEvents" && v === "box-none") { out["pointer-events"] = "none"; continue; }
     if (key === "marginHorizontal") key = "marginInline";
     if (key === "marginVertical") key = "marginBlock";
     if (key === "paddingHorizontal") key = "paddingInline";
@@ -215,6 +215,8 @@ export function View(p) {
       onMouseEnter={mouseHandler(p.onMouseEnter)}
       onMouseMove={mouseHandler(p.onMouseMove)}
       onMouseLeave={p.onMouseLeave}
+      aria-label={p.accessibilityLabel}
+      data-box-none={p.style?.pointerEvents === "box-none" ? "" : undefined}
       data-layer={p.role === "image" ? "Avatar" : "View"}
       data-id={p.testID}
       data-source={p.source}
@@ -274,8 +276,8 @@ export function Button(p) {
       ref={(el) => p.ref?.(viewRef(el))}
       onContextMenu={(e) => contextMenu(p, e)}
       onClick={() => p.onPress?.()}
-      onMouseEnter={() => set(true)}
-      onMouseLeave={() => set(false)}
+      onMouseEnter={(e) => { set(true); p.onMouseEnter?.(e); }}
+      onMouseLeave={(e) => { set(false); p.onMouseLeave?.(e); }}
       style={style({
         ...p.style,
         ...(hover() && !p.disabled ? p.hoverStyle : {}),
@@ -363,7 +365,8 @@ export const Application = {
 export const Scrollbar = { setTheme() {} };
 export const Tray = { set() {} },
   platform = { os: "browser" },
-  Easing = {},
+  // The browser bridge always enables reduced motion; easing is not evaluated.
+  Easing = { bezier: () => value => value },
   createAnimatedValue = signal;
 export const openUrl = async () => ({ opened: false });
 export const nativeComponent = () => () => null,

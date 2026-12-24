@@ -58,13 +58,19 @@ const engines = ["codex", "claude", "pi"].map((kernel, i) => ({
   args: [],
   model: "",
 }));
-if (scene === "retry")
-  histories.get("0").push({
+if (scene === "retry") {
+  histories.set("0", [{
+    ...message("在本机 Codex 里继续完成这个任务。", "user"),
+    id: "stopped",
+    status: "cancelled",
+    statusDetail: "执行已停止",
+  }, {
     ...message("还有别的备选路线吗？", "user"),
     id: "unsent",
     status: "not_sent",
     statusDetail: "ENETUNREACH",
-  });
+  }]);
+}
 let mainAgentId = "0";
 let debug = false;
 const fixture = {
@@ -75,6 +81,14 @@ const fixture = {
   },
   async resumeGuidance(id, key) {
     const messages = histories.get(id);
+    if (messages.some(m => m.id === key && m.status === "cancelled" && m.statusDetail === "执行已停止")) {
+      histories.set(id, [
+        ...messages.map(m => m.id === key ? { ...m, statusDetail: "执行已停止，已继续" } : m),
+        message("继续执行，请先核对当前实际进度，避免重复已完成的操作。", "user", key),
+      ]);
+      sequence++;
+      return;
+    }
     histories.set(
       id,
       messages.map((m) =>

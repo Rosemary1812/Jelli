@@ -406,6 +406,35 @@ class Steering(unittest.TestCase):
         self.assertTrue(self.log()[2][1].endswith("B\nC"))
         until(lambda: self.messages()[-1]["text"] == "三天室内", "combined reply", 5)
 
+    def test_resume_stopped_turn(self):
+        (self.home / "unsafe").touch()
+        self.start("unsafe", "custom")
+        self.rpc("main_stop")
+        (self.home / "release").touch()
+        until(lambda: self.messages()[0]["status"] == "cancelled", "stopped", 5)
+        self.rpc("resume_guidance", id="A")
+        self.rpc("resume_guidance", id="A")
+        until(lambda: self.messages()[-1]["text"] == "三天室内", "continued", 5)
+        self.assertEqual(len(self.log()), 3)
+        self.assertEqual(self.log()[:2], [["session/prompt", "A"], ["session/cancel"]])
+        self.assertTrue(self.log()[2][1].startswith("引用消息 [A]："))
+        self.assertIn("避免重复已完成的操作", self.log()[2][1])
+        self.assertEqual(self.messages()[0]["status"], "cancelled")
+        self.assertEqual(self.messages()[0]["status_detail"], "执行已停止，已继续")
+
+    def test_resume_stopped_turn_with_saved_guidance(self):
+        (self.home / "unsafe").touch()
+        self.start("unsafe", "custom")
+        self.send()
+        self.rpc("main_stop")
+        (self.home / "release").touch()
+        until(lambda: self.messages()[1]["status"] == "paused", "paused", 5)
+        self.rpc("resume_guidance", id="A")
+        self.rpc("resume_guidance", id="A")
+        until(lambda: self.messages()[-1]["text"] == "三天室内", "continued", 5)
+        self.assertEqual(len(self.log()), 3)
+        self.assertTrue(self.log()[2][1].endswith("B\nC"))
+
     def test_unsafe_stop(self):
         (self.home / "unsafe").touch()
         self.start("unsafe", "custom")
