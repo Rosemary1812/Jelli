@@ -48,7 +48,7 @@ test("eyes turn toward a new pointer and settle after it leaves", () => {
 });
 
 const idle: AvatarSnapshot = { mainStatus: "idle", error: "", messages: [], tasks: [], approvals: [] };
-const message = (status: string, text = "", role = "assistant") => ({ content: [], id: "message", relatedAgentId: "", relatedTaskId: "", statusDetail: "", role, status, text, replyTo: "", at: "", editedAt: "", editHistory: [], exchangeFrom: "", exchangeTo: "", agentProse: false });
+const message = (status: string, text = "", role = "assistant") => ({ content: [], id: "message", relatedAgentId: "", relatedTaskId: "", statusDetail: "", role, status, text, replyTo: "", at: "", editedAt: "", editHistory: [], exchangeFrom: "", exchangeTo: "", agentProse: false, agentCreated: false });
 
 test("avatar follows live work, not historical text or completed tasks", () => {
   expect(avatarState(idle)).toBe("idle");

@@ -52,8 +52,9 @@ histories.set("0", [
 if (scene === "created") {
   histories.set("0", [
     message("帮我创建一个复习助手和一个写作助手。", "user"),
-    { ...message("", "agent"), relatedAgentId: "3", status: "sent" },
-    { ...message("", "agent"), relatedAgentId: "4", status: "sent" },
+    { ...message("", "agent"), agentCreated: true, relatedAgentId: "3", status: "sent" },
+    { ...message("", "agent"), agentCreated: true, relatedAgentId: "4", status: "sent" },
+    { ...message("", "agent"), relatedAgentId: "1", status: "sent" },
     message("已经创建好了，你可以继续在这里聊天。"),
   ]);
   histories.set("3", []);

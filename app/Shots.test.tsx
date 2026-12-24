@@ -24,6 +24,7 @@ for (const scene of scenes) {
       if (scene === "创建助手") {
         expect(app.shows("id:created-agent-created-study >> 复习助手")).toBe(true);
         expect(app.shows("id:created-avatar-created-study")).toBe(true);
+        expect(app.shows("id:message-event")).toBe(false);
         expect(app.shows("给小满发消息")).toBe(true);
         await app.press("id:created-agent-created-study");
         await app.waitFor("给复习助手发消息");

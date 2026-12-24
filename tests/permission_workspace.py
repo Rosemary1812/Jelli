@@ -118,7 +118,7 @@ def run():
 
             def created_links():
                 return [m['related_agent_id'] for m in rpc('snapshot')['messages']
-                        if m['role'] == 'agent' and not m['text'] and not m['related_task_id']]
+                        if m.get('agent_created')]
 
             for decision, name in [('decline', 'Denied'), ('accept', 'Approved')]:
                 before_links = created_links()

@@ -55,7 +55,7 @@ type Agent = State["agents"][number];
 type Message = State["messages"][number];
 type Settings = State["settings"];
 function creationLink(message: Message, agents: Agent[]) {
-  if (message.role !== "agent" || message.text || message.relatedTaskId || message.status !== "sent") return undefined;
+  if (!message.agentCreated || message.role !== "agent" || message.text || message.relatedTaskId || message.status !== "sent") return undefined;
   return agents.find(agent => agent.id === message.relatedAgentId);
 }
 type Panel = "closed" | "profile";

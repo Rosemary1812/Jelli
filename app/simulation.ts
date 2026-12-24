@@ -13,7 +13,7 @@ const main = "demo-main", helper = "demo-helper";
 const unsupported = async (): Promise<never> => { throw new Error("模拟会话不支持此操作。"); };
 
 function message(id: string, role: string, text: string, status = "completed"): Message {
-  return { id, role, text, status, editedAt: "", editHistory: [], exchangeFrom: "", exchangeTo: "", agentProse: false, at: new Date().toISOString(), replyTo: "", statusDetail: "",
+  return { id, role, text, status, editedAt: "", editHistory: [], exchangeFrom: "", exchangeTo: "", agentProse: false, agentCreated: false, at: new Date().toISOString(), replyTo: "", statusDetail: "",
     relatedAgentId: "", relatedTaskId: "", content: [] };
 }
 
@@ -21,8 +21,9 @@ function conversation(scene: string, task: Task | undefined, pending: boolean, h
   const question = message("question", "user", "帮我汇总沿岸站点的水温。", scene === "正在等待" ? "queued" : "sent");
   if (scene === "创建助手") return [
     message("create-request", "user", "帮我创建一个复习助手和一个写作助手。"),
-    { ...message("created-study", "agent", "", "sent"), relatedAgentId: "demo-study" },
-    { ...message("created-writing", "agent", "", "sent"), relatedAgentId: "demo-writing" },
+    { ...message("created-study", "agent", "", "sent"), agentCreated: true, relatedAgentId: "demo-study" },
+    { ...message("created-writing", "agent", "", "sent"), agentCreated: true, relatedAgentId: "demo-writing" },
+    { ...message("event", "agent", "", "sent"), relatedAgentId: helper },
     message("create-response", "assistant", "已经创建好了，你可以继续在这里聊天。"),
   ];
   if (scene === "消息重试") return [{ ...question, status: "not_sent", statusDetail: "网络连接已断开" }];

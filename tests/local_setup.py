@@ -239,12 +239,11 @@ def test_manual_creation():
             rejected(rpc, 'agent_create', name='')
             links = rpc('snapshot')['messages'][-2:]
             assert [link['related_agent_id'] for link in links] == [created['id'], another['id']]
-            assert all(link['role'] == 'agent' and link['status'] == 'sent'
+            assert all(link['agent_created'] and link['role'] == 'agent' and link['status'] == 'sent'
                        and not link['text'] and not link['related_task_id'] for link in links)
         with running(home) as rpc:
             reopened = rpc('snapshot')
-            assert [link['related_agent_id'] for link in reopened['messages'][-2:]] == [
-                created['id'], another['id']]
+            assert reopened['messages'][-2:] == links
             assert {a['id']: a['name'] for a in reopened['agents']}[created['id']] == '聊天创建'
             assert not rpc('snapshot', agentId=created['id'])['messages']
             assert not rpc('snapshot', agentId=another['id'])['messages']
