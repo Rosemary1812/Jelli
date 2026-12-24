@@ -23,6 +23,7 @@ for (const scene of scenes) {
       if (options.output) await app.window("main").screenshot(`${options.output}/${scene}-${colorScheme}.png`);
       if (scene === "创建助手") {
         expect(app.shows("id:created-agent-created-study >> 复习助手")).toBe(true);
+        expect(app.shows("id:created-agent-created-study >> 打开对话")).toBe(true);
         expect(app.shows("id:created-avatar-created-study")).toBe(true);
         expect(app.shows("id:message-event")).toBe(false);
         expect(app.shows("给小满发消息")).toBe(true);

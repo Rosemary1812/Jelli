@@ -1309,6 +1309,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     const count = () => repliesByRoot().get(p.message().id)?.length ?? 0;
     const source = () => p.thread ? undefined : excerpts().get(p.message().id);
     const card = () => cards().get(p.message().id);
+    const compactCreation = () => chatColumn().width < 360;
     const createdAgent = () => creationLink(p.message(), state()?.agents ?? []);
     const cardStatus = () => taskStatus(card()?.approvals.length ? "approval" : card()?.task.status ?? "");
     const previewingFile = signal(false), previewError = signal("");
@@ -1370,12 +1371,17 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
         <If when={p.message().relatedAgentId}><Action target="agent" label={agentName(p.message().relatedAgentId) ?? t("打开 Agent", "Open agent")} onPress={() => openAgent(p.message().relatedAgentId)} /></If>
       </View>}>{created => <Button testID={`created-agent-${p.message().id}`} accessibilityLabel={t(`打开${created().name}的对话`, `Open ${created().name}'s conversation`)}
         onPress={() => ui.press("agent", () => openAgent(created().id))}
-        style={{ ...row, alignSelf: "flex-start", maxWidth: "100%", gap: 10, marginTop: p.message().text ? 12 : 0,
-          paddingHorizontal: 12, paddingVertical: 8, minHeight: 48, borderRadius: 16, borderWidth: 1, borderColor: c.line, backgroundColor: c.card }}
+        style={{ ...row, alignSelf: "flex-start", width: 388, maxWidth: "100%", minHeight: compactCreation() ? 108 : 142,
+          borderRadius: 16, borderWidth: 1, borderColor: c.line, backgroundColor: c.card, gap: compactCreation() ? 12 : 18,
+          paddingHorizontal: compactCreation() ? 12 : 20, paddingVertical: 16 }}
         hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderColor: c.accent, borderWidth: 2 }}>
-        <Avatar id={`created-avatar-${p.message().id}`} name={created().name} photo={agentPhoto(created().id)} mascot={agentMascot(created().id)} tint={agentTint(created().id)} size={28} state="idle" static />
-        <Text style={{ color: c.text, fontSize: appSettings.fontSize(), fontWeight: "500", numberOfLines: 1, flexShrink: 1 }}>{created().name}</Text>
-        <Text style={{ color: c.muted, fontSize: 20 }}>›</Text>
+        <Avatar id={`created-avatar-${p.message().id}`} name={created().name} photo={agentPhoto(created().id)} mascot={agentMascot(created().id)} tint={agentTint(created().id)} size={compactCreation() ? 56 : 96} state="idle" static />
+        <View style={{ flex: 1, minWidth: 0, alignItems: "flex-start", gap: compactCreation() ? 9 : 15 }}>
+          <Text style={{ maxWidth: "100%", color: c.text, fontSize: appSettings.fontSize() + 2, fontWeight: "600", numberOfLines: 2, flexShrink: 1 }}>{created().name}</Text>
+          <View style={{ borderRadius: 18, paddingHorizontal: 15, paddingVertical: 8, backgroundColor: c.text }}>
+            <Text style={{ color: c.card, fontSize: 13, fontWeight: "500" }}>{t("打开对话", "Open chat")}</Text>
+          </View>
+        </View>
       </Button>}</If>}>{current =>
         <View style={{ alignSelf: "flex-start", alignItems: "flex-start", maxWidth: "100%", marginTop: p.message().text ? 12 : 0, gap: 6 }}>
           <View testID={`task-card-${current().task.id}`}
