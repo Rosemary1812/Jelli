@@ -27,7 +27,7 @@ def backend(folder, daemon):
     home = folder / 'workspace'
     home.mkdir(mode=0o700)
     clean = {k: v for k, v in os.environ.items() if not k.startswith(('JELLI_', 'PERSONAL_', 'TIDEPOOL_'))}
-    env = dict(clean, HOME=str(folder), JELLI_HOME=str(home), PERSONAL_HOME=str(home),
+    env = dict(clean, PYTHONDONTWRITEBYTECODE='1', HOME=str(folder), JELLI_HOME=str(home), PERSONAL_HOME=str(home),
                JELLI_DAEMON=str(daemon), JELLI_EXTENSION=str(ROOT / 'extensions/coordinator.mjs'))
     proc = None
 
@@ -38,9 +38,21 @@ def backend(folder, daemon):
             raise ValueError(result.stderr)
         return json.loads(result.stdout)
 
+    def close():
+        # Engine peers have their own process groups. Let the daemon close
+        # them before removing the temporary workspace, even on interruption.
+        if proc is not None and proc.poll() is None and (home / 'endpoint.json').is_file():
+            try:
+                rpc('shutdown')
+                rpc('daemon_exit')
+                proc.wait(timeout=3)
+            except (ValueError, subprocess.TimeoutExpired):
+                pass
+        stop(proc)
+
     def restart(callback):
         nonlocal proc
-        stop(proc)
+        close()
         endpoint = home / 'endpoint.json'
         endpoint.unlink(missing_ok=True)
         callback()
@@ -57,7 +69,7 @@ def backend(folder, daemon):
         restart(lambda: None)
         yield rpc
     finally:
-        stop(proc)
+        close()
 
 
 def project_at(folder):
@@ -151,6 +163,8 @@ def drive(command, env, project, scene, interactive):
             raise subprocess.CalledProcessError(proc.returncode, command)
     finally:
         stop(proc)
+        if saved.exists() and not endpoint.exists():
+            saved.rename(endpoint)
 
 
 def run(cli, action, selected, headless, temp):

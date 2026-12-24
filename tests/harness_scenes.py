@@ -30,7 +30,7 @@ def check(scene, daemon):
         if scene == "请示频道":
             before = rpc("channel_read")
             rpc("channel_send", request_id="choice", text="仅北岸", visible_seq=before["sequence"])
-            wait(rpc, scene, lambda s: s["channel_pending"] == 0)
+            wait(rpc, scene, lambda s: s["channel_pending"] == 0 and not rpc("channel_read")["busy"])
             assert rpc("channel_read")["messages"][0]["answer"] == "仅北岸"
         if scene == "消息重试":
             rpc("resume_guidance", id="question")
