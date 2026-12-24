@@ -10,6 +10,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 NSH = ROOT / 'toolchain/nsh'
+PINNED_NSH = b'b799cb02bf7b01ffec81b2d2df6b42fee56f9b74'
 HOST = 'macos/nsh-macos-host'
 DAEMON = 'jelli-daemon'
 
@@ -30,12 +31,22 @@ def fingerprint(cli):
     for command in ([cli, '--version'], ['rustc', '-vV'], ['cargo', '-V'],
                     ['xcrun', '--show-sdk-path'], ['xcrun', 'clang', '--version']):
         add(output(*command))
-    add(output('git', 'rev-parse', 'HEAD', cwd=NSH))
-    add(output('git', 'diff', '--binary', 'HEAD', cwd=NSH))
-    for path in output('git', 'ls-files', '--others', '--exclude-standard', '-z', cwd=NSH).split(b'\0'):
-        if path:
-            add(path)
-            add((NSH / os.fsdecode(path)).read_bytes())
+    # Frontend-only worktrees can point NSH_BIN at a shared CLI. Without
+    # local sources only reuse a build of the unmodified pinned checkout.
+    if NSH.exists():
+        add(output('git', 'rev-parse', 'HEAD', cwd=NSH))
+        add(output('git', 'diff', '--binary', 'HEAD', cwd=NSH))
+        for path in output('git', 'ls-files', '--others', '--exclude-standard', '-z', cwd=NSH).split(b'\0'):
+            if path:
+                add(path)
+                add((NSH / os.fsdecode(path)).read_bytes())
+    else:
+        add(PINNED_NSH)
+        add(b'')
+    cargo_home = Path(os.getenv('CARGO_HOME', Path.home() / '.cargo'))
+    for config in (cargo_home / 'config.toml', cargo_home / 'config'):
+        if config.is_file():
+            add(config.read_bytes())
     env = {k: v for k, v in os.environ.items() if k.startswith(('RUST', 'CARGO_PROFILE_', 'CARGO_TARGET_',
            'CARGO_ENCODED_', 'CARGO_BUILD_')) or k in ('CC', 'CFLAGS', 'CXX', 'CXXFLAGS', 'SDKROOT', 'MACOSX_DEPLOYMENT_TARGET')}
     # Build output locations and toolchain installation paths do not affect compatibility.
@@ -45,8 +56,9 @@ def fingerprint(cli):
     files = ['Cargo.toml', 'Cargo.lock', 'app/nsh.json', 'scripts/ci-nsh-cargo',
              'scripts/harness_build.py', 'extensions/tools.json', 'extensions/channel-tools.json']
     for folder in ('crates', 'app/native', '.cargo', 'app/.cargo'):
-        files.extend(str(p.relative_to(ROOT)) for p in (ROOT / folder).rglob('*')
-                     if p.is_file() and 'target' not in p.relative_to(ROOT).parts)
+        for root, dirs, names in os.walk(ROOT / folder):
+            dirs[:] = [d for d in dirs if d != 'target']
+            files.extend(str((Path(root) / name).relative_to(ROOT)) for name in names)
     for name in sorted(files):
         add(name.encode())
         add((ROOT / name).read_bytes())
@@ -54,6 +66,8 @@ def fingerprint(cli):
 
 
 def compile_pair(cli, stage):
+    if not NSH.exists():
+        raise RuntimeError('未命中共享构建，请按 docs/build.md 配置 toolchain/nsh 后首次构建')
     env = dict(os.environ, CARGO=str(ROOT / 'scripts/ci-nsh-cargo'))
     env.pop('CARGO_TARGET_DIR', None)
     subprocess.run(['cargo', 'build', '--locked', '-p', 'jelli', '--target-dir', 'target'],
@@ -77,6 +91,8 @@ def artifacts(cli):
     dest = cache / key
     with (cache / (key + '.lock')).open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if fingerprint(cli) != key:
+            raise RuntimeError('Rust inputs changed while waiting for a build. Retry.')
         if not dest.exists():
             print('Building Jelli', key[:12], flush=True)
             with tempfile.TemporaryDirectory(dir=cache) as folder:

@@ -35,6 +35,23 @@ Run `./scripts/dev run` from the repository root. Development data lives in `.lo
 
 [开发环境与兼容性](guide.md#升级与开发环境) · [验证](guide.md#验证)
 
+## Desktop harness
+
+```bash
+./scripts/dev harness --list
+./scripts/dev harness 三个审批
+./scripts/dev harness --headless 会话
+./scripts/dev shots 三个审批 会话
+```
+
+在 macOS 用正式的 `App.tsx`、原生模块和后台运行示例。首次启动构建开发宿主和后台，之后修改 TSX 会自动热更新。引擎脚本、Rust 或窗口配置有变动时重启命令。退出请用 Ctrl+C 或退出应用，关窗只会隐藏。每次运行使用临时 HOME、工作区和独立应用 ID，退出即清理。文件选择器、剪贴板等系统功能仍然真实，请只使用测试文件。
+
+普通场景用本地 ACP 引擎。正在回复通过 Pi 协议发送一段正文后保持运行，会话恢复使用 Codex 协议模拟写入冲突。审批断线在客户端读到审批后临时移走测试后台的 endpoint.json，收到请求错误后恢复，由正式客户端自动重连。场景准备走真实 RPC，不需要模型账号。工具只隔离测试数据，不是系统沙箱。
+
+同一仓库的 Git worktree 共用 `$(git rev-parse --git-common-dir)/jelli-harness`。按 Rust 源码、锁文件、嵌入资源、NSH、编译工具与配置区分版本。匹配时直接读取同一对只读可执行文件。未命中时持锁构建，成功后整目录发布。不同目录各自保留 Cargo 中间产物。前端工作树可设置 `NSH_BIN` 指向同一 CLI，即使没有本地 `toolchain/nsh` 也能使用固定版本的干净缓存。首次构建或 Rust 改动仍须按上节准备 NSH 源码。
+
+Run the macOS desktop entry and daemon with a temporary workspace and scripted engines. Linked worktrees share matching binaries, never sessions. Use the same `NSH_BIN` in each tree. Use `--preview` only for the old in-memory UI preview. The developer tools simulation window remains a preview. System pickers and the clipboard remain live.
+
 ## Browser preview
 
 With Node.js 20 or newer, run these commands from the repository root. Open `dist/chat.html` inside `examples/preview` in your browser. The 15 scenes use Chinese sample data and simulate interactions locally. They do not start the daemon or contact a model.

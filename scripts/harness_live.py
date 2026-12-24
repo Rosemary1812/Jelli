@@ -26,7 +26,8 @@ def stop(proc):
 def backend(folder, daemon):
     home = folder / 'workspace'
     home.mkdir(mode=0o700)
-    env = dict(os.environ, HOME=str(folder), JELLI_HOME=str(home), PERSONAL_HOME=str(home),
+    clean = {k: v for k, v in os.environ.items() if not k.startswith(('JELLI_', 'PERSONAL_', 'TIDEPOOL_'))}
+    env = dict(clean, HOME=str(folder), JELLI_HOME=str(home), PERSONAL_HOME=str(home),
                JELLI_DAEMON=str(daemon), JELLI_EXTENSION=str(ROOT / 'extensions/coordinator.mjs'))
     proc = None
 
@@ -117,25 +118,30 @@ def drive(command, env, project, scene, interactive):
     endpoint = home / 'endpoint.json'
     saved = home / 'offline.json'
     disconnected = set()
-    restore = 0
+    restore = offset = 0
     previous = sync_ui(project, None) if interactive else None
     proc = subprocess.Popen(command, env=env, start_new_session=True)
     try:
         while proc.poll() is None:
             if interactive:
-                previous = sync_ui(project, previous)
+                try:
+                    previous = sync_ui(project, previous)
+                except FileNotFoundError:
+                    # Editors may atomically replace a source between stat and copy.
+                    pass
             if scene == '审批断线' and log.exists():
+                events = log.read_text()
                 if saved.exists():
-                    if time.monotonic() >= restore or '"stage":"error"' in log.read_text()[offset:]:
+                    if time.monotonic() >= restore or '"stage":"error"' in events[offset:]:
                         saved.rename(endpoint)
                 else:
                     counts = {}
-                    for line in log.read_text().splitlines():
+                    for line in events.splitlines():
                         if '"stage":"done"' in line and '"detail":"snapshot"' in line and line.endswith('}'):
                             pid = json.loads(line)['pid']
                             counts[pid] = counts.get(pid, 0) + 1
                             if counts[pid] == 2 and pid not in disconnected:
-                                offset = len(log.read_text())
+                                offset = len(events)
                                 endpoint.rename(saved)
                                 disconnected.add(pid)
                                 restore = time.monotonic() + 6.5
