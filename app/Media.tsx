@@ -50,7 +50,6 @@ function MediaAction(p: { label: string; icon: "play" | "pause" | "open" | "fold
 
 function FileCard(p: { client: typeof Jelli; file: MediaFile; width: number; grouped: boolean; outgoing?: boolean; compact?: boolean; zoom: () => void }) {
   const error = signal(""), imageState = signal<"loading" | "ready" | "failed">("loading"), ratio = signal(1.6);
-  const sentImage = () => p.outgoing && !p.compact && p.file.kind === "image";
   const imageWidth = () => p.compact ? 76 : Math.min(p.width, 360, ratio() * (p.grouped ? 180 : 240));
   const imageHeight = () => p.compact ? 76 : imageWidth() / ratio();
   const extension = () => p.file.name.split(".").at(-1)?.toUpperCase().slice(0, 7) || "FILE";
@@ -69,7 +68,7 @@ function FileCard(p: { client: typeof Jelli; file: MediaFile; width: number; gro
     return <View onContextMenu={showMenu} style={{ maxWidth: "100%", gap: 4, alignItems: p.outgoing ? "flex-end" : "flex-start" }}>
       <Button testID={`media-${p.file.id}`}
         accessibilityLabel={p.file.kind === "image" ? t(`预览 ${p.file.name}`, `Preview ${p.file.name}`) : t(`打开 ${p.file.name}`, `Open ${p.file.name}`)}
-        tooltip={sentImage() ? undefined : <Tooltip style={{ maxWidth: 320, padding: 8, backgroundColor: ink(), borderRadius: 7 }}>
+        tooltip={p.file.kind === "image" ? undefined : <Tooltip style={{ maxWidth: 320, padding: 8, backgroundColor: ink(), borderRadius: 7 }}>
           <Text style={{ color: paper(), fontSize: 12 }}>{p.file.name} · {fileSize(p.file.size)}</Text>
         </Tooltip>}
         disabled={imageState() === "failed"} onPress={() => p.file.kind === "image" ? p.zoom() : void open(false)}
