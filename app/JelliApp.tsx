@@ -125,6 +125,30 @@ function MessageStatus(p: { message: () => Message }) {
     }} />
   </View>;
 }
+const canContinueStopped = (m: Message) => m.role === "user" && m.status === "cancelled"
+  && m.statusDetail === "执行已停止" && !m.relatedTaskId && !m.id.startsWith("ui-event-");
+function StoppedResume(p: { message: () => Message; disabled: boolean; resume: () => void }) {
+  const hovered = signal(false);
+  const label = () => t("继续执行", "Continue execution");
+  return <Button testID={`status-${p.message().id}`} accessibilityLabel={label()}
+    disabled={p.disabled} onPress={p.resume}
+    onMouseEnter={() => hovered.set(true)} onMouseLeave={() => hovered.set(false)}
+    style={{ width: 22, height: 26, borderRadius: 6, alignItems: "center", justifyContent: "center" }}
+    hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
+    tooltip={<ActionTip label={p.disabled ? t("执行已停止", "Execution stopped") : label()} placement="left" />}>
+    <Canvas style={{ width: 16, height: 16 }} draw={ctx => {
+      const ready = hovered() && !p.disabled;
+      ctx.strokeStyle = ready ? c.text : c.muted;
+      ctx.lineWidth = 1.45;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      ctx.arc(8, 8, 6.35, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.stroke(new Path2D(ready ? "M6.5 5 L11 8 L6.5 11 Z" : "M6 6 H10 V10 H6 Z"));
+    }} />
+  </Button>;
+}
 const canStopTask = (status: string) => ["queued", "starting", "running", "approval", "waiting"].includes(status);
 
 // Keep existing plain-text drafts readable. Imported files stay out of the
@@ -1227,7 +1251,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   }
   async function retryMessage(message: Message) {
     const resend = canResend(message);
-    if ((!resend && !["not_sent", "paused"].includes(message.status)) || retryDisabled()) return;
+    if ((!resend && !canContinueStopped(message) && !["not_sent", "paused"].includes(message.status)) || retryDisabled()) return;
     notice.set("");
     const aid = agentId();
     retrying.set({ agent: aid, id: message.id });
@@ -1300,7 +1324,9 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     const retryOriginal = () => p.message().status === "not_sent" || (retryPending() && ["queued", "sending"].includes(p.message().status));
     const showStatus = () => (user() && retryOriginal()) || ["failed", "error", "unknown", "interrupted", "cancelled", "unconfirmed"].includes(p.message().status);
     function FailureControls() {
-      return <If when={retryOriginal() || canResend(p.message())} else={<MessageStatus message={p.message} />}>
+      return <If when={retryOriginal() || canResend(p.message())} else={<If when={canContinueStopped(p.message())} else={<MessageStatus message={p.message} />}>
+        <StoppedResume message={p.message} disabled={retryDisabled()} resume={() => { void retryMessage(p.message()); }} />
+      </If>}>
         <ResendButton id={`${retryOriginal() ? "retry" : "resend"}-${p.message().id}`} pending={retryPending()}
           reason={localizeError(p.message().statusDetail || status(p.message().status))}
           disabled={retryDisabled()} retry={() => { void retryMessage(p.message()); }} />

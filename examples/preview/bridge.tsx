@@ -207,6 +207,7 @@ export function View(p) {
       onMouseEnter={mouseHandler(p.onMouseEnter)}
       onMouseMove={mouseHandler(p.onMouseMove)}
       onMouseLeave={p.onMouseLeave}
+      aria-label={p.accessibilityLabel}
       data-box-none={p.style?.pointerEvents === "box-none" ? "" : undefined}
       data-layer={p.role === "image" ? "Avatar" : "View"}
       data-id={p.testID}
@@ -267,8 +268,9 @@ export function Button(p) {
       ref={(el) => p.ref?.(viewRef(el))}
       onContextMenu={(e) => contextMenu(p, e)}
       onClick={() => p.onPress?.()}
-      onMouseEnter={() => set(true)}
-      onMouseLeave={() => set(false)}
+      onMouseEnter={(e) => { set(true); mouseHandler(p.onMouseEnter)?.(e); }}
+      onMouseMove={mouseHandler(p.onMouseMove)}
+      onMouseLeave={(e) => { set(false); mouseHandler(p.onMouseLeave)?.(e); }}
       style={style({
         ...p.style,
         ...(hover() && !p.disabled ? p.hoverStyle : {}),

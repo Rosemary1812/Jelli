@@ -944,7 +944,7 @@ impl App {
             "resume_guidance" => {
                 let mid = required(args, "id")?;
                 self.mutate(method,args,&aid,engine,|w| {
-                    w.member_mut(&aid)?.resume_input(&mid)
+                    w.resume_message(&aid, &mid)
                 })?;
                 self.wake_pending();
                 Ok(json!(true))

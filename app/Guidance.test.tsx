@@ -25,8 +25,8 @@ test("saved guidance follows its chat and can be continued after stopping", asyn
   await app.waitFor("id:status-A");
   expect(app.shows("text:执行已停止")).toBe(false);
   await app.hover("id:status-A");
-  await app.waitFor("text:执行已停止");
-  await app.press("重新发送");
+  await app.waitFor("text:继续执行");
+  await app.press("id:status-A");
   await app.waitFor("三天室内");
   await app.waitUntil(() => !app.shows("重新发送"));
 });
