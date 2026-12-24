@@ -38,6 +38,8 @@ jobs:
             echo "preview=true" >> "$GITHUB_OUTPUT"
           fi
           echo "Jelli CI · $mode" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Check desktop test isolation
+        run: python3 tests/test_desktop_isolation.py
       - name: Verify CI scope rules
         if: steps.scope.outputs.mode == 'full'
         run: python3 tests/test_ci_scope.py
@@ -125,6 +127,8 @@ jobs:
         run: |
           source scripts/rust-env
           cargo test --locked -p jelli
+          rustc --edition=2024 --test app/native/src/desktop_policy.rs -o "$RUNNER_TEMP/desktop-policy"
+          "$RUNNER_TEMP/desktop-policy"
       - name: Check rules and local integrations
         if: steps.scope.outputs.mode == 'full'
         run: |

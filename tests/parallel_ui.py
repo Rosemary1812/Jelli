@@ -14,7 +14,7 @@ def check(run):
     nsh = os.environ.get("NSH_BIN", str(ROOT / "toolchain/nsh/target/debug/nsh"))
 
     def native(case):
-        subprocess.run([nsh, "test", "app/ParallelTasks.test.tsx", "--target", "macos", "--filter", case],
+        subprocess.run([ROOT / "scripts/nsh-isolated", nsh, "test", "app/ParallelTasks.test.tsx", "--target", "macos", "--filter", case],
                        env=run.env, cwd=ROOT, check=True, timeout=NATIVE_BUILD_AND_TEST_TIMEOUT)
 
     run.start()

@@ -10,6 +10,10 @@ Avoid unnecessary secondary labels and descriptions, let the layout do the expla
 
 展示界面时，已有功能用实际运行的界面截图或录屏，使用示例数据时注明。尚未实现的方案按产品真实样式渲染，并标明“设计预览”。不要用纯文本、代码块或字符画模拟界面布局。
 
+## 自动化桌面隔离
+
+自动化测试只通过 `scripts/nsh-isolated` 启动 NSH，默认离屏。不要直接执行可见的 `nsh test --target macos`、`open` 或发布包。需要可见原生交互时，使用桌面验收工具在已验证的独立虚拟屏后台启动，失败就停止该路径。只连接属于本轮、已核实离屏的宿主。不要使用全局输入或系统剪贴板。
+
 ## 先选验收路径
 
 | 改动类型 | 验收方式 |
@@ -18,11 +22,13 @@ Avoid unnecessary secondary labels and descriptions, let the layout do the expla
 | 新增或改变界面状态 | 在同一个 PR 更新 `app/scene-descriptions.json`、`scripts/harness_scenes.py` 的真实场景和 `scripts/harness_live.py` 的窗口断言。保留前端预览时同步 `app/simulation.ts` 和 `app/Shots.test.tsx`。 |
 | 跨进程、原生模块和持久化 | 优先在隔离测试壳核对实际后台结果，重开时显式复用同一个测试目录。真实引擎、发布包与升级另用下节流程。 |
 
-`./scripts/dev harness --list` 列出场景。`./scripts/dev harness 三个审批` 运行正式客户端和独立 Rust 后台，点“允许一次”应看到第二项（2 / 3）。示例引擎不执行审批里的命令。每次启动生成新工作区，退出后清理。多个工作树通过 Git 公共目录复用匹配的 Rust 构建，见 [构建说明](docs/build.md#desktop-harness)。
+`./scripts/dev harness --list` 列出场景。`./scripts/dev harness 三个审批` 离屏运行正式客户端和独立 Rust 后台，点“允许一次”应看到第二项（2 / 3）。示例引擎不执行审批里的命令。每次启动生成新工作区，退出后清理。多个工作树通过 Git 公共目录复用匹配的 Rust 构建，见 [构建说明](docs/build.md#desktop-harness)。
 
 `./scripts/dev shots` 在 macOS 离屏验证全部场景，将图片写到 `.local/harness-shots/`，覆盖同名图片。改动前先另存，失败时不要交付旧图。`shots --headless` 只验证、不存图。仅需内存示例时显式加 `--preview`，不能据此认定正式客户端已通过。
 
 ## 打开客户端还是重新编译
+
+下表中的手动打开操作仅限用户主动启动。自动化验收遵循上方的隔离要求。
 
 在包含目标改动的工作目录运行以下命令。继续同一项任务时，复用该目录、已有开发进程和 Cargo 缓存。首次配置工具链或更新 NSH 时，按 [README](README.md) 核对固定版本。
 

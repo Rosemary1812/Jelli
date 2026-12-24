@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+"""Run an NSH test or development host without a visible desktop fallback."""
+import os
+import sys
+
+if len(sys.argv) < 3 or sys.argv[2] not in ('run', 'test'):
+    sys.exit('usage: scripts/nsh-isolated NSH_BIN {run|test} ...')
+
+cli, action, *args = sys.argv[1:]
+for arg in args:
+    flag = arg.split('=', 1)[0]
+    if flag in ('--foreground', '--display', '--attach', '--port', '--server-only', '--'):
+        sys.exit(f'Isolated NSH sessions cannot use {flag}')
+    if arg.startswith('--headless='):
+        sys.exit('Use --headless without a value')
+# Put the switch before all forwarded arguments. Never retry a failed launch
+# without it, even on an older CLI. A target-less test stays in the JS runner.
+args = [arg for arg in args if arg != '--headless']
+os.environ['JELLI_AUTOMATION'] = '1'
+os.execvp(cli, [cli, action, '--headless', *args])

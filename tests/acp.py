@@ -190,7 +190,7 @@ def test():
                                   for m in rpc('snapshot')['messages']), 'confirmed unsent', 10)
                 command.symlink_to(sys.executable)
                 cli = os.environ.get('NSH_BIN', str(ROOT / 'toolchain/nsh/target/debug/nsh'))
-                subprocess.run([cli, 'test', 'app/MessageRetry.test.tsx', *sys.argv[2:]], cwd=ROOT, env=env, check=True)
+                subprocess.run([ROOT / "scripts/nsh-isolated", cli, 'test', 'app/MessageRetry.test.tsx', *sys.argv[2:]], cwd=ROOT, env=env, check=True)
                 pending = until(lambda: next((a for a in rpc('snapshot')['approvals']
                                               if a['status'] == 'pending'), None), 'retried prompt', 10)
                 rpc('approval', id=pending['id'], decision='decline')
@@ -202,7 +202,7 @@ def test():
                 rpc('settings', **{**cfg, 'kernel':'codex', 'acp_name':''})
                 rpc('save_local_engine', id='', name='协议测试', command=cfg['acp_command'], args=cfg['acp_args'], model='test')
                 cli = os.environ.get('NSH_BIN', str(ROOT / 'toolchain/nsh/target/debug/nsh'))
-                subprocess.run([cli, 'test', 'app/Acp.test.tsx', *sys.argv[2:]], cwd=ROOT, env=env, check=True)
+                subprocess.run([ROOT / "scripts/nsh-isolated", cli, 'test', 'app/Acp.test.tsx', *sys.argv[2:]], cwd=ROOT, env=env, check=True)
                 saved = rpc('snapshot')['settings']
                 assert (saved['kernel'], saved['acp_name']) == ('custom', '协议测试')
                 return
