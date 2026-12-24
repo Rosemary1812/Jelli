@@ -1310,7 +1310,6 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     const source = () => p.thread ? undefined : excerpts().get(p.message().id);
     const card = () => cards().get(p.message().id);
     const stackedCreation = () => chatColumn().width < 250;
-    const compactCreation = () => chatColumn().width < 360;
     const createdAgent = () => creationLink(p.message(), state()?.agents ?? []);
     const cardStatus = () => taskStatus(card()?.approvals.length ? "approval" : card()?.task.status ?? "");
     const previewingFile = signal(false), previewError = signal("");
@@ -1372,17 +1371,22 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
         <If when={p.message().relatedAgentId}><Action target="agent" label={agentName(p.message().relatedAgentId) ?? t("打开 Agent", "Open agent")} onPress={() => openAgent(p.message().relatedAgentId)} /></If>
       </View>}>{created => <Button testID={`created-agent-${p.message().id}`} accessibilityLabel={t(`打开${created().name}的对话`, `Open ${created().name}'s conversation`)}
         onPress={() => ui.press("agent", () => openAgent(created().id))}
-        style={{ flexDirection: stackedCreation() ? "column" : "row", alignItems: "center", alignSelf: "flex-start", width: 388, maxWidth: "100%", minHeight: compactCreation() ? 108 : 142,
-          borderRadius: 16, borderWidth: 1, borderColor: c.line, backgroundColor: c.card, gap: compactCreation() ? 12 : 18,
-          paddingHorizontal: compactCreation() ? 12 : 20, paddingVertical: 16 }}
+        style={{ flexDirection: stackedCreation() ? "column" : "row", alignItems: "center", alignSelf: "flex-start",
+          width: 320, maxWidth: "100%", borderRadius: 18, borderWidth: 1, borderColor: c.line, backgroundColor: c.card,
+          gap: stackedCreation() ? 8 : 13, paddingHorizontal: stackedCreation() ? 10 : 16, paddingVertical: 14 }}
         hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderColor: c.accent, borderWidth: 2 }}>
-        <Avatar id={`created-avatar-${p.message().id}`} name={created().name} photo={agentPhoto(created().id)} mascot={agentMascot(created().id)} tint={agentTint(created().id)} size={compactCreation() ? 56 : 96} state="idle" static />
-        <View style={{ flex: stackedCreation() ? undefined : 1, maxWidth: "100%", minWidth: 0, alignItems: stackedCreation() ? "center" : "flex-start", gap: compactCreation() ? 9 : 15 }}>
-          <Text style={{ maxWidth: "100%", textAlign: stackedCreation() ? "center" : "left", color: c.text, fontSize: appSettings.fontSize() + 2, fontWeight: "600", numberOfLines: 2, flexShrink: 1 }}>{created().name}</Text>
-          <View style={{ borderRadius: 18, paddingHorizontal: stackedCreation() ? 9 : 15, paddingVertical: 8, backgroundColor: c.text }}>
-            <Text style={{ color: c.card, fontSize: 13, fontWeight: "500" }}>{t("打开对话", "Open chat")}</Text>
-          </View>
+        <View style={{ width: 58, height: 58, borderRadius: 29, alignItems: "center", justifyContent: "center",
+          backgroundColor: agentTint(created().id).slice(0, 7) + (dark() ? "38" : "24") }}>
+          <Avatar id={`created-avatar-${p.message().id}`} name={created().name} photo={agentPhoto(created().id)}
+            mascot={agentMascot(created().id)} tint={agentTint(created().id)} size={43} state="idle" static />
         </View>
+        <View style={{ flex: stackedCreation() ? undefined : 1, maxWidth: "100%", minWidth: 0, gap: 5,
+          alignItems: stackedCreation() ? "center" : "flex-start" }}>
+          <Text style={{ maxWidth: "100%", textAlign: stackedCreation() ? "center" : "left", color: c.text,
+            fontSize: appSettings.fontSize(), fontWeight: "600", numberOfLines: stackedCreation() ? 2 : 1 }}>{created().name}</Text>
+          <Text style={{ fontSize: 13, color: c.muted }}>{t("打开对话", "Open chat")}</Text>
+        </View>
+        <If when={!stackedCreation()}><Text style={{ color: c.text, fontSize: 19 }}>↗</Text></If>
       </Button>}</If>}>{current =>
         <View style={{ alignSelf: "flex-start", alignItems: "flex-start", maxWidth: "100%", marginTop: p.message().text ? 12 : 0, gap: 6 }}>
           <View testID={`task-card-${current().task.id}`}
