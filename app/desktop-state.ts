@@ -12,10 +12,16 @@ export function mergePage(previous: DesktopState | undefined | null, page: Page)
   const { snapshot, mode, start, end, epoch, localCount } = page;
   const reuse = mode !== "replace" && previous?.selectedAgentId === snapshot.selectedAgentId;
   const kept = reuse ? previous?.history?.localCount ?? 0 : 0;
-  const existingContext = previous?.history?.context ?? [];
-  const context = reuse && page.reuseContext
-    ? page.context.length ? [...existingContext, ...page.context.filter(m => !existingContext.some(old => old.id === m.id))] : existingContext
-    : page.context;
+  let context = page.context;
+  if (reuse && page.reuseContext) {
+    context = previous?.history?.context ?? [];
+    if (page.context.length) {
+      // A full quoted root replaces its earlier file or task summary in place.
+      const byId = new Map(context.map(m => [m.id, m]));
+      for (const root of page.context) byId.set(root.id, root);
+      context = [...byId.values()];
+    }
+  }
   const incoming = snapshot.messages;
   let messages = incoming;
   if (reuse && previous) {
