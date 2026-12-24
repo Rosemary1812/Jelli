@@ -1238,6 +1238,17 @@ function App(Jelli: typeof native = native) {
       }} />
     </Button>;
   }
+  // A target behind each row leaves links, selection and controls in front.
+  function ThreadRow(p: { message: () => Message }) {
+    return <View>
+      <View testID={`reply-blank-${p.message().id}`} accessible={false} focusable={false} onPress={() => ui.press("reply", closeReply)}
+        style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }} />
+      <MessageRow message={p.message} thread />
+    </View>;
+  }
+  function ThreadInset() {
+    return <View accessible={false} focusable={false} onPress={() => ui.press("reply", closeReply)} style={{ height: threadFade }} />;
+  }
   function MessageRow(p: { message: () => Message; thread?: boolean }) {
     let anchor: ViewRef | undefined;
     const hovered = signal(false);
@@ -1270,7 +1281,7 @@ function App(Jelli: typeof native = native) {
           disabled={retryDisabled()} retry={() => { void retryMessage(p.message()); }} />
       </If>;
     }
-    return <View testID={`message-${p.message().id}`} onLayout={motion.start} style={{ ...motion.style, width: "100%", maxWidth: width(), alignSelf: "center", backgroundColor: highlightedMessage() === p.message().id ? c.card : "transparent", paddingHorizontal: narrowTable() ? 8 : 20, paddingVertical: 7, alignItems: user() ? "flex-end" : "flex-start" }}>
+    return <View testID={`message-${p.message().id}`} onLayout={motion.start} style={{ ...motion.style, pointerEvents: p.thread ? "box-none" : "auto", width: "100%", maxWidth: width(), alignSelf: "center", backgroundColor: highlightedMessage() === p.message().id ? c.card : "transparent", paddingHorizontal: narrowTable() ? 8 : 20, paddingVertical: 7, alignItems: user() ? "flex-end" : "flex-start" }}>
       <If when={source()}><View style={{ alignSelf: source()?.role === "user" ? "flex-end" : "flex-start", maxWidth: "88%" }}>
         <Button ref={ref => { anchor = ref; }} testID={`quote-${p.message().id}`} accessibilityLabel={t("查看引用对话", "View thread")} onPress={() => ui.press("reply", () => { void quote(p.message(), anchor); })}
           style={{ borderWidth: 1, borderColor: c.line, borderRadius: 15, paddingHorizontal: 12, paddingVertical: 5 }} focusVisibleStyle={{ borderColor: c.accent }}>
@@ -1281,7 +1292,7 @@ function App(Jelli: typeof native = native) {
       </View></If>
       <If when={!p.message().text && user() && p.message().status === "paused"}><PausedResend message={p.message} /></If>
       <If when={!p.message().text && user() && showStatus()}><FailureControls /></If>
-      <If when={p.message().text}><View onMouseEnter={() => hovered.set(true)} onMouseLeave={() => hovered.set(false)} style={{ ...row, width: "100%", flexWrap: narrowTable() ? "wrap" : "nowrap", justifyContent: user() ? "flex-end" : "flex-start", gap: 8 }}>
+      <If when={p.message().text}><View onMouseEnter={() => hovered.set(true)} onMouseLeave={() => hovered.set(false)} style={{ ...row, pointerEvents: p.thread ? "box-none" : "auto", width: "100%", flexWrap: narrowTable() ? "wrap" : "nowrap", justifyContent: user() ? "flex-end" : "flex-start", gap: 8 }}>
       <If when={user() && p.message().status === "paused"}><PausedResend message={p.message} /></If>
       <If when={user() && showStatus()}><FailureControls /></If>
       <View ref={ref => { if (!source()) anchor = ref; }} style={{ ...bubbleStyle(user()), ...(narrowTable() ? { maxWidth: "100%", paddingHorizontal: 10 } : {}) }}>
@@ -1649,17 +1660,18 @@ function App(Jelli: typeof native = native) {
         <If when={longThread()} else={
           <Scroll ref={ref => { replyList = ref; }} testID="reply-messages" onScroll={e => {
             followThreadEnd = e.contentSize.height - e.size.height - e.offset.y <= 1;
-          }} onLayout={e => animateThread(e.bounds.origin.y)} style={{ flexShrink: 1, ...threadStyle }} contentStyle={{ paddingTop: threadFade }}>
+          }} onLayout={e => animateThread(e.bounds.origin.y)} style={{ flexShrink: 1, ...threadStyle }}>
+            <ThreadInset />
             <View onLayout={() => { if (followThreadEnd) replyList?.scrollToEnd({ animated: false }); }}>
-              <Each of={threadRows()} key={m => m.id}>{m => <MessageRow message={m} thread />}</Each>
+              <Each of={threadRows()} key={m => m.id}>{m => <ThreadRow message={m} />}</Each>
             </View>
           </Scroll>
         }>
           <List ref={ref => { replyList = ref; }} testID="reply-messages" onLoadMoreAtStart={() => { void earlier.older(); }} each={threadRows()} keyExtractor={m => m.id}
             onScroll={e => { followThreadEnd = e.contentSize.height - e.size.height - e.offset.y <= 1; }}
             initialScrollAtEnd estimatedItemSize={replyHeight()} maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 1 }}
-            onLayout={e => animateThread(e.bounds.origin.y)} style={{ flex: 1, ...threadStyle }} contentStyle={{ paddingTop: threadFade }}>
-            {m => <MessageRow message={m} thread />}
+            onLayout={e => animateThread(e.bounds.origin.y)} style={{ flex: 1, ...threadStyle }} header={ThreadInset}>
+            {m => <ThreadRow message={m} />}
           </List>
         </If>
         <Button accessibilityLabel={t("返回主对话", "Back to chat")} onPress={() => ui.press("reply", closeReply)} style={{ flex: longThread() ? 0 : 1, minHeight: 20 }} />
