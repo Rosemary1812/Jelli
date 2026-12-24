@@ -4,6 +4,7 @@ import { expect, open, test } from "nsh/test";
 test("a multiline send leaves the composer ready for consecutive Return submissions", async () => {
   const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 940, height: 620, reducedMotion: false });
   await app.waitFor("id:stop");
+  await app.waitFor("id:waiting-swim");
   await app.paste("id:composer", { text: "周末去海边\n帮我查一下天气" });
   await app.press("id:send");
   await app.waitUntil(() => app.value("id:composer") === "");

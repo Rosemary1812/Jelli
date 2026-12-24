@@ -214,6 +214,16 @@ pub(crate) fn restore_legacy_attachments(root: &std::path::Path, workspace: &mut
     }
 }
 
+// Keep media tied to the turn that produced it, even when another input
+// is already queued. A presentation is not a textual agent_message_status reply.
+pub(crate) fn message_id(active: Option<&Input>) -> String {
+    let key = id();
+    match active {
+        Some(input) if input.assignment.is_none() => format!("presentation:{key}:{}", input.id),
+        _ => key,
+    }
+}
+
 impl App {
     pub(crate) fn attachment_data(&self, text: &str) -> Value {
         let mut data = chat_attachments(&self.root, text).1;
@@ -247,7 +257,7 @@ impl App {
             let task = active
                 .and_then(|q| q.assignment.clone())
                 .unwrap_or_default();
-            let message_id = id();
+            let message_id = message_id(active);
             let message = Message {
                 id: message_id.clone(),
                 role: "assistant".into(),

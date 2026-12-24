@@ -1,3 +1,5 @@
+import { createWelcome } from "./welcome";
+import { WelcomeHint, welcomeHintWidth } from "./WelcomeHint";
 import { createInteraction, type InteractionTarget } from "./interaction";
 import { ActionTip, bindings, Keycaps, keys } from "./Shortcuts";
 import { createSidePanels } from "./SidePanels";
@@ -39,6 +41,8 @@ import { RoutinesSection } from "./RoutinesSection";
 import { GlobalSettings, createGlobalSettings } from "./GlobalSettings";
 import { AgentSetup } from "./AgentSetup";
 import { c, dark, profile, row } from "./palette";
+import { WaitingAvatar } from "./WaitingAvatar";
+import { firstReply, waitingInput, type PendingSend } from "./reply-wait";
 import { Avatar } from "./Avatar";
 import { AgentEngineEditor, engineSummary } from "./AgentEngineEditor";
 import { taskCards } from "./task-cards";
@@ -188,6 +192,18 @@ function App(Jelli: typeof native = native) {
   const drafts = createDraftWriter(Jelli, message => notice.set(message));
   const channel = createChannel(Jelli, drafts.save);
   const draft = signal(""), reply = signal<Message | null>(null), replyDraft = signal(""), sending = signal(false);
+  const pendingSend = signal<PendingSend | null>(null);
+  const waiting = computed(() => {
+    const chat = state();
+    if (!chat || connectionError() || chat.selectedAgentId !== agentId()) return;
+    return waitingInput(chat, pendingSend());
+  });
+  const diving = signal<{ id: string; replyTo: string } | null>(null);
+  effect(() => {
+    if (!diving()) return;
+    const timer = setTimeout(() => diving.set(null), 350);
+    return () => clearTimeout(timer);
+  });
   const viewport = signal({ width: 1000, height: 780 }), composing = signal(false), avatarFocused = signal(false);
   const { layout, compact, toggleRosterSize, Divider } =
     createSidePanels(() => viewport().width, () => panel() === "profile", rosterOpen, closePanel);
@@ -342,7 +358,19 @@ function App(Jelli: typeof native = native) {
       }
       if (older || next.sequence !== previous?.sequence || next.selectedAgentId !== previous?.selectedAgentId || next.runningSessionCount !== previous?.runningSessionCount) {
         arrivals.update(previous, next, { older, reducedMotion: reduceMotion(), replyTo: reply()?.id });
-        state.set(next);
+        const input = visibleWait();
+        const answer = !older && input && !reduceMotion() && previous?.selectedAgentId === next.selectedAgentId
+          && firstReply(next, input);
+        batch(() => {
+          if (!older && previous?.selectedAgentId === next.selectedAgentId && welcome.centered()) {
+            const first = next.messages.find(m => m.role === "user" && !m.replyTo && visibleMessage(m));
+            if (first) welcome.depart(first.id);
+          }
+          if (answer) {
+            diving.set({ id: answer.id, replyTo: answer.replyTo });
+          }
+          state.set(next);
+        });
         ui.applied("snapshot");
       }
       confirm();
@@ -602,6 +630,7 @@ function App(Jelli: typeof native = native) {
       channel.active.set(false); exchange.set(null); engineOpen.set(false); migrating.set(false);
       updateRoster(next);
       acknowledge(id);
+      diving.set(null); pendingSend.set(null);
       agentId.set(id); state.set(next); draft.set(Jelli.draft(id)); reply.set(null);
       panel.set("closed"); notice.set(""); connectionError.set("");
     });
@@ -907,6 +936,9 @@ function App(Jelli: typeof native = native) {
   function identity(id: string) {
     return { name: agentName(id) ?? t("已移除的 Agent", "Removed agent"), photo: agentPhoto(id), mascot: agentMascot(id), tint: agentTint(id) };
   }
+  // Estimate a single line (text + bubble insets + row padding). Reserving
+  // the same space for the swimmer keeps the bottom anchor during handoff.
+  const replyHeight = () => appSettings.fontSize() + 6 + 2 * (9 + 7);
   function Conversation(p: { owner: string }) {
     const owner = p.owner, anchor = positions.get(owner);
     const index = anchor ? grouped().indexOf(anchor.id) : -1;
@@ -915,7 +947,7 @@ function App(Jelli: typeof native = native) {
       <List testID="messages" ref={ref => {
         list = ref;
         if (anchor && index >= 0) ref.scrollToIndex({ index, viewOffset: -anchor.offset, animated: false });
-      }} onLoadMoreAtStart={() => { void loadOlder(); }} each={messages()} keyExtractor={m => m.id} estimatedItemSize={100} initialScrollAtEnd={index < 0}
+      }} onLoadMoreAtStart={() => { void loadOlder(); }} each={messages()} keyExtractor={m => m.id} estimatedItemSize={replyHeight()} initialScrollAtEnd={index < 0}
       onScroll={e => {
         if (owner !== agentId() || !list) return;
         const token = ++measurement;
@@ -988,12 +1020,15 @@ function App(Jelli: typeof native = native) {
     if (sending()) return ui.record("blocked", "sending");
     if (state()?.setup !== "ready") return ui.record("blocked", "setup");
     navigation++;
+    const request = { id: Jelli.newId(), agent: agentId(), replyTo: inReply ? key : "" };
+    diving.set(null);
+    pendingSend.set(request);
     sending.set(true); notice.set("");
     const complete = drafts.beginSend(key);
     try {
       const aid = agentId();
       await appSettings.modeReady;
-      await Jelli.send(aid, Jelli.newId(), value, inReply ? key : "", appSettings.sendMode());
+      await Jelli.send(aid, request.id, value, request.replyTo, appSettings.sendMode());
       if (complete(true)) {
         if (!inReply && agentId() === aid) draft.set("");
         else if (inReply && reply()?.id === key) replyDraft.set("");
@@ -1011,7 +1046,7 @@ function App(Jelli: typeof native = native) {
         if (positions.has(aid)) list?.scrollToEnd({ animated: !reduceMotion() });
         mainInput?.focus();
       }
-    } catch (e) { ui.record("failed", "send"); notice.set(String(e)); } finally { complete(false); sending.set(false); }
+    } catch (e) { ui.record("failed", "send"); notice.set(String(e)); } finally { complete(false); pendingSend.set(null); sending.set(false); }
   }
   async function attach(inReply: boolean, load: () => Promise<string>) {
     const key = inReply ? reply()?.id : agentId();
@@ -1206,6 +1241,17 @@ function App(Jelli: typeof native = native) {
       }} />
     </Button>;
   }
+  // A target behind each row leaves links, selection and controls in front.
+  function ThreadRow(p: { message: () => Message }) {
+    return <View>
+      <View testID={`reply-blank-${p.message().id}`} accessible={false} focusable={false} onPress={() => ui.press("reply", closeReply)}
+        style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }} />
+      <MessageRow message={p.message} thread />
+    </View>;
+  }
+  function ThreadInset() {
+    return <View accessible={false} focusable={false} onPress={() => ui.press("reply", closeReply)} style={{ height: threadFade }} />;
+  }
   function MessageRow(p: { message: () => Message; thread?: boolean }) {
     let anchor: ViewRef | undefined;
     const hovered = signal(false);
@@ -1222,7 +1268,11 @@ function App(Jelli: typeof native = native) {
       try { await Jelli.previewMedia(path); } catch (e) { previewError.set(String(e)); }
       finally { previewingFile.set(false); }
     }
-    const motion = createMessageMotion(user(), (Boolean(p.thread) || !p.message().replyTo) && arrivals.take(p.message().id));
+    const arriving = (Boolean(p.thread) || !p.message().replyTo) && arrivals.take(p.message().id);
+    const kind = user()
+      ? (welcome.departure()?.id === p.message().id ? "first" : "send")
+      : (diving()?.id === p.message().id ? "dive" : "reply");
+    const motion = createMessageMotion(kind, arriving);
     const retryPending = () => retrying()?.agent === agentId() && retrying()?.id === p.message().id;
     const replyCount = () => t(`${count()} 条回复`, count() === 1 ? "1 reply" : `${count()} replies`);
     const retryOriginal = () => p.message().status === "not_sent" || (retryPending() && ["queued", "sending"].includes(p.message().status));
@@ -1234,7 +1284,7 @@ function App(Jelli: typeof native = native) {
           disabled={retryDisabled()} retry={() => { void retryMessage(p.message()); }} />
       </If>;
     }
-    return <View testID={`message-${p.message().id}`} onLayout={motion.start} style={{ ...motion.style, width: "100%", maxWidth: width(), alignSelf: "center", backgroundColor: highlightedMessage() === p.message().id ? c.card : "transparent", paddingHorizontal: narrowTable() ? 8 : 20, paddingVertical: 7, alignItems: user() ? "flex-end" : "flex-start" }}>
+    return <View testID={`message-${p.message().id}`} onLayout={motion.start} style={{ ...motion.style, pointerEvents: p.thread ? "box-none" : "auto", width: "100%", maxWidth: width(), alignSelf: "center", backgroundColor: highlightedMessage() === p.message().id ? c.card : "transparent", paddingHorizontal: narrowTable() ? 8 : 20, paddingVertical: 7, alignItems: user() ? "flex-end" : "flex-start" }}>
       <If when={source()}><View style={{ alignSelf: source()?.role === "user" ? "flex-end" : "flex-start", maxWidth: "88%" }}>
         <Button ref={ref => { anchor = ref; }} testID={`quote-${p.message().id}`} accessibilityLabel={t("查看引用对话", "View thread")} onPress={() => ui.press("reply", () => { void quote(p.message(), anchor); })}
           style={{ borderWidth: 1, borderColor: c.line, borderRadius: 15, paddingHorizontal: 12, paddingVertical: 5 }} focusVisibleStyle={{ borderColor: c.accent }}>
@@ -1245,11 +1295,13 @@ function App(Jelli: typeof native = native) {
       </View></If>
       <If when={!p.message().text && user() && p.message().status === "paused"}><PausedResend message={p.message} /></If>
       <If when={!p.message().text && user() && showStatus()}><FailureControls /></If>
-      <If when={p.message().text}><View onMouseEnter={() => hovered.set(true)} onMouseLeave={() => hovered.set(false)} style={{ ...row, width: "100%", flexWrap: narrowTable() ? "wrap" : "nowrap", justifyContent: user() ? "flex-end" : "flex-start", gap: 8 }}>
+      <If when={p.message().text}><View onMouseEnter={() => hovered.set(true)} onMouseLeave={() => hovered.set(false)} style={{ ...row, pointerEvents: p.thread ? "box-none" : "auto", width: "100%", flexWrap: narrowTable() ? "wrap" : "nowrap", justifyContent: user() ? "flex-end" : "flex-start", gap: 8 }}>
       <If when={user() && p.message().status === "paused"}><PausedResend message={p.message} /></If>
       <If when={user() && showStatus()}><FailureControls /></If>
       <View ref={ref => { if (!source()) anchor = ref; }} style={{ ...bubbleStyle(user()), ...(narrowTable() ? { maxWidth: "100%", paddingHorizontal: 10 } : {}) }}>
-        <BubbleBody user={user()} text={p.message().text} streaming={p.message().status === "streaming"} size={appSettings.fontSize()} />
+        <View style={{ opacity: motion.textOpacity }}>
+          <BubbleBody user={user()} text={p.message().text} streaming={p.message().status === "streaming"} size={appSettings.fontSize()} />
+        </View>
       </View>
       <If when={!user() && showStatus()}><MessageStatus message={p.message} /></If>
       <If when={!p.thread && !user()}><Button testID={`reply-${p.message().id}`} accessibilityLabel={t("引用回复", "Reply in thread")} onPress={() => ui.press("reply", () => { void quote(p.message(), anchor); })}
@@ -1289,6 +1341,45 @@ function App(Jelli: typeof native = native) {
       </View></If>
     </View>;
   }
+  const welcome = createWelcome({
+    owner: agentId,
+    sending,
+    empty: () => state()?.setup === "ready" && !messages().length && !state()?.history?.start &&
+      !reply() && !exchange() && !channel.active() && panel() !== "profile" &&
+      !approvals().first && !runningTasks().length && state()?.mainStatus !== "stopping" &&
+      !sessionError() && !connectionError() && !operationError() && !otherError() && !reconnectError(),
+    height: () => viewport().height,
+    transcriptTop,
+    width: () => chatColumn().width,
+    hintWidth: welcomeHintWidth,
+    prompt: () => !draft() && !sending() && !composing() && !state()?.settings.duty.trim() && !appearance(agentId())?.duty.trim(),
+  });
+  // The composer moves down on first send. A fast reply before it lands
+  // uses the normal arrival, since there is no waiting avatar to dive.
+  const visibleWait = computed(() => {
+    const input = waiting();
+    if (!input || (!reply() && (welcome.centered() || welcome.departure()))) return;
+    if (reply() && reply()?.id !== input.replyTo) return;
+    return input;
+  });
+  function ReplyIndicator(p: { inReply?: boolean }) {
+    const visible = () => p.inReply ? reply()?.id === (visibleWait() ?? diving())?.replyTo : !reply();
+    const progress = createAnimatedValue(0);
+    effect(() => {
+      if (diving() && !reduceMotion()) progress.timing(1, { duration: 300, easing: Easing.linear });
+      else progress.set(0);
+    });
+    return <If when={visible() && (visibleWait() || (diving() && !reduceMotion()))}>
+      <View testID={diving() ? "waiting-dive" : "waiting-input"} style={{ height: diving() ? 0 : Math.max(54, replyHeight()), pointerEvents: "none" }}>
+        <View style={{ position: "absolute", bottom: 0, left: -4,
+          opacity: progress.interpolate({ inputRange: [0, .25, .75, 1], outputRange: [1, .84, .16, 0] }),
+          transform: [{ translateY: progress.interpolate({ inputRange: [0, .5, 1], outputRange: [0, 3.5, 14] }) },
+            { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [1, .76] }) }] }}>
+          <WaitingAvatar mascot={agentMascot(agentId())} tint={agentTint(agentId())} photo={agentPhoto(agentId())} name={agentName(agentId())} />
+        </View>
+      </View>
+    </If>;
+  }
   function Composer(p: { inReply?: boolean }) {
     const expandedTasks = signal(false);
     let composer: ViewRef | undefined;
@@ -1324,7 +1415,11 @@ function App(Jelli: typeof native = native) {
       : hasDraft() ? "ready" : "empty");
     effect(() => ui.record(p.inReply ? "replyAvailability" : "availability", availability()));
     const stopping = () => state()?.mainStatus === "stopping";
-    return <View ref={ref => { composer = ref; }} style={{ width: "100%", maxWidth: width(), alignSelf: "center", paddingHorizontal: 20, paddingBottom: 18, paddingTop: 8 }}>
+    return <View ref={ref => { composer = ref; }}
+      onLayout={e => { if (!p.inReply) welcome.footer.set(e.bounds.size.height); }}
+      style={{ marginBottom: p.inReply ? 0 : welcome.gap(), transform: p.inReply ? undefined : [{ translateY: welcome.descent }],
+        width: "100%", maxWidth: width(), alignSelf: "center", paddingHorizontal: 20, paddingBottom: 18, paddingTop: 8 }}>
+      <ReplyIndicator inReply={p.inReply} />
       <If when={state()?.setup === "ready" && panel() !== "profile" && Boolean(p.inReply) === Boolean(reply()) && runningTasks().length > 0}>
         <View testID="running-tasks" style={{ paddingHorizontal: 8, paddingBottom: 4 }}>
           <Scroll style={{ maxHeight: 140 }}>
@@ -1495,7 +1590,7 @@ function App(Jelli: typeof native = native) {
     </View></If>
     <View onLayout={e => transcriptTop.set(e.bounds.origin.y)} style={{ flex: 1, opacity: reply() ? 0.13 : 1,
       transitionProperty: "opacity", transitionDuration: reduceMotion() ? 0 : 280 }}>
-    <If when={messages().length > 0}>
+    <If when={messages().length > 0} else={<View style={{ flex: 1 }} />}>
       <Each of={[agentId()]} key={id => id}>{id => <Conversation owner={id()} />}</Each>
     </If>
     <ApprovalQueue queue={approvals()} width={Math.max(0, Math.min(width(), chatColumn().width) - 40)} task={tasks().find(task => task.id === approvals().first?.taskId)?.title}
@@ -1506,16 +1601,28 @@ function App(Jelli: typeof native = native) {
     </View>
     <If when={reply()}><View style={{ position: "absolute", top: transcriptTop() - underlap(), bottom: 0, right: 0, left: 0, pointerEvents: "none",
       backdropFilter: "blur(12px)", maskImage: "linear-gradient(transparent, white 24px)" }} /></If>
-    <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: headerHeight, pointerEvents: "box-none", paddingTop: 8, alignItems: "center", justifyContent: "center" }}>
-      <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, pointerEvents: "none",
+    <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, pointerEvents: "box-none" }}>
+      <View style={{ position: "absolute", top: 0, height: headerHeight, left: 0, right: 0, pointerEvents: "none",
         backgroundColor: c.paper, maskImage: "linear-gradient(white, #ffffff88 40%, transparent)" }} />
-      <If when={reply()}><View style={{ position: "absolute", top: 0, height: titleBarHeight, justifyContent: "center", pointerEvents: "none" }}>
+      <If when={reply()}><View style={{ position: "absolute", top: 0, left: 0, right: 0, alignItems: "center", height: titleBarHeight, justifyContent: "center", pointerEvents: "none" }}>
         <Text testID="thread-title" style={{ fontSize: 14, fontWeight: "600", color: c.text }}>{t("回复", "Replies")}</Text>
       </View></If>
-      <If when={!reply() && panel() !== "profile"}><View style={{ alignItems: "center", gap: 3 }}>
-        <View onFocusIn={() => avatarFocused.set(true)} onFocusOut={() => avatarFocused.set(false)}><Button testID="avatar" accessibilityLabel={t("打开助手面板", "Open agent panel")} onPress={() => ui.press("profile", openProfile)}><Avatar name={state()?.settings.name} photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} id="header-avatar" size={68} state={avatarActivity()} pauseIdle={pauseIdleAvatar()} engaged={avatarFocused()} /></Button></View>
-        <Button disabled={state()?.setup !== "ready"} accessibilityLabel={t("编辑助手", "Edit agent")} hoverStyle={{ backgroundColor: c.bubble }} onPress={() => ui.press("edit", () => editing.set(appearance(agentId()) ?? null))} style={{ paddingHorizontal: 10, paddingVertical: 2, borderRadius: 12, backgroundColor: c.card }}><Text style={{ fontSize: 12, color: c.text }}>{state()?.settings.name ?? ""}</Text></Button>
-      </View></If>
+      <If when={!reply() && panel() !== "profile"}>
+        <View style={{ position: "absolute", top: welcome.top(),
+          left: 0, right: 0, height: headerHeight, paddingTop: 8, pointerEvents: "box-none",
+          alignItems: "center", justifyContent: "center", transform: [{ translateY: welcome.rise }, { translateX: welcome.sway }] }}>
+          <If when={welcome.visible()}>
+            <View style={{ position: "absolute", left: (chatColumn().width - welcome.width()) / 2 + 51,
+              top: -26, height: 132, justifyContent: "center", opacity: welcome.hintOpacity, pointerEvents: "none" }}>
+              <WelcomeHint width={welcome.width()} />
+            </View>
+          </If>
+          <View style={{ alignItems: "center", gap: 3, transform: [{ translateX: welcome.side }, { scale: welcome.centered() ? 1.5 : welcome.scale }] }}>
+            <View onFocusIn={() => avatarFocused.set(true)} onFocusOut={() => avatarFocused.set(false)}><Button testID="avatar" accessibilityLabel={t("打开助手面板", "Open agent panel")} onPress={() => ui.press("profile", openProfile)}><Avatar name={state()?.settings.name} photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} id="header-avatar" swimStart={welcome.departure()?.started ?? 0} size={68} state={avatarActivity()} pauseIdle={pauseIdleAvatar()} engaged={avatarFocused()} /></Button></View>
+            <Button disabled={state()?.setup !== "ready"} accessibilityLabel={t("编辑助手", "Edit agent")} hoverStyle={{ backgroundColor: c.bubble }} onPress={() => ui.press("edit", () => editing.set(appearance(agentId()) ?? null))} style={{ paddingHorizontal: 10, paddingVertical: 2, borderRadius: 12, backgroundColor: welcome.centered() ? "transparent" : c.card, maxWidth: welcome.centered() ? (welcome.visible() ? 76 : chatColumn().width / 2) : chatColumn().width }}><Text style={{ fontSize: 12, color: c.text, numberOfLines: 1 }}>{state()?.settings.name ?? ""}</Text></Button>
+          </View>
+        </View>
+      </If>
       <If when={!reply() && viewport().width < 640}><View style={{ position: "absolute", left: 8, top: 46 }}>
         <Action label={t("切换 Agent", "Agents")} onPress={() => rosterOpen.set(!rosterOpen())} />
       </View></If>
@@ -1556,17 +1663,18 @@ function App(Jelli: typeof native = native) {
         <If when={longThread()} else={
           <Scroll ref={ref => { replyList = ref; }} testID="reply-messages" onScroll={e => {
             followThreadEnd = e.contentSize.height - e.size.height - e.offset.y <= 1;
-          }} onLayout={e => animateThread(e.bounds.origin.y)} style={{ flexShrink: 1, ...threadStyle }} contentStyle={{ paddingTop: threadFade }}>
+          }} onLayout={e => animateThread(e.bounds.origin.y)} style={{ flexShrink: 1, ...threadStyle }}>
+            <ThreadInset />
             <View onLayout={() => { if (followThreadEnd) replyList?.scrollToEnd({ animated: false }); }}>
-              <Each of={threadRows()} key={m => m.id}>{m => <MessageRow message={m} thread />}</Each>
+              <Each of={threadRows()} key={m => m.id}>{m => <ThreadRow message={m} />}</Each>
             </View>
           </Scroll>
         }>
           <List ref={ref => { replyList = ref; }} testID="reply-messages" onLoadMoreAtStart={() => { void earlier.older(); }} each={threadRows()} keyExtractor={m => m.id}
             onScroll={e => { followThreadEnd = e.contentSize.height - e.size.height - e.offset.y <= 1; }}
-            initialScrollAtEnd estimatedItemSize={100} maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 1 }}
-            onLayout={e => animateThread(e.bounds.origin.y)} style={{ flex: 1, ...threadStyle }} contentStyle={{ paddingTop: threadFade }}>
-            {m => <MessageRow message={m} thread />}
+            initialScrollAtEnd estimatedItemSize={replyHeight()} maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 1 }}
+            onLayout={e => animateThread(e.bounds.origin.y)} style={{ flex: 1, ...threadStyle }} header={ThreadInset}>
+            {m => <ThreadRow message={m} />}
           </List>
         </If>
         <Button accessibilityLabel={t("返回主对话", "Back to chat")} onPress={() => ui.press("reply", closeReply)} style={{ flex: longThread() ? 0 : 1, minHeight: 20 }} />

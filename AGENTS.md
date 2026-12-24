@@ -43,4 +43,12 @@ Avoid unnecessary secondary labels and descriptions, let the layout do the expla
 
 ## 标题
 
-Issue、提交和 PR 的标题先写英文，再写中文，用 ` / ` 分隔。例如 `Clarify paused message delivery and retry status / 暂停的消息只显示重发图标，无法判断是否送达`。
+Issue 标题先写英文，再写中文，用 ` / ` 分隔，不强制类型前缀。例如 `Reply panel stays open after clicking outside / 点击外部后回复面板仍未关闭`。
+
+提交和 PR 标题统一使用 `type(scope): English description / 中文描述`。类型用小写；范围可省略，省略时写成 `type: English description / 中文描述`。前缀后用半角冒号和一个空格，类型不在中文部分重复。
+
+按改动目的选类型：`feat` 新功能、`fix` 修复缺陷、`perf` 性能优化、`refactor` 重构、`docs` 文档、`test` 测试、`chore` 日常维护、`build` 构建或依赖、`ci` 持续集成、`style` 代码格式。`perf` 用于减少耗时、内存或重复计算；只改配色、间距或动效不算性能优化。例如：
+
+- `perf(thread): Skip rendering offscreen replies / 跳过屏外回复的渲染`
+- `fix(theme): Restore button contrast in dark mode / 恢复深色模式下的按钮对比度`
+- `docs: Explain title conventions / 说明标题约定`
