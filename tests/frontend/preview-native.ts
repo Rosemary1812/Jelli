@@ -6,6 +6,7 @@ export const Jelli = createSimulation("会话");
 Jelli.agentSkills = async id => id === "demo-main" ? [
   { name: "sample", description: "Sample skill", reference: "$sample" },
   { name: "tides", description: "Forecast tides", reference: "$tides" },
+  { name: "coastal-observation-and-tidal-forecast-review", description: "", reference: "$coastal-observation-and-tidal-forecast-review" },
 ] : [];
 Jelli.desktopSnapshot = async (id) => {
   const snapshot = await Jelli.snapshot(id);

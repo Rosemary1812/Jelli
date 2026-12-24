@@ -1482,12 +1482,22 @@ function App(Jelli: typeof native = native) {
           <If when={runningTasks().length > 2}><Action label={expandedTasks() ? t("收起事项", "Show less") : t("查看全部事项", "View all tasks")} onPress={() => expandedTasks.set(!expandedTasks())} /></If>
         </View>
       </If>
-      <If when={options().length > 0}><View testID="slash-menu" style={{ alignSelf: "flex-start", width: 360, maxWidth: "100%", padding: 4, marginBottom: 5, borderWidth: 1, borderColor: c.line, borderRadius: 12, backgroundColor: c.card }}>
-        <Scroll ref={ref => { skillScroll = ref; }} style={{ height: Math.min(192, 32 * options().length) }}><Each of={options()} key={skill => skill.reference}>{skill => <Button testID={`slash-${skill().name}`} selected={selection() === skill()}
-          accessibilityLabel={`${skill().name} · ${skill().description}`} onPress={() => choose(skill())} hoverStyle={{ backgroundColor: c.bubble }}
-          style={{ ...row, gap: 10, paddingHorizontal: 10, height: 32, borderRadius: 8, backgroundColor: selection() === skill() ? c.selected : "transparent" }}>
-          <Text style={{ maxWidth: "65%", color: c.text, fontSize: 14, numberOfLines: 1 }}>{skill().name}</Text><Text style={{ flex: 1, color: c.muted, fontSize: 12, numberOfLines: 1 }}>{skill().description}</Text>
-        </Button>}</Each></Scroll>
+      <If when={options().length > 0}><View testID="slash-menu" style={{ padding: 5, marginBottom: 4, borderWidth: 1, borderColor: c.line, borderRadius: 14, backgroundColor: c.card }}>
+        <Scroll ref={ref => { skillScroll = ref; }} style={{ height: Math.min(192, 32 * options().length) }}>
+          <Each of={options()} key={skill => skill.reference}>{skill => {
+            const active = () => selection() === skill();
+            return <Button testID={`slash-${skill().name}`} selected={active()} onPress={() => choose(skill())}
+              accessibilityLabel={skill().description ? `${skill().name} · ${skill().description}` : skill().name}
+              hoverStyle={{ backgroundColor: c.bubble }}
+              style={{ ...row, gap: 10, paddingHorizontal: 10, height: 32, borderRadius: 8, backgroundColor: active() ? c.bubble : "transparent" }}>
+              <View style={{ ...row, flex: 1, minWidth: 0, gap: 10 }}>
+                <Text style={{ maxWidth: skill().description ? "65%" : "100%", fontWeight: "600", color: c.text, fontSize: 14, numberOfLines: 1 }}>{skill().name}</Text>
+                <If when={Boolean(skill().description)}><Text style={{ flex: 1, color: c.muted, fontSize: 12, numberOfLines: 1 }}>{skill().description}</Text></If>
+              </View>
+              <Text style={{ width: 13, textAlign: "right", color: c.muted, fontSize: 13 }}>{active() ? "↵" : ""}</Text>
+            </Button>;
+          }}</Each>
+        </Scroll>
       </View></If>
       <View style={{ padding: 7, borderWidth: 1, borderColor: c.line, borderRadius: 27, backgroundColor: c.card }}>
         <AttachmentPreview client={Jelli} text={current().files} beforeExpand={() => {

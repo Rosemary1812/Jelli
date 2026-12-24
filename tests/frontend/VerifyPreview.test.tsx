@@ -25,7 +25,11 @@ test("keyboard selects a skill; other Agent has no actions or borrowed skills", 
   await app.waitFor("id:composer");
   await app.type("id:composer", "/");
   await app.waitFor("id:slash-sample");
-  await app.keyboard.press("down"); await app.keyboard.press("enter");
+  expect(app.shows("id:slash-sample >> ↵")).toBe(true);
+  await app.keyboard.press("down");
+  expect(app.shows("id:slash-sample >> ↵")).toBe(false);
+  expect(app.shows("id:slash-tides >> ↵")).toBe(true);
+  await app.keyboard.press("enter");
   expect(app.value("id:composer")).toBe("$tides ");
   await app.type("id:composer", "report"); await app.submit("id:composer");
   await app.waitUntil(() => app.texts().includes("$tides report"));
@@ -34,6 +38,17 @@ test("keyboard selects a skill; other Agent has no actions or borrowed skills", 
   await app.waitUntil(() => app.value("id:composer") === "");
   await app.type("id:composer", "/"); await app.submit("id:composer");
   await app.waitUntil(() => app.value("id:composer") === "" && app.texts().includes("/"));
+  expect(app.shows("id:slash-menu")).toBe(false);
+});
+
+test("narrow picker inserts the full reference for a long skill without a description", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 380, reducedMotion: true });
+  await app.waitFor("id:composer");
+  await app.type("id:composer", "/coastal");
+  const name = "coastal-observation-and-tidal-forecast-review";
+  await app.waitFor(`id:slash-${name}`);
+  await app.press(`id:slash-${name}`);
+  expect(app.value("id:composer")).toBe(`$${name} `);
   expect(app.shows("id:slash-menu")).toBe(false);
 });
 
