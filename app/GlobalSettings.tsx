@@ -79,14 +79,13 @@ export function createGlobalSettings(simulated = false, storage: Pick<typeof Sto
     try { const value = await storage.getItem("chatFontSize"); if (version !== revision.size || request !== reads.size) return; const saved = sizes.find(size => String(size.value) === value); if (saved) fontSize.set(saved.value); knownSize.set(true); resolve("size"); }
     catch { if (version === revision.size && request === reads.size) { knownSize.set(false); fail(t("无法读取聊天字号", "Could not load text size"), readSize, "size"); } }
   }
-  const initialEngine = signal("");
   let returnTo: (() => void) | undefined;
   const languageReady = readLanguage();
   const modeReady = readMode();
   void readAppearance();
   void readSize();
   return {
-    initialEngine, section, error, appearance, fontSize, changingAppearance, changingSize,
+    section, error, appearance, fontSize, changingAppearance, changingSize,
     sendMode, changingMode, modeReady,
     changingLanguage, knownLanguage, knownMode, knownAppearance, knownSize, canRetry, retry, clearError, fail, resolve,
     async chooseLanguage(value: Language) {
@@ -110,7 +109,7 @@ export function createGlobalSettings(simulated = false, storage: Pick<typeof Sto
       catch { fail(t("无法保存发送方式，请重试", "Could not save send mode. Try again."), () => this.chooseMode(value), "mode"); }
       finally { changingMode.set(false); }
     },
-    open(target: Section = "general", onReturn?: () => void, engine = "") { initialEngine.set(engine); returnTo = onReturn; section.set(target); },
+    open(target: Section = "general", onReturn?: () => void) { returnTo = onReturn; section.set(target); },
     close() { if (!section()) return; section.set(null); const back = returnTo; returnTo = undefined; back?.(); },
     async chooseAppearance(value: Appearance) {
       if (changingAppearance()) return;
@@ -183,7 +182,7 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
         <SettingButton label={t("关闭应用设置", "Close settings")} text="×" closesPanel onPress={() => p.press("settings", s.close)} />
       </View></If>
       <View style={{ flex: 1, gap: 10, paddingHorizontal: compact() ? 10 : 32, paddingVertical: 16 }}>
-        <If when={s.section() === "engines"}><LocalEngines close={() => p.press("settings", s.close)} initialEngine={s.initialEngine()} client={p.client} /></If>
+        <If when={s.section() === "engines"}><LocalEngines close={() => p.press("settings", s.close)} client={p.client} /></If>
         <If when={s.section() === "general"}><Scroll style={{ flex: 1 }} contentStyle={{ gap: 10 }}>
           <Text style={heading()}>{t("界面", "Interface")}</Text>
           <View style={group()}>

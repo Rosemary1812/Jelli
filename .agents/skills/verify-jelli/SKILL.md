@@ -5,6 +5,8 @@ description: Verify Jelli's macOS desktop app through its real user interface, w
 
 # Verify Jelli
 
+For UI-only changes, use the scenario harness first: see [先选验收路径](../../../AGENTS.md#先选验收路径). Run `./scripts/dev harness --list` and `./scripts/dev shots <scene>`; label the images as sample data. Follow the live workflow below for persistence, reopening, real engines, daemon or native changes.
+
 Read [the feature map](features/README.md) and the relevant feature file. Test the checkout that contains the change; record `git rev-parse HEAD`. Jelli is an NSH native macOS app with a Rust daemon. UI results do not prove an engine request or persistence unless those effects are also checked.
 
 ## Launch

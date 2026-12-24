@@ -280,6 +280,49 @@ test("Jelli attachment menu selects or dismisses inside the board", async (t) =>
   assert.equal(await frame.getByRole("menu").count(), 0);
 });
 
+test("activity and file tabs preserve their existing actions", async (t) => {
+  const { scenes } = await open(t);
+  const [, , , , profile, , , , , , , , task, , files] = scenes;
+  const id = (frame, key) => frame.locator(`[data-id="${key}"]`);
+  await id(profile, "activity-ongoing").waitFor();
+  await id(profile, "activity-task-sidebar-review").getByText(/需要关注/).waitFor();
+  await id(profile, "activity-task-sidebar-running").getByText(/正在处理/).waitFor();
+  await id(profile, "activity-completed").waitFor();
+  assert.equal(await id(profile, "activity-task-sidebar-other").count(), 0);
+  await id(profile, "activity-task-sidebar-running").getByText(/发起的会话/).waitFor();
+  assert.equal(await id(profile, "activity-task-sidebar-running").count(), 1);
+  assert.equal(await id(profile, "routines-section").evaluate(el =>
+    Boolean(el.compareDocumentPosition(el.closest('[data-id="profile-activity"]').querySelector('[data-id="activity-ongoing"]')) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
+  assert.equal(await id(profile, "activity-ongoing").evaluate(el =>
+    Boolean(el.compareDocumentPosition(el.closest('[data-id="profile-activity"]').querySelector('[data-id="activity-completed"]')) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
+  await id(profile, "activity-task-sidebar-running").click();
+  await id(profile, "activity-open-sidebar-running").click();
+  await id(profile, "task-panel").waitFor({ state: "hidden" });
+  await id(profile, "agent-钟形水母").click();
+  await id(profile, "avatar").click();
+  await id(profile, "activity-task-sidebar-other").waitFor();
+  assert.equal(await id(profile, "activity-task-sidebar-running").count(), 0);
+  await id(task, "avatar").click();
+  await id(task, "activity-task-demo-task").waitFor();
+  await id(task, "activity-task-demo-task").hover();
+  await id(task, "activity-task-demo-task").click();
+  await id(task, "activity-completed").getByText("已整理好 **3 个站点** 的水温记录，平均值为 **18.6 °C**。", { exact: true }).waitFor();
+  assert.equal(await id(task, "profile-custom").count(), 0);
+  await id(task, "profile-edit").click();
+  await task.getByText("自定义助手", { exact: true }).waitFor();
+  await task.keyboard.press("Escape");
+  await id(task, "profile-library").getByText("资料库", { exact: true }).waitFor();
+  await id(task, "profile-library").click();
+  await id(task, "agent-library").waitFor();
+  await id(task, "profile-routines").click();
+  await id(task, "routines-section").waitFor();
+  await id(files, "avatar").click();
+  await id(files, "profile-library").click();
+  await id(files, "library-files").getByText("水温汇总.pdf", { exact: true }).waitFor();
+  await id(files, "library-search").fill("csv");
+  await id(files, "library-files").getByText(/沿岸观测记录/).waitFor();
+  assert.equal(await id(files, "library-files").getByText("水温汇总.pdf", { exact: true }).count(), 0);
+});
 
 test("stopped message becomes a stable continue control on hover", async (t) => {
   const { scenes } = await open(t);
