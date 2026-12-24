@@ -1431,31 +1431,23 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   function RunningTasks() {
     const count = computed(() => runningTasks().length);
     const multiple = computed(() => count() > 1);
-    const expanded = linkedSignal(() => { multiple(); return false; });
-    const position = linkedSignal(() => { count(); expanded(); return 0; });
+    const position = linkedSignal(() => { count(); return 0; });
     effect(() => {
-      if (!multiple() || expanded() || hidden()) return;
+      if (!multiple() || hidden()) return;
       const timer = setInterval(() => position.set((position() + 1) % count()), 4000);
       cleanup(() => clearInterval(timer));
     });
     return <View testID="running-tasks" style={{ ...row, paddingHorizontal: 12, paddingBottom: 4 }}>
-      <Scroll style={{ flex: 1, maxHeight: 140 }}>
-        <Each of={expanded() ? runningTasks() : runningTasks().slice(position(), position() + 1)} key={task => task.id}>{task =>
-          <View testID={`task-row-${task().id}`} style={{ ...row, minHeight: 28, gap: 6 }}>
-            <View style={{ width: 6, height: 6, borderRadius: 3,
-              backgroundColor: task().status === "running" ? dark() ? "#62c8ae" : "#22866e" : c.muted }} />
-            <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 13, color: c.muted, numberOfLines: 1 }}>{task().title}</Text>
-            <Text style={{ fontSize: 12, color: c.muted, flexShrink: 0 }}>{task().status === "running" ? "…" : taskStatus(task().status)}</Text>
-          </View>
-        }</Each>
-      </Scroll>
+      <Each of={runningTasks().slice(position(), position() + 1)} key={task => task.id}>{task =>
+        <View testID={`task-row-${task().id}`} style={{ ...row, flex: 1, minWidth: 0, minHeight: 28, gap: 6 }}>
+          <View style={{ width: 6, height: 6, borderRadius: 3,
+            backgroundColor: task().status === "running" ? dark() ? "#62c8ae" : "#22866e" : c.muted }} />
+          <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 13, color: c.muted, numberOfLines: 1 }}>{task().title}</Text>
+          <Text style={{ fontSize: 12, color: c.muted, flexShrink: 0 }}>{task().status === "running" ? "…" : taskStatus(task().status)}</Text>
+        </View>
+      }</Each>
       <If when={multiple()}>
-        <Button accessibilityLabel={expanded() ? t("收起事项", "Show less") : t("查看全部事项", "View all tasks")}
-          onPress={() => expanded.set(!expanded())} hoverStyle={{ backgroundColor: c.bubble }}
-          focusVisibleStyle={{ borderColor: c.accent, borderWidth: 1 }}
-          style={{ paddingHorizontal: 8, paddingVertical: 6, borderRadius: 8 }}>
-          <Text style={{ fontSize: 12, color: c.muted }}>{expanded() ? t("收起", "Show less") : `${position() + 1} / ${count()}`}</Text>
-        </Button>
+        <Text style={{ fontSize: 12, color: c.muted, flexShrink: 0, paddingHorizontal: 8 }}>{`${position() + 1} / ${count()}`}</Text>
       </If>
     </View>;
   }

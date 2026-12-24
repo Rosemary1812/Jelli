@@ -241,7 +241,7 @@ test("workspace, settings and onboarding", async (t) => {
   );
 });
 
-test("composer rotates one task every four seconds and expands without task stop buttons", async (t) => {
+test("composer rotates one task every four seconds with a read-only counter", async (t) => {
   const { page, scenes: [chat] } = await open(t);
   const browserPage = page ?? chat;
   const { clock } = browserPage;
@@ -252,29 +252,25 @@ test("composer rotates one task every four seconds and expands without task stop
   const rows = chat.locator('[data-id="running-tasks"]');
   const visibleTasks = () => rows.locator('[data-id^="task-row-"]:visible')
     .evaluateAll(nodes => nodes.map(node => node.dataset.id.slice("task-row-".length)));
-  const all = ["row-third", "row-long", "row-short"];
-  const expand = rows.getByRole("button", { name: "查看全部事项" });
+  const checkRow = async (task, index) => {
+    assert.deepEqual(await visibleTasks(), [task]);
+    assert.ok(await rows.getByText(`${index} / 3`, { exact: true }).isVisible());
+    assert.equal(await rows.getByRole("button").count(), 0);
+    assert.equal(await rows.getByText("停止", { exact: true }).count(), 0);
+  };
   await rows.waitFor();
-  assert.deepEqual(await visibleTasks(), ["row-third"]);
-  assert.equal(await expand.innerText(), "1 / 3");
+  await checkRow("row-third", 1);
+  await rows.getByText("1 / 3", { exact: true }).click();
   await clock.runFor(3999);
-  assert.deepEqual(await visibleTasks(), ["row-third"]);
+  await checkRow("row-third", 1);
   await clock.runFor(1);
-  assert.deepEqual(await visibleTasks(), ["row-long"]);
-  assert.equal(await expand.innerText(), "2 / 3");
+  await checkRow("row-long", 2);
   await clock.runFor(4000);
-  assert.deepEqual(await visibleTasks(), ["row-short"]);
-  assert.equal(await expand.innerText(), "3 / 3");
+  await checkRow("row-short", 3);
   await clock.runFor(4000);
-  assert.deepEqual(await visibleTasks(), ["row-third"]);
-
-  await expand.click();
-  assert.deepEqual(await visibleTasks(), all);
+  await checkRow("row-third", 1);
   await clock.runFor(4000);
-  assert.deepEqual(await visibleTasks(), all);
-  assert.equal(await rows.getByRole("button", { name: /停止/ }).count(), 0);
-  assert.equal(await rows.getByText("停止", { exact: true }).count(), 0);
-  await clock.resume();
+  await checkRow("row-long", 2);
 
   const evidence = process.env.TASK_ROW_EVIDENCE;
   const title = rows.getByText("核查跨会话恢复后的任务列表与多窗口状态是否正确同步并记录结果", { exact: true });
@@ -295,17 +291,16 @@ test("composer rotates one task every four seconds and expands without task stop
   await chat.getByLabel("关闭应用设置").click();
   await browserPage.setViewportSize({ width: 620, height: 780 });
   if (evidence) await browserPage.screenshot({ path: join(evidence, "task-row-after-dark.png") });
-  await rows.getByRole("button", { name: "收起事项" }).click();
-  await expand.waitFor();
-  assert.deepEqual(await visibleTasks(), ["row-third"]);
+  await checkRow("row-long", 2);
 
   await chat.goto(chat.url() + "&reply-running=1");
   const stopReply = chat.getByRole("button", { name: "停止回复" });
   await stopReply.waitFor();
-  await expand.click();
-  assert.deepEqual(await visibleTasks(), all);
-  assert.equal(await rows.getByRole("button", { name: /停止/ }).count(), 0);
+  await checkRow("row-third", 1);
+  await clock.runFor(4000);
+  await checkRow("row-long", 2);
   assert.ok(await stopReply.isVisible());
+  await clock.resume();
 });
 
 test("Jelli attachment menu selects or dismisses inside the board", async (t) => {
