@@ -2,45 +2,36 @@ import { t, localizeError } from "./i18n";
 import { Canvas, Path2D, computed, openUrl, Scroll, signal, Text, View } from "nsh";
 import { Button, Input, Tooltip } from "nsh/base";
 import type { Jelli } from "jelli/native";
-import { agentFiles, fileType, groupedFiles, type LibraryItem, type LibraryState } from "./library-data";
+import { agentFiles, fileType, type LibraryItem, type LibraryState } from "./library-data";
+import { clockTime, dayLabel } from "./sidebar-dates";
 import { dark, profile } from "./palette";
 
 const well = () => dark() ? "#ffffff16" : "#1c1c1c0f";
 const paths = {
   search: "M14 8a6 6 0 1 1-12 0a6 6 0 1 1 12 0 M12.5 12.5l5.5 5.5",
+  file: "M4 2h8l5 5v11H4Z M12 2v5h5",
+  archive: "M2 5h6l2 2h8v11H2Z M2 9h16",
   pr: "M5 7v6 M7 5a2 2 0 1 1-4 0a2 2 0 1 1 4 0 M7 15a2 2 0 1 1-4 0a2 2 0 1 1 4 0 M17 15a2 2 0 1 1-4 0a2 2 0 1 1 4 0 M15 13V8q0-3-3-3h-2 M12 3l-2 2 2 2",
 };
-function Icon(p: { name: keyof typeof paths }) {
+function Icon(p: { name: keyof typeof paths; color?: string }) {
   return <Canvas style={{ width: 20, height: 20 }} draw={cx => {
-    cx.strokeStyle = p.name === "pr" ? (dark() ? "#7bc49e" : "#28825a") : profile.muted;
+    cx.strokeStyle = p.name === "pr" ? (dark() ? "#7bc49e" : "#28825a") : p.color ?? profile.text;
     cx.lineWidth = 1.4; cx.lineCap = "round"; cx.lineJoin = "round";
     cx.stroke(new Path2D(paths[p.name]));
   }} />;
 }
 
-function category(item: LibraryItem) {
-  if ("pr" in item) return "pr";
-  return item.file.kind === "image" || /\.svg$/i.test(item.file.name) ? "image" : "file";
-}
-function tint(item: LibraryItem) {
-  if ("pr" in item) return "transparent";
-  if (category(item) === "image") return "#9c77cb";
-  if (/\.pdf$/i.test(item.file.name)) return "#ff3446";
-  if (/\.(xlsx?|csv)$/i.test(item.file.name)) return "#26a46d";
-  if (/\.docx?$/i.test(item.file.name)) return "#4184ec";
-  return "#727983";
-}
 function title(item: LibraryItem) { return "pr" in item ? item.pr.title : item.file.name; }
 function key(item: LibraryItem) { return "pr" in item ? item.pr.url : item.file.path; }
 function detail(item: LibraryItem) { return "pr" in item ? item.pr.repo + " #" + item.pr.number : fileType(item.file); }
 
 export function AgentLibrary(p: { client: typeof Jelli; state: LibraryState; query: string; onQuery: (value: string) => void }) {
-  const error = signal(""), previewing = signal("");
+  const error = signal(""), previewing = signal(""), expanded = signal(false);
   const library = computed(() => agentFiles(p.state));
   const filtered = computed(() => {
     const needle = p.query.trim().toLocaleLowerCase();
-    return groupedFiles(library().files.filter(item =>
-      [title(item), detail(item), "pr" in item ? "PR " + item.pr.url : ""].join(" ").toLocaleLowerCase().includes(needle)));
+    return library().files.filter(item =>
+      [title(item), detail(item), "pr" in item ? "PR " + item.pr.url : ""].join(" ").toLocaleLowerCase().includes(needle));
   });
   async function preview(item: LibraryItem) {
     if (previewing()) return;
@@ -60,32 +51,29 @@ export function AgentLibrary(p: { client: typeof Jelli; state: LibraryState; que
         value={p.query} onChange={e => p.onQuery(e.value)} style={{ flex: 1, minWidth: 0, height: 34, fontSize: 14, color: profile.text, placeholderColor: profile.muted }} />
     </View>
     <If when={error()}><Text testID="library-error" style={{ color: dark() ? "#efaaa0" : "#a34c40", fontSize: 12 }}>{localizeError(error())}</Text></If>
-    <Scroll testID="library-files" style={{ flex: 1 }} contentStyle={{ gap: 18, paddingBottom: 12 }}>
-      <Each of={filtered()} key={group => group.label}>{group => <View style={{ gap: 9 }}>
-        <Text style={{ fontSize: 13, paddingLeft: 11, color: profile.muted }}>{group().label}</Text>
-        <View style={{ gap: 1 }}>
-          <Each of={group().items} key={key}>{item => {
-            const pr = () => { const value = item(); return "pr" in value ? value.pr : null; };
-            const label = () => title(item()) + " · " + detail(item());
-            return <Button accessibilityLabel={label()} onPress={() => void preview(item())}
-              tooltip={<Tooltip style={{ maxWidth: 310, padding: 8, backgroundColor: profile.text, borderRadius: 7 }}><Text style={{ color: profile.background, fontSize: 12 }}>{label()}</Text></Tooltip>}
-              hoverStyle={{ backgroundColor: well() }} focusVisibleStyle={{ backgroundColor: well() }} activeStyle={{ opacity: 0.6 }}
-              style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 39, paddingHorizontal: 10, borderRadius: 9,
-                backgroundColor: previewing() === key(item()) ? well() : "transparent" }}>
-              <If when={pr()} else={
-                <View style={{ width: 18, height: 23, borderRadius: 4, backgroundColor: "#ffffff", borderColor: "#e0e0e0", borderWidth: 0.6, overflow: "hidden" }}>
-                  <View style={{ margin: 3, gap: 2 }}>
-                    <Each of={[11, 8, 10]}>{width => <View style={{ height: 2, width: width(), backgroundColor: "#d4d4d4" }} />}</Each>
-                  </View>
-                  <View style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: 6, backgroundColor: tint(item()) }} />
-                </View>
-              }><Icon name="pr" /></If>
-              <Text style={{ flex: 1, minWidth: 0, color: profile.text, fontSize: 14, numberOfLines: 1 }}>{title(item())}</Text>
-              <If when={pr()}>{value => <Text style={{ maxWidth: "45%", color: profile.muted, fontSize: 12, numberOfLines: 1 }}>{value().repo.split("/")[1]} #{value().number}</Text>}</If>
-            </Button>;
-          }}</Each>
-        </View>
-      </View>}</Each>
+    <Scroll testID="library-files" style={{ flex: 1 }} contentStyle={{ gap: 4, paddingBottom: 12 }}>
+      <Text style={{ fontSize: 14, color: profile.muted, paddingHorizontal: 4, paddingBottom: 8 }}>{t("文件", "Files")}</Text>
+      <Each of={expanded() || p.query.trim() ? filtered() : filtered().slice(0, 8)} key={key}>{item => {
+        const value = () => item();
+        const label = () => title(value()) + " · " + detail(value());
+        const archive = () => !("pr" in value()) && /\.(zip|tar|gz|7z|rar)$/i.test(title(value()));
+        return <Button accessibilityLabel={label()} onPress={() => void preview(value())}
+          tooltip={<Tooltip style={{ maxWidth: 310, padding: 8, backgroundColor: profile.text, borderRadius: 7 }}><Text style={{ color: profile.background, fontSize: 12 }}>{label()}</Text></Tooltip>}
+          hoverStyle={{ backgroundColor: well() }} focusVisibleStyle={{ backgroundColor: well() }} activeStyle={{ opacity: 0.6 }}
+          style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, minHeight: 48, paddingHorizontal: 6, paddingVertical: 8, borderRadius: 10,
+            backgroundColor: previewing() === key(value()) ? well() : "transparent" }}>
+          <Icon name={"pr" in value() ? "pr" : archive() ? "archive" : "file"} color={/\.docx?$/i.test(title(value())) ? "#187ff8" : /\.(xlsx?|csv)$/i.test(title(value())) ? "#28825a" : /\.pdf$/i.test(title(value())) ? "#d43841" : undefined} />
+          <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
+            <Text style={{ color: profile.text, fontSize: 15, numberOfLines: 1 }}>{title(value())}</Text>
+            <Text style={{ color: profile.muted, fontSize: 13, numberOfLines: 1 }}>{value().time === undefined ? detail(value()) : dayLabel(value().time) + " · " + clockTime(value().time!)}</Text>
+          </View>
+        </Button>;
+      }}</Each>
+      <If when={!p.query.trim() && filtered().length > 8}>
+        <Button onPress={() => expanded.set(!expanded())} style={{ paddingVertical: 8, paddingHorizontal: 7 }}>
+          <Text style={{ color: profile.muted, fontSize: 14 }}>{expanded() ? t("收起", "Show less") : t("⌄  查看更多", "⌄  Show more")}</Text>
+        </Button>
+      </If>
       <If when={!filtered().length}><Text style={{ color: profile.muted, fontSize: 13, paddingVertical: 12 }}>{p.query.trim() ? t("没有匹配的结果", "No matches") : t("暂无交付内容", "No deliveries yet")}</Text></If>
       <If when={library().damaged}><Text style={{ color: profile.muted, fontSize: 12 }}>{t("部分记录无法读取", "Some records could not be read")}</Text></If>
     </Scroll>

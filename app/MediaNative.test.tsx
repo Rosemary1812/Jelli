@@ -10,7 +10,7 @@ test("native gallery and local playback", async () => {
   await app.waitFor("关闭图库");
   await app.screenshot(".local/media-zoom.png");
   await app.press("下一张");
-  expect(app.shows("sample.png")).toBe(true);
+  await app.waitFor("label:sample.png");
   await app.press("放大");
   await app.press("缩小");
   await app.press("关闭图库");

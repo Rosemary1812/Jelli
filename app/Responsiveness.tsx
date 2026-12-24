@@ -1,5 +1,5 @@
 import { computed, signal, Text, View } from "nsh";
-import { Jelli } from "jelli/native";
+import type { JelliModule } from "jelli/native";
 import { t } from "./i18n";
 import { c, row } from "./palette";
 import { Note, SettingButton, SettingSwitch } from "./SettingsControls";
@@ -28,7 +28,7 @@ function time(at: number) {
 }
 
 const log = signal<Log>({ enabled: false, missed: 0, rows: [] });
-export function Responsiveness() {
+export function Responsiveness(p: { client: JelliModule }) {
 
   const busy = signal(false), failed = signal(false), issues = signal(false), limit = signal(50);
   const rows = computed(() => issues() ? log().rows.filter(warning) : log().rows);
@@ -36,7 +36,7 @@ export function Responsiveness() {
     if (busy()) return;
     busy.set(true);
     try {
-      const next = JSON.parse(await Jelli.interactionLog(action)) as Log;
+      const next = JSON.parse(await p.client.interactionLog(action)) as Log;
       if (!Array.isArray(next.rows)) throw new Error();
       log.set(next);
       failed.set(false);

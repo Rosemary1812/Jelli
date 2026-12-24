@@ -66,13 +66,13 @@ export function RoutinesSection(p: { client: typeof Jelli; viewport: Size; snaps
   function select(id: string) { selected.set(selected() === id ? "" : id); }
   return <View testID="routines-section">
     <If when={routines().length} else={
-      <View testID="routines-empty" style={{ paddingVertical: 38 }}>
+      <View testID="routines-empty" style={{ paddingVertical: 10 }}>
         <Text style={{ fontSize: 14, lineHeight: 21, textAlign: "center", color: dark() ? "#b5b5b5" : "#777777" }}>
           {t("你可以在聊天里安排定时任务，\n然后在这里查看和管理。", "Schedule tasks in chat,\nthen manage them here.")}
         </Text>
       </View>
     }>
-      <View style={{ backgroundColor: c.card, borderRadius: 12, borderWidth: 0.5, borderColor: dark() ? c.line : "#ececec", paddingVertical: 4, paddingLeft: 11, paddingRight: 10 }}>
+      <View style={{ paddingVertical: 2, paddingHorizontal: 4 }}>
         <Each of={visible()} key={r => r.id}>{r => <RoutineRow client={p.client} viewport={p.viewport} routine={r} refresh={p.refresh}
           open={selected() === r().id} select={() => select(r().id)} />}</Each>
         <If when={routines().length > 5}>
@@ -113,7 +113,8 @@ function RoutineRow(p: { client: typeof Jelli; viewport: Size; routine: () => Ro
   return <View>
     <View style={{ ...row, gap: 6, minHeight: 48 }}>
       <Button testID={`schedule-${r().id}`} accessibilityLabel={t("查看定时任务 ", "View schedule ") + r().title} onPress={select}
-        style={{ ...row, gap: 8, flex: 1, minHeight: 48 }}>
+        hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
+        style={{ ...row, gap: 8, flex: 1, minHeight: 48, borderRadius: 10, paddingHorizontal: 6 }}>
         <Canvas style={{ width: 20, height: 20 }} draw={ctx => {
           ctx.strokeStyle = dark() ? muted() : "#949494"; ctx.lineWidth = 1.25; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke(clock);
         }} />

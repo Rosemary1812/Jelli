@@ -1,10 +1,10 @@
 import { expect, open, test } from "nsh/test";
 import { verifyNavigation } from "./verify-navigation";
 
-verifyNavigation("sample workspace");
+verifyNavigation("sample workspace", undefined, "./Harness.tsx");
 
 test("thread: Escape keeps query, selection keeps draft, explicit send includes the reference and body", async () => {
-  const app = await open("./App.tsx", { platform: "macos", reducedMotion: true });
+  const app = await open("./SkillHarness.tsx", { platform: "macos", reducedMotion: true });
   await app.waitFor("id:reply-answer");
   await app.press("id:reply-answer");
   await app.type("id:reply-input", "/");
@@ -21,7 +21,7 @@ test("thread: Escape keeps query, selection keeps draft, explicit send includes 
 });
 
 test("keyboard selects a skill; other Agent has no actions or borrowed skills", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 1000, reducedMotion: true });
+  const app = await open("./SkillHarness.tsx", { platform: "macos", width: 1000, reducedMotion: true });
   await app.waitFor("id:composer");
   await app.type("id:composer", "/");
   await app.waitFor("id:slash-sample");
@@ -48,7 +48,7 @@ test("keyboard selects a skill; other Agent has no actions or borrowed skills", 
 });
 
 test("narrow picker inserts the full reference for a long skill without a description", async () => {
-  const app = await open("./App.tsx", { platform: "macos", width: 380, reducedMotion: true });
+  const app = await open("./SkillHarness.tsx", { platform: "macos", width: 380, reducedMotion: true });
   await app.waitFor("id:composer");
   await app.type("id:composer", "/coastal");
   const name = "coastal-observation-and-tidal-forecast-review";
@@ -59,7 +59,7 @@ test("narrow picker inserts the full reference for a long skill without a descri
 });
 
 test("send literal slash text, paths and URLs", async () => {
-  const app = await open("./App.tsx", { platform: "macos", reducedMotion: true });
+  const app = await open("./SkillHarness.tsx", { platform: "macos", reducedMotion: true });
   await app.waitFor("id:composer");
   for (const text of ["/tides", "/model", "/tmp/project", "https://example.org/a/b", "notes / ideas"]) {
     await app.type("id:composer", text);
