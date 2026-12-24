@@ -79,6 +79,30 @@ fn context(member: &Member, start: usize) -> Vec<Message> {
         .collect()
 }
 
+fn appended_quotes(member: &Member, start: usize, rows: &[Message]) -> Vec<Message> {
+    let mut roots: HashSet<_> = rows
+        .iter()
+        .filter(|m| !m.reply_to.is_empty())
+        .map(|m| m.reply_to.as_str())
+        .collect();
+    if roots.is_empty() {
+        return vec![];
+    }
+    let mut quotes = Vec::new();
+    for m in member.messages.iter().take(start).rev() {
+        if roots.remove(m.id.as_str()) && Member::in_chat(m) {
+            let mut row = model::chat_record(m);
+            exchange::project(&mut row, &member.id);
+            quotes.push(row);
+        }
+        if roots.is_empty() {
+            break;
+        }
+    }
+    quotes.reverse();
+    quotes
+}
+
 impl App {
     pub fn wait_for_change(&self, args: &Value) -> Result<Value, String> {
         let known = args["knownSequence"].as_u64().ok_or("缺少快照版本")?;
@@ -184,8 +208,10 @@ impl App {
             .map(model::chat_record)
             .collect();
         let local_count = rows.len() as u32;
-        let reuse_context = mode == "append" && rows.iter().all(|m| m.reply_to.is_empty());
-        let context = if desktop && !reuse_context {
+        let reuse_context = mode == "append";
+        let context = if desktop && reuse_context {
+            appended_quotes(member, start, &rows)
+        } else if desktop {
             context(member, start)
         } else {
             vec![]
@@ -235,5 +261,223 @@ impl App {
         let mut snapshot = json!(view);
         snapshot["daemon_protocol"] = json!(jelli::DAEMON_PROTOCOL);
         Ok(snapshot)
+    }
+}
+
+#[cfg(test)]
+mod performance_tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn append_reuses_context_and_fetches_only_new_quoted_roots() {
+        let mut state = Workspace::new(std::path::Path::new("/tmp"));
+        let aid = state.main.clone();
+        let member = state.member_mut(&aid).unwrap();
+        for (id, private, attachment, reply_to) in [
+            ("root", false, false, ""),
+            ("private", true, false, ""),
+            ("file", false, true, ""),
+            ("current", false, false, ""),
+            ("reply", false, false, "root"),
+        ] {
+            member.messages.push(Message {
+                id: id.into(),
+                role: "user".into(),
+                text: id.into(),
+                reply_to: reply_to.into(),
+                exchange_from: if private {
+                    "sender".into()
+                } else {
+                    String::new()
+                },
+                exchange_to: if private {
+                    "recipient".into()
+                } else {
+                    String::new()
+                },
+                content: if attachment {
+                    vec![Presentation {
+                        kind: "files".into(),
+                        ..Default::default()
+                    }]
+                } else {
+                    vec![]
+                },
+                ..Default::default()
+            });
+        }
+        let member = state.member(&aid).unwrap();
+        assert_eq!(
+            context(member, 3)
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect::<Vec<_>>(),
+            ["root", "private", "file"]
+        );
+        assert_eq!(
+            appended_quotes(member, 3, &[member.messages[4].clone()])
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect::<Vec<_>>(),
+            ["root"]
+        );
+        assert!(appended_quotes(member, 3, &[member.messages[3].clone()]).is_empty());
+    }
+
+    #[test]
+    fn snapshot_append_keeps_context_and_sends_only_new_quotes() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = Workspace::new(root.path());
+        let aid = state.main.clone();
+        for i in 0..120 {
+            state.member_mut(&aid).unwrap().messages.push(Message {
+                id: format!("message-{i}"),
+                role: "user".into(),
+                status: "sent".into(),
+                text: format!("message {i}"),
+                content: if i == 10 {
+                    vec![Presentation {
+                        kind: "files".into(),
+                        ..Default::default()
+                    }]
+                } else {
+                    vec![]
+                },
+                ..Default::default()
+            });
+        }
+        let app = App {
+            changes: Default::default(),
+            catalogs: Default::default(),
+            installs: Default::default(),
+            scheduler: mpsc::sync_channel(1).0,
+            db: Arc::new(Mutex::new(Database {
+                conn: Connection::open_in_memory().unwrap(),
+                state,
+                trace: Default::default(),
+            })),
+            root: root.path().into(),
+            address: Default::default(),
+            tokens: Default::default(),
+            workspace_approvals: Default::default(),
+            controls: Default::default(),
+            connections: Default::default(),
+        };
+        let initial = app
+            .read_snapshot(&aid, &json!({"desktop": true, "agentId": aid}))
+            .unwrap();
+        assert_eq!(initial["mode"], "replace");
+        assert!(
+            initial["context"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["id"] == "message-10")
+        );
+        {
+            let mut db = app.db.lock().unwrap();
+            db.state.member_mut(&aid).unwrap().messages.push(Message {
+                id: "reply".into(),
+                role: "user".into(),
+                status: "sent".into(),
+                text: "reply".into(),
+                reply_to: "message-0".into(),
+                ..Default::default()
+            });
+            db.state.sequence += 1;
+        }
+        let appended = app.read_snapshot(&aid, &json!({"desktop": true, "agentId": aid,
+            "knownSequence": initial["snapshot"]["sequence"],
+            "cursor": {"start": initial["start"], "end": initial["end"], "epoch": initial["epoch"]}
+        })).unwrap();
+        assert_eq!(appended["mode"], "append");
+        assert_eq!(appended["reuse_context"], true);
+        assert_eq!(appended["context"].as_array().unwrap().len(), 1);
+        assert_eq!(appended["context"][0]["id"], "message-0");
+    }
+
+    #[test]
+    #[ignore = "manual, reproducible performance comparison"]
+    fn search_and_context_benchmark() {
+        let mut state = Workspace::new(std::path::Path::new("/tmp"));
+        let aid = state.main.clone();
+        let member = state.member_mut(&aid).unwrap();
+        for i in 0..20_000 {
+            member.messages.push(Message {
+                id: format!("message-{i}"),
+                role: "user".into(),
+                text: format!("Seaside tide report number {i} and a short reply"),
+                reply_to: if i == 19_999 {
+                    "message-100".into()
+                } else {
+                    String::new()
+                },
+                content: if i % 50 == 0 {
+                    vec![Presentation {
+                        kind: "files".into(),
+                        version: 1,
+                        data: format!(
+                            r#"{{"files":[{{"name":"report-{i}.txt","path":"/files/{i}"}}]}}"#
+                        ),
+                        ..Default::default()
+                    }]
+                } else {
+                    vec![]
+                },
+                ..Default::default()
+            });
+        }
+        let member = state.member(&aid).unwrap();
+        let reply = [member.messages[19_999].clone()];
+        for _ in 0..3 {
+            std::hint::black_box(state.search("seaside"));
+            std::hint::black_box(state.search_limited("seaside", 100));
+            std::hint::black_box(context(member, 19_900));
+            std::hint::black_box(appended_quotes(member, 19_900, &reply));
+        }
+        let runs = 20;
+        let now = Instant::now();
+        for _ in 0..runs {
+            std::hint::black_box(state.search("seaside"));
+        }
+        let unlimited_search_us = now.elapsed().as_micros() / runs;
+        let now = Instant::now();
+        for _ in 0..runs {
+            std::hint::black_box(state.search_limited("seaside", 100));
+        }
+        let limited_search_us = now.elapsed().as_micros() / runs;
+        let unlimited_search_bytes = serde_json::to_vec(&state.search("seaside")).unwrap().len();
+        let limited_search_bytes = serde_json::to_vec(&state.search_limited("seaside", 100))
+            .unwrap()
+            .len();
+        eprintln!(
+            "search_unlimited_mean_us={unlimited_search_us} search_limited_mean_us={limited_search_us} search_unlimited_bytes={unlimited_search_bytes} search_limited_bytes={limited_search_bytes}"
+        );
+        let now = Instant::now();
+        for _ in 0..runs {
+            std::hint::black_box(state.clone());
+        }
+        eprintln!(
+            "workspace_clone_mean_us={}",
+            now.elapsed().as_micros() / runs
+        );
+        let now = Instant::now();
+        for _ in 0..runs {
+            std::hint::black_box(context(member, 19_900));
+        }
+        let full_context_us = now.elapsed().as_micros() / runs;
+        let now = Instant::now();
+        for _ in 0..runs {
+            std::hint::black_box(appended_quotes(member, 19_900, &reply));
+        }
+        let delta_context_us = now.elapsed().as_micros() / runs;
+        let full_context_bytes = serde_json::to_vec(&context(member, 19_900)).unwrap().len();
+        let delta_context_bytes = serde_json::to_vec(&appended_quotes(member, 19_900, &reply))
+            .unwrap()
+            .len();
+        eprintln!(
+            "full_context_mean_us={full_context_us} delta_context_mean_us={delta_context_us} full_context_bytes={full_context_bytes} delta_context_bytes={delta_context_bytes}"
+        );
     }
 }

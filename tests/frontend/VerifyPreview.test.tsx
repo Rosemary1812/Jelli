@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 import { verifyNavigation } from "./verify-navigation";
 
-verifyNavigation("sample workspace", undefined, "./Harness.tsx");
+verifyNavigation("sample workspace", undefined, "./Harness.tsx", { query: "水温", selector: "id:search-message-question" });
 
 test("thread: Escape keeps query, selection keeps draft, explicit send includes the reference and body", async () => {
   const app = await open("./SkillHarness.tsx", { platform: "macos", reducedMotion: true });

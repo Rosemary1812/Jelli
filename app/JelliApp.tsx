@@ -687,27 +687,19 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     });
     ui.applied("agent");
   }
-  let searchButton: ViewRef | undefined;
-  const searchAnchor = signal<{ x: number; y: number } | null>(null);
-  async function openSearch(fromSidebar = false) {
-    const owner = ++navigation, ticket = ++searchNavigation;
-    const button = fromSidebar ? await searchButton?.measure() : null;
-    if (owner !== navigation || ticket !== searchNavigation || workspaceBlocked()) return ui.record("blocked", "search");
-    searchAnchor.set(button ? {
-      x: button.pagePosition.x + button.bounds.size.width / 2,
-      y: button.pagePosition.y + button.bounds.size.height + 8,
-    } : null);
+  function openSearch() {
+    ++navigation;
+    ++searchNavigation;
+    if (workspaceBlocked()) return ui.record("blocked", "search");
     prepareSearch(searchQuery());
     searchOpen.set(true);
     ui.applied("search");
   }
   const searchFrame = computed(() => {
-    const { width, height } = viewport(), anchor = searchAnchor();
+    const { width, height } = viewport();
     const w = Math.min(560, width - 24);
-    // Align the magnifier with the toolbar button. Keyboard search stays centered.
-    const x = anchor ? anchor.x - 30 : (width - w) / 2;
-    return { left: Math.max(12, Math.min(x, width - w - 12)), width: w,
-      top: Math.max(16, Math.min(anchor?.y ?? height * 0.12, height - 160)) };
+    return { left: (width - w) / 2, width: w,
+      top: Math.max(16, Math.min(height * 0.12, height - 160)) };
   });
   function closeSearch() { searchNavigation++; searchOpen.set(false); }
   function rosterState(a: Agent): AvatarState {
@@ -730,11 +722,9 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   const selectedHit = signal(""), highlightedMessage = signal("");
   const hitKey = (h: Hit) => JSON.stringify([h.kind, h.agentId, h.id]);
   const searchRowHeight = 46, searchHeadingHeight = 30;
-  const searchListHeight = computed(() => {
-    const hits = results();
-    const headings = new Set(hits.map(hit => hit.kind)).size;
-    return Math.min(Math.max(0, viewport().height - searchFrame().top - 78), viewport().height * 0.62, hits.length * searchRowHeight + headings * searchHeadingHeight);
-  });
+  const searchCapped = computed(() => ["message", "file", "task"].some(kind => results().filter(hit => hit.kind === kind).length >= 100));
+  const searchListHeight = computed(() =>
+    Math.max(0, Math.min(350, viewport().height - searchFrame().top - 78, viewport().height * 0.62)));
   const hitIndex = () => Math.max(0, results().findIndex(h => hitKey(h) === selectedHit()));
   const searchRevision = computed(() => state()?.sequence);
   let searchList: ListRef | undefined, searchNavigation = 0;
@@ -861,7 +851,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     const round = () => !compact() && (p.kind === "search" || p.kind === "add");
     const footer = p.kind === "settings" || p.kind === "github";
     const size = p.kind === "settings" ? 19 : p.kind === "github" ? 17 : 22;
-    return <Button testID={p.id} ref={ref => { if (p.kind === "search") searchButton = ref; }} accessibilityLabel={p.label} onPress={() => ui.press(p.kind, p.onPress)}
+    return <Button testID={p.id} accessibilityLabel={p.label} onPress={() => ui.press(p.kind, p.onPress)}
       tooltip={<ActionTip label={p.label} placement={compact() ? "right" : footer ? "top" : "bottom"}
         shortcut={p.kind === "add" ? keys.create : p.kind === "search" ? keys.search : undefined} />}
       hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }} style={{ width: compact() ? 38 : 36, height: compact() && !footer ? 38 : 36, borderRadius: compact() ? 10 : 18, alignItems: "center", justifyContent: "center",
@@ -1724,7 +1714,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     <If when={layout().left > 0}><View testID="agent-roster" style={{ width: layout().left, paddingTop: compact() ? titleBarHeight : 0, paddingHorizontal: compact() ? 9 : 10, paddingBottom: 14, borderRightWidth: 1, borderColor: c.line, backgroundColor: rosterBackground() }}>
       <View style={{ height: compact() ? undefined : titleBarHeight, flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "flex-end", gap: compact() ? 5 : 10, marginBottom: 18 }}>
         <SidebarIcon kind="collapse" label={compact() ? t("展开侧栏", "Expand sidebar") : t("收起侧栏", "Collapse sidebar")} onPress={toggleRosterSize} />
-        <SidebarIcon kind="search" label={t("搜索工作区", "Search workspace")} onPress={() => { void openSearch(true); }} />
+        <SidebarIcon kind="search" label={t("搜索工作区", "Search workspace")} onPress={() => { openSearch(); }} />
         <If when={state()?.setup === "ready"}><SidebarIcon kind="add" label={t("新建 Agent", "New agent")} onPress={startCreating} /></If>
       </View>
       <View style={{ flex: 1 }}>
@@ -1884,14 +1874,15 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
           onChange={e => prepareSearch(e.value)} onCompositionChange={e => composing.set(e.composing)}
           placeholder={viewport().width < 575 ? t("搜索工作区…", "Search workspace…") : t("搜索 Agent、消息、事项或文件名…", "Search agents, messages, tasks or filenames…")} onSubmit={() => { void openHit(results()[hitIndex()]); }}
           style={{ flex: 1, height: 42, fontSize: 17, color: c.text }} />
-        <If when={results().length && !composing()}><View style={{ ...row, gap: 3 }}>
+        <If when={viewport().width >= 700}><View style={{ ...row, gap: 3 }}>
           <Keycaps keys={keys.up} /><Keycaps keys={keys.down} />
           <Text style={{ color: c.muted, fontSize: 12, marginRight: 5 }}>{t("选择", "Select")}</Text>
           <Keycaps keys={keys.send} /><Text style={{ color: c.muted, fontSize: 12 }}>{t("打开", "Open")}</Text>
         </View></If>
       </View>
+      <View style={{ height: searchListHeight() }}>
       <If when={results().length}><List ref={restoreSearchList} each={results()} keyExtractor={hitKey} estimatedItemSize={searchRowHeight}
-        style={{ height: searchListHeight() }}>{(item, index) => <View>
+        style={{ height: Math.max(0, searchListHeight() - 24) }}>{(item, index) => <View>
         <If when={!index() || results()[index() - 1]?.kind !== item().kind}>
           <Text style={{ color: c.muted, fontSize: 12, height: searchHeadingHeight, paddingHorizontal: 10, paddingVertical: 7 }}>{searchGroups().find(([kind]) => kind === item().kind)?.[1]}</Text>
         </If>
@@ -1903,6 +1894,10 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
           <Text style={{ maxWidth: "30%", fontSize: 12, color: c.muted, numberOfLines: 1 }}>{item().kind === "agent" ? (hitIndex() === index() ? "↵" : "") : agentName(item().agentId)}</Text>
         </Button></View>}</List></If>
       <If when={searchError() || (!loadingSearch() && !results().length)}><Text style={{ padding: 24, textAlign: "center", fontSize: 14, color: c.muted }}>{localizeError(searchError()) || t("没有找到匹配的结果", "No results found")}</Text></If>
+      <View style={{ height: 24, alignItems: "center", justifyContent: "center" }}><If when={searchCapped()}>
+        <Text style={{ fontSize: 11, color: c.muted }}>{t("每类最多显示 100 项，请细化关键词", "Up to 100 per type; refine your search")}</Text>
+      </If></View>
+      </View>
     </Dialog></If>
     </>}>
       <AgentSetup client={Jelli} width={viewport().width} height={viewport().height} agentId={agentId()} initial={state()?.settings ?? defaultSettings} migration={state()?.setup === "migration"} photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} refresh={refresh} history={() => migrating.set(false)} />

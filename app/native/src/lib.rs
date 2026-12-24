@@ -129,7 +129,7 @@ impl Jelli {
     }
     /// Search visible conversations, tasks and file names in the local workspace.
     pub async fn workspace_search(query: String) -> Result<Vec<jelli::SearchHit>, String> {
-        blocking(move || serde_json::from_value(request("workspace_search", json!({"query": query}))?)
+        blocking(move || serde_json::from_value(request("workspace_search", json!({"query": query, "limit": 100}))?)
             .map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?
     }
     pub async fn set_engine_enabled(id: String, enabled: bool) -> Result<(), String> {
