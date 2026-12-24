@@ -1,0 +1,66 @@
+"""Run only the frontend, in a disposable NSH project with no native crate."""
+import argparse
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / 'app'
+
+
+def main():
+    catalog = json.loads((APP / 'scene-descriptions.json').read_text())
+    cli, action, *args = sys.argv[1:]
+    parser = argparse.ArgumentParser(prog=f'./scripts/dev {action}')
+    if action == 'harness':
+        parser.add_argument('--list', action='store_true')
+        parser.add_argument('--headless', action='store_true', help='原生窗口离屏运行，供 nsh test --attach 操作')
+        parser.add_argument('scene', nargs='?', default='会话')
+    else:
+        parser.add_argument('--headless', action='store_true', help='只检查场景，不输出图片')
+        parser.add_argument('scenes', nargs='*')
+    args = parser.parse_args(args)
+    if action == 'harness' and args.list:
+        for name, description in catalog.items():
+            print(f'{name}\t{description}')
+        return
+    selected = [args.scene] if action == 'harness' else list(dict.fromkeys(args.scenes or catalog))
+    for name in selected:
+        if name not in catalog:
+            parser.error(f'未知场景：{name}；请运行 ./scripts/dev harness --list')
+
+    with tempfile.TemporaryDirectory(prefix='jelli-harness-') as temp:
+        project = Path(temp) / 'app'
+        shutil.copytree(APP, project, ignore=shutil.ignore_patterns('.nsh', 'native', 'target', 'node_modules'))
+        manifest = json.loads((project / 'nsh.json').read_text())
+        del manifest['rust']
+        manifest.update(id='local.jelli.harness', name='Jelli · 模拟数据')
+        (project / 'nsh.json').write_text(json.dumps(manifest))
+        capture = action == 'shots' and sys.platform == 'darwin' and not args.headless
+        options = dict(scene=selected[0], selected=selected, output=temp if capture else '')
+        (project / 'harness-options.json').write_text(json.dumps(options))
+        if action == 'harness':
+            flags = ['--headless'] if args.headless else []
+            subprocess.run([cli, 'run', project / 'Harness.tsx', '--target', 'macos', *flags], check=True)
+            return
+        flags = ['--target', 'macos', '--headless'] if capture else []
+        subprocess.run([cli, 'test', project / 'Shots.test.tsx', *flags], check=True)
+        if not capture:
+            print('无界面检查完成，未生成截图。')
+            return
+        files = [Path(temp) / f'{name}-{theme}.png' for name in selected for theme in ('light', 'dark')]
+        subprocess.run(['swift', ROOT / 'scripts/check-harness-images.swift', *files], check=True)
+        out = ROOT / '.local/harness-shots'
+        out.mkdir(parents=True, exist_ok=True)
+        for image in files:
+            print(shutil.copy(image, out))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)

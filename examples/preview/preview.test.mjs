@@ -126,7 +126,7 @@ test("workspace, settings and onboarding", async (t) => {
   await press(id(search, "search-agent-鳐鱼"));
   await search.getByLabel("给鳐鱼发消息").waitFor();
   await scene(4);
-  await press(profile.getByLabel("文件", { exact: true }));
+  await press(profile.getByLabel("资料库", { exact: true }));
   await id(profile, "library-search").waitFor();
   await press(id(profile, "engine-settings"));
   await id(profile, "engine-dialog").waitFor();

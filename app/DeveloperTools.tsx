@@ -1,7 +1,7 @@
 import { t } from "./i18n";
 import { type JSX, cleanup, Scroll, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { Jelli } from "jelli/native";
+import type { JelliModule } from "jelli/native";
 import { c, row } from "./palette";
 import { Note, SettingButton, SettingSwitch } from "./SettingsControls";
 import { DebugMonitor, type DebugEvent } from "./DebugMonitor";
@@ -9,8 +9,8 @@ import { createSimulation, scenes } from "./simulation";
 import { Responsiveness } from "./Responsiveness";
 import { DebugCapture } from "./DebugCapture";
 
-type RenderClient = (client: typeof Jelli) => JSX.Element;
-type Snapshot = Awaited<ReturnType<typeof Jelli.snapshot>>;
+type RenderClient = (client: JelliModule) => JSX.Element;
+type Snapshot = Awaited<ReturnType<JelliModule["snapshot"]>>;
 const id = "developer-tools";
 const englishLabels: Record<string, string> = {
   场景模拟: "Scenarios", 运行监视: "Monitor", 本机样本: "Local sample", 响应诊断: "Responsiveness",
@@ -21,7 +21,7 @@ const englishLabels: Record<string, string> = {
   请示频道: "Requests", 会话恢复: "Session recovery", 跨会话审批: "Multi-session approvals", 消息重试: "Retry message",
 };
 
-export function createDeveloperTools(snapshot: () => Snapshot | null, render?: RenderClient) {
+export function createDeveloperTools(Jelli: JelliModule, snapshot: () => Snapshot | null, render?: RenderClient) {
   const enabled = signal(false);
   const events = signal<DebugEvent[]>([]), error = signal(""), busy = signal(false);
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -62,7 +62,7 @@ export function createDeveloperTools(snapshot: () => Snapshot | null, render?: R
     : error() ? t("调试服务暂时不可用，请检查后台连接后重试。", "Debug service unavailable. Check the connection and retry.") : "";
   function open() {
     if (!enabled() || !render) return;
-    Window.open(() => <Tools render={render} snapshot={snapshot} events={events} error={errorText} clear={() => { void command("clear"); }} />, {
+    Window.open(() => <Tools client={Jelli} render={render} snapshot={snapshot} events={events} error={errorText} clear={() => { void command("clear"); }} />, {
       id, title: t("水母 · 开发者工具", "Jelli · Developer tools"), defaultSize: { width: 800, height: 720 },
       minSize: { width: 580, height: 420 }, closeOnPress: true,
     }).focus();
@@ -73,7 +73,7 @@ export function createDeveloperTools(snapshot: () => Snapshot | null, render?: R
   if (render) cleanup(() => { revision++; clearInterval(timer); Window.get(id)?.close(); Window.get("response-log")?.close(); });
   function openLog() {
     Window.open(() => <Scroll style={{ flex: 1, backgroundColor: c.paper }} contentStyle={{ padding: 20 }}>
-      <Responsiveness />
+      <Responsiveness client={Jelli} />
     </Scroll>, { id: "response-log", title: t("水母 · 响应诊断", "Jelli · Responsiveness"),
       defaultSize: { width: 800, height: 720 }, minSize: { width: 580, height: 420 }, closeOnPress: true }).focus();
   }
@@ -107,7 +107,7 @@ export function DeveloperSettings(p: { tools: ReturnType<typeof createDeveloperT
   </View>;
 }
 
-function Tools(p: { render: RenderClient; snapshot: () => Snapshot | null; events: () => DebugEvent[]; error: () => string; clear: () => void }) {
+function Tools(p: { client: JelliModule; render: RenderClient; snapshot: () => Snapshot | null; events: () => DebugEvent[]; error: () => string; clear: () => void }) {
   const session = signal<{ id: number; scene: string }[]>([]);
   let sequence = 0;
   const windowId = "developer-simulation";
@@ -121,7 +121,7 @@ function Tools(p: { render: RenderClient; snapshot: () => Snapshot | null; event
   }
   cleanup(() => Window.get(windowId)?.close());
   const tab = signal("场景模拟");
-  const tabs = typeof Jelli.interactionLog === "function" ? ["场景模拟", "运行监视", "响应诊断", "本机样本"] : ["场景模拟", "运行监视", "本机样本"];
+  const tabs = typeof p.client.interactionLog === "function" ? ["场景模拟", "运行监视", "响应诊断", "本机样本"] : ["场景模拟", "运行监视", "本机样本"];
   return <View testID="developer-panel" style={{ flex: 1, backgroundColor: c.paper }}>
     <View style={{ ...row, backgroundColor: c.card, padding: 14, borderBottomWidth: 1, borderColor: c.line }}>
       <Each of={tabs}>{item =>
@@ -141,7 +141,7 @@ function Tools(p: { render: RenderClient; snapshot: () => Snapshot | null; event
       <DebugMonitor snapshot={p.snapshot} events={p.events} clear={p.clear} />
     </Scroll></If>
     <If when={tab() === "响应诊断"}><Scroll style={{ flex: 1 }} contentStyle={{ padding: 20 }}>
-      <Responsiveness />
+      <Responsiveness client={p.client} />
     </Scroll></If>
     <If when={tab() === "本机样本"}><Scroll style={{ flex: 1 }} contentStyle={{ padding: 20 }}>
       <DebugCapture snapshot={p.snapshot} />

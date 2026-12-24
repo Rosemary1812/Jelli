@@ -21,7 +21,6 @@ export function t(zh: string, en?: string) {
 
 // Preserve unknown diagnostics from the daemon and third-party engines.
 const errors: Record<string, string> = {
-  "请在设置中填写 OpenAI API Key": "Add your API key in Settings → Local engines → Pi.",
   "无法访问 OpenAI API 密钥文件": "Could not access the OpenAI API key file.",
   "OpenAI API 未使用指定的提供商，请检查引擎设置": "OpenAI API did not use the selected provider. Check your engine settings.",
   "Pi 默认使用 OpenAI API，请切换到 OpenAI API 或选择其他 Pi 模型": "Pi defaults to the OpenAI API. Switch to OpenAI API or choose another Pi model.",
@@ -63,6 +62,7 @@ const errors: Record<string, string> = {
 
 export function localizeError(raw: string) {
   const message = raw.replace(/^Error: /, "");
+  if (message === "请在设置中填写 OpenAI API Key") return t("尚未设置 OpenAI API Key", "No OpenAI API key is configured.");
   if (message === "invalid_api_key") return t("API Key 无效", "Invalid API key");
   if (message.startsWith("页面不可用：")) return t(raw, "Page unavailable: " + message.slice(6));
   if (message.startsWith("页面脚本错误：")) return t(raw, "Page script error: " + message.slice(7));

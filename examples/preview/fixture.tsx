@@ -10,6 +10,7 @@ const agents = ["章鱼", "鳐鱼", "钟形水母", "海星", "海月水母"].ma
   id: String(i),
   name,
   status: "idle",
+  duty: "",
   kernel: "codex",
   mascot: ["octopus", "ray", "bell", "star", "moon"][i],
   lastMessage: [
@@ -252,6 +253,7 @@ const fixture = {
       tint,
       kernel: engine.kernel,
       status: "idle",
+      duty: "",
       lastMessage: "",
     });
     histories.set(id, []);

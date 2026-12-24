@@ -41,13 +41,14 @@ For native UI checks, start the daemon with an isolated `JELLI_HOME`, run `swift
 ```sh
 nsh test app/Media.test.tsx --target macos
 nsh test app/MediaNative.test.tsx --target macos
+nsh test app/GalleryNative.test.tsx --target macos --headless
 ```
 
 The UI fixture reads actual persisted presentations through the native bridge; it does not replace the daemon with a mock. `MediaNative` additionally records screenshots and checks local playback progress. The Swift generator creates original GIF/PNG/H.264 fixtures. macOS 27 emits deprecation warnings for its older AVFoundation writer calls, retained for compatibility with older macOS versions.
 
 ## Layout
 
-Media fits the available width (up to 560 points), uses two image columns when space permits and one in narrow containers, preserves the whole image within its frame, and gives ordinary files a compact row. Names truncate with a full-name tooltip; type and size have secondary emphasis. GIFs have a badge. Loading and failed images have explicit states; a failed thumbnail cannot open an empty gallery. The gallery displays position/zoom and keeps controls inside the window.
+Media fits the available width (up to 560 points), uses two image columns when space permits and one in narrow containers, preserves the whole image within its frame, and gives ordinary files a compact row. Names truncate with a full-name tooltip; type and size have secondary emphasis. GIFs have a badge. Loading and failed images have explicit states; a failed thumbnail cannot open an empty gallery. Draft and sent images open the same dark gallery. Click the backdrop or letterboxing to dismiss; the image and zoom toolbar stay open when pressed. Previous/next controls appear only for multiple images.
 
 ## Scope
 

@@ -1,13 +1,12 @@
 import type { Message as ChannelMessage } from "./channel-state";
 import type { Agent, Message, JelliModule, Snapshot, Task } from "jelli/native";
 
+import descriptions from "./scene-descriptions.json";
+
 const taskStates: Record<string, string> = {
   任务委派: "approval", 执行中: "running", 已完成: "completed", 执行失败: "failed", 已停止: "cancelled",
 };
-export const scenes = [
-  "单个审批", "三个审批", "超长命令", "审批断线", "会话", "正在思考", "正在回复", "正在等待",
-  ...Object.keys(taskStates), "文件", "交互页面", "请示频道", "会话恢复", "跨会话审批", "消息重试",
-];
+export const scenes = Object.keys(descriptions);
 
 const summary = "已整理好 **3 个站点** 的水温记录，平均值为 **18.6 °C**。";
 const main = "demo-main", helper = "demo-helper";
