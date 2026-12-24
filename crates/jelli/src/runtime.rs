@@ -162,23 +162,6 @@ fn start(app: &App, member: &Member, token: &str) -> Result<Process, String> {
         events,
     })
 }
-const BACKGROUND_LIMIT: usize = 3;
-const PROCESS_LIMIT: usize = 8;
-
-fn blocked(w: &Workspace, member: &Member) -> Option<String> {
-    let mut active = 0;
-    let mut background = 0;
-    for actor in w.members.values().filter(|a| a.sending()) {
-        active += 1;
-        if actor.id != crate::channel::COORDINATOR && !actor.owner_id.is_empty() && actor.owner_id == member.owner_id {
-            background += 1;
-        }
-    }
-    if active >= PROCESS_LIMIT || (member.id != crate::channel::COORDINATOR && !member.owner_id.is_empty() && background >= BACKGROUND_LIMIT) {
-        return Some("等待空闲执行位置".into());
-    }
-    w.pending_directory_review(&member.id)
-}
 
 // Select and persist all admissions under the same lock. Only admitted contexts get
 // threads or processes. Waiting actors consume no runtime resources.
@@ -196,7 +179,7 @@ fn admit(w: &mut Workspace) -> Result<Vec<(Member, Input)>, String> {
         let Some(queued) = w.members[&aid].queue.iter().find(|q| {
             q.status == "queued" && (w.channel_enabled || !w.channel_inquiry(&q.id))
         }) else { continue };
-        if let Some(reason) = blocked(w, &w.members[&aid]) {
+        if let Some(reason) = w.pending_directory_review(&aid) {
             let m = w.member_mut(&aid)?;
             m.activity = reason;
             m.status = "waiting".into();

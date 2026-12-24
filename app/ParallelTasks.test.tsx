@@ -41,10 +41,10 @@ test("parallel tasks: stop siblings independently from the composer", async () =
   await app.waitFor(composer, { state: "gone" });
 });
 
-test("parallel tasks: approve while a sibling waits for the directory", async () => {
+test("parallel tasks: approve while a sibling runs in the same directory", async () => {
   const app = await openChat();
   await app.waitFor("允许一次");
-  await app.waitFor(composer + " >> 排队中");
+  await app.waitFor(running("blocked"));
   await findTask(app, "blocked");
   expect(app.shows("id:task-panel")).toBe(false);
   await app.press("允许一次");

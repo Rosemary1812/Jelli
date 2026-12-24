@@ -174,21 +174,29 @@ def check(run):
     first, second = (run.marks(k)[0] for k in ("first", "second"))
     assert first["session"] != second["session"] and first["cwd"] != second["cwd"]
     assert Path(first["cwd"]).is_dir() and first["permission"] == second["permission"] == "ask"
-    run.task("third")
-    fourth = run.task("fourth")
-    run.wait(lambda s: s["running_session_count"] == 3 and
-             any(t["status"] == "queued" for t in s["tasks"]), "fourth task waits")
-    assert not run.marks("fourth")
-    run.rpc("task_stop", id=fourth)
+    # Cross both former limits before releasing any worker. Keep the first two
+    # isolated checkouts and dispatch the rest into one shared directory.
+    extra = ("third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth")
+    for name in extra:
+        run.task(name, worktree=str(run.project))
+    names = ("first", "second", *extra)
+    view = run.wait(lambda s: s["running_session_count"] == 9 and all(run.marks(k) for k in names),
+                    "nine concurrent sessions for one agent")
+    assert view["queued_session_count"] == 0
+    assert {t["assignee_id"] for t in view["tasks"]} == {view["main_agent_id"]}
+    assert len({run.marks(k)[0]["session"] for k in names}) == 9
+    assert all(Path(run.marks(k)[0]["cwd"]) == run.project.resolve() for k in extra)
     run.rpc("task_continue", id=tasks["first"], goal="JOB-amended")
-    run.release("first")
-    run.wait(lambda s: bool(run.marks("amended")), "targeted supplement in original session")
-    assert run.marks("amended")[0]["session"] == first["session"]
     run.rpc("task_stop", id=tasks["second"])
     run.wait(lambda s: any(t["id"] == tasks["second"] and t["status"] == "cancelled" for t in s["tasks"]),
              "targeted stop")
+    assert not run.marks("amended"), "the same session must finish its first turn before the next"
+    run.release("first")
+    run.wait(lambda s: bool(run.marks("amended")), "targeted supplement in original session")
+    assert run.marks("amended")[0]["session"] == first["session"]
     run.release("amended")
-    run.release("third")
+    for name in extra:
+        run.release(name)
     run.wait(lambda s: s["running_session_count"] == 0 and s["main_status"] == "idle" and
              any(t["id"] == tasks["first"] and "DONE_amended" in t["result"] for t in s["tasks"]), "final report")
 
@@ -224,16 +232,20 @@ def check(run):
     except RuntimeError as err:
         assert dev in str(err), err
     assert len(run.marks("continuity")) == 1
+    held = run.task("held", worktree=str(run.project))
     tid = run.task("fault")
-    run.wait(lambda s: bool(run.marks("fault")), "independent checkout after crash")
+    view = run.wait(lambda s: bool(run.marks("fault")), "independent checkout after crash")
+    assert next(t["status"] for t in view["tasks"] if t["id"] == held) == "queued"
+    assert not run.marks("held")
     (run.home / "fault.disconnect").touch()
     run.wait(lambda s: any(t["id"] == tid and t["status"] in ("failed", "unknown") for t in s["tasks"]),
              "engine failure visible")
     run.stop()
     run.start()
     assert len(run.marks("shared")) == len(run.marks("fault")) == 1
-    assert not run.marks("fourth")
-    print("PASS MCP dispatch, two native ACP sessions, permission inheritance, capacity, targeted follow-up/stop, "
+    assert not run.marks("held")
+    assert all(len(run.marks(k)) == 1 for k in names)
+    print("PASS MCP dispatch, nine concurrent ACP sessions, permission inheritance, targeted follow-up/stop, "
           "same-directory concurrency, approval, report, crash recovery and disconnect")
 
 

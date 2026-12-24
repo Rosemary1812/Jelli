@@ -39,8 +39,8 @@ def check(run):
     run.task("approval", worktree=str(run.project))
     run.wait(lambda s: s["approval_session_count"] == 1, "approval pending")
     blocked = run.task("blocked", worktree=str(run.project))
-    run.wait(lambda s: s["queued_session_count"] == 1, "sibling queued")
-    native("approve while a sibling waits")
+    run.wait(lambda s: s["approval_session_count"] == 1 and run.marks("blocked"), "sibling running during approval")
+    native("approve while a sibling runs")
     assert len(run.marks("blocked")) == 1
     run.stop()
     run.start()
