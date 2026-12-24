@@ -237,9 +237,15 @@ test("workspace, settings and onboarding", async (t) => {
     await created.setViewportSize({ width: 390, height: 720 });
     await press(created.getByLabel("切换 Agent"));
     const action = study.getByText("打开对话", { exact: true });
-    await action.waitFor();
-    const bounds = await action.boundingBox();
-    assert.ok(bounds.height < 26, "chat action should stay on one line beside an open roster");
+    // ResizeObserver reports the narrower chat column after the roster opens.
+    await created.waitForFunction(card => getComputedStyle(card).flexDirection === "column",
+      await study.elementHandle());
+    const lines = await action.evaluate(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getClientRects().length;
+    });
+    assert.equal(lines, 1, "chat action should stay on one line beside an open roster");
     await created.setViewportSize(original);
   }
   await press(study);
