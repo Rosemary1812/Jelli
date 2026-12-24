@@ -241,57 +241,71 @@ test("workspace, settings and onboarding", async (t) => {
   );
 });
 
-test("composer task rows keep each Stop action alongside its title", async (t) => {
-  const { scenes: [chat] } = await open(t);
+test("composer rotates one task every four seconds and expands without task stop buttons", async (t) => {
+  const { page, scenes: [chat] } = await open(t);
+  const browserPage = page ?? chat;
+  const { clock } = browserPage;
+  const start = new Date("2026-01-01T00:00:00Z");
+  await clock.install({ time: start });
+  await clock.pauseAt(new Date(start.getTime() + 60_000));
   await chat.goto(chat.url() + "?task-row=1");
   const rows = chat.locator('[data-id="running-tasks"]');
+  const visibleTasks = () => rows.locator('[data-id^="task-row-"]:visible')
+    .evaluateAll(nodes => nodes.map(node => node.dataset.id.slice("task-row-".length)));
+  const all = ["row-third", "row-long", "row-short"];
+  const expand = rows.getByRole("button", { name: "查看全部事项" });
   await rows.waitFor();
-  const stop = (title) => rows.getByRole("button", { name: `停止事项 · ${title}` });
-  const longTitle = "核查跨会话恢复后的任务列表与多窗口状态是否正确同步并记录结果";
-  const shortTitle = "独立复核引擎管理按钮修复";
-  assert.equal(await stop(shortTitle).count(), 0);
-  assert.equal(await stop(longTitle).count(), 1);
-  await rows.getByRole("button", { name: "查看全部事项" }).click();
-  assert.equal(await stop(shortTitle).count(), 1);
+  assert.deepEqual(await visibleTasks(), ["row-third"]);
+  assert.equal(await expand.innerText(), "1 / 3");
+  await clock.runFor(3999);
+  assert.deepEqual(await visibleTasks(), ["row-third"]);
+  await clock.runFor(1);
+  assert.deepEqual(await visibleTasks(), ["row-long"]);
+  assert.equal(await expand.innerText(), "2 / 3");
+  await clock.runFor(4000);
+  assert.deepEqual(await visibleTasks(), ["row-short"]);
+  assert.equal(await expand.innerText(), "3 / 3");
+  await clock.runFor(4000);
+  assert.deepEqual(await visibleTasks(), ["row-third"]);
+
+  await expand.click();
+  assert.deepEqual(await visibleTasks(), all);
+  await clock.runFor(4000);
+  assert.deepEqual(await visibleTasks(), all);
+  assert.equal(await rows.getByRole("button", { name: /停止/ }).count(), 0);
+  assert.equal(await rows.getByText("停止", { exact: true }).count(), 0);
+  await clock.resume();
+
   const evidence = process.env.TASK_ROW_EVIDENCE;
+  const title = rows.getByText("核查跨会话恢复后的任务列表与多窗口状态是否正确同步并记录结果", { exact: true });
   for (const width of [1100, 620, 420]) {
-    await chat.setViewportSize({ width, height: 780 });
-    const geometry = await chat.locator('[data-id="task-row-row-long"]').evaluate(row => {
-      const title = row.children[1], button = row.querySelector("button");
-      return { row: row.getBoundingClientRect().toJSON(), title: title.getBoundingClientRect().toJSON(),
-        button: button.getBoundingClientRect().toJSON(), truncated: title.scrollWidth > title.clientWidth };
+    await browserPage.setViewportSize({ width, height: 780 });
+    const geometry = await title.evaluate(el => {
+      const row = el.closest('[data-id="task-row-row-long"]').getBoundingClientRect();
+      const text = el.getBoundingClientRect();
+      return { inside: text.left >= row.left && text.right <= row.right, truncated: el.scrollWidth > el.clientWidth };
     });
-    assert.ok(geometry.title.right <= geometry.button.left);
-    assert.ok(geometry.button.left - geometry.title.right <= 16);
-    assert.ok(geometry.button.right <= geometry.row.right);
+    assert.ok(geometry.inside);
     if (width === 420) assert.ok(geometry.truncated);
-    if (evidence) await chat.screenshot({ path: join(evidence, `task-row-after-${width}.png`) });
+    if (evidence) await browserPage.screenshot({ path: join(evidence, `task-row-after-${width}.png`) });
   }
-  const button = stop(longTitle);
-  const background = () => button.evaluate(el => getComputedStyle(el).backgroundColor);
-  const idle = await background();
-  await button.hover();
-  const hovered = await background();
-  assert.notEqual(hovered, idle);
-  if (evidence) await chat.screenshot({ path: join(evidence, "task-row-after-hover.png") });
-  await chat.mouse.down();
-  assert.notEqual(await background(), hovered);
-  if (evidence) await chat.screenshot({ path: join(evidence, "task-row-after-pressed.png") });
-  await chat.mouse.move(0, 0);
-  await chat.mouse.up();
-  await chat.setViewportSize({ width: 1100, height: 780 });
+  await browserPage.setViewportSize({ width: 1100, height: 780 });
   await chat.getByLabel("设置", { exact: true }).click();
   await chat.locator('[data-id="appearance"]').selectOption("dark");
   await chat.getByLabel("关闭应用设置").click();
-  await chat.setViewportSize({ width: 620, height: 780 });
-  if (evidence) await chat.screenshot({ path: join(evidence, "task-row-after-dark.png") });
-  await button.click();
-  await button.waitFor({ state: "detached" });
-  assert.equal(await stop(shortTitle).count(), 1);
+  await browserPage.setViewportSize({ width: 620, height: 780 });
+  if (evidence) await browserPage.screenshot({ path: join(evidence, "task-row-after-dark.png") });
+  await rows.getByRole("button", { name: "收起事项" }).click();
+  await expand.waitFor();
+  assert.deepEqual(await visibleTasks(), ["row-third"]);
+
   await chat.goto(chat.url() + "&reply-running=1");
-  await chat.getByRole("button", { name: "停止回复" }).waitFor();
-  assert.equal(await stop(longTitle).count(), 1);
-  assert.notEqual(await stop(longTitle).getAttribute("data-id"), await chat.getByRole("button", { name: "停止回复" }).getAttribute("data-id"));
+  const stopReply = chat.getByRole("button", { name: "停止回复" });
+  await stopReply.waitFor();
+  await expand.click();
+  assert.deepEqual(await visibleTasks(), all);
+  assert.equal(await rows.getByRole("button", { name: /停止/ }).count(), 0);
+  assert.ok(await stopReply.isVisible());
 });
 
 test("Jelli attachment menu selects or dismisses inside the board", async (t) => {

@@ -1428,8 +1428,42 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       </View>
     </If>;
   }
+  function RunningTasks() {
+    const expanded = signal(false);
+    const index = signal(0);
+    const count = computed(() => runningTasks().length);
+    const position = () => index() % Math.max(1, count());
+    effect(() => {
+      const total = count();
+      index.set(0);
+      if (total < 2) { expanded.set(false); return; }
+      if (expanded() || hidden()) return;
+      const timer = setInterval(() => index.set((index() + 1) % total), 4000);
+      cleanup(() => clearInterval(timer));
+    });
+    return <View testID="running-tasks" style={{ ...row, paddingHorizontal: 12, paddingBottom: 4 }}>
+      <Scroll style={{ flex: 1, maxHeight: 140 }}>
+        <Each of={expanded() ? runningTasks() : runningTasks().slice(position(), position() + 1)} key={task => task.id}>{task =>
+          <View testID={`task-row-${task().id}`} style={{ ...row, minHeight: 28, gap: 6 }}>
+            <View style={{ width: 6, height: 6, borderRadius: 3,
+              backgroundColor: task().status === "running" ? dark() ? "#62c8ae" : "#22866e" : c.muted }} />
+            <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 13, color: c.muted, numberOfLines: 1 }}>{task().title}</Text>
+            <Text style={{ fontSize: 12, color: c.muted, flexShrink: 0 }}>{task().status === "running" ? "…" : taskStatus(task().status)}</Text>
+          </View>
+        }</Each>
+      </Scroll>
+      <If when={count() > 1}>
+        <Button accessibilityLabel={expanded() ? t("收起事项", "Show less") : t("查看全部事项", "View all tasks")}
+          onPress={() => expanded.set(!expanded())} hoverStyle={{ backgroundColor: c.bubble }}
+          focusVisibleStyle={{ borderColor: c.accent, borderWidth: 1 }}
+          style={{ paddingHorizontal: 8, paddingVertical: 6, borderRadius: 8 }}>
+          <Text style={{ fontSize: 12, color: c.muted }}>{expanded() ? t("收起", "Show less") : `${position() + 1} / ${count()}`}</Text>
+        </Button>
+      </If>
+    </View>;
+  }
+
   function Composer(p: { inReply?: boolean }) {
-    const expandedTasks = signal(false);
     let composer: ViewRef | undefined;
     const height = signal(22);
     function resize(contentHeight: number) {
@@ -1499,26 +1533,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
         width: "100%", maxWidth: width(), alignSelf: "center", paddingHorizontal: 20, paddingBottom: 18, paddingTop: 8 }}>
       <ReplyIndicator inReply={p.inReply} />
       <If when={state()?.setup === "ready" && panel() !== "profile" && Boolean(p.inReply) === Boolean(reply()) && runningTasks().length > 0}>
-        <View testID="running-tasks" style={{ paddingHorizontal: 8, paddingBottom: 4 }}>
-          <Scroll style={{ maxHeight: 140 }}>
-            <Each of={expandedTasks() ? runningTasks() : runningTasks().slice(0, 2)} key={t => t.id}>{task =>
-              <View testID={`task-row-${task().id}`} style={{ ...row, alignSelf: "flex-start", maxWidth: "100%", minHeight: 34,
-                gap: 10, paddingHorizontal: 9, paddingVertical: 2, marginBottom: 4, borderRadius: 9, backgroundColor: c.well }}>
-                <Text style={{ flexShrink: 0, fontSize: 12, color: c.muted, numberOfLines: 1 }}>{taskStatus(task().status)}</Text>
-                <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 13, fontWeight: "500", color: c.text, numberOfLines: 1 }}>{task().title}</Text>
-                <Button testID={`stop-task-${task().id}`} accessibilityLabel={t(`停止事项 · ${task().title}`, `Stop task · ${task().title}`)}
-                  style={{ flexShrink: 0, paddingHorizontal: 9, paddingVertical: 4, borderWidth: 1, borderColor: c.line,
-                    borderRadius: 7, backgroundColor: c.card }}
-                  hoverStyle={{ backgroundColor: c.bubble }} activeStyle={{ backgroundColor: c.selected }}
-                  focusVisibleStyle={{ borderColor: c.accent }}
-                  onPress={() => ui.press("task", () => { void act(() => Jelli.stopTask(agentId(), task().id)); })}>
-                  <Text style={{ fontSize: 12, fontWeight: "500", color: c.text }}>{t("停止", "Stop")}</Text>
-                </Button>
-              </View>
-            }</Each>
-          </Scroll>
-          <If when={runningTasks().length > 2}><Action label={expandedTasks() ? t("收起事项", "Show less") : t("查看全部事项", "View all tasks")} onPress={() => expandedTasks.set(!expandedTasks())} /></If>
-        </View>
+        <RunningTasks />
       </If>
       <If when={options().length > 0}><View testID="slash-menu" style={{ padding: 5, marginBottom: 4, borderWidth: 1, borderColor: c.line, borderRadius: 14, backgroundColor: c.card }}>
         <Scroll ref={ref => { skillScroll = ref; }} style={{ height: Math.min(192, 32 * options().length) }}>

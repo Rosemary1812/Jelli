@@ -20,11 +20,13 @@ def check(run):
     run.start()
     run.connect("custom")
     run.rpc("agent_create", name="阿青", duty="核验")
+    run.rpc("chat", id="intro", text="你好")
+    run.wait(lambda s: any(m["text"] == "收到。" for m in s["messages"]), "reply for the thread test")
     first, second = run.task("first"), run.task("second")
     run.wait(lambda s: s["running_session_count"] == 2, "both tasks running")
     third = run.task("third")
     run.wait(lambda s: s["running_session_count"] == 3, "three tasks running")
-    native("show two titles")
+    native("rotate one title")
     run.rpc("task_stop", id=third)
     run.wait(lambda s: s["running_session_count"] == 2, "third stopped")
     run.rpc("task_continue", id=first, goal="JOB-amended")
@@ -38,10 +40,18 @@ def check(run):
     assert run.marks("amended")[0]["session"] == run.marks("first")[0]["session"]
     run.task("approval", worktree=str(run.project))
     run.wait(lambda s: s["approval_session_count"] == 1, "approval pending")
+    # Sharing a directory no longer queues tasks. Fill the other two background slots.
+    fillers = [run.task(name) for name in ("alpha", "beta")]
+    run.wait(lambda s: all(run.marks(name) for name in ("alpha", "beta")), "all slots occupied")
     blocked = run.task("blocked", worktree=str(run.project))
     run.wait(lambda s: s["queued_session_count"] == 1, "sibling queued")
+    assert not run.marks("blocked")
     native("approve while a sibling waits")
-    assert len(run.marks("blocked")) == 1
+    run.wait(lambda s: len(run.marks("blocked")) == 1, "queued task started after approval")
+    for task_id in fillers:
+        run.rpc("task_stop", id=task_id)
+    run.wait(lambda s: all(t["status"] == "cancelled" for t in s["tasks"] if t["id"] in fillers),
+             "background slots released")
     run.stop()
     run.start()
     run.wait(lambda s: any(t["id"] == blocked and t["status"] == "unknown" for t in s["tasks"]),
