@@ -1432,6 +1432,7 @@ function App(Jelli: typeof native = native) {
     const options = () => Boolean(reply()) === Boolean(p.inReply) ? slashMatches() : [];
     const cursor = signal(0);
     let skillScroll: ScrollRef | undefined;
+    const skillCube = new Path2D("M7 1.3 12.2 4.1v5.8L7 12.7 1.8 9.9V4.1Z M1.8 4.1 7 7l5.2-2.9 M7 7v5.7");
     const selection = () => options()[cursor()] ?? options()[0];
     function choose(skill: AgentSkill) {
       if (!options().includes(skill)) return;
@@ -1484,17 +1485,19 @@ function App(Jelli: typeof native = native) {
       </If>
       <If when={options().length > 0}><View testID="slash-menu" style={{ padding: 5, marginBottom: 4, borderWidth: 1, borderColor: c.line, borderRadius: 14, backgroundColor: c.card }}>
         <Scroll ref={ref => { skillScroll = ref; }} style={{ height: Math.min(192, 32 * options().length) }}>
-          <Each of={options()} key={skill => skill.reference}>{skill => {
+          <Each of={options()} key={skill => skill.reference}>{(skill, index) => {
             const active = () => selection() === skill();
             return <Button testID={`slash-${skill().name}`} selected={active()} onPress={() => choose(skill())}
               accessibilityLabel={skill().description ? `${skill().name} · ${skill().description}` : skill().name}
-              hoverStyle={{ backgroundColor: c.bubble }}
-              style={{ ...row, gap: 10, paddingHorizontal: 10, height: 32, borderRadius: 8, backgroundColor: active() ? c.bubble : "transparent" }}>
+              onMouseEnter={() => cursor.set(index())} onMouseMove={() => cursor.set(index())}
+              style={{ ...row, gap: 8, paddingHorizontal: 10, height: 32, borderRadius: 8, backgroundColor: active() ? c.selected : "transparent" }}>
+              <Canvas style={{ width: 14, height: 14 }} draw={ctx => {
+                ctx.strokeStyle = active() ? c.text : c.muted; ctx.lineWidth = 1.25; ctx.lineJoin = "round"; ctx.stroke(skillCube);
+              }} />
               <View style={{ ...row, flex: 1, minWidth: 0, gap: 10 }}>
                 <Text style={{ maxWidth: skill().description ? "65%" : "100%", fontWeight: "600", color: c.text, fontSize: 14, numberOfLines: 1 }}>{skill().name}</Text>
                 <If when={Boolean(skill().description)}><Text style={{ flex: 1, color: c.muted, fontSize: 12, numberOfLines: 1 }}>{skill().description}</Text></If>
               </View>
-              <Text style={{ width: 13, textAlign: "right", color: c.muted, fontSize: 13 }}>{active() ? "↵" : ""}</Text>
             </Button>;
           }}</Each>
         </Scroll>
