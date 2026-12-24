@@ -1,4 +1,4 @@
-import { ActionTip, keys } from "./Shortcuts";
+import { ActionTip } from "./Shortcuts";
 import { t, localizeError } from "./i18n";
 import { c } from "./palette";
 import { AudioPlayer, Canvas, createAnimatedValue, reduceMotion, Scroll, type ScrollRef, type ViewRef, cleanup, computed, effect, linkedSignal, colorScheme, Image, signal, Text, Video, View, type ContextMenuEvent } from "nsh";
@@ -14,14 +14,6 @@ const muted = () => dark() ? "#aaa7b0" : "#716d77";
 const paper = () => dark() ? "#242428" : "#ffffff";
 const well = () => dark() ? "#1b1b1e" : "#f0efed";
 const line = () => dark() ? "#3b393f" : "#e6e3e7";
-function Control(p: { label: string; closesPanel?: boolean; press: () => void; short?: string; disabled?: boolean }) {
-  return <Button accessibilityLabel={p.label} disabled={p.disabled} onPress={p.press}
-    tooltip={<ActionTip label={p.label} shortcut={p.closesPanel ? keys.close : undefined} onEscape={p.closesPanel ? p.press : undefined} />}
-    hoverStyle={{ backgroundColor: well() }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }}
-    style={{ minHeight: 32, minWidth: 32, paddingHorizontal: 7, justifyContent: "center", alignItems: "center", borderRadius: 7, opacity: p.disabled ? 0.35 : 1 }}>
-    <Text style={{ color: ink(), fontSize: 12 }}>{p.short ?? p.label}</Text>
-  </Button>;
-}
 function clock(seconds: number) {
   const n = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
   return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0");
@@ -185,12 +177,33 @@ function GalleryButton(p: { label: string; icon: string; press: () => void; disa
   </Button>;
 }
 
+function GalleryImage(p: { file: MediaFile; scale: number; failed: boolean; fail: () => void; close: () => void }) {
+  const viewport = signal({ width: 0, height: 0 });
+  const ratio = linkedSignal(() => { p.file.path; return 0; });
+  return <View testID="gallery-stage" focusable={false}
+    onLayout={({ bounds }) => viewport.set(bounds.size)}
+    onPress={({ position }) => {
+      // The Image fills the stage, but contain paints only this centered rectangle.
+      const { width, height } = viewport(), aspect = ratio();
+      if (!aspect || p.failed) { p.close(); return; }
+      const w = Math.min(width, height * aspect) * p.scale;
+      if (Math.abs(position.x - width / 2) > w / 2 || Math.abs(position.y - height / 2) > w / aspect / 2) p.close();
+    }} style={{ flex: 1, height: "100%", overflow: "hidden", alignItems: "center", justifyContent: "center" }}>
+    <If when={!p.failed} else={<Text style={{ color: "#ffffff" }}>{t("图片无法读取", "Cannot read image")}</Text>}>
+      <Image accessibilityLabel={p.file.name} src={p.file.path} onError={p.fail}
+        onLoad={({ size }) => { if (size.width > 0 && size.height > 0) ratio.set(size.width / size.height); }}
+        style={{ pointerEvents: "none", width: "100%", height: "100%", objectFit: "contain", transform: [{ scale: p.scale }] }} />
+    </If>
+  </View>;
+}
+
 export function Files(p: { client: typeof Jelli; files: MediaFile[]; outgoing?: boolean; caption?: boolean; compact?: boolean; onRemove?: (path: string) => void }) {
   const selected = signal<MediaFile | null>(null), scale = signal(1), width = signal(280), zoomError = signal(false);
   const images = () => p.files.filter(f => f.kind === "image");
   const columns = () => images().length > 1 && width() >= 330 ? 2 : 1;
   const wrap = () => columns() > 1;
   const cardWidth = (file: MediaFile) => file.kind === "image" ? Math.floor((width() - (columns() - 1) * 10) / columns()) : width();
+  const close = () => selected.set(null);
   function step(delta: number) {
     const all = images(), index = all.findIndex(f => f.id === selected()?.id);
     selected.set(all[(index + delta + all.length) % all.length] ?? null); scale.set(1); zoomError.set(false);
@@ -219,39 +232,30 @@ export function Files(p: { client: typeof Jelli; files: MediaFile[]; outgoing?: 
         </View>;
       }}</Each>
     </View>
-    <If when={selected()}>{file => p.compact ? <Dialog testID="media-gallery" animation={reduceMotion() ? "none" : "fade"}
-      accessibilityLabel={t("图片图库", "Gallery")} onOpenChange={e => { if (!e.open) selected.set(null); }}
+    <If when={selected()}>{file => <Dialog testID="media-gallery" animation={reduceMotion() ? "none" : "fade"}
+      accessibilityLabel={t("图片图库", "Gallery")} onOpenChange={e => { if (!e.open) close(); }}
       backdropStyle={{ backgroundColor: "#111113e6" }}
       style={{ position: "absolute", top: 32, bottom: 10, left: 10, right: 10, backgroundColor: "transparent" }}>
-      <View style={{ alignItems: "flex-end" }}>
-        <GalleryButton label={t("关闭图库", "Close gallery")} icon="×" press={() => selected.set(null)} />
-      </View>
-      <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <If when={images().length > 1}>
-          <GalleryButton label={t("上一张", "Previous")} icon="‹" press={() => step(-1)} />
-        </If>
-        <View style={{ flex: 1, height: "100%", overflow: "hidden", alignItems: "center", justifyContent: "center" }}>
-          <If when={!zoomError()} else={<Text style={{ color: "#ffffff" }}>{t("图片无法读取", "Cannot read image")}</Text>}>
-            <Image src={file().path} onError={() => zoomError.set(true)}
-              style={{ width: "100%", height: "100%", objectFit: "contain", transform: [{ scale: scale() }] }} />
+      <View testID="gallery-content" focusable={false} onPress={close} style={{ flex: 1 }}>
+        <View style={{ alignItems: "flex-end" }}>
+          <GalleryButton label={t("关闭图库", "Close gallery")} icon="×" press={close} />
+        </View>
+        <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <If when={images().length > 1}>
+            <GalleryButton label={t("上一张", "Previous")} icon="‹" press={() => step(-1)} />
+          </If>
+          <GalleryImage file={file()} scale={scale()} failed={zoomError()} fail={() => zoomError.set(true)} close={close} />
+          <If when={images().length > 1}>
+            <GalleryButton label={t("下一张", "Next")} icon="›" press={() => step(1)} />
           </If>
         </View>
-        <If when={images().length > 1}>
-          <GalleryButton label={t("下一张", "Next")} icon="›" press={() => step(1)} />
-        </If>
+        <View focusable={false} onPress={() => { /* The zoom toolbar is not backdrop. */ }} style={{ alignSelf: "center", marginTop: 10, flexDirection: "row", alignItems: "center",
+          borderRadius: 19, padding: 2, backgroundColor: "#29292be6" }}>
+          <GalleryButton plain label={t("缩小", "Zoom out")} icon="−" disabled={scale() <= 1 || zoomError()} press={() => scale.set(Math.max(1, scale() - 0.5))} />
+          <Text style={{ color: "#ffffff", fontSize: 13, width: 54, textAlign: "center" }}>{Math.round(scale() * 100)}%</Text>
+          <GalleryButton plain label={t("放大", "Zoom in")} icon="+" disabled={scale() >= 4 || zoomError()} press={() => scale.set(Math.min(4, scale() + 0.5))} />
+        </View>
       </View>
-      <View style={{ alignSelf: "center", marginTop: 10, flexDirection: "row", alignItems: "center",
-        borderRadius: 19, padding: 2, backgroundColor: "#29292be6" }}>
-        <GalleryButton plain label={t("缩小", "Zoom out")} icon="−" disabled={scale() <= 1 || zoomError()} press={() => scale.set(Math.max(1, scale() - 0.5))} />
-        <Text style={{ color: "#ffffff", fontSize: 13, width: 54, textAlign: "center" }}>{Math.round(scale() * 100)}%</Text>
-        <GalleryButton plain label={t("放大", "Zoom in")} icon="+" disabled={scale() >= 4 || zoomError()} press={() => scale.set(Math.min(4, scale() + 0.5))} />
-      </View>
-    </Dialog> : <Dialog testID="media-gallery" accessibilityLabel={t("图片图库", "Gallery")} onOpenChange={e => { if (!e.open) selected.set(null); }} backdropStyle={{ backgroundColor: "#000000bb" }} style={{ position: "absolute", left: "6%", right: "6%", top: 60, bottom: 60, padding: 16, gap: 12, backgroundColor: paper(), borderRadius: 18 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}><View style={{ flex: 1, minWidth: 0, gap: 4 }}><Text style={{ color: ink(), fontSize: 14, numberOfLines: 2 }}>{file().name}</Text><Text style={{ color: muted(), fontSize: 12 }}>{images().findIndex(f => f.id === file().id) + 1} / {images().length} · {Math.round(scale() * 100)}%</Text></View><Control closesPanel label={t("关闭图库", "Close gallery")} short={t("关闭", "Close")} press={() => selected.set(null)} /></View>
-      <View style={{ flex: 1, overflow: "hidden", alignItems: "center", justifyContent: "center", backgroundColor: well(), borderRadius: 8 }}>
-        <If when={!zoomError()} else={<Text style={{ color: muted() }}>{t("图片无法读取", "Cannot read image")}</Text>}><Image src={file().path} onError={() => zoomError.set(true)} style={{ width: "100%", height: "100%", objectFit: "contain", transform: [{ scale: scale() }] }} /></If>
-      </View>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8 }}><Control label={t("上一张", "Previous")} disabled={images().length < 2} press={() => step(-1)} /><Control label={t("下一张", "Next")} disabled={images().length < 2} press={() => step(1)} /><Control label={t("放大", "Zoom in")} disabled={scale() >= 4} press={() => scale.set(Math.min(4, scale() + 0.5))} /><Control label={t("缩小", "Zoom out")} disabled={scale() <= 1} press={() => scale.set(Math.max(1, scale() - 0.5))} /></View>
     </Dialog>}</If>
   </View>;
 }
