@@ -241,6 +241,59 @@ test("workspace, settings and onboarding", async (t) => {
   );
 });
 
+test("composer task rows keep each Stop action alongside its title", async (t) => {
+  const { scenes: [chat] } = await open(t);
+  await chat.goto(chat.url() + "?task-row=1");
+  const rows = chat.locator('[data-id="running-tasks"]');
+  await rows.waitFor();
+  const stop = (title) => rows.getByRole("button", { name: `停止事项 · ${title}` });
+  const longTitle = "核查跨会话恢复后的任务列表与多窗口状态是否正确同步并记录结果";
+  const shortTitle = "独立复核引擎管理按钮修复";
+  assert.equal(await stop(shortTitle).count(), 0);
+  assert.equal(await stop(longTitle).count(), 1);
+  await rows.getByRole("button", { name: "查看全部事项" }).click();
+  assert.equal(await stop(shortTitle).count(), 1);
+  const evidence = process.env.TASK_ROW_EVIDENCE;
+  for (const width of [1100, 620, 420]) {
+    await chat.setViewportSize({ width, height: 780 });
+    const geometry = await chat.locator('[data-id="task-row-row-long"]').evaluate(row => {
+      const title = row.children[1], button = row.querySelector("button");
+      return { row: row.getBoundingClientRect().toJSON(), title: title.getBoundingClientRect().toJSON(),
+        button: button.getBoundingClientRect().toJSON(), truncated: title.scrollWidth > title.clientWidth };
+    });
+    assert.ok(geometry.title.right <= geometry.button.left);
+    assert.ok(geometry.button.left - geometry.title.right <= 16);
+    assert.ok(geometry.button.right <= geometry.row.right);
+    if (width === 420) assert.ok(geometry.truncated);
+    if (evidence) await chat.screenshot({ path: join(evidence, `task-row-after-${width}.png`) });
+  }
+  const button = stop(longTitle);
+  const background = () => button.evaluate(el => getComputedStyle(el).backgroundColor);
+  const idle = await background();
+  await button.hover();
+  const hovered = await background();
+  assert.notEqual(hovered, idle);
+  if (evidence) await chat.screenshot({ path: join(evidence, "task-row-after-hover.png") });
+  await chat.mouse.down();
+  assert.notEqual(await background(), hovered);
+  if (evidence) await chat.screenshot({ path: join(evidence, "task-row-after-pressed.png") });
+  await chat.mouse.move(0, 0);
+  await chat.mouse.up();
+  await chat.setViewportSize({ width: 1100, height: 780 });
+  await chat.getByLabel("设置", { exact: true }).click();
+  await chat.locator('[data-id="appearance"]').selectOption("dark");
+  await chat.getByLabel("关闭应用设置").click();
+  await chat.setViewportSize({ width: 620, height: 780 });
+  if (evidence) await chat.screenshot({ path: join(evidence, "task-row-after-dark.png") });
+  await button.click();
+  await button.waitFor({ state: "detached" });
+  assert.equal(await stop(shortTitle).count(), 1);
+  await chat.goto(chat.url() + "&reply-running=1");
+  await chat.getByRole("button", { name: "停止回复" }).waitFor();
+  assert.equal(await stop(longTitle).count(), 1);
+  assert.notEqual(await stop(longTitle).getAttribute("data-id"), await chat.getByRole("button", { name: "停止回复" }).getAttribute("data-id"));
+});
+
 test("Jelli attachment menu selects or dismisses inside the board", async (t) => {
   const {
     page,

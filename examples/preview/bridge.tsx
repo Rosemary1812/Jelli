@@ -258,6 +258,7 @@ export function Text(p) {
 }
 export function Button(p) {
   const [hover, set] = createSignal(false);
+  const [active, setActive] = createSignal(false);
   return (
     <button
       data-layer="Action"
@@ -268,12 +269,16 @@ export function Button(p) {
       ref={(el) => p.ref?.(viewRef(el))}
       onContextMenu={(e) => contextMenu(p, e)}
       onClick={() => p.onPress?.()}
+      onPointerDown={() => setActive(true)}
+      onPointerUp={() => setActive(false)}
+      onPointerCancel={() => setActive(false)}
       onMouseEnter={(e) => { set(true); mouseHandler(p.onMouseEnter)?.(e); }}
       onMouseMove={mouseHandler(p.onMouseMove)}
-      onMouseLeave={(e) => { set(false); mouseHandler(p.onMouseLeave)?.(e); }}
+      onMouseLeave={(e) => { set(false); setActive(false); mouseHandler(p.onMouseLeave)?.(e); }}
       style={style({
         ...p.style,
         ...(hover() && !p.disabled ? p.hoverStyle : {}),
+        ...(active() && !p.disabled ? p.activeStyle : {}),
       })}
     >
       {p.children}

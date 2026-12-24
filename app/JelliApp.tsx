@@ -1502,13 +1502,17 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
         <View testID="running-tasks" style={{ paddingHorizontal: 8, paddingBottom: 4 }}>
           <Scroll style={{ maxHeight: 140 }}>
             <Each of={expandedTasks() ? runningTasks() : runningTasks().slice(0, 2)} key={t => t.id}>{task =>
-              <View style={{ ...row, minHeight: 32 }}>
-                <Text style={{ fontSize: 13, color: c.muted }}>{taskStatus(task().status)}</Text>
-                <Text style={{ flex: 1, fontSize: 13, color: c.text, numberOfLines: 1 }}>{task().title}</Text>
-                <Button accessibilityLabel={t(`停止事项 · ${task().title}`, `Stop task · ${task().title}`)}
-                  style={{ padding: 6, borderRadius: 8 }} hoverStyle={{ backgroundColor: c.bubble }}
+              <View testID={`task-row-${task().id}`} style={{ ...row, alignSelf: "flex-start", maxWidth: "100%", minHeight: 34,
+                gap: 10, paddingHorizontal: 9, paddingVertical: 2, marginBottom: 4, borderRadius: 9, backgroundColor: c.well }}>
+                <Text style={{ flexShrink: 0, fontSize: 12, color: c.muted, numberOfLines: 1 }}>{taskStatus(task().status)}</Text>
+                <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 13, fontWeight: "500", color: c.text, numberOfLines: 1 }}>{task().title}</Text>
+                <Button testID={`stop-task-${task().id}`} accessibilityLabel={t(`停止事项 · ${task().title}`, `Stop task · ${task().title}`)}
+                  style={{ flexShrink: 0, paddingHorizontal: 9, paddingVertical: 4, borderWidth: 1, borderColor: c.line,
+                    borderRadius: 7, backgroundColor: c.card }}
+                  hoverStyle={{ backgroundColor: c.bubble }} activeStyle={{ backgroundColor: c.selected }}
+                  focusVisibleStyle={{ borderColor: c.accent }}
                   onPress={() => ui.press("task", () => { void act(() => Jelli.stopTask(agentId(), task().id)); })}>
-                  <Text style={{ fontSize: 13, color: c.muted }}>{t("停止", "Stop")}</Text>
+                  <Text style={{ fontSize: 12, fontWeight: "500", color: c.text }}>{t("停止", "Stop")}</Text>
                 </Button>
               </View>
             }</Each>
