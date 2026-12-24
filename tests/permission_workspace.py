@@ -116,13 +116,19 @@ def run():
             assert 'error' in pause.result()
             assert engine('routine_list')['result'][0]['enabled'] is True
 
+            def created_links():
+                return [m['related_agent_id'] for m in rpc('snapshot')['messages']
+                        if m['role'] == 'agent' and not m['text'] and not m['related_task_id']]
+
             for decision, name in [('decline', 'Denied'), ('accept', 'Approved')]:
+                before_links = created_links()
                 call = pool.submit(engine, 'agent_create', name=name, permission='full')
                 approval = until(pending, 'workspace approval', 4)
                 assert approval['method'] == 'workspace/agent_create'
                 assert '完全访问' in approval['detail']
                 assert 'error' in engine('approval_answer', id=approval['id'], decision='accept')
                 assert all(a['name'] != name for a in rpc('snapshot')['agents'])
+                assert created_links() == before_links
                 if decision == 'accept':
                     # A change to the fallback does not change an explicit request.
                     rpc('set_default_agent_permission', mode='ask')
@@ -131,7 +137,10 @@ def run():
                 assert ('result' in result) == (decision == 'accept')
                 if decision == 'accept':
                     approved = result['result']['id']
+                    assert created_links() == [*before_links, approved]
                     assert rpc('snapshot', agentId=approved)['permission_mode'] == 'full'
+                else:
+                    assert created_links() == before_links
             assert rpc('snapshot')['default_agent_permission'] == 'ask'
             main = rpc('snapshot')['main_agent_id']
             successor = rpc('agent_create', name='Successor')['id']

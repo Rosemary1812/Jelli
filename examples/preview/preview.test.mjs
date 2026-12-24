@@ -20,7 +20,7 @@ async function open(t, prepare) {
   execFileSync(process.execPath, ["build.mjs", dir, ...(prepare ? [dir] : [])]);
   const manifest = join(dir, "manifest.json");
   const { frames } = JSON.parse(readFileSync(manifest, "utf8"));
-  assert.equal(frames.length, 15);
+  assert.equal(frames.length, 16);
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const errors = [];
@@ -70,6 +70,7 @@ test("workspace, settings and onboarding", async (t) => {
     task,
     approval,
     files,
+    created,
   ] = scenes;
   const id = (frame, key) => frame.locator(`[data-id="${key}"]`);
   const press = async (locator) => locator.evaluate((el) => el.click());
@@ -223,6 +224,20 @@ test("workspace, settings and onboarding", async (t) => {
   await approval.getByText("已批准本次读取。").waitFor();
   await scene(14);
   await files.getByText("水温汇总.pdf").first().waitFor();
+  await scene(15);
+  const cards = created.locator('[data-id^="created-agent-"]');
+  const study = cards.nth(0), writing = cards.nth(1);
+  assert.equal(await cards.count(), 2);
+  await study.getByText("复习助手").waitFor();
+  await writing.getByText("写作助手").waitFor();
+  await created.locator('[data-id^="created-avatar-"]').first().waitFor();
+  await created.getByLabel("给章鱼发消息").waitFor();
+  await press(study);
+  await created.getByLabel("给复习助手发消息").waitFor();
+  await press(id(created, "agent-章鱼"));
+  await writing.waitFor();
+  await press(writing);
+  await created.getByLabel("给写作助手发消息").waitFor();
   await scene(2);
   await press(id(settings, "settings-tab-experiments"));
   await press(id(settings, "debug-switch"));
@@ -231,7 +246,7 @@ test("workspace, settings and onboarding", async (t) => {
   await press(settings.getByText("× 关闭 水母 · 开发者工具"));
   if (!p) return;
   await p.click("#compare");
-  assert.equal(await p.locator("article:visible").count(), 15);
+  assert.equal(await p.locator("article:visible").count(), 16);
   await p.click("#reset");
   assert.equal(await p.locator("#notes button").count(), 1);
   await p.setViewportSize({ width: 375, height: 780 });

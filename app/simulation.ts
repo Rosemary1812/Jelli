@@ -19,6 +19,12 @@ function message(id: string, role: string, text: string, status = "completed"): 
 
 function conversation(scene: string, task: Task | undefined, pending: boolean, helperName: string): Message[] {
   const question = message("question", "user", "帮我汇总沿岸站点的水温。", scene === "正在等待" ? "queued" : "sent");
+  if (scene === "创建助手") return [
+    message("create-request", "user", "帮我创建一个复习助手和一个写作助手。"),
+    { ...message("created-study", "agent", "", "sent"), relatedAgentId: "demo-study" },
+    { ...message("created-writing", "agent", "", "sent"), relatedAgentId: "demo-writing" },
+    message("create-response", "assistant", "已经创建好了，你可以继续在这里聊天。"),
+  ];
   if (scene === "消息重试") return [{ ...question, status: "not_sent", statusDetail: "网络连接已断开" }];
   if (scene === "请示频道") return [question, message("answer", "assistant", "请在请示频道确认水温汇总范围。")];
   if (scene === "正在等待") return [question];
@@ -52,6 +58,10 @@ export function createSimulation(scene: string, names = { main: "小满", helper
   const agents: Agent[] = [
     { id: main, name: names.main, duty: "个人助手", kernel: "codex", avatarId: "", mascot: "octopus", tint: "", status: "idle", activity: "", error: "", lastIncomingId: "", lastMessage: "" },
     { id: helper, name: names.helper, duty: "整理观测记录", kernel: "codex", avatarId: "", mascot: "ray", tint: "", status: "idle", activity: "", error: "", lastIncomingId: "", lastMessage: "" },
+    ...(scene === "创建助手" ? [
+      { id: "demo-study", name: "复习助手", duty: "", kernel: "codex", avatarId: "", mascot: "star", tint: "", status: "idle", activity: "", error: "", lastIncomingId: "", lastMessage: "" },
+      { id: "demo-writing", name: "写作助手", duty: "", kernel: "codex", avatarId: "", mascot: "moon", tint: "", status: "idle", activity: "", error: "", lastIncomingId: "", lastMessage: "" },
+    ] : []),
   ];
   let mainAgentId = main;
   function agent(id: string) {
@@ -83,6 +93,7 @@ export function createSimulation(scene: string, names = { main: "小满", helper
     [main]: conversation(scene, task, count > 0, names.helper),
     [helper]: multiple ? [message("ask", "assistant", "需要你确认后才能读取站点目录。")]
       : task ? [{ ...message("assignment", "assistant", task.result || task.error || task.goal), relatedTaskId: task.id }] : [],
+    ...(scene === "创建助手" ? { "demo-study": [], "demo-writing": [] } : {}),
   };
   const drafts = new Map<string, string>();
   let defaultAgentPermission = "ask";

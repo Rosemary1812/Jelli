@@ -54,6 +54,10 @@ import { mergePage, recoverRemovedAgent, withContext, type DesktopState as State
 type Agent = State["agents"][number];
 type Message = State["messages"][number];
 type Settings = State["settings"];
+function creationLink(message: Message, agents: Agent[]) {
+  if (message.role !== "agent" || message.text || message.relatedTaskId || message.status !== "sent") return undefined;
+  return agents.find(agent => agent.id === message.relatedAgentId);
+}
 type Panel = "closed" | "profile";
 const defaultSettings: Settings = { thinkingEffort: "", codexModel: "", acpName: "", acpCommand: "", acpArgs: [], acpModel: "", name: "", duty: "", kernel: "", workspace: "", piPath: "pi", codexPath: "codex", provider: "", model: "" };
 const permissionLabel = (mode: string | undefined) => permissionChoices().find(choice => choice.mode === mode)?.label ?? t("待确认", "Pending");
@@ -542,7 +546,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   });
   const timeline = computed(() => exchangeTimeline(localMessages(), localWindow(), m => timestamp(m.at) ?? 0));
   const visibleMessage = (m: Message) =>
-    m.text || m.content?.length || (m.role === "user" && ["paused", "unconfirmed", "failed", "interrupted"].includes(m.status)) || cards().has(m.id);
+    m.text || m.content?.length || (m.role === "user" && ["paused", "unconfirmed", "failed", "interrupted"].includes(m.status)) || cards().has(m.id) || Boolean(creationLink(m, state()?.agents ?? []));
   const exchangeMessages = computed(() => {
     const older = state()?.history?.context.filter(m => peerOf(m, agentId())) ?? [];
     const rows = timeline().all.filter(visibleMessage);
@@ -585,8 +589,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     const root = reply();
     if (!root) return [];
     const page = earlier.page();
-    const prior = page?.messages.filter(m => m.text || m.content?.length || cards().has(m.id) ||
-      (m.role === "user" && ["paused", "unconfirmed", "failed", "interrupted"].includes(m.status))) ?? [];
+    const prior = page?.messages.filter(visibleMessage) ?? [];
     const replies = repliesByRoot().get(root.id) ?? [];
     const first = byId().get(root.id) ?? root;
     const more = page ? page.start > 0 : earlier.current()?.lazy;
@@ -1306,6 +1309,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     const count = () => repliesByRoot().get(p.message().id)?.length ?? 0;
     const source = () => p.thread ? undefined : excerpts().get(p.message().id);
     const card = () => cards().get(p.message().id);
+    const createdAgent = () => creationLink(p.message(), state()?.agents ?? []);
     const cardStatus = () => taskStatus(card()?.approvals.length ? "approval" : card()?.task.status ?? "");
     const previewingFile = signal(false), previewError = signal("");
     async function previewFile(path: string) {
@@ -1362,9 +1366,17 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       <If when={!p.message().text && !user() && !p.thread && p.message().content?.length}>
         <Action target="reply" id={`reply-${p.message().id}`} label={t("引用回复", "Reply in thread")} icon="↩" onPress={() => { void quote(p.message(), anchor); }} />
       </If>
-      <If when={card()} else={<View style={row}>
+      <If when={card()} else={<If when={createdAgent()} else={<View style={row}>
         <If when={p.message().relatedAgentId}><Action target="agent" label={agentName(p.message().relatedAgentId) ?? t("打开 Agent", "Open agent")} onPress={() => openAgent(p.message().relatedAgentId)} /></If>
-      </View>}>{current =>
+      </View>}>{created => <Button testID={`created-agent-${p.message().id}`} accessibilityLabel={t(`打开${created().name}的对话`, `Open ${created().name}'s conversation`)}
+        onPress={() => ui.press("agent", () => openAgent(created().id))}
+        style={{ ...row, alignSelf: "flex-start", maxWidth: "100%", gap: 10, marginTop: p.message().text ? 12 : 0,
+          paddingHorizontal: 12, paddingVertical: 8, minHeight: 48, borderRadius: 16, borderWidth: 1, borderColor: c.line, backgroundColor: c.card }}
+        hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderColor: c.accent, borderWidth: 2 }}>
+        <Avatar id={`created-avatar-${p.message().id}`} name={created().name} photo={agentPhoto(created().id)} mascot={agentMascot(created().id)} tint={agentTint(created().id)} size={28} state="idle" static />
+        <Text style={{ color: c.text, fontSize: appSettings.fontSize(), fontWeight: "500", numberOfLines: 1, flexShrink: 1 }}>{created().name}</Text>
+        <Text style={{ color: c.muted, fontSize: 20 }}>›</Text>
+      </Button>}</If>}>{current =>
         <View style={{ alignSelf: "flex-start", alignItems: "flex-start", maxWidth: "100%", marginTop: p.message().text ? 12 : 0, gap: 6 }}>
           <View testID={`task-card-${current().task.id}`}
             style={{ ...row, maxWidth: "100%", gap: 7, paddingHorizontal: 14, minHeight: 40, paddingVertical: 8,
