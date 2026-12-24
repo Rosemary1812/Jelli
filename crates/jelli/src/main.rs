@@ -659,6 +659,16 @@ impl App {
             }
             "diagnose_local_engine" => self.diagnose_local_engine(&required(args, "id")?),
             "local_usage" => Ok(json!(self.db.lock().unwrap().state.local_usage())),
+            "agent_skills" => {
+                let settings = {
+                    let db = self.db.lock().unwrap();
+                    let member = db.state.member(&aid)?;
+                    if member.setup() != "ready" { return Ok(json!([])); }
+                    db.state.require_engine_enabled(&member.settings)?;
+                    member.settings.clone()
+                };
+                engine::probe::agent_skills(&settings).map_err(|e| e.to_string())
+            }
             "discover_agents" => {
                 let settings = snapshot()?.settings;
                 let mut engines = connection::discover(&settings)?;
@@ -1480,7 +1490,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let result=app.api(&method,&request["args"],engine.as_deref(),None);
                 respond(req,result);
             });
-        } else if matches!(method.as_str(), "create_assistant" | "diagnose_local_engine" | "engine_metadata" | "local_engines" | "connect_agent" | "engine_models" | "switch_engine" | "recover_session") && engine.is_none() {
+        } else if matches!(method.as_str(), "create_assistant" | "diagnose_local_engine" | "engine_metadata" | "local_engines" | "connect_agent" | "engine_models" | "agent_skills" | "switch_engine" | "recover_session") && engine.is_none() {
             // A CLI handshake can take seconds. Keep snapshots and active engines responsive.
             let app = app.clone();
             std::thread::spawn(move || respond(req, app.api(&method, &request["args"], None, None)));

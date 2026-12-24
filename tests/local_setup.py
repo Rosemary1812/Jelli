@@ -66,6 +66,8 @@ def test_setup():
             fresh = rpc('snapshot')
             aid = fresh['main_agent_id']
             assert fresh['setup'] == 'new'
+            assert not rpc('agent_skills', agentId=aid)
+            rejected(rpc, 'agent_skills', agentId='missing')
             assert not fresh['settings']['kernel'] and not fresh['settings']['name']
             rejected(rpc, 'chat', id='too-soon', text='hello')
             cfg = custom(fresh['settings'])
@@ -268,6 +270,7 @@ def test_creation_models():
             assert rpc('snapshot', agentId=explicit)['settings']['codex_model'] == 'fixture-reasoner'
             settings = rpc('snapshot', agentId=pi)['settings']
             assert (settings['kernel'], settings['provider'], settings['model']) == ('pi', 'fixture', 'local')
+            assert rpc('agent_skills', agentId=pi) == []  # This adapter runs with --no-skills.
 
 
 def test_engine_switch(refresh_context=False):
