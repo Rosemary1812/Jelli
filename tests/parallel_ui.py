@@ -20,6 +20,8 @@ def check(run):
     run.start()
     run.connect("custom")
     run.rpc("agent_create", name="阿青", duty="核验")
+    run.rpc("chat", id="intro", text="你好")
+    run.wait(lambda s: any(m["text"] == "收到。" for m in s["messages"]), "reply for the thread test")
     first, second = run.task("first"), run.task("second")
     run.wait(lambda s: s["running_session_count"] == 2, "both tasks running")
     third = run.task("third")
@@ -38,16 +40,16 @@ def check(run):
     assert run.marks("amended")[0]["session"] == run.marks("first")[0]["session"]
     run.task("approval", worktree=str(run.project))
     run.wait(lambda s: s["approval_session_count"] == 1, "approval pending")
-    blocked = run.task("blocked", worktree=str(run.project))
-    run.wait(lambda s: s["approval_session_count"] == 1 and run.marks("blocked"), "sibling running during approval")
+    shared = run.task("shared", worktree=str(run.project))
+    run.wait(lambda s: s["approval_session_count"] == 1 and run.marks("shared"), "sibling running during approval")
     native("approve while a sibling runs")
-    assert len(run.marks("blocked")) == 1
+    assert len(run.marks("shared")) == 1
     run.stop()
     run.start()
-    run.wait(lambda s: any(t["id"] == blocked and t["status"] == "unknown" for t in s["tasks"]),
+    run.wait(lambda s: any(t["id"] == shared and t["status"] == "unknown" for t in s["tasks"]),
              "interrupted task recovered")
     native("inspect the interrupted task")
-    assert len(run.marks("blocked")) == 1
+    assert len(run.marks("shared")) == 1
 
     parent = run.task("parent")
     native("stop a parent")

@@ -44,24 +44,25 @@ test("parallel tasks: stop siblings independently from the composer", async () =
 test("parallel tasks: approve while a sibling runs in the same directory", async () => {
   const app = await openChat();
   await app.waitFor("允许一次");
-  await app.waitFor(running("blocked"));
-  await findTask(app, "blocked");
+  await app.waitFor(composer + " >> text:shared");
+  expect(app.shows(composer + " >> 排队中")).toBe(false);
+  await findTask(app, "shared");
   expect(app.shows("id:task-panel")).toBe(false);
   await app.press("允许一次");
-  await app.waitFor(composer + " >> 正在处理");
-  await app.waitFor(composer + " >> 排队中", { state: "gone" });
-  expect(app.shows(running("blocked"))).toBe(true);
+  await app.waitFor("允许一次", { state: "gone" });
+  await app.waitFor(composer + " >> text:shared");
+  expect(app.shows(composer + " >> 排队中")).toBe(false);
 });
 
 test("parallel tasks: inspect the interrupted task after restarting", async () => {
   const app = await openChat();
   await app.waitFor("id:avatar");
   expect(app.shows(composer)).toBe(false);
-  await findTask(app, "blocked");
+  await findTask(app, "shared");
   await app.waitFor("需要核查");
   expect(app.shows("id:task-panel")).toBe(false);
   expect(app.shows("id:task-followup-input")).toBe(false);
-  expect(app.shows(running("blocked"))).toBe(false);
+  expect(app.shows(composer + " >> text:shared")).toBe(false);
 });
 
 test("parallel tasks: stop a parent while its child keeps running", async () => {

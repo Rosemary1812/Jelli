@@ -753,6 +753,19 @@ mod retry_tests {
     }
 
     #[test]
+    fn one_agent_can_start_nine_independent_sessions_in_one_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut w, owner, _, _) = setup();
+        w.member_mut(&owner).unwrap().settings.workspace = dir.path().to_string_lossy().into_owned();
+        for i in 0..9 {
+            let args = json!({"title": format!("task {i}"), "goal": "check", "worktree": dir.path()});
+            w.assign(&owner, &args, false, false, dir.path()).unwrap();
+        }
+        assert_eq!(admit(&mut w).unwrap().len(), 9);
+        assert!(admit(&mut w).unwrap().is_empty());
+    }
+
+    #[test]
     fn shared_codex_directory_allows_distinct_agents_but_not_two_turns_per_agent() {
         let dir = tempfile::tempdir().unwrap();
         let mut w = Workspace::new(dir.path());
