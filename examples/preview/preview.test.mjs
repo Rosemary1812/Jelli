@@ -232,6 +232,16 @@ test("workspace, settings and onboarding", async (t) => {
   await writing.getByText("写作助手").waitFor();
   await created.locator('[data-id^="created-avatar-"]').first().waitFor();
   await created.getByLabel("给章鱼发消息").waitFor();
+  if (!p) {
+    const original = created.viewportSize();
+    await created.setViewportSize({ width: 390, height: 720 });
+    await press(created.getByLabel("切换 Agent"));
+    const action = study.getByText("打开对话", { exact: true });
+    await action.waitFor();
+    const bounds = await action.boundingBox();
+    assert.ok(bounds.height < 26, "chat action should stay on one line beside an open roster");
+    await created.setViewportSize(original);
+  }
   await press(study);
   await created.getByLabel("给复习助手发消息").waitFor();
   await press(id(created, "agent-章鱼"));
