@@ -87,9 +87,11 @@ export function Exchange(p: {
     <View style={{ ...row, gap: 3, maxWidth: "94%", padding: 3, borderRadius: 24, backgroundColor: c.card, borderWidth: 1, borderColor: c.line, boxShadow: "0 3px 12px rgba(0,0,0,0.06)" }}>
       <Person id={p.me} /><Text style={{ fontSize: 16, color: c.rosterMuted }}>⇄</Text><Person id={p.target().peer} />
     </View>
-    <View style={{ flex: 1, width: "100%" }} onLayout={locate}>
-      <List ref={list} each={history()} keyExtractor={m => m.id} estimatedItemSize={96} style={{ flex: 1 }}
+    <View style={{ flex: 1, width: "100%", marginBottom: 12 }} onLayout={locate}>
+      <List testID="exchange-messages" ref={list} each={history()} keyExtractor={m => m.id} estimatedItemSize={96} style={{ flex: 1 }}
         maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 60 }} contentStyle={{ paddingVertical: 16 }}>{(item, index) => <Entry item={item} index={index} />}</List>
+      <View style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 16, pointerEvents: "none",
+        backgroundColor: c.paper, maskImage: "linear-gradient(transparent, white)" }} />
     </View>
     <Button testID="close-exchange" tooltip={<ActionTip label={t("关闭对话", "Close conversation")} shortcut={keys.close} onEscape={p.close} />} accessibilityLabel={t("关闭对话", "Close conversation")} onPress={p.close} style={{ paddingHorizontal: 16, paddingVertical: 9, borderRadius: 20, backgroundColor: c.bubble }} hoverStyle={{ backgroundColor: c.selected }}>
       <Text style={{ fontSize: 14, color: c.text }}>{t("关闭对话", "Close conversation")}</Text>
