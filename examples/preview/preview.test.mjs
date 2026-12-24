@@ -291,8 +291,10 @@ test("activity and file tabs preserve their existing actions", async (t) => {
   assert.equal(await id(profile, "activity-task-sidebar-other").count(), 0);
   await id(profile, "activity-task-sidebar-running").getByText(/发起的会话/).waitFor();
   assert.equal(await id(profile, "activity-task-sidebar-running").count(), 1);
-  assert.equal(await id(profile, "activity-completed").evaluate(el =>
-    Boolean(el.compareDocumentPosition(el.closest('[data-id="profile-activity"]').querySelector('[data-id="routines-section"]')) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
+  assert.equal(await id(profile, "routines-section").evaluate(el =>
+    Boolean(el.compareDocumentPosition(el.closest('[data-id="profile-activity"]').querySelector('[data-id="activity-ongoing"]')) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
+  assert.equal(await id(profile, "activity-ongoing").evaluate(el =>
+    Boolean(el.compareDocumentPosition(el.closest('[data-id="profile-activity"]').querySelector('[data-id="activity-completed"]')) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
   await id(profile, "activity-task-sidebar-running").click();
   await id(profile, "activity-open-sidebar-running").click();
   await id(profile, "task-panel").waitFor({ state: "hidden" });

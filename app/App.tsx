@@ -1593,12 +1593,12 @@ function App(Jelli: typeof native = native) {
         <AgentLibrary client={Jelli} state={indexed() ?? p.current} query={query()} onQuery={value => query.set(value)} />
       }>
         <Scroll testID="profile-activity" style={{ flex: 1 }} contentStyle={{ gap: 20, paddingBottom: 12 }}>
-          <ActivityGroup done={false} />
-          <ActivityGroup done />
           <View style={{ gap: 5 }}>
             <Text style={{ fontSize: 14, fontWeight: "500", color: profile.muted, paddingHorizontal: 4 }}>{t("定时任务", "Schedules")}</Text>
             <RoutinesSection client={Jelli} viewport={viewport()} snapshot={state} refresh={refresh} />
           </View>
+          <ActivityGroup done={false} />
+          <ActivityGroup done />
         </Scroll>
       </If>
     </View>;
