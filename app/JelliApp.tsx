@@ -25,7 +25,7 @@ import { createMessageArrivals } from "./message-arrivals";
 import { createMessageMotion } from "./MessageMotion";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
-import { Storage, Canvas, Path2D, batch, cleanup, openUrl, createAnimatedValue, Easing, lifecycle, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle, type JSX } from "nsh";
+import { Storage, Canvas, Path2D, batch, cleanup, openUrl, createAnimatedValue, Easing, lifecycle, linkedSignal, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle, type JSX } from "nsh";
 import { Button, Dialog, Input, Popover, Scrollbar, Tooltip } from "nsh/base";
 import { Application, currentWindow, Tray } from "nsh/desktop";
 import type { JelliModule } from "jelli/native";
@@ -1417,8 +1417,31 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       </View>
     </If>;
   }
+  function RunningTasks() {
+    const count = computed(() => runningTasks().length);
+    const multiple = computed(() => count() > 1);
+    const position = linkedSignal(() => { count(); return 0; });
+    effect(() => {
+      if (!multiple() || hidden()) return;
+      const timer = setInterval(() => position.set((position() + 1) % count()), 4000);
+      cleanup(() => clearInterval(timer));
+    });
+    return <View testID="running-tasks" style={{ ...row, paddingHorizontal: 12, paddingBottom: 4 }}>
+      <Each of={runningTasks().slice(position(), position() + 1)} key={task => task.id}>{task =>
+        <View testID={`task-row-${task().id}`} style={{ ...row, flex: 1, minWidth: 0, minHeight: 28, gap: 6 }}>
+          <View style={{ width: 6, height: 6, borderRadius: 3,
+            backgroundColor: task().status === "running" ? dark() ? "#62c8ae" : "#22866e" : c.muted }} />
+          <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 13, color: c.muted, numberOfLines: 1 }}>{task().title}</Text>
+          <Text style={{ fontSize: 12, color: c.muted, flexShrink: 0 }}>{task().status === "running" ? "…" : taskStatus(task().status)}</Text>
+        </View>
+      }</Each>
+      <If when={multiple()}>
+        <Text style={{ fontSize: 12, color: c.muted, flexShrink: 0, paddingHorizontal: 8 }}>{`${position() + 1} / ${count()}`}</Text>
+      </If>
+    </View>;
+  }
+
   function Composer(p: { inReply?: boolean }) {
-    const expandedTasks = signal(false);
     let composer: ViewRef | undefined;
     const height = signal(22);
     function resize(contentHeight: number) {
@@ -1488,22 +1511,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
         width: "100%", maxWidth: width(), alignSelf: "center", paddingHorizontal: 20, paddingBottom: 18, paddingTop: 8 }}>
       <ReplyIndicator inReply={p.inReply} />
       <If when={state()?.setup === "ready" && panel() !== "profile" && Boolean(p.inReply) === Boolean(reply()) && runningTasks().length > 0}>
-        <View testID="running-tasks" style={{ paddingHorizontal: 8, paddingBottom: 4 }}>
-          <Scroll style={{ maxHeight: 140 }}>
-            <Each of={expandedTasks() ? runningTasks() : runningTasks().slice(0, 2)} key={t => t.id}>{task =>
-              <View style={{ ...row, minHeight: 32 }}>
-                <Text style={{ fontSize: 13, color: c.muted }}>{taskStatus(task().status)}</Text>
-                <Text style={{ flex: 1, fontSize: 13, color: c.text, numberOfLines: 1 }}>{task().title}</Text>
-                <Button accessibilityLabel={t(`停止事项 · ${task().title}`, `Stop task · ${task().title}`)}
-                  style={{ padding: 6, borderRadius: 8 }} hoverStyle={{ backgroundColor: c.bubble }}
-                  onPress={() => ui.press("task", () => { void act(() => Jelli.stopTask(agentId(), task().id)); })}>
-                  <Text style={{ fontSize: 13, color: c.muted }}>{t("停止", "Stop")}</Text>
-                </Button>
-              </View>
-            }</Each>
-          </Scroll>
-          <If when={runningTasks().length > 2}><Action label={expandedTasks() ? t("收起事项", "Show less") : t("查看全部事项", "View all tasks")} onPress={() => expandedTasks.set(!expandedTasks())} /></If>
-        </View>
+        <RunningTasks />
       </If>
       <If when={options().length > 0}><View testID="slash-menu" style={{ padding: 5, marginBottom: 4, borderWidth: 1, borderColor: c.line, borderRadius: 14, backgroundColor: c.card }}>
         <Scroll ref={ref => { skillScroll = ref; }} style={{ height: Math.min(192, 32 * options().length) }}>
