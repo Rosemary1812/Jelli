@@ -25,7 +25,7 @@ import { createMessageArrivals } from "./message-arrivals";
 import { createMessageMotion } from "./MessageMotion";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
-import { Storage, Canvas, Path2D, batch, cleanup, openUrl, createAnimatedValue, Easing, lifecycle, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle, type JSX } from "nsh";
+import { Storage, Canvas, Path2D, batch, cleanup, openUrl, createAnimatedValue, Easing, lifecycle, linkedSignal, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle, type JSX } from "nsh";
 import { Button, Dialog, Input, Popover, Scrollbar, Tooltip } from "nsh/base";
 import { Application, currentWindow, Tray } from "nsh/desktop";
 import type { JelliModule } from "jelli/native";
@@ -1429,16 +1429,13 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     </If>;
   }
   function RunningTasks() {
-    const expanded = signal(false);
-    const index = signal(0);
     const count = computed(() => runningTasks().length);
-    const position = () => index() % Math.max(1, count());
+    const multiple = computed(() => count() > 1);
+    const expanded = linkedSignal(() => { multiple(); return false; });
+    const position = linkedSignal(() => { count(); expanded(); return 0; });
     effect(() => {
-      const total = count();
-      index.set(0);
-      if (total < 2) { expanded.set(false); return; }
-      if (expanded() || hidden()) return;
-      const timer = setInterval(() => index.set((index() + 1) % total), 4000);
+      if (!multiple() || expanded() || hidden()) return;
+      const timer = setInterval(() => position.set((position() + 1) % count()), 4000);
       cleanup(() => clearInterval(timer));
     });
     return <View testID="running-tasks" style={{ ...row, paddingHorizontal: 12, paddingBottom: 4 }}>
@@ -1452,7 +1449,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
           </View>
         }</Each>
       </Scroll>
-      <If when={count() > 1}>
+      <If when={multiple()}>
         <Button accessibilityLabel={expanded() ? t("收起事项", "Show less") : t("查看全部事项", "View all tasks")}
           onPress={() => expanded.set(!expanded())} hoverStyle={{ backgroundColor: c.bubble }}
           focusVisibleStyle={{ borderColor: c.accent, borderWidth: 1 }}
