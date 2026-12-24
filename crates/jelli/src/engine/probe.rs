@@ -25,6 +25,33 @@ fn inventory(s: &Value, profiles: &Value, discover: bool) -> Result<Value> {
     }
     Ok(Value::Array(rows))
 }
+/// Ask the same local Codex app-server and cwd as a chat turn. No thread or turn is opened,
+/// and no file path returned by the engine is opened by the daemon or exposed to the UI.
+/// Pi runs with --no-skills; other adapters do not expose a verified skills-only catalog.
+pub(crate) fn agent_skills(settings: &jelli::Settings) -> Result<Value> {
+    if settings.kernel != "codex" { return Ok(json!([])); }
+    let cwd = fs::canonicalize(&settings.workspace)?;
+    let argv = probe_argv(&json!(settings))?;
+    let mut peer = Peer::start(&argv, Some(Instant::now() + Duration::from_secs(8)), |cmd| {
+        cmd.current_dir(&cwd);
+        Ok(())
+    })?;
+    peer.codex_init()?;
+    let list = peer.result(json!({"id":"skills","method":"skills/list","params":{"cwds":[cwd]}}))?;
+    let mut by_name = std::collections::BTreeMap::new();
+    for group in items(&list["data"]).filter(|g| g["cwd"].as_str().map(Path::new) == Some(cwd.as_path())) {
+        for skill in items(&group["skills"]).filter(|s| s["enabled"] == true) {
+            let name = field(skill, "name");
+            if name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')) { continue; }
+            // A plain $name cannot distinguish two enabled skills with the same name.
+            by_name.entry(name).and_modify(|row| *row = None).or_insert_with(|| Some(json!({
+                "name":name,"description":field(skill,"description"),"reference":format!("${name}")
+            })));
+        }
+    }
+    Ok(Value::Array(by_name.into_values().flatten().collect()))
+}
+
 fn model(id: &str, label: &str, provider: &str, efforts: Value) -> Value {
     json!({"id":id,"label":if label.is_empty(){id}else{label},"provider":provider,"efforts":efforts})
 }

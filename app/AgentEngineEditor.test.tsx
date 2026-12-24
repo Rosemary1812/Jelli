@@ -1,6 +1,18 @@
 import { expect, open, test } from "nsh/test";
 import { engineChoices } from "./engine-labels";
 
+test("choose a real catalog entry without sending or opening settings", async () => {
+  const app = await open("./App.tsx", { platform: "macos", reducedMotion: true });
+  await app.waitFor("id:composer");
+  await app.type("id:composer", "/tide");
+  await app.waitFor("id:slash-tide-chart");
+  await app.keyboard.press("enter");
+  expect(app.value("id:composer")).toBe("$tide-chart ");
+  await app.type("id:composer", "today");
+  expect(app.value("id:composer")).toBe("$tide-chart today");
+  expect(app.shows("id:slash-menu")).toBe(false);
+}, 30000);
+
 test("Pi offers API access for saved keys and existing API sessions without adding a fake engine", async () => {
   const pi = { kernel: "pi", id: "pi", name: "Pi", enabled: true, detected: true, model: "", path: "", command: "", args: [] };
   const codex = { ...pi, kernel: "codex", id: "codex", name: "Codex" };

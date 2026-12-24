@@ -2,6 +2,7 @@ import { createWelcome } from "./welcome";
 import { WelcomeHint, welcomeHintWidth } from "./WelcomeHint";
 import { createInteraction, type InteractionTarget } from "./interaction";
 import { ActionTip, bindings, Keycaps, keys } from "./Shortcuts";
+import { editEnd, insertSkill, matchingSkills, skillQuery, type AgentSkill } from "./slash-commands";
 import { createSidePanels } from "./SidePanels";
 import { AgentConfirmation, AgentMenu, AgentActions, type AgentChange } from "./AgentMenu";
 import { manualUnread, sidebarAgents, restorePins, restoreReadState, rosterMarker, createReadTracker, type ReadState } from "./roster-read";
@@ -449,8 +450,35 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     effect(() => { if (focused()) void checkRoute(); });
   }
   const workspaceBlocked = () => change() || creating() || editing() || engineOpen() || appSettings.section() || composing() || migrating();
+  const savingPermission = signal(false), importing = signal<string[]>([]);
+  const permissionPending = () => savingPermission() || windowRefresh.pending();
+  const slashOwner = signal(""), slashEnd = signal(0);
+  const commandOwner = (inReply?: boolean) => inReply ? reply()?.id : agentId();
+  const skillScope = computed(() => {
+    const page = state(), owner = commandOwner(Boolean(reply()));
+    if (!owner || slashOwner() !== owner || workspaceBlocked() || searchOpen() || exchange() || channel.active() || page?.setup !== "ready") return "";
+    if (sending() || permissionPending() || importing().includes(owner)) return "";
+    return JSON.stringify([page.selectedAgentId, owner, page.settings, page.permissionMode]);
+  });
+  const catalog = signal<{ scope: string; skills: AgentSkill[] } | null>(null);
   effect(() => {
-    if (workspaceBlocked() || (!searchOpen() && !exchange() && !reply() && panel() === "closed")) return;
+    const scope = skillScope();
+    catalog.set(null);
+    if (!scope) return;
+    let active = true;
+    const apply = (skills: AgentSkill[]) => { if (active && scope === skillScope()) catalog.set({ scope, skills }); };
+    void Jelli.agentSkills(agentId()).then(apply, () => apply([]));
+    return () => { active = false; };
+  });
+  const skillsLoading = () => !!skillScope() && catalog()?.scope !== skillScope();
+  const slashMatches = computed(() => {
+    const result = catalog();
+    if (!result || result.scope !== skillScope()) return [];
+    return matchingSkills(unpackDraft(reply() ? replyDraft() : draft()).text, result.skills, slashEnd());
+  });
+  const pickerActive = () => skillsLoading() || slashMatches().length > 0;
+  effect(() => {
+    if (pickerActive() || workspaceBlocked() || (!searchOpen() && !exchange() && !reply() && panel() === "closed")) return;
     return keymap.bind(bindings.close, () => {
       if (searchOpen()) closeSearch();
       else if (exchange()) closeExchange();
@@ -629,6 +657,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       updateRoster(next);
       acknowledge(id);
       diving.set(null); pendingSend.set(null);
+      slashOwner.set("");
       agentId.set(id); state.set(next); draft.set(Jelli.draft(id)); reply.set(null);
       panel.set("closed"); notice.set(""); connectionError.set("");
     });
@@ -1005,9 +1034,6 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     if (inReply) replyDraft.set(value); else draft.set(value);
     try { drafts.save(key, value); } catch (e) { notice.set(String(e)); }
   }
-  const savingPermission = signal(false);
-  const permissionPending = () => savingPermission() || windowRefresh.pending();
-  const importing = signal<string[]>([]);
   async function send(inReply = false) {
     const original = inReply ? replyDraft() : draft(), key = inReply ? reply()?.id : agentId();
     const { text, files } = unpackDraft(original);
@@ -1410,6 +1436,36 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       : sending() ? "sending" : importing().includes(p.inReply ? reply()?.id ?? "" : agentId()) ? "loading"
       : hasDraft() ? "ready" : "empty");
     effect(() => ui.record(p.inReply ? "replyAvailability" : "availability", availability()));
+    const options = () => Boolean(reply()) === Boolean(p.inReply) ? slashMatches() : [];
+    const cursor = signal(0);
+    let skillScroll: ScrollRef | undefined;
+    const skillCube = new Path2D("M7 1.3 12.2 4.1v5.8L7 12.7 1.8 9.9V4.1Z M1.8 4.1 7 7l5.2-2.9 M7 7v5.7");
+    const selection = () => options()[cursor()] ?? options()[0];
+    function choose(skill: AgentSkill) {
+      if (!options().includes(skill)) return;
+      slashOwner.set("");
+      const text = current().text, end = slashEnd();
+      const next = insertSkill(text, skill, end), input = p.inReply ? replyInput : mainInput;
+      edit(next, p.inReply);
+      input?.focus();
+      input?.setSelection(next.length - (text.length - end));
+    }
+    function submit() {
+      if (composing() || skillsLoading()) return;
+      const skill = selection();
+      if (skill) choose(skill); else void send(p.inReply);
+    }
+    effect(() => {
+      const count = options().length;
+      if (!count && !(Boolean(reply()) === Boolean(p.inReply) && skillsLoading())) return;
+      const move = (step: number) => {
+        if (!count) return;
+        const index = (options().indexOf(selection()) + step + count) % count;
+        cursor.set(index);
+        skillScroll?.scrollTo({ y: Math.max(0, index - 2) * 32, animated: false });
+      };
+      return keymap.bind({ up: () => move(-1), down: () => move(1), escape: () => slashOwner.set("") }, { when: "always", forFocus: true });
+    });
     const stopping = () => state()?.mainStatus === "stopping";
     return <View ref={ref => { composer = ref; }}
       onLayout={e => { if (!p.inReply) welcome.footer.set(e.bounds.size.height); }}
@@ -1434,6 +1490,25 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
           <If when={runningTasks().length > 2}><Action label={expandedTasks() ? t("收起事项", "Show less") : t("查看全部事项", "View all tasks")} onPress={() => expandedTasks.set(!expandedTasks())} /></If>
         </View>
       </If>
+      <If when={options().length > 0}><View testID="slash-menu" style={{ padding: 5, marginBottom: 4, borderWidth: 1, borderColor: c.line, borderRadius: 14, backgroundColor: c.card }}>
+        <Scroll ref={ref => { skillScroll = ref; }} style={{ height: Math.min(192, 32 * options().length) }}>
+          <Each of={options()} key={skill => skill.reference}>{(skill, index) => {
+            const active = () => selection() === skill();
+            return <Button testID={`slash-${skill().name}`} selected={active()} onPress={() => choose(skill())}
+              accessibilityLabel={skill().description ? `${skill().name} · ${skill().description}` : skill().name}
+              onMouseEnter={() => cursor.set(index())} onMouseMove={() => cursor.set(index())}
+              style={{ ...row, gap: 8, paddingHorizontal: 10, height: 32, borderRadius: 8, backgroundColor: active() ? c.selected : "transparent" }}>
+              <Canvas style={{ width: 14, height: 14 }} draw={ctx => {
+                ctx.strokeStyle = active() ? c.text : c.muted; ctx.lineWidth = 1.25; ctx.lineJoin = "round"; ctx.stroke(skillCube);
+              }} />
+              <View style={{ ...row, flex: 1, minWidth: 0, gap: 10 }}>
+                <Text style={{ maxWidth: skill().description ? "65%" : "100%", fontWeight: "600", color: c.text, fontSize: 14, numberOfLines: 1 }}>{skill().name}</Text>
+                <If when={Boolean(skill().description)}><Text style={{ flex: 1, color: c.muted, fontSize: 12, numberOfLines: 1 }}>{skill().description}</Text></If>
+              </View>
+            </Button>;
+          }}</Each>
+        </Scroll>
+      </View></If>
       <View style={{ padding: 7, borderWidth: 1, borderColor: c.line, borderRadius: 27, backgroundColor: c.card }}>
         <AttachmentPreview client={Jelli} text={current().files} beforeExpand={() => {
           // Preserve the bottom anchor only for readers already following new messages.
@@ -1451,7 +1526,13 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
         <View style={{ ...row, gap: 4, alignItems: "flex-end" }}>
           <Action target="attach" label={t("添加文件", "Attach files")} icon="＋" onPress={() => { void attach(Boolean(p.inReply), () => Jelli.attachFiles()); }} />
           <Input ref={ref => { if (p.inReply) replyInput = ref; else mainInput = ref; }} autoFocus accessibilityLabel={p.inReply ? t("引用回复内容", "Thread reply") : t(`给${state()?.settings.name ?? ""}发消息`, `Message ${state()?.settings.name ?? ""}`)}
-            testID={p.inReply ? "reply-input" : "composer"} value={current().text} onChange={e => edit(e.value, p.inReply)} placeholder={p.inReply ? t("回复这条消息…", "Reply to this message…") : t("发消息…", "Message…")}
+            testID={p.inReply ? "reply-input" : "composer"} value={current().text} onChange={e => {
+              const end = editEnd(current().text, e.value);
+              edit(e.value, p.inReply); cursor.set(0); slashEnd.set(end);
+              slashOwner.set(skillQuery(e.value, end) !== undefined ? commandOwner(p.inReply) ?? "" : "");
+            }} onSelectionChange={e => {
+              if (slashOwner() === commandOwner(p.inReply) && (e.start !== slashEnd() || e.end !== e.start)) slashOwner.set("");
+            }} placeholder={p.inReply ? t("回复这条消息…", "Reply to this message…") : t("发消息…", "Message…")}
             pasteBehavior="report" onPaste={({ text, files, uris }) => {
               if (!files.length && !uris.length) {
                 if (text) (p.inReply ? replyInput : mainInput)?.insertText(text);
@@ -1464,10 +1545,10 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
                 return Jelli.attachPastedFiles(uris, images);
               });
             }}
-            onCompositionChange={e => composing.set(e.composing)} multiline submitBehavior="submit" onSubmit={() => { void send(p.inReply); }} onContentSizeChange={e => resize(e.size.height)}
+            onCompositionChange={e => composing.set(e.composing)} multiline submitBehavior="submit" onSubmit={submit} onContentSizeChange={e => resize(e.size.height)}
             style={{ flex: 1, height: Math.max(height(), appSettings.fontSize() + 6) + 10, paddingHorizontal: 4, paddingVertical: 5, fontSize: appSettings.fontSize(), lineHeight: appSettings.fontSize() + 6, color: c.text, placeholderColor: c.muted }} />
           <If when={state()?.setup === "ready"}>
-            <Popover open={open()} onOpenChange={e => menuFor.set(e.open ? agentId() : "")}
+            <Popover open={open()} onOpenChange={e => { if (e.open) slashOwner.set(""); menuFor.set(e.open ? agentId() : ""); }}
               placement="top" align="end" offset={8} margin={8}
               trigger={<Button testID={toggleId} accessibilityLabel={t(`对话权限，${permissionLabel(activeMode())}`, `Chat permissions, ${permissionLabel(activeMode())}`)}
                 tooltip={<ActionTip label={permissionLabel(activeMode())} />}
@@ -1505,7 +1586,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
             </Popover>
           </If>
           <If when={!busy() || hasDraft()}>
-            <Action target="send" id={p.inReply ? "reply-send" : "send"} label={t("发送消息", "Send message")} icon="↑" shortcut="send" primary disabled={availability() !== "ready"} onPress={() => { void send(p.inReply); }} />
+            <Action target="send" id={p.inReply ? "reply-send" : "send"} label={t("发送消息", "Send message")} icon="↑" shortcut="send" primary disabled={availability() !== "ready"} onPress={() => { if (!composing()) void send(p.inReply); }} />
           </If>
           <If when={busy()}>
             <Action target="stop" id={p.inReply ? "reply-stop" : "stop"} label={stopping() ? t("正在停止回复", "Stopping reply") : t("停止回复", "Stop reply")} icon="■" disabled={stopping()} onPress={() => { void act(() => Jelli.stop(agentId())); }} />
@@ -1723,7 +1804,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       await Jelli.channelSetEnabled(enabled);
       await readSnapshot();
     }} client={Jelli} developer={developer} settings={appSettings} viewport={viewport()} /></If>
-    <If when={reply()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="reply-panel" accessibilityLabel={t("引用回复", "Reply in thread")} closeOnEscape={!searchOpen() && !composing()} onOpen={() => replyInput?.focus()} onClose={() => mainInput?.focus()} onOpenChange={e => { if (!e.open) closeReply(); }}
+    <If when={reply()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="reply-panel" accessibilityLabel={t("引用回复", "Reply in thread")} closeOnEscape={!pickerActive() && !searchOpen() && !composing()} onOpen={() => replyInput?.focus()} onClose={() => mainInput?.focus()} onOpenChange={e => { if (!e.open) closeReply(); }}
       backdropStyle={{ backgroundColor: "transparent" }} style={{ position: "absolute", top: threadTop(), bottom: 0, left: chatColumn().x, width: chatColumn().width, backgroundColor: "transparent" }}>
       <View style={{ flex: 1, justifyContent: "center" }}>
         <Button accessibilityLabel={t("关闭引用回复", "Close thread")} onPress={() => ui.press("reply", closeReply)} style={{ flex: longThread() ? 0 : 1, minHeight: 20 }} />
