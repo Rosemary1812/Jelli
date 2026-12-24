@@ -18,7 +18,6 @@ import { createDraftWriter } from "./draft-writer";
 import { createChannel } from "./channel-state";
 import { exchangeTimeline, groupExchanges, peerOf } from "./exchange-groups";
 import { Exchange, ExchangeLink, type ExchangeTarget } from "./Exchange";
-import { usesOpenAi } from "./engine-labels";
 import { sessionProblem } from "./session-problem";
 import { reconnectId, sameNotice } from "./notice-identity";
 import { createMessageArrivals } from "./message-arrivals";
@@ -1113,7 +1112,6 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   function SessionRecovery() {
     const problem = () => sessionProblem(probeError() || sessionError(), state()?.settings);
     const invalidKey = () => problem().kind === "apiKey";
-    const api = () => usesOpenAi(state()?.settings ?? defaultSettings);
     const pending = () => recovering() === recoveryKey();
     return <RecoveryLayout
       raw={probeError() || sessionError()} hideTooltip={invalidKey()}
@@ -1123,7 +1121,6 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
         : probeError() && !invalidKey() ? t("新会话保留聊天记录，未发送的消息需手动重发。", "A new session keeps your history. Resend unsent messages manually.") : problem().hint}
       actions={<>
         <If when={invalidKey()}>
-          <If when={api()}><Action target="settings" id="fix-api-key" label={t("设置密钥", "API key settings")} onPress={() => appSettings.open("engines", () => { void readSnapshot(); }, "pi")} /></If>
           <Action target="engine" id="switch-engine" label={t("切换引擎", "Switch engine")} onPress={() => engineOpen.set(true)} />
         </If>
         <If when={!invalidKey()}>
