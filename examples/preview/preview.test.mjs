@@ -126,7 +126,7 @@ test("workspace, settings and onboarding", async (t) => {
   await press(id(search, "search-agent-鳐鱼"));
   await search.getByLabel("给鳐鱼发消息").waitFor();
   await scene(4);
-  await press(profile.getByLabel("资料库", { exact: true }));
+  await press(profile.getByLabel("文件", { exact: true }));
   await id(profile, "library-search").waitFor();
   await press(id(profile, "engine-settings"));
   await id(profile, "engine-dialog").waitFor();
@@ -278,4 +278,31 @@ test("Jelli attachment menu selects or dismisses inside the board", async (t) =>
   await (page ?? frame).keyboard.press("Escape");
   await frame.getByText("pending:closed").waitFor();
   assert.equal(await frame.getByRole("menu").count(), 0);
+});
+
+test("activity and file tabs preserve their existing actions", async (t) => {
+  const { scenes } = await open(t);
+  const [, , , , profile, , , , , , , , task, , files] = scenes;
+  const id = (frame, key) => frame.locator(`[data-id="${key}"]`);
+  await id(profile, "activity-ongoing").waitFor();
+  await id(profile, "activity-task-sidebar-review").getByText(/需要关注/).waitFor();
+  await id(profile, "activity-task-sidebar-running").getByText(/正在处理/).waitFor();
+  await id(profile, "activity-completed").waitFor();
+  await id(task, "avatar").click();
+  await id(task, "activity-task-demo-task").waitFor();
+  await id(task, "activity-task-demo-task").hover();
+  await id(task, "activity-task-demo-task").click();
+  await id(task, "activity-completed").getByText("已整理好 **3 个站点** 的水温记录，平均值为 **18.6 °C**。", { exact: true }).waitFor();
+  await id(task, "profile-custom").click();
+  await task.getByText("编辑助手身份", { exact: true }).waitFor();
+  await id(task, "profile-library").click();
+  await id(task, "agent-library").waitFor();
+  await id(task, "profile-routines").click();
+  await id(task, "routines-section").waitFor();
+  await id(files, "avatar").click();
+  await id(files, "profile-library").click();
+  await id(files, "library-files").getByText("水温汇总.pdf", { exact: true }).waitFor();
+  await id(files, "library-search").fill("csv");
+  await id(files, "library-files").getByText(/沿岸观测记录/).waitFor();
+  assert.equal(await id(files, "library-files").getByText("水温汇总.pdf", { exact: true }).count(), 0);
 });

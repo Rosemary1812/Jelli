@@ -33,8 +33,8 @@ for (const appearance of ["light", "dark"] satisfies ("light" | "dark")[]) {
     expect(app.shows("id:routines-section >> 定时任务")).toBe(false);
     await app.waitFor("id:routines-empty >> text:/在聊天里安排定时任务/");
     expect(app.shows("「每天早上九点提醒我喝水」")).toBe(false);
-    expect(app.shows("活动")).toBe(false);
-    expect(app.shows("id:task-panel >> 整理项目进展 7")).toBe(false);
+    expect(app.shows("活动")).toBe(true);
+    await app.waitFor("id:activity-task-task-6");
     await app.press("id:profile-library");
     await app.waitFor("id:agent-library");
     expect(app.shows("id:library-filter")).toBe(false);

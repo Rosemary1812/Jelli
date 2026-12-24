@@ -65,6 +65,14 @@ if (scene === "retry")
     status: "not_sent",
     statusDetail: "ENETUNREACH",
   });
+// Synthetic records for comparing the Activity tab in this isolated scene.
+const sidebarTasks = [
+  { id: "sidebar-review", title: "核对项目发布说明", goal: "检查文档与测试结果", status: "review" },
+  { id: "sidebar-running", title: "整理技术阅读笔记", goal: "从已有资料提取关键结论", status: "running" },
+  { id: "sidebar-done", title: "汇总本周开发进展", goal: "梳理代码与验证记录", status: "completed", result: "已整理三项改动及验证结果" },
+].map(task => ({ requesterId: "0", assigneeId: "1", parentId: "", cwd: "", session: "", turn: "", revision: 1,
+  originalGoal: "", eventChainDepth: 0, permissionCeiling: "ask", model: "", handoff: false,
+  result: "", trace: "", review: "", error: "", ...task }));
 let mainAgentId = "0";
 let debug = false;
 const fixture = {
@@ -100,7 +108,7 @@ const fixture = {
       mainStatus: "idle",
       runningSessionCount: 0,
       messages: [...histories.get(id)],
-      tasks: [],
+      tasks: scene === "profile" && id === "0" ? sidebarTasks : [],
       attention: [],
       approvals: [],
       routines: [],

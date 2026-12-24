@@ -1508,26 +1508,92 @@ function App(Jelli: typeof native = native) {
     </View>;
   }
   function ProfileContent(p: { current: State }) {
-    const tab = signal<"routines" | "library">("routines");
+    const tab = signal<"routines" | "library" | "custom">("routines");
     const query = signal("");
-    const tabs = () => [{ id: "routines", label: t("定时任务", "Schedules") }, { id: "library", label: t("资料库", "Library") }] as const;
-    return <View style={{ flex: 1, minHeight: 0, paddingHorizontal: tab() === "library" ? 16 : 24, paddingBottom: 18, gap: 18 }}>
-      <View style={{ ...row, justifyContent: "center", gap: 2 }}>
+    const expanded = signal<string[]>([]), selected = signal("");
+    const tabs = () => [{ id: "routines", label: t("活动", "Activity") }, { id: "library", label: t("文件", "Files") }, { id: "custom", label: t("自定义", "Customize") }] as const;
+    const ownTasks = computed(() => tasks().filter(task => task.title.trim() && (task.assigneeId === agentId() || task.requesterId === agentId())));
+    const ended = (task: State["tasks"][number]) => ["completed", "cancelled", "failed"].includes(task.status);
+    const attention = (task: State["tasks"][number]) => ["approval", "review", "unknown"].includes(task.status) ||
+      (state()?.attention ?? []).some(item => item.taskId === task.id && item.kind === "approval");
+    function ActivityGroup(p: { done: boolean }) {
+      const key = p.done ? "completed" : "ongoing";
+      const items = () => ownTasks().filter(task => ended(task) === p.done);
+      const more = () => expanded().includes(key);
+      return <If when={items().length}>
+        <View testID={`activity-${key}`} style={{ gap: 4 }}>
+          <Text style={{ fontSize: 14, fontWeight: "500", color: profile.muted, paddingHorizontal: 4, paddingVertical: 6 }}>{p.done ? t("已完成", "Completed") : t("进行中", "In progress")}</Text>
+          <Each of={more() ? items() : items().slice(0, 8)} key={item => item.id}>{item => {
+            const needs = () => attention(item()), done = () => ended(item());
+            const color = () => needs() ? "#efac00" : done() ? profile.muted : c.line;
+            return <View>
+              <Button testID={`activity-task-${item().id}`} accessibilityLabel={item().title} onPress={() => selected.set(selected() === item().id ? "" : item().id)}
+                hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
+                style={{ ...row, gap: 12, paddingHorizontal: 8, paddingVertical: 10, borderRadius: 12, backgroundColor: selected() === item().id ? c.bubble : "transparent", alignItems: "flex-start" }}>
+                <Canvas style={{ width: 15, height: 15, marginTop: 3 }} draw={ctx => {
+                  ctx.strokeStyle = color(); ctx.fillStyle = color(); ctx.lineWidth = 1.25;
+                  ctx.beginPath(); ctx.arc(7.5, 7.5, 6.25, 0, Math.PI * 2);
+                  if (needs() || done()) {
+                    ctx.fill(); ctx.strokeStyle = c.paper; ctx.lineCap = "round"; ctx.lineJoin = "round";
+                    ctx.stroke(new Path2D(item().status === "completed" ? "M4.5 7.5l2 2 4-4" : "M4.7 7.5h5.6"));
+                  } else ctx.stroke();
+                }} />
+                <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
+                  <Text style={{ fontSize: 15, fontWeight: "500", lineHeight: 20, color: profile.text, numberOfLines: 1 }}>{item().title}</Text>
+                  <Text style={{ fontSize: 13, lineHeight: 18, color: profile.muted, numberOfLines: 1 }}>{[needs() ? t("需要关注", "Needs attention") : taskStatus(item().status), agentName(item().assigneeId), item().result || item().error || item().goal].filter(Boolean).join(" · ")}</Text>
+                </View>
+              </Button>
+              <If when={selected() === item().id}>
+                <View style={{ gap: 8, paddingLeft: 36, paddingRight: 8, paddingBottom: 8 }}>
+                  <Text style={{ fontSize: 13, lineHeight: 19, color: profile.text }}>{item().result || item().error || item().goal}</Text>
+                  <If when={item().assigneeId === agentId() && canStopTask(item().status)}>
+                    <Action label={t("停止事项", "Stop task")} onPress={() => { void act(() => Jelli.stopTask(agentId(), item().id)); }} />
+                  </If>
+                </View>
+              </If>
+            </View>;
+          }}</Each>
+          <If when={items().length > 8}>
+            <Button onPress={() => expanded.set(more() ? expanded().filter(value => value !== key) : [...expanded(), key])}
+              style={{ paddingLeft: 35, paddingVertical: 6 }}><Text style={{ fontSize: 13, color: profile.muted }}>{more() ? t("收起", "Show less") : t("查看更多", "Show more")}</Text></Button>
+          </If>
+        </View>
+      </If>;
+    }
+    return <View style={{ flex: 1, minHeight: 0, paddingHorizontal: 12, paddingBottom: 18, gap: 22 }}>
+      <View style={{ ...row, justifyContent: "center", gap: 3 }}>
         <Each of={tabs()}>{item => {
           const active = () => tab() === item().id;
           return <Button testID={`profile-${item().id}`} accessibilityLabel={item().label} selected={active()}
-            onPress={() => ui.press("tab", () => tab.set(item().id))} hoverStyle={{ backgroundColor: active() ? c.selected : c.bubble }}
-            style={{ paddingHorizontal: 9, height: 27, justifyContent: "center", borderRadius: 14,
+            onPress={() => ui.press("tab", () => tab.set(item().id))} hoverStyle={{ backgroundColor: c.bubble }}
+            focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
+            style={{ paddingHorizontal: 12, height: 34, justifyContent: "center", borderRadius: 18,
               backgroundColor: active() ? c.selected : "transparent" }}>
-            <Text style={{ fontSize: 13, color: active() ? profile.text : profile.muted }}>{item().label}</Text>
+            <Text style={{ fontSize: 14, fontWeight: active() ? "500" : "400", color: active() ? profile.text : profile.muted }}>{item().label}</Text>
           </Button>;
         }}</Each>
       </View>
-      <If when={tab() === "routines"} else={
-        <AgentLibrary client={Jelli} state={indexed() ?? p.current} query={query()} onQuery={value => query.set(value)} />
+      <If when={tab() === "routines"} else={<If when={tab() === "library"} else={
+        <View style={{ gap: 14, paddingHorizontal: 8 }}>
+          <Text style={{ fontSize: 14, color: profile.muted }}>{t("助手设置", "Agent settings")}</Text>
+          <Button accessibilityLabel={t("编辑助手", "Edit agent")} onPress={() => { const target = appearance(agentId()); if (target) editing.set(target); }} hoverStyle={{ backgroundColor: c.bubble }} style={{ padding: 10, borderRadius: 10 }}>
+            <Text style={{ fontSize: 15, color: profile.text }}>{t("编辑助手身份", "Edit agent identity")}</Text>
+          </Button>
+          <Button accessibilityLabel={t("运行引擎", "Engine")} onPress={() => engineOpen.set(true)} hoverStyle={{ backgroundColor: c.bubble }} style={{ padding: 10, borderRadius: 10, gap: 4 }}>
+            <Text style={{ fontSize: 15, color: profile.text }}>{t("运行引擎", "Engine")}</Text>
+            <Text style={{ fontSize: 13, color: profile.muted }}>{engineSummary(p.current.settings)}</Text>
+          </Button>
+        </View>
       }>
-        <Scroll style={{ flex: 1 }}>
-          <RoutinesSection client={Jelli} viewport={viewport()} snapshot={state} refresh={refresh} />
+        <AgentLibrary client={Jelli} state={indexed() ?? p.current} query={query()} onQuery={value => query.set(value)} />
+      </If>}>
+        <Scroll testID="profile-activity" style={{ flex: 1 }} contentStyle={{ gap: 20, paddingBottom: 12 }}>
+          <ActivityGroup done={false} />
+          <View style={{ gap: 5 }}>
+            <Text style={{ fontSize: 14, fontWeight: "500", color: profile.muted, paddingHorizontal: 4 }}>{t("定时任务", "Schedules")}</Text>
+            <RoutinesSection client={Jelli} viewport={viewport()} snapshot={state} refresh={refresh} />
+          </View>
+          <ActivityGroup done />
         </Scroll>
       </If>
     </View>;
@@ -1623,11 +1689,11 @@ function App(Jelli: typeof native = native) {
     </If>
     <If when={panel() === "profile" ? state() : null}>{current =>
       <View testID="task-panel" style={{ width: layout().right, ...(layout().fullProfile ? { position: "absolute", top: 0, right: 0, bottom: 0 } : {}),
-        borderLeftWidth: 1, borderColor: profile.line, backgroundColor: dark() ? profile.background : "#fbfbfb" }}>
-        <View style={{ alignItems: "center", paddingTop: 24, paddingHorizontal: 24, paddingBottom: 16 }}>
+        borderLeftWidth: 1, borderColor: profile.line, backgroundColor: dark() ? c.paper : "#ffffff" }}>
+        <View style={{ alignItems: "center", paddingTop: 38, paddingHorizontal: 20, paddingBottom: 22 }}>
           <View style={{ position: "absolute", top: 14, right: 14 }}><Action target="profile" label={t("关闭助手面板", "Close agent panel")} icon="×" shortcut="close" onPress={closePanel} /></View>
-          <Avatar photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} size={60} state={avatarActivity()} pauseIdle={pauseIdleAvatar()} />
-          <Text style={{ fontSize: 21, fontWeight: "600", color: profile.text, numberOfLines: 1, maxWidth: "100%", marginTop: 4 }}>{current().settings.name}</Text>
+          <Avatar photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} size={76} state={avatarActivity()} pauseIdle={pauseIdleAvatar()} />
+          <Text style={{ fontSize: 26, fontWeight: "600", color: profile.text, numberOfLines: 1, maxWidth: "100%", marginTop: 4 }}>{current().settings.name}</Text>
           <If when={current().setup === "ready"} else={<Action label={t("选择新连接", "Change connection")} onPress={() => { closePanel(); migrating.set(true); }} />}>
             <EngineSummary value={current().settings} open={() => ui.press("engine", () => engineOpen.set(true))} />
           </If>
