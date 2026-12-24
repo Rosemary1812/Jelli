@@ -11,7 +11,7 @@ import { ApprovalQueue, type Decision } from "./ApprovalCard";
 import { permissionChoices } from "./permissions";
 import { t, localizeError } from "./i18n";
 import { Channel } from "./Channel";
-import { scheduleSearch } from "./search-refresh";
+import { fileStillMatches, scheduleSearch, searchLimit, searchPage } from "./search-refresh";
 import { createNavigation } from "./navigation";
 import { createWindowRefresh } from "./window-refresh";
 import { createThreadHistory, useThreadList } from "./thread-history";
@@ -715,14 +715,13 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   const searchGroups = () => [
     ["agent", "Agent"], ["message", t("历史消息", "Messages")], ["task", t("事项", "Tasks")], ["file", t("文件", "Files")],
   ] as const;
-  const hits = signal<Hit[]>([]), searchError = signal(""), loadingSearch = signal(false);
+  const searchResults = signal<{ hits: Hit[]; capped: boolean }>({ hits: [], capped: false }), searchError = signal(""), loadingSearch = signal(false);
   // Opening or clearing search uses the roster without a desktop round trip.
-  const results = computed<Hit[]>(() => searchQuery().trim() ? hits() :
+  const results = computed<Hit[]>(() => searchQuery().trim() ? searchResults().hits :
     roster().map(a => ({ kind: "agent", agentId: a.id, id: a.id, title: a.name, context: a.name })));
   const selectedHit = signal(""), highlightedMessage = signal("");
   const hitKey = (h: Hit) => JSON.stringify([h.kind, h.agentId, h.id]);
   const searchRowHeight = 46, searchHeadingHeight = 30;
-  const searchCapped = computed(() => ["message", "file", "task"].some(kind => results().filter(hit => hit.kind === kind).length >= 100));
   const searchListHeight = computed(() =>
     Math.max(0, Math.min(350, viewport().height - searchFrame().top - 78, viewport().height * 0.62)));
   const hitIndex = () => Math.max(0, results().findIndex(h => hitKey(h) === selectedHit()));
@@ -731,7 +730,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   let lastQuery: string | undefined;
   function prepareSearch(query: string) {
     if (searchOpen() && query === searchQuery()) return;
-    if (lastQuery !== query) { hits.set([]); selectedHit.set(""); searchNavigation++; }
+    if (lastQuery !== query) { searchResults.set({ hits: [], capped: false }); selectedHit.set(""); searchNavigation++; }
     lastQuery = query;
     loadingSearch.set(Boolean(query.trim())); searchError.set("");
     searchQuery.set(query);
@@ -742,12 +741,12 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     const query = searchQuery();
     if (!query.trim()) return;
     const search = scheduleSearch(
-      () => Jelli.workspaceSearch(query),
+      () => Jelli.workspaceSearch(query, searchLimit + 1),
       found => {
-        hits.set(searchGroups().flatMap(([kind]) => found.filter(h => h.kind === kind)));
+        searchResults.set(searchPage(found, searchGroups()));
         searchError.set(""); loadingSearch.set(false);
       },
-      error => { hits.set([]); searchError.set(String(error)); loadingSearch.set(false); },
+      error => { searchResults.set({ hits: [], capped: false }); searchError.set(String(error)); loadingSearch.set(false); },
     );
     refreshSearch = search.refresh;
     return () => { search.stop(); refreshSearch = undefined; };
@@ -810,9 +809,9 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     const current = () => mounted && ticket === searchNavigation && searchOpen() && query === searchQuery() && owner === agentId() && !sending();
     try {
       if (hit.kind === "file") {
-        const latest = await Jelli.workspaceSearch(query);
+        const present = await fileStillMatches(hit, limit => Jelli.workspaceSearch(query, limit));
         if (!current()) return;
-        if (!latest.some(h => hitKey(h) === hitKey(hit))) throw new Error(t("这份文件已移除", "This file was removed"));
+        if (!present) throw new Error(t("这份文件已移除", "This file was removed"));
         await Jelli.previewMedia(hit.id);
         return;
       }
@@ -1894,7 +1893,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
           <Text style={{ maxWidth: "30%", fontSize: 12, color: c.muted, numberOfLines: 1 }}>{item().kind === "agent" ? (hitIndex() === index() ? "↵" : "") : agentName(item().agentId)}</Text>
         </Button></View>}</List></If>
       <If when={searchError() || (!loadingSearch() && !results().length)}><Text style={{ padding: 24, textAlign: "center", fontSize: 14, color: c.muted }}>{localizeError(searchError()) || t("没有找到匹配的结果", "No results found")}</Text></If>
-      <View style={{ height: 24, alignItems: "center", justifyContent: "center" }}><If when={searchCapped()}>
+      <View style={{ height: 24, alignItems: "center", justifyContent: "center" }}><If when={searchResults().capped}>
         <Text style={{ fontSize: 11, color: c.muted }}>{t("每类最多显示 100 项，请细化关键词", "Up to 100 per type; refine your search")}</Text>
       </If></View>
       </View>

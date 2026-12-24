@@ -208,7 +208,9 @@ impl App {
             .map(model::chat_record)
             .collect();
         let local_count = rows.len() as u32;
-        let reuse_context = mode == "append";
+        // Older clients discard the entire context field when reuse_context is true.
+        let reuse_context = mode == "append"
+            && (args["supportsContextDelta"] == true || rows.iter().all(|m| m.reply_to.is_empty()));
         let context = if desktop && reuse_context {
             appended_quotes(member, start, &rows)
         } else if desktop {
@@ -387,10 +389,19 @@ mod performance_tests {
             });
             db.state.sequence += 1;
         }
-        let appended = app.read_snapshot(&aid, &json!({"desktop": true, "agentId": aid,
+        let mut request = json!({"desktop": true, "agentId": aid,
             "knownSequence": initial["snapshot"]["sequence"],
             "cursor": {"start": initial["start"], "end": initial["end"], "epoch": initial["epoch"]}
-        })).unwrap();
+        });
+        let legacy = app.read_snapshot(&aid, &request).unwrap();
+        assert_eq!(legacy["mode"], "append");
+        assert_eq!(legacy["reuse_context"], false);
+        assert_eq!(legacy["context"].as_array().unwrap().len(), 2);
+        assert_eq!(legacy["context"][0]["text"], "message 0");
+        assert_eq!(legacy["context"][1]["id"], "message-10");
+
+        request["supportsContextDelta"] = json!(true);
+        let appended = app.read_snapshot(&aid, &request).unwrap();
         assert_eq!(appended["mode"], "append");
         assert_eq!(appended["reuse_context"], true);
         assert_eq!(appended["context"].as_array().unwrap().len(), 1);
