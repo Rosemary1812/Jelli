@@ -312,7 +312,11 @@ impl App {
                 self.wake_pending();
                 self.db.lock().unwrap().state.channel_read()
             }
-            "workspace_search" => Ok(json!(self.db.lock().unwrap().state.search(&text(args, "query")))),
+            "workspace_search" => {
+                let state = self.db.lock().unwrap().state.clone();
+                let limit = args["limit"].as_u64().map(|n| n.clamp(1, 500) as usize);
+                Ok(json!(state.search_limited(&text(args, "query"), limit.unwrap_or(usize::MAX))))
+            },
             "setup_receipt" => {
                 let key = format!("false:{aid}:{}", required(args, "request_id")?);
                 let db = self.db.lock().unwrap();
