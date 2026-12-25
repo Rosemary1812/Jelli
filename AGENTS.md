@@ -15,10 +15,12 @@ Avoid unnecessary secondary labels and descriptions, let the layout do the expla
 | 改动类型 | 验收方式 |
 | --- | --- |
 | 布局、样式、文案、动效或已有状态的交互 | 用测试壳子。改前、改后各跑一次 `./scripts/dev shots <相关场景>`，保存同一状态的亮暗截图；操作一次改动的控件。 |
-| 新增或改变界面状态 | 在同一个 PR 更新 `app/simulation.ts` 的示例数据、`app/scene-descriptions.json` 的说明和 `app/Shots.test.tsx` 的场景断言，再用壳子验收。 |
-| 持久化、重开恢复、真实内核、后台或原生模块 | 用下节的真客户端和真后台；示例数据不能验证这些行为。 |
+| 新增或改变界面状态 | 在同一个 PR 更新 `app/scene-descriptions.json`、`scripts/harness_scenes.py` 的真实场景和 `scripts/harness_live.py` 的窗口断言。保留前端预览时同步 `app/simulation.ts` 和 `app/Shots.test.tsx`。 |
+| 跨进程、原生模块和持久化 | 优先在隔离测试壳核对实际后台结果，重开时显式复用同一个测试目录。真实引擎、发布包与升级另用下节流程。 |
 
-`./scripts/dev harness --list` 列出场景。比如 `./scripts/dev harness 三个审批` 打开独立的模拟数据窗口，点“允许一次”应看到第二项（2 / 3）。这些命令不需要 `JELLI_HOME`、后台或内核。`shots` 不加场景名时运行全部场景；在 macOS 上用离屏原生窗口将图片写到 `.local/harness-shots/`。再次运行会覆盖同名图片，改动前先另存。`shots --headless` 或非 macOS 环境只验证界面，不生成视觉证据。若报空白图，不要交付旧截图。
+`./scripts/dev harness --list` 列出场景。`./scripts/dev harness 三个审批` 运行正式客户端和独立 Rust 后台，点“允许一次”应看到第二项（2 / 3）。示例引擎不执行审批里的命令。每次启动生成新工作区，退出后清理。多个工作树通过 Git 公共目录复用匹配的 Rust 构建，见 [构建说明](docs/build.md#desktop-harness)。
+
+`./scripts/dev shots` 在 macOS 离屏验证全部场景，将图片写到 `.local/harness-shots/`，覆盖同名图片。改动前先另存，失败时不要交付旧图。`shots --headless` 只验证、不存图。仅需内存示例时显式加 `--preview`，不能据此认定正式客户端已通过。
 
 ## 打开客户端还是重新编译
 
