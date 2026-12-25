@@ -2,7 +2,7 @@ import { createWelcome } from "./welcome";
 import { WelcomeHint, welcomeHintWidth } from "./WelcomeHint";
 import { createInteraction, type InteractionTarget } from "./interaction";
 import { ActionTip, bindings, Keycaps, keys } from "./Shortcuts";
-import { editEnd, insertSkill, matchingSkills, skillQuery, type AgentSkill } from "./slash-commands";
+import { editEnd, matchingSkills, skillQuery, type AgentSkill } from "./slash-commands";
 import { createSidePanels } from "./SidePanels";
 import { AgentConfirmation, AgentMenu, AgentActions, type AgentChange } from "./AgentMenu";
 import { manualUnread, sidebarAgents, restorePins, restoreReadState, rosterMarker, createReadTracker, type ReadState } from "./roster-read";
@@ -26,7 +26,8 @@ import { createMessageMotion } from "./MessageMotion";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
 import { Storage, Canvas, Path2D, batch, cleanup, openUrl, createAnimatedValue, Easing, lifecycle, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle, type JSX } from "nsh";
-import { Button, Dialog, Input, Popover, Scrollbar, Tooltip } from "nsh/base";
+import { pickedRanges, pickSkill, restoredDoc, skillEditor, skillText, textOffset, type Picked } from "./skill-editor";
+import { Button, Dialog, Input, Popover, RichEditor, RichEditorPlugin, type RichEditorSession, Scrollbar, Tooltip } from "nsh/base";
 import { Application, currentWindow, Tray } from "nsh/desktop";
 import type { JelliModule } from "jelli/native";
 import { parseFiles } from "./media-data";
@@ -154,17 +155,17 @@ const canStopTask = (status: string) => ["queued", "starting", "running", "appro
 // Keep existing plain-text drafts readable. Imported files stay out of the
 // editable input, even when a caption is typed after pasting an image.
 const draftPrefix = "\u0000attachments:";
-function unpackDraft(raw: string) {
+function unpackDraft(raw: string): { text: string; files: string; picks?: Picked[] } {
   if (raw.startsWith(draftPrefix)) {
     try {
-      const { text, files } = JSON.parse(raw.slice(draftPrefix.length));
-      if (typeof text === "string" && typeof files === "string") return { text, files };
+      const { text, files, picks } = JSON.parse(raw.slice(draftPrefix.length));
+      if (typeof text === "string" && typeof files === "string") return { text, files, picks: Array.isArray(picks) ? picks : undefined };
     } catch {}
   }
   return { text: raw, files: "" };
 }
-function packDraft(text: string, files: string) {
-  return files ? draftPrefix + JSON.stringify({ text, files }) : text;
+function packDraft(text: string, files: string, picks?: Picked[]) {
+  return files || picks?.length ? draftPrefix + JSON.stringify({ text, files, picks: picks?.length ? picks : undefined }) : text;
 }
 
 function EngineSummary(p: { value: Settings; open: () => void }) {
@@ -235,7 +236,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   // agent still shows its progress in a visible, inactive window.
   const pauseIdleAvatar = computed(() => lifecycle() !== "active");
   const avatarActivity = computed(() => avatarState(state(), sending(), Boolean(connectionError())));
-  let list: ListRef | undefined, replyList: ScrollRef | ListRef | undefined, mainInput: InputRef | undefined, replyInput: InputRef | undefined;
+  let list: ListRef | undefined, replyList: ScrollRef | ListRef | undefined, mainInput: Pick<InputRef, "focus" | "blur"> | undefined, replyInput: Pick<InputRef, "focus" | "blur"> | undefined;
   const arrivals = createMessageArrivals();
   const startupError = signal("");
   let mounted = true, started = false, starting = false;
@@ -1040,8 +1041,8 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     threadOffset.set(0);
     panel.set("closed"); replyDraft.set(Jelli.draft(root.id)); reply.set(root);
   }
-  function edit(text: string, inReply = false, files = unpackDraft(inReply ? replyDraft() : draft()).files) {
-    const value = packDraft(text, files);
+  function edit(text: string, inReply = false, files = unpackDraft(inReply ? replyDraft() : draft()).files, picks?: Picked[]) {
+    const value = packDraft(text, files, picks);
     const key = inReply ? reply()?.id : agentId();
     if (!key) return;
     if (inReply) replyDraft.set(value); else draft.set(value);
@@ -1096,7 +1097,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       const current = unpackDraft(Jelli.draft(key));
       const all = [current.files, files].filter(Boolean).join("\n");
       if (all.split("\n").length > 10) throw new Error("一条消息最多添加 10 个文件");
-      const value = packDraft(current.text, all);
+      const value = packDraft(current.text, all, current.picks);
       drafts.save(key, value);
       if (!inReply && key === agentId()) draft.set(value); else if (reply()?.id === key) replyDraft.set(value);
     } catch (e) {
@@ -1456,31 +1457,39 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     let skillScroll: ScrollRef | undefined;
     const skillCube = new Path2D("M7 1.3 12.2 4.1v5.8L7 12.7 1.8 9.9V4.1Z M1.8 4.1 7 7l5.2-2.9 M7 7v5.7");
     const selection = () => options()[cursor()] ?? options()[0];
+    const pickerKeys = new RichEditorPlugin("skillPicker").captureKeys(["ArrowUp", "ArrowDown", "Escape"], key => {
+      if (key === "Escape") { slashOwner.set(""); return; }
+      const count = options().length;
+      if (!count) return;
+      const index = (options().indexOf(selection()) + (key === "ArrowDown" ? 1 : -1) + count) % count;
+      cursor.set(index); skillScroll?.scrollTo({ y: Math.max(0, index - 2) * 32, animated: false });
+    });
+    effect(() => { pickerKeys.capturing = !composing() && (options().length > 0 || (Boolean(reply()) === Boolean(p.inReply) && skillsLoading())); });
+    const rich = signal<RichEditorSession | null>(null);
+    let richOwner = "", generation = 0;
+    const owner = () => p.inReply ? reply()?.id ?? "" : agentId();
+    effect(() => {
+      const editor = rich();
+      const saved = current(), key = owner();
+      if (editor && richOwner === key && skillText(editor.doc) === saved.text) return;
+      const doc = saved.picks?.length && restoredDoc(saved.text, saved.picks);
+      richOwner = key;
+      generation++;
+      rich.set(skillEditor(doc || saved.text, submit, c, pickerKeys));
+    });
     function choose(skill: AgentSkill) {
       if (!options().includes(skill)) return;
       slashOwner.set("");
-      const text = current().text, end = slashEnd();
-      const next = insertSkill(text, skill, end), input = p.inReply ? replyInput : mainInput;
-      edit(next, p.inReply);
-      input?.focus();
-      input?.setSelection(next.length - (text.length - end));
+      const editor = rich();
+      if (!editor || !pickSkill(editor, slashEnd(), skill)) return;
+      edit(skillText(editor.doc), p.inReply, current().files, pickedRanges(editor.doc));
+      editor.focus();
     }
     function submit() {
       if (composing() || skillsLoading()) return;
       const skill = selection();
       if (skill) choose(skill); else void send(p.inReply);
     }
-    effect(() => {
-      const count = options().length;
-      if (!count && !(Boolean(reply()) === Boolean(p.inReply) && skillsLoading())) return;
-      const move = (step: number) => {
-        if (!count) return;
-        const index = (options().indexOf(selection()) + step + count) % count;
-        cursor.set(index);
-        skillScroll?.scrollTo({ y: Math.max(0, index - 2) * 32, animated: false });
-      };
-      return keymap.bind({ up: () => move(-1), down: () => move(1), escape: () => slashOwner.set("") }, { when: "always", forFocus: true });
-    });
     const stopping = () => state()?.mainStatus === "stopping";
     return <View ref={ref => { composer = ref; }}
       onLayout={e => { if (!p.inReply) welcome.footer.set(e.bounds.size.height); }}
@@ -1536,32 +1545,27 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
           };
         }} onRemove={path => {
           const { text, files } = current();
-          edit(text, p.inReply, files.split("\n").filter(line => line !== "- `" + path + "`").join("\n"));
+          edit(text, p.inReply, files.split("\n").filter(line => line !== "- `" + path + "`").join("\n"), current().picks);
         }} />
         <View style={{ ...row, gap: 4, alignItems: "flex-end" }}>
           <Action target="attach" label={t("添加文件", "Attach files")} icon="＋" onPress={() => { void attach(Boolean(p.inReply), () => Jelli.attachFiles()); }} />
-          <Input ref={ref => { if (p.inReply) replyInput = ref; else mainInput = ref; }} autoFocus accessibilityLabel={p.inReply ? t("引用回复内容", "Thread reply") : t(`给${state()?.settings.name ?? ""}发消息`, `Message ${state()?.settings.name ?? ""}`)}
-            testID={p.inReply ? "reply-input" : "composer"} value={current().text} onChange={e => {
-              const end = editEnd(current().text, e.value);
-              edit(e.value, p.inReply); cursor.set(0); slashEnd.set(end);
-              slashOwner.set(skillQuery(e.value, end) !== undefined ? commandOwner(p.inReply) ?? "" : "");
-            }} onSelectionChange={e => {
-              if (slashOwner() === commandOwner(p.inReply) && (e.start !== slashEnd() || e.end !== e.start)) slashOwner.set("");
-            }} placeholder={p.inReply ? t("回复这条消息…", "Reply to this message…") : t("发消息…", "Message…")}
-            pasteBehavior="report" onPaste={({ text, files, uris }) => {
-              if (!files.length && !uris.length) {
-                if (text) (p.inReply ? replyInput : mainInput)?.insertText(text);
-                return;
-              }
-              void attach(Boolean(p.inReply), async () => {
-                if (files.length + uris.length > 10) throw new Error(t("一次最多添加 10 个文件", "Attach up to 10 files at a time"));
-                if (files.some(file => file.size > 20 * 1024 * 1024)) throw new Error(t("请粘贴不超过 20 MB 的图片", "Paste images up to 20 MB each"));
-                const images = await Promise.all(files.map(async file => new Uint8Array(await file.arrayBuffer())));
-                return Jelli.attachPastedFiles(uris, images);
-              });
-            }}
-            onCompositionChange={e => composing.set(e.composing)} multiline submitBehavior="submit" onSubmit={submit} onContentSizeChange={e => resize(e.size.height)}
-            style={{ flex: 1, height: Math.max(height(), appSettings.fontSize() + 6) + 10, paddingHorizontal: 4, paddingVertical: 5, fontSize: appSettings.fontSize(), lineHeight: appSettings.fontSize() + 6, color: c.text, placeholderColor: c.muted }} />
+          <Each of={rich() ? [rich()!] : []} key={() => generation}>{session => <RichEditor editor={session()} ref={ref => { if (p.inReply) replyInput = ref; else mainInput = ref; }} autoFocus testID={p.inReply ? "reply-input" : "composer"}
+              accessibilityLabel={p.inReply ? t("引用回复内容", "Thread reply") : t(`给${state()?.settings.name ?? ""}发消息`, `Message ${state()?.settings.name ?? ""}`)}
+              placeholder={p.inReply ? t("回复这条消息…", "Reply to this message…") : t("发消息…", "Message…")}
+              onSelectionChange={({ selection: caret }) => { const editor = session();
+                if (!caret.empty) editor.dispatch({ steps: [], meta: { "closeHistory$": true } });
+                if (slashOwner() && slashOwner() === commandOwner(p.inReply) && (!caret.empty || textOffset(editor.doc, caret.head) !== slashEnd())) slashOwner.set(""); }}
+              onChange={() => { const editor = session(); if (editor !== rich() || richOwner !== owner()) return;
+                const next = skillText(editor.doc), end = editEnd(current().text, next);
+                edit(next, p.inReply, current().files, pickedRanges(editor.doc)); cursor.set(0); slashEnd.set(end);
+                slashOwner.set(skillQuery(next, end) !== undefined ? commandOwner(p.inReply) ?? "" : ""); }}
+              onCompositionChange={e => composing.set(e.composing)} onContentSizeChange={e => resize(e.contentSize.height)}
+              pasteMaxSize={20 * 1024 * 1024} onPasteFiles={({ paste }) => { void attach(Boolean(p.inReply), async () => {
+                if (paste.tooLarge.length) throw new Error(t("请粘贴不超过 20 MB 的图片", "Paste images up to 20 MB each"));
+                if (paste.files.length + paste.uris.length > 10) throw new Error(t("一次最多添加 10 个文件", "Attach up to 10 files at a time"));
+                return Jelli.attachPastedFiles(paste.uris, paste.files.map(file => file.data)); }); }}
+              styles={{ content: { paddingHorizontal: 4, paddingVertical: 5 }, nodes: { paragraph: { fontSize: appSettings.fontSize(), lineHeight: appSettings.fontSize() + 6, color: c.text } } }}
+              style={{ flex: 1, height: Math.max(height(), appSettings.fontSize() + 6) + 10 }} />}</Each>
           <If when={state()?.setup === "ready"}>
             <Popover open={open()} onOpenChange={e => { if (e.open) slashOwner.set(""); menuFor.set(e.open ? agentId() : ""); }}
               placement="top" align="end" offset={8} margin={8}
