@@ -305,14 +305,13 @@ pub(super) fn receive(
         Ok(())
     })
     .map_err(|_| local_error())?;
-    if let Some((aid, mid)) = fx.stop {
-        if !controls
+    if let Some((aid, mid)) = fx.stop
+        && !controls
             .as_ref()
             .and_then(|map| map.get(&aid))
             .is_some_and(|tx| tx.send(runtime::Control::Stop(mid)).is_ok())
-        {
-            fx.answer = Some("回合已结束，请刷新进度".into());
-        }
+    {
+        fx.answer = Some("回合已结束，请刷新进度".into());
     }
     drop(controls);
     if fx.wake {

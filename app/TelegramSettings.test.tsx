@@ -41,11 +41,16 @@ for (const language of ["zh-CN", "en"]) {
   test(`Telegram · ${language}: pair, review topics, resume, revoke and clear input`, async () => {
     const zh = language === "zh-CN";
     const app = await open("./Harness.tsx", {
-      platform: "macos", width: zh ? 1000 : 560, height: zh ? 780 : 520, colorScheme: zh ? "light" : "dark",
+      platform: "macos", width: 1000, height: 780, colorScheme: zh ? "light" : "dark",
       localeSettings: { languages: [language] }, reducedMotion: true, storage: { "harness.scene": "Telegram" },
     });
     await app.waitFor("id:avatar");
-    if (!zh) await app.press("Agents");
+    if (!zh) {
+      // Windows uses the manifest size for the first frame.
+      await app.setViewport(560, 520);
+      await app.waitFor("Agents");
+      await app.press("Agents");
+    }
     await app.press(zh ? "设置" : "Settings");
     await app.press("id:settings-tab-telegram");
     await app.waitFor("id:telegram-token");
