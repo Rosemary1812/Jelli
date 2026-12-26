@@ -33,7 +33,8 @@ def main():
     parser.add_argument("--worker", default="codex")
     args = parser.parse_args()
     (ROOT / ".local").mkdir(exist_ok=True)
-    home = Path(tempfile.mkdtemp(prefix="workspace-check-", dir=ROOT / ".local"))
+    run = Path(tempfile.mkdtemp(prefix="workspace-check-", dir=ROOT / ".local"))
+    home = run / "data"
     env = {**os.environ, "JELLI_HOME": str(home), "JELLI_EXTENSION": str(ROOT / "extensions/coordinator.mjs")}
     def rpc(method, **fields):
         return json.loads(subprocess.check_output(
@@ -63,13 +64,13 @@ def main():
         until(lambda: (home / "endpoint.json").exists(), "daemon startup", 10)
         return process
     print(home, flush=True)
-    with (home / "daemon.log").open("a") as log:
+    with (run / "daemon.log").open("a") as log:
         proc = start()
         try:
             view = rpc("snapshot")
             agent = view["main_agent_id"]
             assert view["setup"] == "new" and view["settings"]["name"] == "" and len(view["agents"]) == 1
-            folder = home / "test-project"
+            folder = run / "test-project"
             folder.mkdir()
             connect_assistant(rpc, {**view["settings"], "agentId": agent, "kernel": args.primary, "workspace": str(folder)}, "小满")
             marker = uuid.uuid4().hex

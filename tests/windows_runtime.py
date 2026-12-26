@@ -55,7 +55,7 @@ def reject_unrelated_directory(root):
 
     before = permissions()
     env = dict(os.environ, JELLI_HOME=str(project))
-    for args in (['cli', '--workspace', project, '--json', 'status'], ['ensure'], []):
+    for args in (['cli', '--workspace', project, '--json', 'status'], ['ensure'], ['use-codex-login'], []):
         try:
             result = subprocess.run([daemon, *args], capture_output=True, timeout=10,
                                     env=dict(env, JELLI_HOME=str(root / 'unused')) if args[:1] == ['cli'] else env)
@@ -70,6 +70,7 @@ def reject_unrelated_directory(root):
 
 
 def smoke(home):
+    from engine_live import check_pi_profile, seed_pi_profile
     daemon = Path(os.getenv('TEST_DAEMON', DAEMON)).resolve()
     env = dict(os.environ, JELLI_HOME=str(home), JELLI_CODEX=str(daemon))
 
@@ -111,11 +112,13 @@ def smoke(home):
         result = rpc('present_files', files=[{'path': str(source)}], caption='完成')
         source.unlink()
         exit_daemon()
+        seed_pi_profile(daemon, home)
         # Exercise CLI's --workspace child on Windows, with an unrelated default home.
         status = json.loads(subprocess.check_output(
             [daemon, 'cli', '--workspace', home, '--json', 'status'],
             env=dict(env, JELLI_HOME=str(home / 'unused')), timeout=25))
         assert Path(status['workspace']) == home
+        check_pi_profile(daemon, home)
         assert not (home / 'unused').exists()
         assert rpc('snapshot')['main_agent_id'] == agent
         group = next(g for m in rpc('snapshot')['messages'] for g in m['content']
@@ -138,4 +141,4 @@ if __name__ == '__main__':
     with isolated_home() as root:
         reject_unrelated_directory(root)
         smoke(root / '水母 Windows')
-    print('PASS existing directory ACL preservation, concurrent startup, local discovery, Unicode attachments, CLI restart, token rotation and shutdown')
+    print('PASS existing directory ACL preservation, Pi profile migration, concurrent startup, local discovery, Unicode attachments, CLI restart, token rotation and shutdown')
