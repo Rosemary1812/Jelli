@@ -7,6 +7,8 @@ struct Fake {
     sent: Mutex<Vec<(String, Value)>>,
     next: AtomicI64,
     image: Mutex<Vec<u8>>,
+    configured: std::sync::atomic::AtomicBool,
+    fail_once: Mutex<Option<ApiError>>,
 }
 impl Fake {
     fn drain(&self) -> Vec<(String, Value)> {
@@ -15,13 +17,24 @@ impl Fake {
 }
 impl Bot for Fake {
     fn call(&self, method: &str, args: Value) -> Result<Value, ApiError> {
+        if let Some(error) = self.fail_once.lock().unwrap().take() {
+            return Err(error);
+        }
         self.sent.lock().unwrap().push((method.into(), args));
         Ok(match method {
             "createForumTopic" => {
                 json!({"message_thread_id":10+self.next.fetch_add(1,Ordering::SeqCst)})
             }
             "getFile" => json!({"file_path":"photos/test.png"}),
-            "getMe" => json!({"id":95,"username":"test_bot"}),
+            "getMe" => {
+                let configured = self.configured.load(Ordering::SeqCst);
+                json!({"id":95,"username":"test_bot","has_topics_enabled":configured,
+                       "allows_users_to_create_topics":false,"has_topic_sidebar":configured})
+            }
+            "setMySettings" => {
+                self.configured.store(true, Ordering::SeqCst);
+                json!(true)
+            }
             "getWebhookInfo" => json!({"url":""}),
             _ => json!(true),
         })
@@ -491,4 +504,215 @@ fn captioned_image_and_archived_output_roundtrip() {
     let app = open(&dir);
     let events = flush(&app, &bot);
     assert_eq!(events.iter().filter(|(m, _)| m == "sendPhoto").count(), 1);
+}
+
+#[test]
+fn retrying_the_same_input_retires_the_previous_stop_button() {
+    let (_dir, app, bot, main) = fixture();
+    pair(&app, &bot);
+    let (tx, rx) = mpsc::channel();
+    app.controls.lock().unwrap().insert(main.clone(), tx);
+    receive(&app, &bot, msg(6, 0, "first"));
+    let mid = app
+        .edit(|w| {
+            let a = w.member_mut(&main)?;
+            let mid = a.queue[0].id.clone();
+            a.delivery(&mid, "sending");
+            Ok(mid)
+        })
+        .unwrap();
+    let expired = stop_button(&flush(&app, &bot), "停止本轮");
+    app.edit(|w| {
+        let q = w.members[&main].queue[0].clone();
+        w.finish(&main, &q, "", "not_sent", "offline");
+        Ok(())
+    })
+    .unwrap();
+    app.edit(|w| w.resume_message(&main, &mid)).unwrap();
+    app.edit(|w| {
+        w.member_mut(&main)?.delivery(&mid, "sending");
+        Ok(())
+    })
+    .unwrap();
+    let active = stop_button(&flush(&app, &bot), "停止本轮");
+    receive(&app, &bot, callback(7, 0, &expired));
+    assert!(rx.try_recv().is_err());
+    receive(&app, &bot, callback(8, 0, &active));
+    assert!(matches!(rx.try_recv(), Ok(runtime::Control::Stop(m)) if m == mid));
+}
+
+#[test]
+fn revocation_separates_pending_desktop_and_phone_guidance_in_both_orders() {
+    for desktop_first in [true, false] {
+        let (_dir, app, bot, main) = fixture();
+        pair(&app, &bot);
+        app.edit(|w| {
+            let a = w.member_mut(&main)?;
+            a.enqueue(
+                "A".into(),
+                "a".into(),
+                "a".into(),
+                "user",
+                String::new(),
+                None,
+            );
+            a.delivery("A", "sending");
+            a.status = "running".into();
+            a.effective_permission = Some(model::Permission::Ask);
+            Ok(())
+        })
+        .unwrap();
+        let desktop = || {
+            app.edit(|w| {
+                w.chat(
+                    &main,
+                    "desktop".into(),
+                    "local".into(),
+                    String::new(),
+                    String::new(),
+                    model::SendMode::Steer,
+                )
+            })
+            .unwrap()
+        };
+        if desktop_first {
+            desktop()
+        }
+        receive(&app, &bot, msg(6, 0, "remote"));
+        if !desktop_first {
+            desktop()
+        }
+        app.edit(|w| {
+            let q = w.members[&main].queue[0].clone();
+            w.finish(&main, &q, "ok", "review", "");
+            Ok(())
+        })
+        .unwrap();
+        app.telegram_api("telegram_disconnect", &json!({})).unwrap();
+        let db = app.db.lock().unwrap();
+        let queue = &db.state.members[&main].queue;
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].id, "desktop");
+        assert!(queue[0].text.contains("local"));
+        assert!(!queue[0].text.contains("remote"));
+        assert!(queue[0].joined.is_empty());
+    }
+}
+
+#[test]
+fn reconfirmed_topic_accepts_fresh_buttons_but_never_delivers_previous_engine_output() {
+    let (_dir, app, bot, main) = fixture();
+    pair(&app, &bot);
+    let sid = app
+        .edit(|w| {
+            let a = w.member_mut(&main)?;
+            let prev = a.settings.clone();
+            let mut next = prev.clone();
+            next.kernel = "codex".into();
+            a.enqueue(
+                "old".into(),
+                "old input".into(),
+                "old input".into(),
+                "user",
+                String::new(),
+                None,
+            );
+            w.switch_engine(&main, &prev, next)?;
+            Ok(w.members[&main].session.clone())
+        })
+        .unwrap();
+    app.telegram_api("telegram_resume", &json!({"agentId":main, "sessionId":sid}))
+        .unwrap();
+    let welcome = flush(&app, &bot);
+    let progress = stop_button(&welcome, "查看进度");
+    let mut early = callback(6, 0, &progress);
+    // Telegram's message date is the button's creation time, not the click.
+    early["callback_query"]["message"]["date"] = json!(seconds() - 1);
+    receive(&app, &bot, early);
+    assert!(flush(&app, &bot).iter().any(|(k, _)| k == "sendMessage"));
+    app.edit(|w| {
+        let a = w.member_mut(&main)?;
+        a.delivery("old", "sending");
+        assert_ne!(a.running_engine().1, sid);
+        Ok(())
+    })
+    .unwrap();
+    app.edit(|w| {
+        let q = w.members[&main]
+            .queue
+            .iter()
+            .find(|q| q.id == "old")
+            .unwrap()
+            .clone();
+        w.finish(&main, &q, "old session result", "review", "");
+        Ok(())
+    })
+    .unwrap();
+    receive(
+        &app,
+        &bot,
+        callback(7, 0, &stop_button(&welcome, "最近对话")),
+    );
+    let events = flush(&app, &bot);
+    assert!(
+        !events.iter().any(|(_, v)| text(v, "text").contains("old ")),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn missing_topic_keeps_results_across_restart_and_does_not_block_other_agents() {
+    let (dir, app, bot, main) = fixture();
+    pair(&app, &bot);
+    let second = app
+        .edit(|w| {
+            let m = Member::new(w.members[&main].settings.clone());
+            let id = m.id.clone();
+            w.members.insert(id.clone(), m);
+            Ok(id)
+        })
+        .unwrap();
+    flush(&app, &bot);
+    let sid = app
+        .edit(|w| {
+            let b = w.telegram.as_mut().unwrap();
+            b.say(&second, "deliver later".into());
+            b.say(&main, "still works".into());
+            Ok(w.members[&second].session.clone())
+        })
+        .unwrap();
+    for code in [0, 429, 503, 400] {
+        *bot.fail_once.lock().unwrap() = Some(ApiError {
+            code,
+            retry_after: 3,
+            message: "Telegram 话题已关闭或不存在".into(),
+        });
+        assert_eq!(outbox::deliver(&app, "gen", &bot).unwrap_err().code, code);
+        let db = app.db.lock().unwrap();
+        let b = db.state.telegram.as_ref().unwrap();
+        assert_eq!(b.pending.len(), 2);
+        assert_eq!(b.topics[&second].paused, code == 400);
+    }
+    drop(app);
+    let app = open(&dir);
+    let delivered = flush(&app, &bot);
+    assert!(
+        delivered
+            .iter()
+            .any(|(_, v)| v["text"] == "still works" && v["message_thread_id"].is_null())
+    );
+    assert!(!delivered.iter().any(|(_, v)| v["text"] == "deliver later"));
+    app.telegram_api(
+        "telegram_resume",
+        &json!({"agentId":second,"sessionId":sid}),
+    )
+    .unwrap();
+    let events = flush(&app, &bot);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|(_, v)| v["text"] == "deliver later" && v["message_thread_id"] == 11)
+            .count(),
+        1
+    );
 }

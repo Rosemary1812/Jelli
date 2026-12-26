@@ -19,10 +19,43 @@ pub(super) enum Target {
         id: String,
         revision: u32,
         turn: String,
+        status: String,
     },
 }
 
 impl Bridge {
+    pub(super) fn retire_actions(&mut self, w: &Workspace) {
+        let now = seconds();
+        self.controls.retain(|c| {
+            c.expires > now
+                && match &c.target {
+                    Target::Turn(mid) => w.members.get(&c.aid).is_some_and(|a| {
+                        a.queue
+                            .iter()
+                            .any(|q| q.id == *mid && q.status == "sending")
+                    }),
+                    Target::Task {
+                        id,
+                        revision,
+                        turn,
+                        status,
+                    } => w.tasks.iter().any(|t| {
+                        t.id == *id
+                            && t.requester_id == c.aid
+                            && t.revision == *revision
+                            && t.turn == *turn
+                            && t.status == *status
+                    }),
+                    _ => true,
+                }
+        });
+    }
+
+    pub(crate) fn after_restart(&mut self) {
+        self.controls
+            .retain(|c| matches!(c.target, Target::Recent | Target::Status));
+    }
+
     pub(super) fn button(&mut self, aid: &str, label: &str, target: Target) -> Value {
         let key = Uuid::new_v4().simple().to_string();
         self.controls.retain(|c| c.expires > seconds());
@@ -64,6 +97,9 @@ pub(super) fn poll(app: App, generation: String, bot: Arc<dyn Bot>) {
             };
             b.next_offset()
         };
+        if app.telegram.live.lock().unwrap().stopped {
+            return;
+        }
         let result=bot.call("getUpdates",json!({"offset":offset,"limit":30,"timeout":15,"allowed_updates":["message","callback_query"]}))
             .and_then(|batch| {
                 for update in batch.as_array().ok_or_else(local_error)? {
@@ -78,10 +114,11 @@ pub(super) fn poll(app: App, generation: String, bot: Arc<dyn Bot>) {
                 app.report(&generation, false, "");
             }
             Err(e) => {
-                app.report(&generation, false, &e.message);
                 if matches!(e.code, 401 | 404) {
+                    app.stop_bridge(&generation, &e.message);
                     return;
                 }
+                app.report(&generation, false, &e.message);
                 let secs = backoff
                     .max(e.retry_after)
                     .max(if e.code == 409 { 30 } else { 1 });
@@ -139,6 +176,11 @@ impl<'a> Envelope<'a> {
             return None;
         }
         let (aid, t) = b.topic(self.thread)?;
+        // A callback carries the original *bot message* timestamp. The random
+        // key, current owner, topic, session and expiry are checked in action().
+        if self.callback.is_some() {
+            return Some(aid);
+        }
         let date = self.msg["date"].as_u64()?;
         if date < t.since
             || self.msg["reply_to_message"]["date"]
@@ -200,6 +242,12 @@ pub(super) fn receive(
         Ok(None)
     };
     let mut fx = Effects::default();
+    // Match schedule's controls -> workspace lock order. Keep the sender for
+    // this attempt pinned through commit, even if another turn reuses its id.
+    let controls = incoming
+        .as_ref()
+        .and_then(|e| e.callback)
+        .map(|_| app.controls.lock().unwrap());
     // Enqueue, record the consumed update and invalidate single-use actions in
     // one SQLite commit. A failed commit does not advance Telegram's offset.
     app.edit(|w| {
@@ -248,10 +296,15 @@ pub(super) fn receive(
     })
     .map_err(|_| local_error())?;
     if let Some((aid, mid)) = fx.stop {
-        if app.control(&aid, runtime::Control::Stop(mid)).is_err() {
+        if !controls
+            .as_ref()
+            .and_then(|map| map.get(&aid))
+            .is_some_and(|tx| tx.send(runtime::Control::Stop(mid)).is_ok())
+        {
             fx.answer = Some("回合已结束，请刷新进度".into());
         }
     }
+    drop(controls);
     if fx.wake {
         app.wake_pending()
     }
@@ -300,13 +353,19 @@ fn action(
             // Do not call main_stop: it intentionally clears queued desktop inputs.
             fx.stop = Some((aid.into(), mid));
         }
-        Target::Task { id, revision, turn } => {
+        Target::Task {
+            id,
+            revision,
+            turn,
+            status,
+        } => {
             b.controls.remove(index);
             if !w.tasks.iter().any(|t| {
                 t.id == id
                     && t.requester_id == aid
                     && t.revision == revision
                     && t.turn == turn
+                    && t.status == status
                     && matches!(&*t.status, "running" | "queued" | "waiting")
             }) {
                 return "任务已变化，请刷新进度";

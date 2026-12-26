@@ -54,7 +54,7 @@ fn public(m: &Message) -> bool {
 
 impl Bridge {
     fn queue(&mut self, aid: &str, body: Body) {
-        let Some(t) = self.topics.get(aid).filter(|t| !t.paused) else {
+        let Some(t) = self.topics.get(aid).filter(|t| !t.paused || t.retry) else {
             return;
         };
         self.pending.push_back(Delivery {
@@ -114,10 +114,12 @@ impl Bridge {
         self.message(aid, &label, vec![kb]);
     }
     pub(super) fn recent(&mut self, w: &Workspace, aid: &str) {
+        let history = &self.topics[aid].recent;
         let mut last: Vec<_> = w.members[aid]
             .chat_messages()
             .rev()
-            .filter(|m| public(m))
+            .filter(|m| public(m) && history.contains(&m.id))
+            .take(history.len())
             .filter_map(|m| {
                 let value = model::chat_text(m).trim();
                 let value = if value.is_empty() && !m.content.is_empty() {
@@ -139,7 +141,6 @@ impl Bridge {
                 }
                 Some(format!("{who} · {snippet}"))
             })
-            .take(6)
             .collect();
         last.reverse();
         let message = if last.is_empty() {
@@ -167,7 +168,11 @@ impl Bridge {
             "正在停止"
         } else if active.is_some() {
             "正在工作"
-        } else if a.queue.iter().any(|q| q.status == "queued") {
+        } else if a
+            .queue
+            .iter()
+            .any(|q| q.status == "queued" && a.engine_for(Some(q)).1 == a.session)
+        {
             "正在排队"
         } else if a.status == "error" {
             "执行异常，请在电脑上查看"
@@ -208,6 +213,7 @@ impl Bridge {
                     id: t.id.clone(),
                     revision: t.revision,
                     turn: t.turn.clone(),
+                    status: t.status.clone(),
                 },
             )]);
         }
@@ -235,8 +241,13 @@ impl Bridge {
                 if changed {
                     t.thread = main.then_some(0);
                 }
-                if changed || (t.session != a.session && !t.paused) {
+                if changed || t.session != a.session {
                     t.paused = true;
+                    t.retry = false;
+                    if t.session != a.session {
+                        t.recent.clear();
+                        t.session.clone_from(&a.session);
+                    }
                     self.invalidate(aid);
                 }
             } else {
@@ -248,6 +259,14 @@ impl Bridge {
                         thread: main.then_some(0),
                         since: seconds(),
                         paused: false,
+                        retry: false,
+                        recent: a
+                            .chat_messages()
+                            .rev()
+                            .filter(|m| public(m))
+                            .take(6)
+                            .map(|m| m.id.clone())
+                            .collect(),
                     },
                 );
                 self.welcome(aid);
@@ -272,6 +291,7 @@ pub(crate) fn record(before: &Workspace, after: &mut Workspace) {
         return;
     };
     if b.owner.is_some() {
+        b.retire_actions(after);
         b.reconcile(after);
         if before
             .telegram
@@ -291,16 +311,24 @@ fn changes(b: &mut Bridge, before: &Workspace, w: &Workspace) {
         let subscribed = b
             .topics
             .get(aid)
-            .is_some_and(|t| !t.paused && t.session == a.session);
+            .is_some_and(|t| (!t.paused || t.retry) && t.session == a.session);
         let task = w.tasks.iter().find(|t| t.id == *aid);
         let target = if subscribed {
             Some(aid.as_str())
         } else {
             task.map(|t| t.requester_id.as_str())
         };
-        let Some(target) = target.filter(|t| b.topics.get(*t).is_some_and(|t| !t.paused)) else {
+        let Some(target) =
+            target.filter(|t| b.topics.get(*t).is_some_and(|t| !t.paused || t.retry))
+        else {
             continue;
         };
+        // finish() removes the running input. Its durable binding in the
+        // pre-commit snapshot is the authority, even after a default switch.
+        let executed = old.filter(|o| o.sending()).unwrap_or(a).running_engine().1;
+        if subscribed && executed != a.session {
+            continue;
+        }
         if a.approvals.iter().any(|p| {
             p.status == "pending"
                 && !old.is_some_and(|o| {
@@ -333,8 +361,18 @@ fn changes(b: &mut Bridge, before: &Workspace, w: &Workspace) {
             if prev.is_some_and(|p| p.status == m.status)
                 || exchange::private(m)
                 || !Member::in_chat(m)
+                || (subscribed
+                    && m.content
+                        .iter()
+                        .any(|g| !g.session.is_empty() && g.session != a.session))
             {
                 continue;
+            }
+            if subscribed && public(m) {
+                let recent = &mut b.topics.get_mut(aid).unwrap().recent;
+                recent.retain(|id| id != &m.id);
+                recent.push_front(m.id.clone());
+                recent.truncate(6);
             }
             if m.role == "user" && subscribed && m.related_task_id.is_empty() {
                 let status = match &*m.status {
@@ -379,7 +417,7 @@ fn changes(b: &mut Bridge, before: &Workspace, w: &Workspace) {
                 }
             }
             for group in &m.content {
-                if group.session != a.running_engine().1 || !delivered.insert(group.id.clone()) {
+                if group.session != executed || !delivered.insert(group.id.clone()) {
                     continue;
                 }
                 let Ok(data) = serde_json::from_str::<Value>(&group.data) else {
@@ -404,7 +442,10 @@ fn changes(b: &mut Bridge, before: &Workspace, w: &Workspace) {
         }
     }
     for (i, t) in w.tasks.iter().enumerate() {
-        if !b.topics.get(&t.requester_id).is_some_and(|t| !t.paused)
+        if !b
+            .topics
+            .get(&t.requester_id)
+            .is_some_and(|t| !t.paused || t.retry)
             || before
                 .tasks
                 .get(i)
@@ -433,13 +474,14 @@ enum Job {
 impl Bridge {
     fn job(&self, w: &Workspace) -> Option<(i64, Job)> {
         let user = self.owner?;
-        if let Some(p) = self.pending.front()
-            && let Some(t) = self.topics.get(&p.aid)
-            && !t.paused
-            && t.session == p.session
-            && let Some(thread) = t.thread
-        {
-            return Some((user, Job::Publish(p.clone(), thread)));
+        for p in &self.pending {
+            if let Some(t) = self.topics.get(&p.aid)
+                && !t.paused
+                && t.session == p.session
+                && let Some(thread) = t.thread
+            {
+                return Some((user, Job::Publish(p.clone(), thread)));
+            }
         }
         for (aid, t) in &self.topics {
             if t.paused || t.thread == Some(0) {
@@ -486,6 +528,7 @@ fn publish(bot: &dyn Bot, user: i64, job: &Job, root: &std::path::Path) -> Resul
 }
 
 pub(super) fn deliver(app: &App, generation: &str, bot: &dyn Bot) -> Result<bool, ApiError> {
+    let _transfer = app.telegram.delivery.lock().unwrap();
     let Some((user, job)) = ({
         let db = app.db.lock().unwrap();
         db.state
@@ -530,17 +573,39 @@ pub(super) fn deliver(app: &App, generation: &str, bot: &dyn Bot) -> Result<bool
                 });
                 if response.is_err() || thread.is_none() {
                     t.paused = true;
-                    b.invalidate(&aid);
+                    t.retry = true;
+                    if response.as_ref().is_err_and(ApiError::topic_missing) {
+                        t.thread = None;
+                    }
                 } else {
                     t.thread = thread;
                     t.name = name
                 }
             }
-            Job::Publish(p, _) => {
-                if b.pending.front().is_some_and(|v| v.key == p.key) {
-                    b.pending.pop_front();
-                    if response.is_err() && matches!(p.body, Body::Image(_)) {
-                        b.say(&p.aid, "结果图片发送失败，请在电脑上查看。".into())
+            Job::Publish(p, thread) => {
+                let Some(i) = b.pending.iter().position(|v| v.key == p.key) else {
+                    return Ok(());
+                };
+                match &response {
+                    Ok(_) => {
+                        b.pending.remove(i);
+                    }
+                    Err(e) if !e.topic_missing() && matches!(p.body, Body::Image(_)) => {
+                        b.pending[i].body = Body::Text {
+                            text: "结果图片发送失败，请在电脑上查看。".into(),
+                            keyboard: vec![],
+                        };
+                    }
+                    Err(e) => {
+                        // Retain the message for an explicit repair. Never
+                        // fall back to General when an independent topic dies.
+                        if let Some(t) = b.topics.get_mut(&p.aid) {
+                            t.paused = true;
+                            t.retry = true;
+                            if thread != 0 && e.topic_missing() {
+                                t.thread = None;
+                            }
+                        }
                     }
                 }
             }
@@ -558,6 +623,9 @@ pub(super) fn deliver(app: &App, generation: &str, bot: &dyn Bot) -> Result<bool
 pub(super) fn send(app: App, generation: String, bot: Arc<dyn Bot>) {
     let mut delay = 2;
     while app.active_bridge(&generation) {
+        if app.telegram.live.lock().unwrap().stopped {
+            return;
+        }
         match deliver(&app, &generation, bot.as_ref()) {
             Ok(true) => {
                 app.report(&generation, true, "");
@@ -572,10 +640,11 @@ pub(super) fn send(app: App, generation: String, bot: Arc<dyn Bot>) {
                     .unwrap();
             }
             Err(e) => {
-                app.report(&generation, true, &e.message);
                 if e.code == 401 {
+                    app.stop_bridge(&generation, &e.message);
                     return;
                 }
+                app.report(&generation, true, &e.message);
                 thread::sleep(Duration::from_secs(delay.max(e.retry_after).min(3600)));
                 delay = (delay * 2).min(60);
             }

@@ -11,6 +11,21 @@ test("the connection panel distinguishes network and token errors without disclo
   expect(connectionError(fake).includes("123:fake")).toBe(false);
 });
 
+test("bot setup and topic failures remain actionable after redaction", () => {
+  const messages = [
+    "Telegram 未确认机器人设置，请稍后重试",
+    "Telegram 话题或按钮设置未生效，请检查机器人设置后重试",
+    "Telegram 话题已关闭或不存在",
+    "无法启动 Telegram，请断开后重新连接",
+  ];
+  const fallback = connectionError("unknown");
+  for (const message of messages) {
+    const shown = connectionError(new Error(message + " private-request-details"));
+    expect(shown === fallback).toBe(false);
+    expect(shown.includes("private-request-details")).toBe(false);
+  }
+});
+
 test("a stale or unpaired topic cannot resume another session", async () => {
   const client = createSimulation("Telegram");
   await client.telegramConnect("demo");

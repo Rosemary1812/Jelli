@@ -73,6 +73,10 @@ struct Topic {
     thread: Option<i64>,
     since: u64,
     paused: bool,
+    // A failed delivery can be retried for this session. A changed identity
+    // must instead discard old deliveries and wait for desktop confirmation.
+    retry: bool,
+    recent: VecDeque<String>,
 }
 
 fn accessible(member: &Member) -> bool {
@@ -100,6 +104,7 @@ struct Live {
     expires: u64,
     inbound_error: String,
     outbound_error: String,
+    stopped: bool,
 }
 impl Live {
     fn issue(&mut self) {
@@ -111,6 +116,7 @@ impl Live {
 #[derive(Default)]
 pub(super) struct Service {
     setup: Mutex<()>,
+    delivery: Mutex<()>,
     live: Mutex<Live>,
 }
 
@@ -129,16 +135,22 @@ impl App {
             "pairing"
         });
         if b.generation == live.generation {
+            if live.stopped {
+                status["state"] = json!("error");
+            }
             status["error"] = json!(if !live.inbound_error.is_empty() {
                 &live.inbound_error
             } else {
                 &live.outbound_error
             });
-            if b.owner.is_none() && live.expires > seconds() {
+            if !live.stopped && b.owner.is_none() && live.expires > seconds() {
                 status["expires"] = json!(live.expires);
                 status["code"] = json!(live.code);
                 status["link"] = json!(format!("https://t.me/{}?start={}", b.username, live.code));
             }
+        }
+        if status["error"] == "" && b.topics.values().any(|t| t.retry) {
+            status["error"] = json!("Telegram 话题已关闭或不存在");
         }
         let mut topics: Vec<_> = b
             .topics
@@ -184,7 +196,15 @@ impl App {
                     let _ = secret::remove(&self.root);
                     return Err(e);
                 }
-                launch(self, b.generation, true, Arc::new(client))?;
+                if let Err(e) = launch(self, b.generation, true, Arc::new(client)) {
+                    self.edit(|w| {
+                        w.telegram = None;
+                        Ok(())
+                    })?;
+                    *self.telegram.live.lock().unwrap() = Live::default();
+                    secret::remove(&self.root)?;
+                    return Err(e);
+                }
             }
             "telegram_pair" => {
                 let db = self.db.lock().unwrap();
@@ -208,18 +228,27 @@ impl App {
                     if !topic.paused {
                         return Err("话题未暂停".into());
                     }
+                    let retry = topic.retry && topic.session == sid;
                     topic.paused = false;
+                    topic.retry = false;
                     topic.session = sid;
-                    topic.since = seconds() + 1;
+                    if !retry {
+                        topic.since = seconds() + 1;
+                    }
                     if main {
                         topic.thread = Some(0)
                     }
-                    b.invalidate(&aid);
+                    if !retry {
+                        b.invalidate(&aid);
+                    }
                     b.welcome(&aid);
                     Ok(())
                 })?;
             }
             "telegram_disconnect" => {
+                // Wait for any already-started transfer. After revocation
+                // returns no outstanding worker can start another upload.
+                let _transfer = self.telegram.delivery.lock().unwrap();
                 self.edit(|w| {
                     if let Some(b) = w.telegram.take() {
                         let prefix = format!("tg:{}:", b.generation);
@@ -240,7 +269,8 @@ impl App {
                                                 | "not_sent"
                                         )
                                 })
-                                .map(|q| q.id.clone())
+                                .flat_map(|q| std::iter::once(&q.id).chain(&q.joined))
+                                .cloned()
                                 .collect();
                             for mid in ids {
                                 a.queue.retain(|q| q.id != mid);
@@ -280,6 +310,13 @@ impl App {
             error.clone_into(field);
         }
     }
+    fn stop_bridge(&self, generation: &str, error: &str) {
+        let mut live = self.telegram.live.lock().unwrap();
+        if live.generation == generation {
+            live.stopped = true;
+            error.clone_into(&mut live.inbound_error);
+        }
+    }
 }
 
 fn configure(bot: &dyn Bot) -> Result<(i64, String), String> {
@@ -298,14 +335,33 @@ fn configure(bot: &dyn Bot) -> Result<(i64, String), String> {
     if info["url"] != "" {
         return Err("此机器人已配置 Webhook，请使用独立的机器人".into());
     }
-    if me["has_topics_enabled"] != true
-        || me["allows_users_to_create_topics"] == true
-        || me["has_topic_sidebar"] != true
+    // getMe omits callback_query_mode. Request "default" even for a bot with
+    // topics enabled: callbacks must carry their original message and chat.
+    let updated = bot
+        .call(
+            "setMySettings",
+            json!({
+                "has_topics_enabled": true,
+                "allows_users_to_create_topics": false,
+                "has_topic_sidebar": true,
+                "callback_query_mode": "default"
+            }),
+        )
+        .map_err(|e| e.message)?;
+    if updated != true {
+        return Err("Telegram 未确认机器人设置，请稍后重试".into());
+    }
+    let confirmed = bot.call("getMe", json!({})).map_err(|e| e.message)?;
+    if confirmed["id"] != id
+        || confirmed["username"] != name
+        || confirmed["has_topics_enabled"] != true
+        || confirmed["allows_users_to_create_topics"] != false
+        || confirmed["has_topic_sidebar"] != true
+        || confirmed
+            .get("callback_query_mode")
+            .is_some_and(|mode| mode != "default")
     {
-        let enabled=bot.call("setMySettings",json!({"has_topics_enabled":true,"allows_users_to_create_topics":false,"has_topic_sidebar":true}));
-        if !matches!(enabled, Ok(Value::Bool(true))) && me["has_topics_enabled"] != true {
-            return Err("请在 BotFather 开启私聊话题（Topics）后重新连接".into());
-        }
+        return Err("Telegram 话题或按钮设置未生效，请检查机器人设置后重试".into());
     }
     Ok((id, name))
 }
@@ -367,6 +423,7 @@ pub(super) fn restore(app: &App) {
             *app.telegram.live.lock().unwrap() = Live {
                 generation,
                 inbound_error: error,
+                stopped: true,
                 ..Default::default()
             };
         }

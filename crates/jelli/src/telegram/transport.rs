@@ -10,6 +10,13 @@ use std::{io::Read, time::Duration};
 
 const MIB: usize = 1024 * 1024;
 const FILE_TIMEOUT: Duration = Duration::from_secs(45);
+const TOPIC_UNAVAILABLE: &str = "Telegram 话题已关闭或不存在";
+
+impl ApiError {
+    pub(super) fn topic_missing(&self) -> bool {
+        self.code == 400 && self.message == TOPIC_UNAVAILABLE
+    }
+}
 
 pub(super) struct Client {
     http: reqwest::blocking::Client,
@@ -76,20 +83,52 @@ fn bounded(response: Response, limit: usize) -> Result<Vec<u8>, ApiError> {
     Ok(bytes)
 }
 
-fn retry_after(json: &Value) -> u64 {
-    json["parameters"]["retry_after"]
-        .as_u64()
-        .and_then(|s| u32::try_from(s).ok())
-        .unwrap_or(1)
-        .max(1) as u64
+fn api_failure(code: u16, json: &Value) -> ApiError {
+    let mut failure = error(code);
+    if code == 429 {
+        failure.retry_after = json["parameters"]["retry_after"]
+            .as_u64()
+            .and_then(|s| u32::try_from(s).ok())
+            .unwrap_or(1)
+            .max(1) as u64;
+    } else if code == 400 {
+        // Both Bot API text and TDLib status names occur in the wild. Never
+        // echo descriptions or mistake unrelated formatting errors for a lost topic.
+        let description = json["description"]
+            .as_str()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .replace('_', " ");
+        let reason = description
+            .trim()
+            .trim_start_matches("bad request: ")
+            .trim_end_matches('.');
+        if matches!(
+            reason.trim_start_matches("forum "),
+            "message thread not found"
+                | "message thread invalid"
+                | "message thread id invalid"
+                | "message thread closed"
+                | "message thread is closed"
+                | "topic not found"
+                | "topic invalid"
+                | "topic id invalid"
+                | "topic closed"
+                | "topic is closed"
+                | "topic deleted"
+        ) {
+            failure.message = TOPIC_UNAVAILABLE.into();
+        }
+    }
+    failure
 }
 
 fn checked(response: Response) -> Result<Response, ApiError> {
     if response.status().is_success() {
         return Ok(response);
     }
-    let mut failure = error(response.status().as_u16());
-    if failure.code == 429 {
+    let code = response.status().as_u16();
+    if matches!(code, 400 | 429) {
         let header = response
             .headers()
             .get(reqwest::header::RETRY_AFTER)
@@ -99,9 +138,13 @@ fn checked(response: Response) -> Result<Response, ApiError> {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        failure.retry_after = retry_after(&json).max(u64::from(header));
+        let mut failure = api_failure(code, &json);
+        if code == 429 {
+            failure.retry_after = failure.retry_after.max(u64::from(header));
+        }
+        return Err(failure);
     }
-    Err(failure)
+    Err(error(code))
 }
 
 fn decode(response: Response) -> Result<Value, ApiError> {
@@ -114,11 +157,7 @@ fn decode(response: Response) -> Result<Value, ApiError> {
         .as_u64()
         .filter(|n| (400..600).contains(n))
         .unwrap_or(0);
-    let mut failure = error(code as u16);
-    if code == 429 {
-        failure.retry_after = retry_after(&json);
-    }
-    Err(failure)
+    Err(api_failure(code as u16, &json))
 }
 
 impl Client {
@@ -149,6 +188,9 @@ impl Bot for Client {
         if method == "getUpdates" {
             let poll = data["timeout"].as_u64().unwrap_or_default().min(60);
             request = request.timeout(Duration::from_secs(poll + 10));
+        } else if matches!(method, "getMe" | "getWebhookInfo" | "setMySettings") {
+            // The desktop connect RPC includes four sequential requests.
+            request = request.timeout(Duration::from_secs(10));
         }
         decode(request.send().map_err(|_| error(0))?)
     }
@@ -331,6 +373,106 @@ mod tests {
         let (client, task) = mock(rate_limit);
         assert_eq!(client.download("photos/0.jpg").unwrap_err().retry_after, 11);
         task.join().unwrap();
+    }
+
+    #[test]
+    fn distinguishes_topic_loss_from_other_bad_requests() {
+        for (status, reason, missing) in [
+            (400, "Bad Request: message thread not found", true),
+            (200, "Bad Request: TOPIC_CLOSED", true),
+            (400, "MESSAGE_THREAD_INVALID", true),
+            (200, "TOPIC_DELETED", true),
+            (400, "Bad Request: message to reply not found", false),
+            (
+                200,
+                "Bad Request: can't parse entities: TOPIC_CLOSED",
+                false,
+            ),
+            (400, TOKEN, false),
+        ] {
+            let body = json!({"ok":false,"error_code":400,"description":reason});
+            let (client, task) =
+                mock(Reply::from_string(body.to_string()).with_status_code(status));
+            let error = client.call("sendMessage", json!({})).unwrap_err();
+            assert_eq!(error.code, 400);
+            assert_eq!(error.topic_missing(), missing);
+            assert!(!error.message.contains(reason));
+            task.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn setup_requires_message_callbacks_and_verified_topic_settings() {
+        let ready = json!({"id":9,"username":"test_bot","has_topics_enabled":true,
+            "allows_users_to_create_topics":false,"has_topic_sidebar":true});
+        let wrong = json!({"id":9,"username":"test_bot","has_topics_enabled":true,
+            "allows_users_to_create_topics":true,"has_topic_sidebar":false});
+        let configure = |before: Value, status: u16, after: Option<Value>| {
+            let server = Server::http("127.0.0.1:0").unwrap();
+            let client = Client {
+                http: builder().no_proxy().build().unwrap(),
+                origin: format!("http://{}", server.server_addr()),
+                token: TOKEN.into(),
+            };
+            let task = thread::spawn(move || {
+                let respond = |method: &str, code: u16, body: Value| {
+                    let mut request = server
+                        .recv_timeout(Duration::from_secs(5))
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(request.url(), format!("/bot{TOKEN}/{method}"));
+                    if method == "setMySettings" {
+                        let settings: Value = serde_json::from_reader(request.as_reader()).unwrap();
+                        assert_eq!(
+                            settings,
+                            json!({
+                                "has_topics_enabled":true,"allows_users_to_create_topics":false,
+                                "has_topic_sidebar":true,"callback_query_mode":"default"
+                            })
+                        );
+                    }
+                    request
+                        .respond(Reply::from_string(body.to_string()).with_status_code(code))
+                        .unwrap();
+                };
+                respond("getMe", 200, json!({"ok":true,"result":before}));
+                respond(
+                    "getWebhookInfo",
+                    200,
+                    json!({"ok":true,"result":{"url":""}}),
+                );
+                if status == 429 {
+                    respond(
+                        "setMySettings",
+                        429,
+                        json!({"ok":false,"description":TOKEN}),
+                    );
+                    return;
+                }
+                respond(
+                    "setMySettings",
+                    200,
+                    json!({"ok":true,"result":after.is_some()}),
+                );
+                if let Some(me) = after {
+                    respond("getMe", 200, json!({"ok":true,"result":me}));
+                }
+            });
+            let result = super::super::configure(&client);
+            task.join().unwrap();
+            result
+        };
+        let failure = configure(wrong.clone(), 429, None).unwrap_err();
+        assert_eq!(failure, error(429).message);
+        assert!(configure(ready.clone(), 200, None).is_err());
+        assert!(configure(wrong.clone(), 200, Some(wrong)).is_err());
+        let mut inline = ready.clone();
+        inline["callback_query_mode"] = json!("inline");
+        assert!(configure(ready.clone(), 200, Some(inline)).is_err());
+        assert_eq!(
+            configure(ready.clone(), 200, Some(ready)).unwrap(),
+            (9, "test_bot".into())
+        );
     }
 
     #[test]
