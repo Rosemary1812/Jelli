@@ -24,8 +24,11 @@ def acp(home):
         result = {}
         if method == "initialize":
             result = {"protocolVersion": 1, "agentCapabilities": {"loadSession": not (home / "unsafe").exists()}}
-        elif method in ("session/new", "session/load"):
-            result = {"sessionId": "fixture", "modes": {"currentModeId": "ask", "availableModes": [{"id": "ask", "name": "Ask"}]}}
+            if (home / "resume-only").exists():
+                result["agentCapabilities"] = {"sessionCapabilities": {"resume": {}}}
+        elif method in ("session/new", "session/load", "session/resume"):
+            actual = "wrong" if (home / "mismatch").exists() else "fixture"
+            result = {"sessionId": actual, "modes": {"currentModeId": "ask", "availableModes": [{"id": "ask", "name": "Ask"}]}}
             if (home / "models").exists():
                 result["models"] = {"currentModelId": "base", "availableModels": [{"modelId": "base"}, {"modelId": "other"}]}
                 runtime = bool(v["params"]["mcpServers"])
@@ -224,6 +227,33 @@ class Steering(unittest.TestCase):
             self.assertEqual(rpc("snapshot")["pi_session"], view["pi_session"])
             self.assertIn(["session/load", "fixture"], self.log())
             self.assertEqual(json.loads(path.read_text())["acp_model"], "base")
+
+    def test_acp_reconnect_checks_existing_session_without_a_prompt(self):
+        (self.home / "models").touch()
+        with running(self.home) as rpc:
+            cfg = custom(rpc("snapshot")["settings"])
+            cfg.update(acp_args=[str(Path(__file__).resolve()), "acp", str(self.home)])
+            connect_assistant(rpc, cfg, "Fixture")
+            rpc("chat", id="first", text="first")
+            until(lambda: rpc("snapshot")["main_status"] == "idle", "first reply", 8)
+            (self.home / "mismatch").touch()
+            rpc("chat", id="second", text="second")
+            until(lambda: rpc("snapshot")["main_status"] == "error", "mismatch", 8)
+            before = rpc("snapshot")
+            args = dict(session=before["pi_session"], fresh=False)
+            count = len(self.log())
+            with self.assertRaisesRegex(ValueError, "恢复的会话不匹配"):
+                rpc("recover_session", **args)
+            (self.home / "mismatch").unlink()
+            (self.home / "unsafe").touch()
+            with self.assertRaisesRegex(ValueError, "不支持恢复"):
+                rpc("recover_session", **args)
+            self.assertEqual(rpc("snapshot")["main_status"], "error")
+            (self.home / "resume-only").touch()
+            rpc("recover_session", **args)
+            self.assertEqual(self.log()[count:], [["session/load", "fixture"], ["session/resume", "fixture"]])
+            self.assertEqual(rpc("snapshot")["main_status"], "idle")
+            self.assertEqual(rpc("snapshot")["messages"], before["messages"])
 
     def test_acp_switch_and_restore_default(self):
         (self.home / "models").touch()

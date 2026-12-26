@@ -102,7 +102,7 @@ export function createSimulation(scene: string, names = { main: "小满", helper
   let sequence = 1, serial = 0, offline = false;
   const newId = () => "demo-" + (++serial);
   let session = scene === "会话恢复" ? "demo-locked" : "";
-  const problem = (id: string) => id === main && session === "demo-locked" ? "Session already has an active writer" : "";
+  const problem = (id: string) => id === main && session === "demo-locked" ? "thread demo-locked already has an active writer" : "";
   let channelEnabled = scene === "请示频道";
   const entries: ChannelMessage[] = channelEnabled ? [{
     id: "scope", role: "assistant", agent_id: helper, text: "需要汇总哪些站点的水温？",
