@@ -387,6 +387,8 @@ impl App {
                 data: json!({"files":files,"caption":input.caption}).to_string(),
                 ..Default::default()
             };
+            // Each file was flushed above. Windows cannot open a directory as a regular file.
+            #[cfg(unix)]
             File::open(&dir)
                 .and_then(|f| f.sync_all())
                 .map_err(|e| e.to_string())?;
