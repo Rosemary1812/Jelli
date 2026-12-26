@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SUITES = ("harness_cache", "harness_engine", "harness_scenes", "recovery", "local_setup", "connection", "model_catalog", "catalog_fallback", "discovery_shutdown", "cli", "acp", "permission_workspace")
+SUITES = ("harness_cache", "harness_engine", "harness_scenes", "recovery", "steering", "local_setup", "connection", "model_catalog", "catalog_fallback", "discovery_shutdown", "cli", "acp", "permission_workspace")
 
 
 def run(suite):

@@ -101,7 +101,7 @@ def selector(scene, state):
         "单个审批": "允许一次", "三个审批": "text:1 / 3", "超长命令": "text:/站点-48/",
         "审批断线": "id:reconnect", "会话": "text:/18.6/", "正在思考": "id:stop",
         "正在回复": "text:/已整理好/", "正在等待": "id:waiting-avatar", "文件": "水温汇总.pdf",
-        "交互页面": "id:ui-open-demo-page", "请示频道": "id:channel-entry", "会话恢复": "id:reconnect",
+        "交互页面": "id:ui-open-demo-page", "请示频道": "id:channel-entry", "会话恢复": "id:cancel-writer-wait",
         "跨会话审批": "id:corner-pending-" + state["main_agent_id"], "消息重试": "id:retry-question",
     }[scene]
 

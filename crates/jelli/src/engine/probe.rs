@@ -506,6 +506,7 @@ fn with_pi_retry<T>(s: &mut Value, deadline: Instant, mut read: impl FnMut(&Valu
 fn timeout(kernel: &str, action: &str) -> u64 {
     match kernel {
         "codex" => 25,
+        _ if action == "resume" => 25,
         "qoder" if matches!(action, "models" | "probe") => 28,
         // Pi may retry without a stale model and ACP initializes a session before listing.
         _ if action == "models" => 16,
@@ -540,9 +541,22 @@ pub fn run(action: &str) -> Result<()> {
             } else {
                 "thread/resume"
             };
-            let thread = peer.codex_open(method, opts)?;
+            let thread = peer.codex_open(method, opts, s["automatic"] != true)?;
             peer.release_codex(&thread);
             json!(thread)
+        }
+        "resume" => {
+            let kernel = field(&s, "kernel");
+            if acp::needs_fresh(kernel, &s["previous_permission"], field(&s, "permission")) {
+                return Err("权限已变化，无法恢复原会话，请选择新会话".into());
+            }
+            let mut peer = Peer::start(&command(kernel, &s)?, Some(deadline), |_| Ok(()))?;
+            let mut acp = acp::Acp::new(&mut peer, kernel);
+            let method = acp::resume_method(&acp.initialize()?)
+                .ok_or("此引擎不支持恢复原会话，请选择新会话")?;
+            // Loading history is sufficient. Never prompt or change the user's model here.
+            acp.open(method, json!([]), &required(&s, "resume_thread")?)?;
+            json!(true)
         }
         "probe" => {
             probe(&s, false, deadline)?;

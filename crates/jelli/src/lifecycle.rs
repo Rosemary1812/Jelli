@@ -4,6 +4,7 @@ use super::*;
 
 #[derive(Clone, Debug)]
 pub struct Recovery {
+    pub automatic: bool,
     pub fresh: bool,
     pub fork: Option<(String, String)>,
 }
@@ -86,7 +87,7 @@ pub fn changed(conn: &Connection, old: Option<&Member>, a: &Member) -> rusqlite:
     let new_session = old.is_none_or(|p| p.session != a.session);
     let (source, reason) = if let Some(r) = &a.recovery {
         (
-            "user",
+            if r.automatic { "adapter" } else { "user" },
             if r.fork.is_some() {
                 "writer_conflict"
             } else if r.fresh {

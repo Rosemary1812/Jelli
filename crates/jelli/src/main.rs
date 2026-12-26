@@ -1008,8 +1008,16 @@ impl App {
                     None => false,
                     Some(v) => v.as_bool().ok_or("无效的恢复方式")?,
                 };
+                // A delayed poll must never recover a different failure or start a new session.
+                let expected = args["expected_writer"].as_str().unwrap_or_default();
+                let automatic = !expected.is_empty();
                 if fork && fresh { return Err("不能同时创建分支和新会话".into()); }
                 let check = |a: &model::Member| {
+                    if automatic && (fresh || fork || a.settings.kernel != "codex"
+                        || a.error != expected || !expected.ends_with(" already has an active writer"))
+                    {
+                        return Err("会话占用状态已变化，请刷新后重试".into());
+                    }
                     if a.session != session || a.status != "error" || a.sending() || !a.owner_id.is_empty() {
                         return Err("会话状态已变化，请刷新后重试".to_string());
                     }
@@ -1022,7 +1030,7 @@ impl App {
                     check(a)?;
                     // A second click while the RPC is in flight must not mint
                     // another native fork before the first one is committed.
-                    let guard = if a.settings.kernel == "codex" && dir.is_dir() {
+                    let guard = if dir.is_dir() {
                         let file = OpenOptions::new().create(true).append(true)
                             .open(dir.join("recovery.lock")).map_err(|e| e.to_string())?;
                         file.try_lock_exclusive().map_err(|_| "会话正在恢复，请稍后重试")?;
@@ -1033,8 +1041,9 @@ impl App {
                 // Never hold the workspace lock during a provider handshake.
                 let forked = if fresh { None } else {
                     self.require_engine_enabled(&settings)?;
-                    connection::reconnect(&settings, &dir, &session, permission, &error, fork)
+                    connection::reconnect(&settings, &dir, &session, permission, &error, fork, automatic)
                         .inspect_err(|reason| {
+                            if automatic { return; }
                             let db = self.db.lock().unwrap();
                             if let Ok(a) = db.state.member(&aid) && a.session == session {
                                 let _ = lifecycle::failed_recovery(&db.conn, a, fork, reason);
@@ -1081,6 +1090,7 @@ impl App {
                         }
                     }
                     a.recovery = Some(crate::lifecycle::Recovery {
+                        automatic,
                         fork: forked.as_ref().map(|f| (f.source_thread.clone(), f.thread.clone())), fresh,
                     });
                     a.status = "idle".into();

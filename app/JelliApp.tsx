@@ -19,6 +19,7 @@ import { createDraftWriter } from "./draft-writer";
 import { createChannel } from "./channel-state";
 import { exchangeTimeline, groupExchanges, peerOf } from "./exchange-groups";
 import { Exchange, ExchangeLink, type ExchangeTarget } from "./Exchange";
+import { writerWait } from "./writer-wait";
 import { sessionProblem } from "./session-problem";
 import { reconnectId, sameNotice } from "./notice-identity";
 import { createMessageArrivals } from "./message-arrivals";
@@ -1060,7 +1061,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     if (!key || !value) return ui.record("blocked", "empty");
     if (importing().includes(key)) return ui.record("blocked", "loading");
     if (permissionPending()) return ui.record("blocked", windowRefresh.pending() ? "refresh" : "permission");
-    if (sending()) return ui.record("blocked", "sending");
+    if (sending() || recovering()) return ui.record("blocked", "sending");
     if (state()?.setup !== "ready") return ui.record("blocked", "setup");
     navigation++;
     const request = { id: Jelli.newId(), agent: agentId(), replyTo: inReply ? key : "" };
@@ -1114,9 +1115,11 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     }
   }
   const retrying = signal<{ agent: string; id: string } | null>(null);
-  const recovering = signal("");
+  const recoveryRequests = signal<string[]>([]);
   const failedProbe = signal<{ key: string; reason: string } | null>(null);
-  const recoveryKey = () => JSON.stringify([agentId(), state()?.piSession, state()?.error, state()?.mainStatus, state()?.messages.at(-1)?.id]);
+  const recoveryKey = () => JSON.stringify([agentId(), state()?.piSession, state()?.settings.kernel, state()?.error, state()?.mainStatus, state()?.messages.at(-1)?.id]);
+  // A previous assistant may still be finishing its handshake after navigation.
+  const recovering = () => recoveryRequests().includes(recoveryKey());
   const probeError = () => {
     const failure = failedProbe();
     return failure?.key === recoveryKey() ? failure.reason : "";
@@ -1128,18 +1131,42 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     return s.error || t("执行失败", "Execution failed");
   });
   const writerConflict = () => state()?.settings.kernel === "codex" && sessionProblem(sessionError()).kind === "writer";
-  async function recover(fresh: boolean, fork = false) {
+  const waitingKey = computed(() => writerConflict() && /^thread \S+ already has an active writer$/.test(sessionError())
+    ? recoveryKey() : "");
+  const pausedWait = signal(""), elapsed = signal(0);
+  const waitingForWriter = () => !!waitingKey() && pausedWait() !== waitingKey();
+  effect(() => {
+    const key = waitingKey();
+    pausedWait.set("");
+    elapsed.set(0);
+    if (!key) return;
+    const tick = writerWait(Date.now());
+    const timer = setInterval(() => {
+      if (!mounted || key !== waitingKey() || !waitingForWriter()) return;
+      const step = tick(Date.now(), recovering() || !!retrying() || sending() || !!connectionError());
+      elapsed.set(step.seconds);
+      if (step.probe) void recover(false, false, true);
+    }, 1000);
+    return () => clearInterval(timer);
+  });
+  async function recover(fresh: boolean, fork = false, automatic = false) {
     const s = state(), key = recoveryKey(), resolvedError = sessionError();
-    if (!s || !resolvedError || connectionError() || recovering() || sending() || ((fresh || fork) && !probeError())) return;
-    recovering.set(key);
+    if (!s || !resolvedError || connectionError() || recovering() || retrying() || sending() || ((fresh || fork) && !probeError())) return;
+    recoveryRequests.set([...recoveryRequests(), key]);
     try {
-      await Jelli.recoverSession(s.selectedAgentId, s.piSession, fresh, fork);
+      await Jelli.recoverSession(s.selectedAgentId, s.piSession, fresh, fork, automatic ? resolvedError : "");
+      if (!mounted || key !== recoveryKey()) return;
       failedProbe.set(null);
       if (sameNotice(notice(), resolvedError)) notice.set("");
       await refresh();
     } catch (e) {
+      if (!mounted || key !== recoveryKey()) return;
+      if (automatic && sameNotice(String(e), resolvedError)) return;
+      if (!sameNotice(String(e), resolvedError)) pausedWait.set(key);
       failedProbe.set({ key, reason: String(e) });
-    } finally { recovering.set(""); }
+    } finally {
+      recoveryRequests.set(recoveryRequests().filter(request => request !== key));
+    }
   }
   function RecoveryLayout(p: { label: string; detail: string; raw?: string; actions: JSX.Element; hideTooltip?: boolean }) {
     const narrow = () => Math.min(width(), chatColumn().width) < 560;
@@ -1157,23 +1184,40 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   function SessionRecovery() {
     const problem = () => sessionProblem(probeError() || sessionError(), state()?.settings);
     const invalidKey = () => problem().kind === "apiKey";
-    const pending = () => recovering() === recoveryKey();
+    const engineOnly = () => ["pi", "claude"].includes(state()?.settings.kernel ?? "");
+    const waitHint = () => t(
+      `等待 Codex 释放写入权（${elapsed()} 秒）。关闭其他窗口中的会话后将自动重连，未发出的消息请手动重试。`,
+      `Waiting for Codex (${elapsed()}s). Close the other chat to reconnect automatically. Retry unsent messages manually.`);
+    const detail = () => {
+      if (waitingForWriter()) return waitHint();
+      if (probeError() && writerConflict()) {
+        return problem().kind === "writer"
+          ? t("分支会保留原对话进度，未发送的消息需手动重发。", "A branch keeps your progress. Resend unsent messages manually.")
+          : problem().hint;
+      }
+      if (probeError() && !invalidKey())
+        return t("新会话保留聊天记录，未发送的消息需手动重发。", "A new session keeps your history. Resend unsent messages manually.");
+      if (engineOnly() && !invalidKey())
+        return problem().hint + t(" 重连仅检查引擎，发送时尝试恢复原会话。", " Reconnect checks the engine only. The next send tries to resume.");
+      return problem().hint;
+    };
     return <RecoveryLayout
       raw={probeError() || sessionError()} hideTooltip={invalidKey()}
       label={probeError() && problem().kind === "writer" ? t("原会话仍被占用", "Session is still in use") : problem().label}
-      detail={probeError() && writerConflict() ?
-        (problem().kind === "writer" ? t("分支会保留原对话进度，未发送的消息需手动重发。", "A branch keeps your progress. Resend unsent messages manually.") : problem().hint)
-        : probeError() && !invalidKey() ? t("新会话保留聊天记录，未发送的消息需手动重发。", "A new session keeps your history. Resend unsent messages manually.") : problem().hint}
+      detail={detail()}
       actions={<>
         <If when={invalidKey()}>
           <Action target="engine" id="switch-engine" label={t("切换引擎", "Switch engine")} onPress={() => engineOpen.set(true)} />
         </If>
         <If when={!invalidKey()}>
-          <Action target="reconnect" id={reconnectId("session", !!connectionError())} label={pending() ? t("正在连接…", "Connecting…") : t("重新连接", "Reconnect")} disabled={!!connectionError() || !!recovering() || sending()} onPress={() => { void recover(false); }} />
-          <If when={probeError() && writerConflict()}>
-            <Action target="reconnect" id="fork-session" primary label={t("在分支中继续", "Continue in a branch")} disabled={!!connectionError() || !!recovering() || sending()} onPress={() => { void recover(false, true); }} />
+          <If when={waitingForWriter()}>
+            <Action id="cancel-writer-wait" label={t("取消等待", "Stop waiting")} onPress={() => pausedWait.set(recoveryKey())} />
           </If>
-          <If when={probeError() && !writerConflict()}><Action target="reconnect" id="fresh-session" primary label={t("新建会话继续", "Continue in new session")} disabled={!!connectionError() || !!recovering() || sending()} onPress={() => { void recover(true); }} /></If>
+          <Action target="reconnect" id={reconnectId("session", !!connectionError())} label={recovering() ? t("正在连接…", "Connecting…") : waitingForWriter() ? t("立即重试", "Retry now") : t("重新连接", "Reconnect")} disabled={!!connectionError() || recovering() || !!retrying() || sending()} onPress={() => { void recover(false); }} />
+          <If when={probeError() && writerConflict()}>
+            <Action target="reconnect" id="fork-session" primary label={t("在分支中继续", "Continue in a branch")} disabled={!!connectionError() || recovering() || !!retrying() || sending()} onPress={() => { void recover(false, true); }} />
+          </If>
+          <If when={probeError() && !writerConflict()}><Action target="reconnect" id="fresh-session" primary label={t("新建会话继续", "Continue in new session")} disabled={!!connectionError() || recovering() || !!retrying() || sending()} onPress={() => { void recover(true); }} /></If>
         </If>
       </>} />;
   }
@@ -1231,7 +1275,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   }
   const canResend = (m: Message) => m.role === "user" && ["failed", "error", "interrupted"].includes(m.status)
     && !m.id.startsWith("ui-event-") && (Boolean(m.text) || m.content?.some(group => group.kind === "files"));
-  const retryDisabled = () => Boolean(retrying() || connectionError()) || permissionPending() || busy() || sending();
+  const retryDisabled = () => Boolean(retrying() || connectionError() || recovering()) || permissionPending() || busy() || sending();
   async function resendHistory(aid: string, message: Message) {
     const paths = (message.content ?? []).flatMap(group => parseFiles(group.data).map(file => file.path));
     const files = paths.map(path => "- `" + path + "`").join("\n");
@@ -1474,7 +1518,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     const current = computed(() => unpackDraft(p.inReply ? replyDraft() : draft()));
     const hasDraft = () => Boolean(current().text.trim() || current().files);
     const availability = computed(() => permissionPending() ? (windowRefresh.pending() ? "refresh" : "permission")
-      : sending() ? "sending" : importing().includes(p.inReply ? reply()?.id ?? "" : agentId()) ? "loading"
+      : sending() || recovering() ? "sending" : importing().includes(p.inReply ? reply()?.id ?? "" : agentId()) ? "loading"
       : hasDraft() ? "ready" : "empty");
     effect(() => ui.record(p.inReply ? "replyAvailability" : "availability", availability()));
     const options = () => Boolean(reply()) === Boolean(p.inReply) ? slashMatches() : [];

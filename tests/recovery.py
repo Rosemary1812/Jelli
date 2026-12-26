@@ -397,6 +397,33 @@ class ProtocolFaults(unittest.TestCase):
         self.assertIn("history", prompt)
         self.assertEqual(prompt.count("follow-up"), 1)
 
+    def test_writer_poll_is_scoped_single_attempt_and_never_resends(self):
+        before = self.blocked_thread()
+        args = dict(session=before["pi_session"], fresh=False, expected_writer=before["error"])
+        count = len(self.calls("thread/resume"))
+        for change in (dict(expected_writer="thread stale already has an active writer"),
+                       dict(fresh=True), dict(fork=True)):
+            with self.assertRaises(ValueError):
+                self.rpc("recover_session", **{**args, **change})
+        self.assertEqual(len(self.calls("thread/resume")), count)
+        with self.assertRaisesRegex(ValueError, "active writer"):
+            self.rpc("recover_session", **args)
+        self.assertEqual(len(self.calls("thread/resume")), count + 1)
+        self.assertEqual(self.rpc("snapshot")["main_status"], "error")
+        self.mode.write_text("complete")
+        self.rpc("recover_session", **args)
+        after = self.rpc("snapshot")
+        self.assertEqual(after["main_status"], "idle")
+        self.assertEqual(after["pi_session"], before["pi_session"])
+        self.assertEqual(after["messages"], before["messages"])
+        with self.assertRaises(ValueError):
+            self.rpc("recover_session", **args)
+        self.assertEqual(len(self.calls("turn/start")), 1)
+        events = [e["detail"] for e in self.rpc("events", session_id=args["session"])
+                  if e["kind"] == "session"]
+        self.assertFalse(any(e["action"] == "reconnect_failed" for e in events))
+        self.assertTrue(any(e["source"] == "adapter" and e["reason"] == "reconnect" for e in events))
+
     def test_reconnect_checks_original_thread_without_replay(self):
         before = self.blocked_thread()
         session = before["pi_session"]
