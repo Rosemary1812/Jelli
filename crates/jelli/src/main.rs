@@ -1236,11 +1236,15 @@ impl App {
                 }) {
                     return Err("还有待处理回合".into());
                 }
+                let (ready, shutdown) = mpsc::channel();
+                std::thread::Builder::new().spawn(move || {
+                    if shutdown.recv().is_ok() {
+                        std::thread::sleep(Duration::from_millis(250));
+                        std::process::exit(0)
+                    }
+                }).map_err(|e| format!("无法安排后台退出：{e}"))?;
                 engine::shutdown_peers();
-                std::thread::spawn(|| {
-                    std::thread::sleep(Duration::from_millis(250));
-                    std::process::exit(0)
-                });
+                let _ = ready.send(());
                 Ok(json!(true))
             }
             _ => Err("未知操作".into()),
@@ -1442,67 +1446,101 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ep.write_all(&serde_json::to_vec(&endpoint)?)?;
     fs::rename(tmp, root.join("endpoint.json"))?;
     let runner = app.clone();
-    std::thread::spawn(move || runtime::schedule(runner, jobs));
+    std::thread::Builder::new().spawn(move || runtime::schedule(runner, jobs))?;
+    routines::start(app.clone())?;
     app.wake_pending();
-    routines::start(app.clone());
-    for mut req in server.incoming_requests() {
-        let started = std::time::Instant::now();
-        let respond = move |req, result| respond_timed(req, result, started.elapsed());
-        let auth = req
-            .headers()
-            .iter()
-            .find(|h| h.field.equiv("Authorization"))
-            .and_then(|h| h.value.as_str().strip_prefix("Bearer "))
-            .unwrap_or("").to_owned();
-        let engine = app.tokens.lock().unwrap().get(&auth).cloned();
-        let body = if auth != endpoint.token && engine.is_none() {
-            Err("连接认证失败".into())
-        } else {
-            read_rpc(&mut req)
-        };
-        let request = match body {
-            Ok(v) => v,
-            Err(e) => {
-                respond(req, Err(e));
-                continue;
-            }
-        };
-        let method = text(&request, "method");
-        if let Some(aid) = &engine
-            && (if aid == channel::COORDINATOR {
-                method == "channel_commit" && request["args"]["actions"].as_array().is_some_and(|a|
-                    a.iter().any(|item| matches!(item["kind"].as_str(), Some("stop" | "start"))))
-            } else { matches!(method.as_str(), "agent_create" | "agent_delete" | "agent_update_profile" | "event_rule_create" | "event_rule_update" | "event_emit" | "task_start" | "task_continue" | "task_stop" | "task_review" | "memory_update" | "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel") })
-            && app.db.lock().unwrap().state.member(aid).ok().and_then(|a| a.effective_permission) != Some(model::Permission::Full)
-        {
-            let token = auth;
-            let aid = aid.clone();
-            let app = app.clone();
-            std::thread::spawn(move || {
-                let args = &request["args"];
-                let result = app.approve_workspace(&aid, &token, &method, args)
-                    .and_then(|approved_creation_mode| app.api(&method, args, Some(&aid), approved_creation_mode));
-                respond(req, result);
-            });
-        } else if method == "snapshot_wait" && engine.is_none() {
-            // Never block the incoming request loop while the desktop waits.
-            let app = app.clone();
-            std::thread::spawn(move || respond(req, app.wait_for_change(&request["args"])));
-        } else if matches!(method.as_str(),"routine_create"|"routine_set_enabled"|"routine_edit"|"routine_cancel"|"status") {
-            let app=app.clone();
-            std::thread::spawn(move || {
-                let result=app.api(&method,&request["args"],engine.as_deref(),None);
-                respond(req,result);
-            });
-        } else if matches!(method.as_str(), "create_assistant" | "diagnose_local_engine" | "engine_metadata" | "local_engines" | "connect_agent" | "engine_models" | "agent_skills" | "switch_engine" | "recover_session") && engine.is_none() {
-            // A CLI handshake can take seconds. Keep snapshots and active engines responsive.
-            let app = app.clone();
-            std::thread::spawn(move || respond(req, app.api(&method, &request["args"], None, None)));
-        } else {
-            respond(req, app.api(&method, &request["args"], engine.as_deref(), None));
-        }
+    for req in server.incoming_requests() {
+        handle_rpc(&app, &endpoint, req, spawn_rpc);
     }
     Ok(())
+}
+
+type RpcJob = Box<dyn FnOnce() + Send>;
+
+fn spawn_rpc(job: RpcJob) -> std::io::Result<()> {
+    std::thread::Builder::new().spawn(job).map(|_| ())
+}
+
+fn handle_rpc(
+    app: &App,
+    endpoint: &Endpoint,
+    mut req: tiny_http::Request,
+    spawn: impl FnOnce(RpcJob) -> std::io::Result<()>,
+) {
+    let started = std::time::Instant::now();
+    let respond = move |req, result| respond_timed(req, result, started.elapsed());
+    let auth = req
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("Authorization"))
+        .and_then(|h| h.value.as_str().strip_prefix("Bearer "))
+        .unwrap_or("").to_owned();
+    let engine = app.tokens.lock().unwrap().get(&auth).cloned();
+    let body = if auth != endpoint.token && engine.is_none() {
+        Err("连接认证失败".into())
+    } else {
+        read_rpc(&mut req)
+    };
+    let request = match body {
+        Ok(v) => v,
+        Err(e) => {
+            respond(req, Err(e));
+            return;
+        }
+    };
+    let method = text(&request, "method");
+    let approval = engine.as_deref().filter(|&aid| {
+        let sensitive = if aid == channel::COORDINATOR {
+            method == "channel_commit" && request["args"]["actions"].as_array().is_some_and(|a|
+                a.iter().any(|item| matches!(item["kind"].as_str(), Some("stop" | "start"))))
+        } else {
+            matches!(method.as_str(),
+                "agent_create" | "agent_delete" | "agent_update_profile" | "event_rule_create" |
+                "event_rule_update" | "event_emit" | "task_start" | "task_continue" | "task_stop" |
+                "task_review" | "memory_update" | "routine_create" | "routine_set_enabled" |
+                "routine_edit" | "routine_cancel")
+        };
+        sensitive && app.db.lock().unwrap().state.member(aid).ok()
+            .and_then(|a| a.effective_permission) != Some(model::Permission::Full)
+    }).map(str::to_owned);
+    let wait = method == "snapshot_wait" && engine.is_none();
+    let routine = matches!(method.as_str(), "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel" | "status");
+    let probe = engine.is_none() && matches!(method.as_str(),
+        "create_assistant" | "diagnose_local_engine" | "engine_metadata" | "local_engines" |
+        "connect_agent" | "engine_models" | "agent_skills" | "switch_engine" | "recover_session");
+    if approval.is_none() && !wait && !routine && !probe {
+        // Desktop snapshots, stops and approval decisions need no handler thread.
+        return respond(req, app.api(&method, &request["args"], engine.as_deref(), None));
+    }
+
+    // Retain the HTTP request until spawn succeeds. Dropping it in a rejected
+    // closure would send tiny_http's generic 500 instead of a usable RPC error.
+    let app = app.clone();
+    let (send, receive) = mpsc::channel();
+    let worker = spawn(Box::new(move || {
+        let Ok(req) = receive.recv() else { return };
+        let args = &request["args"];
+        let result = if let Some(aid) = &approval {
+            app.approve_workspace(aid, &auth, &method, args)
+                .and_then(|mode| app.api(&method, args, Some(aid), mode))
+        } else if wait {
+            app.wait_for_change(args)
+        } else {
+            app.api(&method, args, engine.as_deref(), None)
+        };
+        respond(req, result);
+    }));
+    let req = match worker {
+        Ok(()) => match send.send(req) {
+            Ok(()) => return,
+            Err(error) => error.0,
+        },
+        Err(error) => {
+            eprintln!("无法启动后台请求线程：{error}");
+            req
+        }
+    };
+    respond(req, Err("后台资源不足，请稍后重试".into()));
 }
 
 fn read_rpc(req: &mut tiny_http::Request) -> Result<Value, String> {

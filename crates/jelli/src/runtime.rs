@@ -836,6 +836,65 @@ mod retry_tests {
     }
 
     #[test]
+    fn rpc_pressure_preserves_snapshot_approval_and_stop() {
+        let (dir, mut state) = queued_tasks(1);
+        let (jobs, pressure) = reserve_turns::<()>(&mut state, None, || {
+            Err(std::io::ErrorKind::WouldBlock.into())
+        }).unwrap();
+        assert!(jobs.is_empty() && pressure.is_some());
+        let aid = state.main.clone();
+        state.member_mut(&aid).unwrap().approvals.push(Approval {
+            id: "confirm".into(), method: "confirm".into(), status: "pending".into(),
+            ..Default::default()
+        });
+        let conn = Connection::open_in_memory().unwrap();
+        storage::open(&conn, dir.path()).unwrap();
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let endpoint = Endpoint { address: server.server_addr().to_string(), token: id() };
+        let engine = Endpoint { address: endpoint.address.clone(), token: id() };
+        let app = App {
+            root: dir.path().into(), address: endpoint.address.clone(),
+            db: Arc::new(Mutex::new(Database { conn, state, trace: Default::default() })),
+            scheduler: mpsc::sync_channel(1).0, changes: Default::default(),
+            catalogs: Default::default(), installs: Default::default(), connections: Default::default(),
+            controls: Default::default(), tokens: Default::default(), workspace_approvals: Default::default(),
+        };
+        let (tx, controls) = mpsc::channel();
+        app.controls.lock().unwrap().insert(aid.clone(), tx);
+        app.tokens.lock().unwrap().insert(engine.token.clone(), aid);
+
+        // Use the desktop wire protocol and the same listener throughout. Refuse
+        // every handler allocation until the last request, including during stops.
+        let serve = std::thread::spawn({
+            let endpoint = endpoint.clone();
+            move || {
+                for i in 0..8 {
+                    let req = server.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+                    handle_rpc(&app, &endpoint, req, |job| {
+                        if i < 7 { Err(std::io::ErrorKind::WouldBlock.into()) } else { spawn_rpc(job) }
+                    });
+                }
+                assert!(app.workspace_approvals.lock().unwrap().is_empty());
+            }
+        });
+        let rpc = |target, method, args| call_with_timeout(target, method, args, Duration::from_secs(2));
+        for (target, method) in [(&endpoint, "snapshot_wait"), (&endpoint, "status"),
+                                 (&endpoint, "connect_agent"), (&engine, "task_start")] {
+            assert_eq!(rpc(target, method, json!({})).unwrap_err(), "后台资源不足，请稍后重试");
+        }
+        let view = rpc(&endpoint, "snapshot", json!({})).unwrap();
+        assert_eq!(view["queued_session_count"], 1);
+        assert_eq!(view["approvals"].as_array().unwrap().len(), 1);
+        rpc(&endpoint, "approval", json!({"id":"confirm","decision":"decline"})).unwrap();
+        rpc(&endpoint, "main_stop", json!({})).unwrap();
+        assert!(matches!(controls.try_recv(), Ok(Control::Approval(key, answer))
+            if key == "confirm" && answer == "decline"));
+        assert!(matches!(controls.try_recv(), Ok(Control::Stop(mid)) if mid == "m"));
+        assert!(rpc(&endpoint, "snapshot_wait", json!({"knownSequence":u64::MAX})).unwrap().is_number());
+        serve.join().unwrap();
+    }
+
+    #[test]
     fn failed_reservation_keeps_remaining_tasks_queued_and_recovers_once() {
         let (_dir, mut w) = queued_tasks(9);
         let mut attempts = 0;
