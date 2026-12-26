@@ -52,12 +52,16 @@ test("parallel tasks: approve while a sibling runs in the same directory", async
   expect(app.shows(composer + " >> 排队中")).toBe(false);
   await findTask(app, "shared");
   expect(app.shows("id:task-panel")).toBe(false);
-  // The shortcut must still work after a real user interaction, with the
-  // approval pending and the other worker active.
+  // Typing into the real RichEditor proves focus before the global shortcut;
+  // the search must not consume or replace the current draft.
+  await app.type("id:composer", "shortcut focus");
+  expect(app.value("id:composer")).toBe("shortcut focus");
   await app.keyboard.press("mod+k");
   await app.waitFor("id:agent-search-input");
   await app.keyboard.press("escape");
   await app.waitFor("id:agent-search", { state: "gone" });
+  expect(app.value("id:composer")).toBe("shortcut focus");
+  await app.clear("id:composer");
   await app.press("允许一次");
   await app.waitFor("允许一次", { state: "gone" });
   await app.waitFor(running("shared"));
