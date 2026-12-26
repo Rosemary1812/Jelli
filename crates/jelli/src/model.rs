@@ -607,6 +607,18 @@ impl Workspace {
         }
         items
     }
+    pub fn task_detail(&self, aid: &str, id: &str) -> Result<crate::TaskDetail, String> {
+        self.member(aid)?;
+        let task = self.tasks.iter().find(|t| t.id == id && self.visible_task(t, aid))
+            .ok_or("事项不存在或无权查看")?;
+        let executor = self.member(self.executor(task))?;
+        let messages = executor.messages.iter()
+            .filter(|m| (executor.id == task.id || m.related_task_id == task.id)
+                && Member::in_chat(m) && !crate::exchange::private(m))
+            .map(chat_record)
+            .collect();
+        Ok(crate::TaskDetail { task: task.clone(), messages })
+    }
     pub fn view(&self, aid: &str) -> Result<Snapshot, String> {
         let messages = self.member(aid)?.chat_messages().map(chat_record).collect();
         self.view_with_messages(aid, messages)
@@ -1863,6 +1875,33 @@ mod tests {
             "id",
         )
     }
+    #[test]
+    fn task_detail_is_read_only_scoped_to_the_visible_task_and_its_executor() {
+        let mut w = configured_workspace();
+        let requester = w.main.clone();
+        let worker = create(&mut w, &requester, "执行者", "pi");
+        let outsider = create(&mut w, &requester, "其他", "pi");
+        let first = assign(&mut w, &requester, &worker);
+        let second = assign(&mut w, &requester, &worker);
+        w.member_mut(&first).unwrap().messages.push(Message {
+            id: "first-result".into(), role: "assistant".into(), text: "第一项结果".into(),
+            ..Default::default()
+        });
+        w.member_mut(&second).unwrap().messages.push(Message {
+            id: "second-result".into(), role: "assistant".into(), text: "第二项结果".into(),
+            ..Default::default()
+        });
+        let before = serde_json::to_value(&w).unwrap();
+        let detail = w.task_detail(&requester, &first).unwrap();
+        assert_eq!(detail.task.id, first);
+        assert_eq!(detail.messages.iter().filter(|m| m.text == "第一项结果").count(), 1);
+        assert!(!detail.messages.iter().any(|m| m.text == "第二项结果"));
+        assert_eq!(w.task_detail(&worker, &first).unwrap().task.id, first);
+        assert!(w.task_detail(&outsider, &first).is_err());
+        assert!(w.task_detail(&requester, "missing").is_err());
+        assert_eq!(serde_json::to_value(&w).unwrap(), before);
+    }
+
     #[test]
     fn model_and_effort_are_turn_options_within_the_same_profile() {
         for kernel in ["codex", "pi", "claude", "custom", "qoder"] {

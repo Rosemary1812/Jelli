@@ -83,6 +83,11 @@ impl Jelli {
         .await
         .map_err(|e| e.to_string())?
     }
+    /// Read one visible task's own execution transcript without switching conversations.
+    pub async fn task_detail(agent_id: String, id: String) -> Result<jelli::TaskDetail, String> {
+        blocking(move || serde_json::from_value(request("task_detail", json!({"agentId":agent_id,"id":id}))?)
+            .map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?
+    }
     /// Wait on the workspace version, independently of user-initiated reads.
     pub async fn wait_for_change(sequence: u32) -> Result<u32, String> {
         blocking(move || {

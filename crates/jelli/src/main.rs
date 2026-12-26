@@ -351,6 +351,7 @@ impl App {
                 Ok(json!(true))
             }),
             "snapshot" => self.read_snapshot(&aid, args),
+            "task_detail" => Ok(json!(self.db.lock().unwrap().state.task_detail(&aid, &required(args, "id")?)?)),
             "thread_page" => self.read_thread(&aid, args),
             "present_ui" => self.present_ui(&aid, args),
             "ui_submit" => self.ui_submit(&aid, args),

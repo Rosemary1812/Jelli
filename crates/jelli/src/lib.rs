@@ -122,6 +122,12 @@ pub struct Task {
     pub review: String,
     pub error: String,
 }
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "native", derive(JsObject))]
+pub struct TaskDetail {
+    pub task: Task,
+    pub messages: Vec<Message>,
+}
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Approval {

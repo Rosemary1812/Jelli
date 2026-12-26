@@ -6,7 +6,7 @@ import sys
 import time
 
 
-TASKS = {"任务委派": "approval", "执行中": "running", "已完成": "completed",
+TASKS = {"任务委派": "approval", "执行中": "running", "已完成": "completed", "事项记录": "completed",
          "执行失败": "failed", "已停止": "cancelled"}
 SCENES = set(TASKS) | {"正在回复", "文件", "交互页面", "请示频道", "会话恢复", "消息重试"}
 QUESTION = "帮我汇总沿岸站点的水温。"
@@ -48,11 +48,15 @@ def _delegate(rpc, scene, helper):
     if scene == "已停止":
         await_task("running")
         rpc("task_stop", id=tid)
-    elif scene == "已完成":
+    elif scene in ("已完成", "事项记录"):
         task = await_task("review")
         rpc("task_review", id=tid, accept=True, requirements_revision=task["revision"],
             worker_request_id=task["turn"], summary="已核对三站点水温", evidence=[task["result"]])
     await_task(TASKS[scene])
+    if scene == "事项记录":
+        report = Path(rpc("status")["workspace"]).parent / "水温汇总.pdf"
+        report.write_bytes(_report())
+        rpc("present_files", agentId=tid, files=[{"path": str(report)}])
     wait(rpc, scene, lambda s: s["main_status"] == "idle")
 
 

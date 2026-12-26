@@ -27,6 +27,13 @@ def prepare(home, scene, rpc):
     helper = rpc("create_assistant", name="阿青", mascot="ray", tint="#36b5ffff")
     if scene in harness_fixtures.SCENES:
         harness_fixtures.prepare(home, scene, rpc, helper)
+        if scene == "事项记录":
+            task = rpc("snapshot")["tasks"][0]
+            detail = rpc("task_detail", id=task["id"])
+            if detail["task"]["status"] != "completed" or not any(
+                any(c["kind"] == "files" for c in m["content"]) for m in detail["messages"]
+            ):
+                raise RuntimeError("事项详情缺少已完成记录或附件")
         return
 
     if scene == "正在等待":

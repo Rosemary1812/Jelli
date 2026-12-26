@@ -14,6 +14,7 @@ REPLIES = {
     "文件": SUMMARY,
     "交互页面": SUMMARY,
     "已完成": SUMMARY,
+    "事项记录": SUMMARY,
     "消息重试": SUMMARY,
 }
 FILES = ["观测记录.csv", "站点目录.csv", "历史水温.csv"]

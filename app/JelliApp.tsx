@@ -538,6 +538,37 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   const busy = () => ["running", "stopping"].includes(state()?.mainStatus ?? "");
   const indexed = computed(() => withContext(state()));
   const cards = computed(() => taskCards(indexed()));
+  const taskDetail = signal<Awaited<ReturnType<typeof Jelli.taskDetail>> | null>(null);
+  const taskDetailId = signal(""), taskDetailError = signal(""), taskDetailDraft = signal("");
+  const taskDetailBusy = signal(false);
+  let taskDetailTicket = 0;
+  function closeTaskDetail() {
+    taskDetailTicket++;
+    taskDetailId.set(""); taskDetail.set(null); taskDetailError.set("");
+  }
+  async function openTaskDetail(id: string) {
+    if (sending()) return;
+    const ticket = ++taskDetailTicket, owner = agentId();
+    taskDetailId.set(id); taskDetail.set(null); taskDetailDraft.set(""); taskDetailError.set("");
+    try {
+      const detail = await Jelli.taskDetail(owner, id);
+      if (ticket === taskDetailTicket && owner === agentId()) taskDetail.set(detail);
+    } catch (error) {
+      if (ticket === taskDetailTicket) taskDetailError.set(localizeError(String(error)));
+    }
+  }
+  async function followUpTask() {
+    const detail = taskDetail(), text = taskDetailDraft().trim(), owner = agentId();
+    if (!detail || !text || taskDetailBusy()) return;
+    taskDetailBusy.set(true); taskDetailError.set("");
+    try {
+      await Jelli.continueTask(owner, detail.task.id, text);
+      taskDetailDraft.set("");
+      await refresh();
+      if (taskDetailId() === detail.task.id && owner === agentId()) taskDetail.set(await Jelli.taskDetail(owner, detail.task.id));
+    } catch (error) { taskDetailError.set(localizeError(String(error))); }
+    finally { taskDetailBusy.set(false); }
+  }
   const localMessages = computed(() => state()?.messages ?? []);
   const localWindow = computed(() => {
     const h = state()?.history;
@@ -1358,7 +1389,9 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
         <If when={p.message().relatedAgentId}><Action target="agent" label={agentName(p.message().relatedAgentId) ?? t("打开 Agent", "Open agent")} onPress={() => openAgent(p.message().relatedAgentId)} /></If>
       </View>}>{current =>
         <View style={{ alignSelf: "flex-start", alignItems: "flex-start", maxWidth: "100%", marginTop: p.message().text ? 12 : 0, gap: 6 }}>
-          <View testID={`task-card-${current().task.id}`}
+          <Button testID={`task-card-${current().task.id}`} accessibilityLabel={t(`查看事项 · ${current().task.title}`, `View task · ${current().task.title}`)}
+            onPress={() => { void openTaskDetail(current().task.id); }}
+            hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderColor: c.accent }}
             style={{ ...row, maxWidth: "100%", gap: 7, paddingHorizontal: 14, minHeight: 40, paddingVertical: 8,
               borderRadius: 20, borderWidth: 1, borderColor: c.line, backgroundColor: c.card }}>
             <Text style={{ maxWidth: "30%", fontSize: appSettings.fontSize(), color: c.text, fontWeight: "500", numberOfLines: 1 }}>{identity(current().task.assigneeId).name}</Text>
@@ -1367,7 +1400,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
               <Text style={{ fontSize: appSettings.fontSize(), color: c.text, numberOfLines: 1 }}>{current().task.title}</Text>
             </View>
             <Text style={{ fontSize: 13, color: c.muted, numberOfLines: 1 }}>{cardStatus()}</Text>
-          </View>
+          </Button>
           <Each of={current().files} key={f => f.path}>{f => <Action label={t(`预览 ${f().name}`, `Preview ${f().name}`)} disabled={previewingFile()} onPress={() => { void previewFile(f().path); }} />}</Each>
           <If when={previewError()}><Text style={{ color: c.muted, fontSize: 12 }}>{localizeError(previewError())}</Text></If>
         </View>
@@ -1669,6 +1702,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
               <If when={selected() === item().id}>
                 <View style={{ gap: 8, paddingLeft: 36, paddingRight: 8, paddingBottom: 8 }}>
                   <Text style={{ fontSize: 13, lineHeight: 19, color: profile.text }}>{item().result || item().error || item().goal}</Text>
+                  <Action id={`activity-detail-${item().id}`} label={t("查看事项记录", "View task record")} disabled={sending()} onPress={() => { void openTaskDetail(item().id); }} />
                   <Action id={`activity-open-${item().id}`} label={t("定位聊天记录", "Locate in chat")} disabled={sending()} onPress={() => { void locateTask(item().id); }} />
                   <If when={sessionError()}><Text style={{ fontSize: 12, color: profile.muted }}>{sessionError()}</Text></If>
                   <If when={item().assigneeId === agentId() && canStopTask(item().status)}>
@@ -1825,6 +1859,53 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       await Jelli.channelSetEnabled(enabled);
       await readSnapshot();
     }} client={Jelli} developer={developer} settings={appSettings} viewport={viewport()} /></If>
+    <If when={taskDetailId()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="task-detail" accessibilityLabel={t("事项记录", "Task record")}
+      onOpenChange={e => { if (!e.open) closeTaskDetail(); }} backdropStyle={{ backgroundColor: "#00000040" }}
+      style={{ width: Math.min(620, viewport().width - 32), height: Math.min(690, viewport().height - 48), borderRadius: 20, backgroundColor: c.paper, padding: 20, gap: 14, boxShadow: "0 18px 52px rgba(0,0,0,0.18)" }}>
+      <View style={{ ...row, justifyContent: "space-between", gap: 12 }}>
+        <Text style={{ fontSize: 18, fontWeight: "600", color: c.text, flex: 1, numberOfLines: 2 }}>{taskDetail()?.task.title || t("事项记录", "Task record")}</Text>
+        <Action id="task-detail-close" label={t("返回聊天", "Back to chat")} icon="×" onPress={closeTaskDetail} />
+      </View>
+      <If when={taskDetail()} else={<Text style={{ color: c.muted, fontSize: 14 }}>{taskDetailError() || t("正在读取事项记录…", "Loading task record…")}</Text>}>{detail =>
+        <>
+          <View style={{ gap: 5, borderBottomWidth: 1, borderColor: c.line, paddingBottom: 12 }}>
+            <Text style={{ color: c.muted, fontSize: 13 }}>{t("发起", "From")} {identity(detail().task.requesterId).name}  ·  {t("执行", "To")} {identity(detail().task.assigneeId).name}</Text>
+            <Text style={{ color: c.muted, fontSize: 13 }}>{taskStatus(detail().task.status)}  ·  {t(`第 ${detail().task.revision} 版`, `Revision ${detail().task.revision}`)}  ·  {detail().task.id.slice(0, 8)}</Text>
+          </View>
+          <Scroll testID="task-detail-record" style={{ flex: 1 }} contentStyle={{ gap: 14, paddingBottom: 12 }}>
+            <View style={{ gap: 4 }}><Text style={{ fontSize: 12, color: c.muted }}>{t("要求", "Request")}</Text>
+              <Text style={{ fontSize: 14, color: c.text }}>{detail().task.goal}</Text></View>
+            <If when={detail().task.trace}><View style={{ gap: 4 }}><Text style={{ fontSize: 12, color: c.muted }}>{t("此前记录", "Previous revisions")}</Text><Text style={{ fontSize: 14, color: c.text }}>{detail().task.trace}</Text></View></If>
+            <If when={detail().task.result || detail().task.error || detail().task.review}><View style={{ gap: 4 }}>
+              <Text style={{ fontSize: 12, color: c.muted }}>{t("执行结果", "Result")}</Text>
+              <Text style={{ fontSize: 14, color: c.text }}>{detail().task.result || detail().task.error}</Text>
+              <If when={detail().task.review}><Text style={{ fontSize: 13, color: c.muted }}>{detail().task.review}</Text></If>
+            </View></If>
+            <Text style={{ fontSize: 12, color: c.muted }}>{t("会话记录", "Conversation")}</Text>
+            <If when={!detail().messages.some(m => m.text || m.content?.length)}><Text style={{ fontSize: 13, color: c.muted }}>{t("暂无可读取的执行记录，旧事项可能未保存独立会话。", "No execution history is available; older tasks may not have saved a separate session.")}</Text></If>
+            <Each of={detail().messages.filter(m => m.text || m.content?.length)} key={m => m.id}>{record =>
+              <View testID={`task-record-${record().id}`} style={{ gap: 5, alignItems: record().role === "user" ? "flex-end" : "flex-start" }}>
+                <Text style={{ fontSize: 12, color: c.muted }}>{record().role === "user" ? t("你", "You") : record().role === "agent" ? identity(detail().task.requesterId).name : identity(detail().task.assigneeId).name}</Text>
+                <If when={record().text}><View style={{ ...bubbleStyle(record().role === "user"), maxWidth: "100%" }}><BubbleBody user={record().role === "user"} text={record().text} streaming={record().status === "streaming"} size={appSettings.fontSize()} /></View></If>
+                <Each of={record().content.filter(content => content.kind !== "ui")}>{content => <Media outgoing={record().role === "user"} client={Jelli} content={content()} />}</Each>
+              </View>
+            }</Each>
+          </Scroll>
+          <If when={taskDetailError()}><Text style={{ color: c.muted, fontSize: 12 }}>{taskDetailError()}</Text></If>
+          <If when={!["unknown", "stopping"].includes(detail().task.status)}>
+            <Text style={{ color: c.muted, fontSize: 12 }}>{t(`追问将发送给 ${identity(detail().task.assigneeId).name}，继续此事项`, `Follow-up goes to ${identity(detail().task.assigneeId).name} in this task`)}</Text>
+            <View style={{ ...row, gap: 8 }}>
+              <Input testID="task-followup-input" accessibilityLabel={t("追问内容", "Follow-up message")} value={taskDetailDraft()} onChange={e => taskDetailDraft.set(e.value)}
+                placeholder={t("补充要求或追问…", "Ask a follow-up…")} onSubmit={() => { void followUpTask(); }}
+                style={{ flex: 1, minHeight: 38, fontSize: 14, color: c.text, borderWidth: 1, borderColor: c.line, borderRadius: 9, paddingHorizontal: 10 }} />
+              <Action id="task-followup-send" label={t(`发送给 ${identity(detail().task.assigneeId).name}`, `Send to ${identity(detail().task.assigneeId).name}`)} icon="↑"
+                disabled={!taskDetailDraft().trim() || taskDetailBusy()} onPress={() => { void followUpTask(); }} />
+            </View>
+          </If>
+          <If when={detail().task.status === "unknown"}><Text style={{ color: c.muted, fontSize: 12 }}>{t("请先核查此事项的执行结果，再继续。", "Review this task's result before continuing.")}</Text></If>
+        </>
+      }</If>
+    </Dialog></If>
     <If when={reply()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="reply-panel" accessibilityLabel={t("引用回复", "Reply in thread")} closeOnEscape={!pickerActive() && !searchOpen() && !composing()} onOpen={() => replyInput?.focus()} onClose={() => mainInput?.focus()} onOpenChange={e => { if (!e.open) closeReply(); }}
       backdropStyle={{ backgroundColor: "transparent" }} style={{ position: "absolute", top: threadTop(), bottom: 0, left: chatColumn().x, width: chatColumn().width, backgroundColor: "transparent" }}>
       <View style={{ flex: 1, justifyContent: "center" }}>
