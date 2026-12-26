@@ -19,7 +19,7 @@ def run():
             rpc('complete_setup', **dict(cfg, name='小满', connection=proof))
             before = rpc('snapshot')['settings']
             cli = os.environ.get('NSH_BIN', str(ROOT / 'toolchain/nsh/target/debug/nsh'))
-            subprocess.run([cli, 'test', 'app/CreateAgent.test.tsx', *sys.argv[1:]], cwd=ROOT,
+            subprocess.run([ROOT / "scripts/nsh-isolated", cli, 'test', 'app/CreateAgent.test.tsx', *sys.argv[1:]], cwd=ROOT,
                            env=dict(os.environ, JELLI_HOME=directory), check=True)
             assert rpc('snapshot')['settings'] == before
         with running(home) as rpc:

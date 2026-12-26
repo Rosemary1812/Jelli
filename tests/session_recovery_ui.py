@@ -12,7 +12,7 @@ def main():
         before = fixture.blocked_thread()
         env = dict(os.environ, JELLI_HOME=str(fixture.home), JELLI_DAEMON=str(BINARY))
         cli = env.get("NSH_BIN", str(ROOT / "toolchain/nsh/target/debug/nsh"))
-        subprocess.run([cli, "test", "app/SessionRecovery.test.tsx", "--target", "macos"],
+        subprocess.run([ROOT / "scripts/nsh-isolated", cli, "test", "app/SessionRecovery.test.tsx", "--target", "macos"],
                        cwd=ROOT, env=env, check=True)
         after = fixture.rpc("snapshot")
         assert after["pi_session"] != before["pi_session"]

@@ -6,11 +6,13 @@ const composer = "id:running-tasks";
 const running = (title: string) => "label:停止事项 · " + title;
 
 async function findTask(app: Awaited<ReturnType<typeof openChat>>, title: string) {
-  await app.keyboard.press("mod+k");
+  // Use the real sidebar navigation before assuming keyboard focus in a newly opened offscreen host.
+  await app.press("搜索工作区");
   await app.waitFor("id:agent-search-input");
   await app.type("id:agent-search-input", title);
   await app.waitFor("label:小满 · " + title);
   await app.press("label:小满 · " + title);
+  await app.waitFor("id:agent-search", { state: "gone" });
 }
 
 test("parallel tasks: stop siblings independently from the composer", async () => {
@@ -44,13 +46,26 @@ test("parallel tasks: stop siblings independently from the composer", async () =
 test("parallel tasks: approve while a sibling runs in the same directory", async () => {
   const app = await openChat();
   await app.waitFor("允许一次");
-  await app.waitFor(composer + " >> text:shared");
+  await app.waitFor(running("shared"));
+  await app.waitFor(running("approval"));
+  expect(app.shows(composer + " >> 正在处理")).toBe(true);
   expect(app.shows(composer + " >> 排队中")).toBe(false);
   await findTask(app, "shared");
   expect(app.shows("id:task-panel")).toBe(false);
+  // Typing into the real RichEditor proves focus before the global shortcut;
+  // the search must not consume or replace the current draft.
+  await app.type("id:composer", "shortcut focus");
+  expect(app.value("id:composer")).toBe("shortcut focus");
+  await app.keyboard.press("mod+k");
+  await app.waitFor("id:agent-search-input");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:agent-search", { state: "gone" });
+  expect(app.value("id:composer")).toBe("shortcut focus");
+  await app.clear("id:composer");
   await app.press("允许一次");
   await app.waitFor("允许一次", { state: "gone" });
-  await app.waitFor(composer + " >> text:shared");
+  await app.waitFor(running("shared"));
+  expect(app.shows(composer + " >> 正在处理")).toBe(true);
   expect(app.shows(composer + " >> 排队中")).toBe(false);
 });
 
@@ -62,7 +77,7 @@ test("parallel tasks: inspect the interrupted task after restarting", async () =
   await app.waitFor("需要核查");
   expect(app.shows("id:task-panel")).toBe(false);
   expect(app.shows("id:task-followup-input")).toBe(false);
-  expect(app.shows(composer + " >> text:shared")).toBe(false);
+  expect(app.shows(running("shared"))).toBe(false);
 });
 
 test("parallel tasks: stop a parent while its child keeps running", async () => {

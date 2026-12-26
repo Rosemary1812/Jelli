@@ -223,7 +223,12 @@ const fixture = {
       },
     ];
   },
-  async agentSkills() { return []; },
+  async agentSkills() {
+    return [
+      { name: "tides", description: "潮汐观测（示例）", reference: "$tides" },
+      { name: "logs", description: "整理日志（示例）", reference: "$logs" },
+    ];
+  },
   async engineModels(_, { kernel }) {
     const provider = kernel === "claude" ? "anthropic" : "openai";
     return ["标准", "快速"].map((label, i) => ({

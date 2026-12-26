@@ -181,6 +181,7 @@ def check(run):
     assert not run.marks("cancelled") and len(run.marks("next")) == 1
     print("PASS configured budget, queued cancellation, foreground chat and slot reuse")
     del run.env["JELLI_MAX_BACKGROUND_TASKS"]
+    run.env.pop("PERSONAL_MAX_BACKGROUND_TASKS", None)  # Legacy environment alias
     run.stop()
     run.start()
     run.rpc("chat", id="pair", text="DISPATCH_PAIR")

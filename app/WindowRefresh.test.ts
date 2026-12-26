@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import { signal } from "nsh";
-import { createWindowRefresh } from "./window-refresh";
+import { createWindowRefresh, waitForRevision } from "./window-refresh";
 
 test("sending waits for a successful page requested after reveal", () => {
   const hidden = signal(false);
@@ -37,4 +37,24 @@ test("a second hide invalidates the first reveal without blocking the new read",
   expect(window.pending()).toBe(true);
   window.beginRead()();
   expect(window.pending()).toBe(false);
+});
+
+test("a busy long poll falls back to one snapshot and the next poll can succeed", async () => {
+  let reads = 0;
+  const refresh = async () => { reads++; };
+  const busy = async () => { throw new Error("busy"); };
+  expect(await waitForRevision(busy, refresh)).toBe(null);
+  expect(await waitForRevision(async () => 0, refresh)).toBe(0);
+  expect(reads).toBe(1);
+});
+
+test("a failed snapshot after a failed wait still reports a connection error", async () => {
+  let message = "";
+  try {
+    await waitForRevision(
+      async () => { throw new Error("busy"); },
+      async () => { throw new Error("disconnected"); },
+    );
+  } catch (error) { message = String(error); }
+  expect(message.includes("disconnected")).toBe(true);
 });

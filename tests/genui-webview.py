@@ -24,7 +24,7 @@ try:
  requests.clear()
  root=Path(__file__).resolve().parents[1]
  cli=os.environ.get('NSH_BIN',str(root/'toolchain/nsh/target/debug/nsh'))
- result=subprocess.run([cli,'test','app/GenUISecurity.test.tsx','--target','macos'],cwd=root)
+ result=subprocess.run([root / "scripts/nsh-isolated", cli,'test','app/GenUISecurity.test.tsx','--target','macos'],cwd=root)
  if requests:
   print('FAILED: generated page reached network',requests)
   sys.exit(1)

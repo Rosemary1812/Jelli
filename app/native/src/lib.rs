@@ -1,4 +1,5 @@
 mod diagnostics;
+mod desktop_policy;
 #[cfg(target_os = "macos")]
 mod interaction_macos;
 use diagnostics::request;
@@ -304,6 +305,7 @@ impl Jelli {
     }
     /// Choose and prepare a local photo for cropping.
     pub async fn pick_avatar() -> Result<String, String> {
+        require_desktop()?;
         use nsh_core::file_dialog::{FileFilter, OpenDialog};
         let dialog = OpenDialog::files()
             .filter(FileFilter::new("PNG, JPEG, WebP", ["png", "jpg", "jpeg", "webp"]));
@@ -388,6 +390,7 @@ impl Jelli {
     }
     /// Choose a project folder without changing it until settings are saved.
     pub async fn choose_workspace() -> Result<String, String> {
+        require_desktop()?;
         let paths =
             pick_paths(nsh_core::file_dialog::OpenDialog::folders().button_label("选择项目"))
                 .await?;
@@ -398,12 +401,14 @@ impl Jelli {
     }
     /// Choose a local ACP executable without launching it.
     pub async fn choose_executable() -> Result<String, String> {
+        require_desktop()?;
         let paths = pick_paths(nsh_core::file_dialog::OpenDialog::files().button_label("选择程序")).await?;
         Ok(paths.and_then(|p| p.into_iter().next())
             .map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
     }
     /// Copy selected files into the private attachment store for an executor to read.
     pub async fn attach_files() -> Result<String, String> {
+        require_desktop()?;
         let paths = pick_paths(
             nsh_core::file_dialog::OpenDialog::files()
                 .multiple(true)
@@ -428,6 +433,7 @@ impl Jelli {
     }
     /// Open a stored file or show it in Finder after a user action.
     pub async fn open_media(path: String, reveal: bool) -> Result<(), String> {
+        require_desktop()?;
         blocking(move || {
             let path = stored_media(&path)?;
             let mut command = std::process::Command::new("/usr/bin/open");
@@ -439,6 +445,7 @@ impl Jelli {
     }
     /// Preview a stored attachment in the macOS Quick Look window.
     pub async fn preview_media(path: String) -> Result<(), String> {
+        require_desktop()?;
         blocking(move || {
             let file = stored_media(&path)?;
             let status = std::process::Command::new("/usr/bin/qlmanage")
@@ -512,8 +519,44 @@ fn safe_key(key: &str) -> String {
         .take(64)
         .collect()
 }
+static ISOLATED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+fn require_desktop() -> Result<(), String> {
+    if ISOLATED.get() == Some(&true) {
+        return Err("隔离测试禁止打开系统窗口或外部应用".into());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn isolated_launch() -> bool {
+    use desktop_policy::Launch;
+    use std::env;
+    let executable = env::current_exe().expect("cannot identify native host");
+    let agent = ["CODEX_THREAD_ID", "CODEX_SESSION_ID", "CLAUDECODE"]
+        .iter().any(|key| env::var_os(key).is_some())
+        || env::var("JELLI_AUTOMATION").as_deref() == Ok("1");
+    match desktop_policy::launch(
+        executable.file_name().and_then(|s| s.to_str()).unwrap_or_default(),
+        env::args().skip(1), agent, |index, name| {
+            let Some(mtm) = objc2::MainThreadMarker::new() else { return false };
+            let screens = objc2_app_kit::NSScreen::screens(mtm);
+            index < screens.count() && screens.objectAtIndex(index).localizedName().to_string() == name
+        },
+    ) {
+        Launch::Interactive => false,
+        Launch::Isolated => true,
+        Launch::Block => {
+            eprintln!("Jelli: 拒绝在用户桌面启动测试。请使用 --headless 或独立虚拟屏。");
+            std::process::exit(2);
+        }
+    }
+}
+
 #[native_module("jelli/native")]
 fn native(registry: &mut Registry) {
+    #[cfg(target_os = "macos")]
+    ISOLATED.get_or_init(isolated_launch);
     registry.module::<Jelli>();
 }
 
