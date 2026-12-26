@@ -560,6 +560,23 @@ class ProtocolFaults(unittest.TestCase):
         until(lambda: self.rpc("snapshot")["main_status"] == "idle" and "second" in path.read_text(), "new input", 6)
         self.assertEqual(path.read_text().count('"first"'), int(mode == "turn-stall"))
 
+    def test_missing_process_releases_background_slot(self):
+        from unittest.mock import patch
+        with patch.dict(os.environ, JELLI_MAX_BACKGROUND_TASKS="1"):
+            self.start("complete", "pi")
+        backup = self.program.rename(self.home / "disabled")
+        missing = self.dispatch()
+        self.status(missing, "failed")
+        self.assertFalse((self.home / "inputs").exists())
+        backup.rename(self.program)
+        replacement = self.dispatch()
+        self.status(replacement, "review")
+        # The owner can also receive a separate task report.
+        packets = [json.loads(line) for line in (self.home / "inputs").read_text().splitlines()]
+        prompts = [p["id"] for p in packets if p["type"] == "prompt"]
+        self.assertNotIn(self.rpc("task_read", id=missing)["turn"], prompts)
+        self.assertEqual(prompts.count(self.rpc("task_read", id=replacement)["turn"]), 1)
+
     def test_connect_stall_can_be_reconnected(self):
         self.stalled_pi("connect-stall", "stop")
 

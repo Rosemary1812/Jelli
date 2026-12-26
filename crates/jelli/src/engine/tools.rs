@@ -114,13 +114,15 @@ pub fn bridge() -> Result<tempfile::TempDir> {
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in("/tmp")?;
     let listener = UnixListener::bind(dir.path().join(socket_name()))?;
-    thread::spawn(move || {
+    thread::Builder::new().spawn(move || {
         for socket in listener.incoming().map_while(std::result::Result::ok) {
-            thread::spawn(move || {
+            if let Err(error) = thread::Builder::new().spawn(move || {
                 let _ = handle(socket);
-            });
+            }) {
+                eprintln!("无法启动工具请求线程：{error}");
+            }
         }
-    });
+    })?;
     Ok(dir)
 }
 fn forward(address: Option<&Path>, params: &Value) -> Result<String> {

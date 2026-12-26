@@ -147,7 +147,8 @@ fn start(app: &App, member: &Member, token: &str) -> Result<Process, String> {
     let stdout = child.stdout.take().unwrap();
     let stdin = child.stdin.take().unwrap();
     let (tx, events) = mpsc::channel();
-    std::thread::spawn(move || {
+    let process = Process { child, stdin: Some(stdin), events };
+    std::thread::Builder::new().spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             if let Ok(v) = serde_json::from_str(&line) {
                 if tx.send(v).is_err() {
@@ -155,17 +156,23 @@ fn start(app: &App, member: &Member, token: &str) -> Result<Process, String> {
                 }
             }
         }
-    });
-    Ok(Process {
-        child,
-        stdin: Some(stdin),
-        events,
-    })
+    }).map_err(|e| format!("启动内核输出读取线程失败：{e}"))?;
+    Ok(process)
 }
 
-// Select and persist all admissions under the same lock. Only admitted contexts get
-// threads or processes. Waiting actors consume no runtime resources.
-fn admit(w: &mut Workspace) -> Result<Vec<(Member, Input)>, String> {
+fn background(m: &Member) -> bool {
+    !m.owner_id.is_empty() && m.id != crate::channel::COORDINATOR
+}
+
+// Reserve a worker before consuming handoff, recording usage or marking a turn sending.
+// If persistence fails, dropping all reservations releases the idle workers.
+fn reserve_turns<T>(
+    w: &mut Workspace,
+    limit: Option<usize>,
+    mut reserve: impl FnMut() -> std::io::Result<T>,
+) -> Result<(Vec<(T, Member, Input)>, Option<std::io::Error>), String> {
+    let mut active = w.members.values().filter(|m| background(m) && m.sending()).count();
+    let mut pressure = None;
     let mut jobs = Vec::new();
     let mut candidates: Vec<_> = w.members.values()
         .filter(|m| w.channel_enabled || m.id != crate::channel::COORDINATOR)
@@ -185,6 +192,23 @@ fn admit(w: &mut Workspace) -> Result<Vec<(Member, Input)>, String> {
             m.status = "waiting".into();
             continue;
         }
+        let task = background(&w.members[&aid]);
+        if task && limit.is_some_and(|max| active >= max) {
+            let m = w.member_mut(&aid)?;
+            m.status = "waiting".into();
+            m.activity = "等待后台任务空位".into();
+            continue;
+        }
+        let worker = if pressure.is_none() {
+            reserve().map_err(|error| pressure = Some(error)).ok()
+        } else { None };
+        let Some(worker) = worker else {
+            let m = w.member_mut(&aid)?;
+            m.status = "waiting".into();
+            m.activity = "系统资源不足，等待重试".into();
+            continue;
+        };
+        if task { active += 1; }
         let owner_permission = w.member(w.members[&aid].identity())?.permission;
         let assigned_cap = queued.assignment.as_ref()
             .and_then(|id| w.tasks.iter().find(|t| &t.id == id))
@@ -236,71 +260,114 @@ fn admit(w: &mut Workspace) -> Result<Vec<(Member, Input)>, String> {
             t.session = member.session.clone();
             t.turn = q.id.clone();
         }
-        jobs.push((member, q));
+        jobs.push((worker, member, q));
     }
-    Ok(jobs)
+    Ok((jobs, pressure))
+}
+
+type Turn = (Member, Input, mpsc::Receiver<Control>);
+
+fn reserve_worker(app: App) -> std::io::Result<mpsc::Sender<Turn>> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new().spawn(move || {
+        if let Ok((member, input, controls)) = rx.recv() {
+            execute(app, member, input, controls);
+        }
+    })?;
+    Ok(tx)
+}
+
+fn dispatch(app: &App, limit: Option<usize>) -> Result<(), String> {
+    // Keep the committed state private until stops can reach all admitted workers.
+    // No worker startup, database I/O or waiting under the control registry lock.
+    let mut db = app.db.lock().unwrap();
+    let (turns, pressure) = app.edit_locked(&mut db, |w| {
+        reserve_turns(w, limit, || reserve_worker(app.clone()))
+    })?;
+    let mut disconnected = Vec::new();
+    let mut controls = app.controls.lock().unwrap();
+    for (worker, member, input) in turns {
+        let (tx, rx) = mpsc::channel();
+        controls.insert(member.id.clone(), tx);
+        if let Err(error) = worker.send((member, input, rx)) {
+            disconnected.push(error.0);
+        }
+    }
+    drop(controls);
+    drop(db);
+    for (member, input, _) in disconnected {
+        let status = match failure_status(&member, &input, false, false) {
+            "unstarted" => "failed",
+            other => other,
+        };
+        complete(app, member, input, Outcome {
+            status, body: String::new(), reason: "执行线程已断开，未发送输入".into(),
+        });
+    }
+    match pressure {
+        Some(error) => Err(format!("无法启动执行线程，等待重试：{error}")),
+        None => Ok(()),
+    }
 }
 
 pub fn schedule(app: App, jobs: mpsc::Receiver<()>) {
+    let limit = jelli::env_var("JELLI_MAX_BACKGROUND_TASKS").ok().and_then(|value| {
+        let limit = value.parse::<std::num::NonZeroUsize>().ok();
+        if limit.is_none() { eprintln!("忽略无效的 JELLI_MAX_BACKGROUND_TASKS，请指定正整数"); }
+        limit.map(|n| n.get())
+    });
     while jobs.recv().is_ok() {
-        // Hold the control registry until every durably admitted input can receive a stop.
-        let mut controls = app.controls.lock().unwrap();
-        let turns = match app.edit(admit) {
-            Ok(turns) => turns,
-            Err(error) => {
-                drop(controls);
-                eprintln!("无法保存内核派发记录：{error}");
-                std::thread::sleep(Duration::from_secs(2));
-                app.wake_pending();
-                continue;
-            }
-        };
-        for (member, input) in turns {
-            let (tx, rx) = mpsc::channel();
-            controls.insert(member.id.clone(), tx);
-            let app = app.clone();
-            std::thread::spawn(move || {
-                let token = id();
-                app.tokens.lock().unwrap().insert(token.clone(), member.id.clone());
-                let mut outcome = run_turn(&app, &member, &input, &token, &rx);
-                // Only retry when the engine never received the prompt.
-                for delay in [2, 5] {
-                    if outcome.status != "unstarted" { break; }
-                    if rx.recv_timeout(Duration::from_secs(delay)).is_ok() {
-                        outcome.status = "cancelled";
-                        outcome.reason = "等待重试时已停止".into();
-                        break;
-                    }
-                    outcome = run_turn(&app, &member, &input, &token, &rx);
-                }
-                if outcome.status == "unstarted" {
-                    outcome.status = "failed";
-                }
-                if input.id.starts_with("routine:") && outcome.status == "review"
-                    && outcome.body.trim().is_empty()
-                {
-                    outcome.status = "failed";
-                    outcome.reason = "内核未返回结果".into();
-                }
-                app.tokens.lock().unwrap().remove(&token);
-                app.controls.lock().unwrap().remove(&member.id);
-                // Keep the durable sending reservation until the outcome and its report
-                // commit together. Retrying this write never reruns the engine.
-                while let Err(error) = app.edit(|w| {
-                    w.member_mut(&member.id)?.in_flight = false;
-                    w.finish(&member.id, &input, &outcome.body, outcome.status, &outcome.reason);
-                    Ok(())
-                }) {
-                    eprintln!("无法保存内核执行结果：{error}");
-                    std::thread::sleep(Duration::from_secs(2));
-                }
-                app.wake_pending();
-                if member.id != crate::channel::COORDINATOR && outcome.status == "review" && outcome.reason.is_empty()
-                    && !app.db.lock().unwrap().state.channel_inquiry(&input.id) {
-                    app.notify_result(&member.id, &input.id, &outcome.body);
-                }
-            });
+        if let Err(error) = dispatch(&app, limit) {
+            eprintln!("内核派发异常：{error}");
+            std::thread::sleep(Duration::from_secs(2));
+            app.wake_pending();
         }
+    }
+}
+
+fn execute(app: App, member: Member, input: Input, rx: mpsc::Receiver<Control>) {
+    let token = id();
+    app.tokens.lock().unwrap().insert(token.clone(), member.id.clone());
+    let mut outcome = run_turn(&app, &member, &input, &token, &rx);
+    // Only retry when the engine never received the prompt.
+    for delay in [2, 5] {
+        if outcome.status != "unstarted" { break; }
+        if rx.recv_timeout(Duration::from_secs(delay)).is_ok() {
+            outcome.status = "cancelled";
+            outcome.reason = "等待重试时已停止".into();
+            break;
+        }
+        outcome = run_turn(&app, &member, &input, &token, &rx);
+    }
+    if outcome.status == "unstarted" {
+        outcome.status = "failed";
+    }
+    if input.id.starts_with("routine:") && outcome.status == "review"
+        && outcome.body.trim().is_empty()
+    {
+        outcome.status = "failed";
+        outcome.reason = "内核未返回结果".into();
+    }
+    app.tokens.lock().unwrap().remove(&token);
+    complete(&app, member, input, outcome);
+}
+
+fn complete(app: &App, member: Member, input: Input, outcome: Outcome) {
+    app.controls.lock().unwrap().remove(&member.id);
+    // Keep the durable sending reservation until the outcome and its report
+    // commit together. Retrying this write never reruns the engine.
+    while let Err(error) = app.edit(|w| {
+        w.member_mut(&member.id)?.in_flight = false;
+        w.finish(&member.id, &input, &outcome.body, outcome.status, &outcome.reason);
+        Ok(())
+    }) {
+        eprintln!("无法保存内核执行结果：{error}");
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    app.wake_pending();
+    if member.id != crate::channel::COORDINATOR && outcome.status == "review" && outcome.reason.is_empty()
+        && !app.db.lock().unwrap().state.channel_inquiry(&input.id) {
+        app.notify_result(&member.id, &input.id, &outcome.body);
     }
 }
 struct Outcome {
@@ -740,6 +807,11 @@ fn record_usage(app: &App, aid: &str, turn: &str, raw: &Value) -> Result<(), Str
 mod retry_tests {
     use super::*;
 
+    fn admit(w: &mut Workspace) -> Result<Vec<(Member, Input)>, String> {
+        let (jobs, _) = reserve_turns(w, None, || Ok(()))?;
+        Ok(jobs.into_iter().map(|(_, m, q)| (m, q)).collect())
+    }
+
     fn setup() -> (Workspace, String, Member, Input) {
         let mut w = Workspace::new(std::path::Path::new("/tmp"));
         let aid = w.main.clone();
@@ -752,15 +824,63 @@ mod retry_tests {
         (w, aid, member, q)
     }
 
-    #[test]
-    fn one_agent_can_start_nine_independent_sessions_in_one_pass() {
+    fn queued_tasks(count: usize) -> (tempfile::TempDir, Workspace) {
         let dir = tempfile::tempdir().unwrap();
         let (mut w, owner, _, _) = setup();
         w.member_mut(&owner).unwrap().settings.workspace = dir.path().to_string_lossy().into_owned();
-        for i in 0..9 {
+        for i in 0..count {
             let args = json!({"title": format!("task {i}"), "goal": "check", "worktree": dir.path()});
             w.assign(&owner, &args, false, false, dir.path()).unwrap();
         }
+        (dir, w)
+    }
+
+    #[test]
+    fn failed_reservation_keeps_remaining_tasks_queued_and_recovers_once() {
+        let (_dir, mut w) = queued_tasks(9);
+        let mut attempts = 0;
+        let (started, error) = reserve_turns(&mut w, None, || {
+            attempts += 1;
+            if attempts == 3 { Err(std::io::ErrorKind::WouldBlock.into()) } else { Ok(()) }
+        }).unwrap();
+        assert_eq!(attempts, 3);
+        assert_eq!(started.len(), 2);
+        assert_eq!(error.unwrap().kind(), std::io::ErrorKind::WouldBlock);
+        let (none, error) = reserve_turns(&mut w, None, || Err::<(), _>(std::io::ErrorKind::WouldBlock.into())).unwrap();
+        assert!(none.is_empty() && error.is_some());
+        let queued: Vec<_> = w.tasks.iter().filter(|t| t.status == "queued").map(|t| t.id.clone()).collect();
+        assert_eq!(queued.len(), 7);
+        for id in &queued {
+            let m = &w.members[id];
+            assert!(!m.sending() && m.usage.is_empty());
+            assert_eq!(m.queue[0].status, "queued");
+            assert_eq!(m.activity, "系统资源不足，等待重试");
+        }
+        let owner = w.main.clone();
+        assert!(w.stop_task(&owner, &queued[0], true).unwrap().is_none());
+        let resumed = admit(&mut w).unwrap();
+        assert_eq!(resumed.iter().map(|(m, _)| m.id.clone()).collect::<Vec<_>>(), queued[1..]);
+        assert!(admit(&mut w).unwrap().is_empty());
+    }
+
+    #[test]
+    fn configured_budget_counts_only_active_background_workers() {
+        let (_dir, mut w) = queued_tasks(4);
+        let (started, error) = reserve_turns(&mut w, Some(2), || Ok(())).unwrap();
+        assert!(error.is_none());
+        assert_eq!(started.len(), 2);
+        let (blocked, _) = reserve_turns::<()>(&mut w, Some(2), || panic!("no slot")).unwrap();
+        assert!(blocked.is_empty());
+        let (_, m, q) = &started[0];
+        w.finish(&m.id, q, "", "cancelled", "stopped");
+        let (next, _) = reserve_turns(&mut w, Some(2), || Ok(())).unwrap();
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].1.id, w.tasks[2].id);
+    }
+
+    #[test]
+    fn one_agent_can_start_nine_independent_sessions_in_one_pass() {
+        let (_dir, mut w) = queued_tasks(9);
         assert_eq!(admit(&mut w).unwrap().len(), 9);
         assert!(admit(&mut w).unwrap().is_empty());
     }

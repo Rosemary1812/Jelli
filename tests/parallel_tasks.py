@@ -160,6 +160,29 @@ class Run:
 
 def check(run):
     run.connect("custom")
+    run.env["JELLI_MAX_BACKGROUND_TASKS"] = "1"
+    run.stop()
+    run.start()
+    run.task("occupied", worktree=str(run.project))
+    run.wait(lambda s: bool(run.marks("occupied")), "configured slot occupied")
+    cancelled = run.task("cancelled", worktree=str(run.project))
+    run.task("next", worktree=str(run.project))
+    run.wait(lambda s: s["queued_session_count"] == 2, "tasks wait for configured slot")
+    run.rpc("chat", id="foreground", text="JOB-foreground")
+    run.wait(lambda s: bool(run.marks("foreground")), "foreground bypasses background budget")
+    assert not run.marks("next") and not run.marks("cancelled")
+    run.rpc("task_stop", id=cancelled)
+    run.release("foreground")
+    run.release("occupied")
+    run.wait(lambda s: bool(run.marks("next")), "slot reused after completion")
+    run.release("next")
+    run.wait(lambda s: s["main_status"] == "idle" and all(t["status"] in ("review", "cancelled")
+             for t in s["tasks"]), "budget drained")
+    assert not run.marks("cancelled") and len(run.marks("next")) == 1
+    print("PASS configured budget, queued cancellation, foreground chat and slot reuse")
+    del run.env["JELLI_MAX_BACKGROUND_TASKS"]
+    run.stop()
+    run.start()
     run.rpc("chat", id="pair", text="DISPATCH_PAIR")
     # Authorize only the two scripted requests made by the coordinator via MCP.
     for name in ("first", "second"):

@@ -191,7 +191,7 @@ impl Peer {
         };
         let (tx, events) = mpsc::channel();
         let sender = tx.clone();
-        thread::spawn(move || {
+        thread::Builder::new().spawn(move || {
             for packet in
                 serde_json::Deserializer::from_reader(BufReader::new(output)).into_iter::<Value>()
             {
@@ -201,10 +201,10 @@ impl Peer {
                 }
             }
             let _ = sender.send(Event::Lost);
-        });
+        })?;
         if probe.is_none() {
             let sender = tx.clone();
-            thread::spawn(move || {
+            thread::Builder::new().spawn(move || {
                 for line in io::stdin().lines().map_while(std::result::Result::ok) {
                     let Ok(msg) = serde_json::from_str(&line) else {
                         break;
@@ -214,7 +214,7 @@ impl Peer {
                     }
                 }
                 let _ = sender.send(Event::Lost);
-            });
+            })?;
         }
         Ok(Self {
             child,
