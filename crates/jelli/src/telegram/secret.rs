@@ -60,6 +60,31 @@ mod vault {
             Err(_) => Err(STORAGE.into()),
         }
     }
+
+    #[test]
+    #[ignore = "writes a temporary test item to the macOS login keychain"]
+    fn keychain_workspace_lifecycle() {
+        struct Cleanup<'a>(&'a Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = super::remove(self.0);
+            }
+        }
+
+        let first = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let root = first.path();
+        assert!(super::load(root).unwrap().is_none());
+        let _cleanup = Cleanup(root);
+        super::save(root, "test-only").unwrap();
+        assert_eq!(super::load(root).unwrap().as_deref(), Some("test-only"));
+        assert!(super::load(other.path()).unwrap().is_none());
+        super::save(root, "replacement").unwrap();
+        assert_eq!(super::load(root).unwrap().as_deref(), Some("replacement"));
+        super::remove(root).unwrap();
+        super::remove(root).unwrap();
+        assert!(super::load(root).unwrap().is_none());
+    }
 }
 
 #[cfg(windows)]
