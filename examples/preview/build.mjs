@@ -67,6 +67,7 @@ function compile(code, filename) {
                 "List",
                 "Dialog",
                 "Input",
+                "RichEditor",
                 "Button",
                 "Select",
                 "Switch",
@@ -127,7 +128,7 @@ const frames = scenes.map(([id, title, action, width = 1100]) => ({
   title,
   width,
   height: 780,
-  html: `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'"><title>水母 · ${title} · 示例数据</title><style>*{box-sizing:border-box;min-width:0;min-height:0}body{margin:0;font:14px -apple-system,BlinkMacSystemFont,system-ui}button,input,textarea{background:transparent;font:inherit;border:none;padding:0;text-align:inherit;resize:none}[data-box-none] > *:not([style*="pointer-events: none"]){pointer-events:auto}button:enabled{cursor:pointer}button:focus-visible{outline:2px solid #3566f0}input,textarea{outline:none}#app{height:100vh;display:flex;flex-direction:column}::-webkit-scrollbar{width:0}</style><div id="app"></div><script>window.board=${JSON.stringify({ id, action, width })};${js}</script>`,
+  html: `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'"><title>水母 · ${title} · 示例数据</title><style>*{box-sizing:border-box;min-width:0;min-height:0}body{margin:0;font:14px -apple-system,BlinkMacSystemFont,system-ui}button,input,textarea{background:transparent;font:inherit;border:none;padding:0;text-align:inherit;resize:none}[data-box-none] > *:not([style*="pointer-events: none"]){pointer-events:auto}button:enabled{cursor:pointer}button:focus-visible{outline:2px solid #3566f0}input,textarea{outline:none}.preview-rich-editor .ProseMirror{outline:none;white-space:pre-wrap;overflow-wrap:anywhere;min-height:1em}.preview-rich-editor .ProseMirror p{margin:0}.preview-rich-editor .ProseMirror-selectednode{outline:1px solid currentColor}#app{height:100vh;display:flex;flex-direction:column}::-webkit-scrollbar{width:0}</style><div id="app"></div><script>window.board=${JSON.stringify({ id, action, width })};${js}</script>`,
 }));
 const revision = createHash("sha256")
   .update(JSON.stringify(frames))
