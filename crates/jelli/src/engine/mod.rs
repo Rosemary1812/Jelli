@@ -376,9 +376,15 @@ impl Turn {
         let bridge = if self.kernel == "codex" { None } else { Some(tools::bridge()?) };
         let address = || bridge.as_ref().expect("MCP adapter").path().join(tools::socket_name());
         let mut argv = self.argv.clone();
+        // Claude opens the prompt after launch. Drop the directory after the peer, even on errors.
+        let _claude_prompt;
         match self.kernel.as_str() {
             "codex" => argv.push("app-server".into()),
-            "claude" => argv.extend(self.claude_args(&address(), &system)?),
+            "claude" => {
+                let (args, prompt) = self.claude_args(&address(), &system)?;
+                _claude_prompt = prompt;
+                argv.extend(args);
+            }
             "grok" => {
                 argv.splice(
                     1..1,

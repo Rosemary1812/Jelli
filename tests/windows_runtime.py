@@ -104,6 +104,12 @@ def smoke(home):
         path.write_bytes(b'hello')
         files = rpc('attachment_preview', text=f'- `{path}`')['files']
         assert len(files) == 1 and files[0]['size'] == 5 and files[0]['name'] == '中文 资料.txt'
+        # Result presentation also writes a private copy. Keep testing this
+        # path separately from the input picker, including daemon restart.
+        source = home / 'workspace' / '中文 结果.txt'
+        source.write_bytes(b'archived output')
+        result = rpc('present_files', files=[{'path': str(source)}], caption='完成')
+        source.unlink()
         exit_daemon()
         # Exercise CLI's --workspace child on Windows, with an unrelated default home.
         status = json.loads(subprocess.check_output(
@@ -112,6 +118,10 @@ def smoke(home):
         assert Path(status['workspace']) == home
         assert not (home / 'unused').exists()
         assert rpc('snapshot')['main_agent_id'] == agent
+        group = next(g for m in rpc('snapshot')['messages'] for g in m['content']
+                     if g['id'] == result['presentationId'])
+        stored = Path(json.loads(group['data'])['files'][0]['path'])
+        assert stored.read_bytes() == b'archived output'
         second = endpoint()
         assert second['token'] != first['token']
         with closing(http.client.HTTPConnection(second['address'], timeout=5)) as conn:
