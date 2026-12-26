@@ -162,14 +162,15 @@ def acp_cfg(base, log, name, workspace, tag):
 
 def test():
     with tempfile.TemporaryDirectory(prefix="jelli-pr6-") as tmp:
-        home = Path(tmp)
-        log = home / "spy.jsonl"
+        fixtures = Path(tmp)
+        home = fixtures / "data"
+        log = fixtures / "spy.jsonl"
         log.touch()
-        ws_star = home / "ws-star"
-        ws_mush = home / "ws-mush"
+        ws_star = fixtures / "ws-star"
+        ws_mush = fixtures / "ws-mush"
         ws_star.mkdir()
         ws_mush.mkdir()
-        env = {**os.environ, "JELLI_HOME": tmp, "JELLI_EXTENSION": str(ROOT / "extensions/coordinator.mjs")}
+        env = {**os.environ, "JELLI_HOME": str(home), "JELLI_EXTENSION": str(ROOT / "extensions/coordinator.mjs")}
 
         def start_daemon():
             ep = home / "endpoint.json"
