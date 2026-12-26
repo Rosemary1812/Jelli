@@ -318,6 +318,7 @@ mod tests {
         .unwrap();
         let state = open(&conn, root).unwrap();
         App {
+            telegram: Default::default(),
             changes: Default::default(),
             catalogs: Default::default(),
             installs: Default::default(),

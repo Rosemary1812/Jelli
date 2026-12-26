@@ -6,7 +6,15 @@ for (const colorScheme of ["light", "dark"] as const) {
     const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780,
       colorScheme, reducedMotion: true, localeSettings: { languages: ["zh-CN"] } });
     await app.waitFor("id:avatar");
+    if (options.scene === "Telegram") {
+      await app.press("设置");
+      await app.press("id:settings-tab-telegram");
+    }
     await app.waitFor(options.selector, { timeout: 12000 });
+    if (options.scene === "Telegram") {
+      expect(app.enabled("id:telegram-connect")).toBe(false);
+      expect(app.shows("id:telegram-disconnect")).toBe(false);
+    }
     if (options.output) await app.window("main").screenshot(options.output + "-" + colorScheme + ".png");
     if (options.scene === "审批断线") {
       await app.waitFor("id:reconnect", { state: "gone", timeout: 12000 });

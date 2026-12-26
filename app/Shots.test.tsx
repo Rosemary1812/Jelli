@@ -10,6 +10,7 @@ const ready: Record<keyof typeof descriptions, string> = {
   任务委派: "id:task-card-demo-task >> 需要你确认", 执行中: "id:task-card-demo-task >> 正在处理", 已完成: "id:task-card-demo-task >> 已完成",
   执行失败: "id:task-card-demo-task >> 执行失败", 已停止: "id:task-card-demo-task >> 已停止", 文件: "水温汇总.pdf", 交互页面: "id:ui-open-demo-page",
   请示频道: "id:channel-entry", 会话恢复: "id:reconnect", 跨会话审批: "id:corner-pending-demo-main", 消息重试: "id:retry-question",
+  Telegram: "id:telegram-token",
 };
 const selected: string[] = options.selected;
 for (const scene of scenes) {
@@ -19,6 +20,10 @@ for (const scene of scenes) {
       const app = await open("./Harness.tsx", { platform: "macos", width: 1000, height: 780, colorScheme,
         reducedMotion: true, localeSettings: { languages: ["zh-CN"] }, storage: { "harness.scene": scene } });
       await app.waitFor("id:avatar");
+      if (scene === "Telegram") {
+        await app.press("设置");
+        await app.press("id:settings-tab-telegram");
+      }
       await app.waitFor(ready[scene as keyof typeof ready]);
       if (options.output) await app.window("main").screenshot(`${options.output}/${scene}-${colorScheme}.png`);
       if (scene === "创建助手") {

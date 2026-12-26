@@ -98,6 +98,16 @@ export function createSimulation(scene: string, names = { main: "小满", helper
   };
   const drafts = new Map<string, string>();
   let defaultAgentPermission = "ask";
+  let telegram = "off", paused = true;
+  function telegramStatus() {
+    const paired = telegram === "paired";
+    return JSON.stringify({
+      demo: true, state: telegram, bot: "@JelliDemoBot", device: "示例电脑", error: "",
+      code: telegram === "pairing" ? "demo-pairing-code" : "", link: "", expires: Math.floor(Date.now() / 1000) + 300,
+      topics: paired ? agents.map(agent => ({ agentId: agent.id, sessionId: "demo-" + agent.id,
+        name: agent.name, main: agent.id === mainAgentId, paused: agent.id === helper && paused })) : [],
+    });
+  }
   const permissions = new Map<string, string>();
   let sequence = 1, serial = 0, offline = false;
   const newId = () => "demo-" + (++serial);
@@ -232,6 +242,22 @@ export function createSimulation(scene: string, names = { main: "小满", helper
     async attachmentPreview() { return JSON.stringify({ files: [] }); },
     installEngine: unsupported, cancelEngineInstall: unsupported, async engineInstallStatus() { return "{}"; }, async engineInstallCommands() { return "{}"; },
     async hasOpenAiKey() { return false; }, saveOpenAiKey: unsupported, removeOpenAiKey: unsupported,
+    async telegramStatus() {
+      if (telegram === "pairing") telegram = "paired";
+      return telegramStatus();
+    },
+    async telegramConnect(value) {
+      if (value !== "demo") return unsupported();
+      telegram = "pairing";
+      return telegramStatus();
+    },
+    async telegramPair() { telegram = "pairing"; return telegramStatus(); },
+    async telegramDisconnect() { telegram = "off"; return telegramStatus(); },
+    async telegramResume(id, sid) {
+      if (id !== helper || sid !== "demo-" + id || telegram !== "paired") return unsupported();
+      paused = false;
+      return telegramStatus();
+    },
     async localEngines() { return []; }, async localUsage() { return []; },
     async discoverAgents() { return []; }, async engineModels() { return []; }, async agentSkills() { return []; },
     engineMetadata: unsupported, setEngineEnabled: unsupported,

@@ -65,7 +65,7 @@ fn is_internal_state_file(root: &Path, path: &Path, workspace_dir: Option<&Path>
     let inside_workspace = workspace_dir
         .and_then(|w| fs::canonicalize(w).ok())
         .is_some_and(|ws| canonical_path.starts_with(ws));
-    if first.is_some_and(jelli::is_database_file) {
+    if first == Some("telegram.dpapi") || first.is_some_and(jelli::is_database_file) {
         return true;
     }
     !inside_workspace

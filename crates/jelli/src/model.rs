@@ -406,6 +406,8 @@ impl Member {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Workspace {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telegram: Option<telegram::Bridge>,
     #[serde(default)]
     pub default_agent_permission: Permission,
     #[serde(default)]
@@ -477,6 +479,7 @@ impl Workspace {
             ..Default::default()
         });
         Self {
+            telegram: None,
             default_agent_permission: Permission::default(),
             channel_enabled: false,
             channel: Default::default(),

@@ -10,9 +10,11 @@ import { c, dark, row } from "./palette";
 import { Note, SettingButton, SettingChoice, SettingSwitch } from "./SettingsControls";
 import { Keycaps, keys } from "./Shortcuts";
 import { LocalEngines } from "./LocalEngines";
+import { TelegramSettings } from "./TelegramSettings";
 
 const sections = [
   { id: "general", label: () => t("通用", "General") }, { id: "engines", label: () => t("本机引擎", "Local engines") },
+  { id: "telegram", label: () => "Telegram" },
   { id: "shortcuts", label: () => t("快捷键", "Shortcuts") },
   { id: "experiments", label: () => t("实验性功能", "Experiments") }, { id: "about", label: () => t("关于", "About") },
 ] as const;
@@ -20,6 +22,7 @@ type Section = typeof sections[number]["id"];
 const icons: Record<Section, Path2D> = {
   general: new Path2D("M2 5H5M9 5H18M5 3H9V7H5Z M2 14H11M15 14H18M11 12H15V16H11Z"),
   engines: new Path2D("M2 3H18V14H2Z M10 14V17M7 17H13"),
+  telegram: new Path2D("M2 9L18 2L14 18L9 13L6 16V11Z M6 11L14 6L9 13"),
   shortcuts: new Path2D("M1 4H19V16H1Z M4 8h.4M8 8h.4M12 8h.4M16 8h.4M6 12H14"),
   experiments: new Path2D("M7 2H13 M8 2V8L3 16Q2 18 5 18H15Q18 18 17 16L12 8V2 M6 12H14"),
   about: new Path2D("M18 10a8 8 0 1 1-16 0a8 8 0 1 1 16 0 M10 9V14M10 6V6.2"),
@@ -183,6 +186,7 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
       </View></If>
       <View style={{ flex: 1, gap: 10, paddingHorizontal: compact() ? 10 : 32, paddingVertical: 16 }}>
         <If when={s.section() === "engines"}><LocalEngines close={() => p.press("settings", s.close)} client={p.client} /></If>
+        <If when={s.section() === "telegram"}><TelegramSettings client={p.client} /></If>
         <If when={s.section() === "general"}><Scroll style={{ flex: 1 }} contentStyle={{ gap: 10 }}>
           <Text style={heading()}>{t("界面", "Interface")}</Text>
           <View style={group()}>

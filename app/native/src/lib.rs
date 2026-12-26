@@ -16,6 +16,11 @@ async fn call(method: &'static str, args: Value) -> Result<(), String> {
         .await
         .map_err(|e| e.to_string())?
 }
+async fn telegram(method: &'static str, args: Value) -> Result<String, String> {
+    blocking(move || request(method, args).map(|status| status.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
+}
 #[derive(JsObject)]
 pub struct AssistantEngine {
     pub engine: String,
@@ -162,6 +167,26 @@ impl Jelli {
     /// Remove only the standalone OpenAI API credential.
     pub async fn remove_open_ai_key() -> Result<(), String> {
         call("remove_open_ai_key", json!({})).await
+    }
+    /// Read the connection status and topic bindings without returning the token.
+    pub async fn telegram_status() -> Result<String, String> {
+        telegram("telegram_status", json!({})).await
+    }
+    /// Connect a dedicated bot and start one-time pairing.
+    pub async fn telegram_connect(token: String) -> Result<String, String> {
+        telegram("telegram_connect", json!({"token": token})).await
+    }
+    /// Replace the previous pairing code with a fresh one.
+    pub async fn telegram_pair() -> Result<String, String> {
+        telegram("telegram_pair", json!({})).await
+    }
+    /// Revoke the connected account and erase the bot credential.
+    pub async fn telegram_disconnect() -> Result<String, String> {
+        telegram("telegram_disconnect", json!({})).await
+    }
+    /// Confirm the exact replacement session before resuming a topic.
+    pub async fn telegram_resume(agent_id: String, session_id: String) -> Result<String, String> {
+        telegram("telegram_resume", json!({"agentId": agent_id, "sessionId": session_id})).await
     }
     /// Start a known local engine installer. The daemon owns its lifetime.
     pub async fn install_engine(id: String) -> Result<(), String> {
