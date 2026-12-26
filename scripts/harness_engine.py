@@ -7,6 +7,9 @@ import uuid
 
 
 SUMMARY = "已整理好 **3 个站点** 的水温记录，平均值为 **18.6 °C**。"
+CREATE_QUESTION = "帮我创建一个复习助手和一个写作助手。"
+EVENT_QUESTION = "发出一条普通事件。"
+EVENT_TYPE = "harness.agent-card.notice"
 REPLIES = {
     "委派说明": "已将汇总工作交给阿青。",
     "请示频道": "请在请示频道确认水温汇总范围。",
@@ -40,26 +43,29 @@ def approval_targets(scene, prompt):
     return []
 
 
+def call_tool(server, tool, *, expect_error=False, **arguments):
+    if not server:
+        raise RuntimeError("缺少示例引擎的 MCP 桥接")
+    request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": tool, "arguments": arguments}}
+    output = subprocess.check_output([server["command"], *server["args"]],
+                                     input=json.dumps(request) + "\n", text=True, timeout=10)
+    result = json.loads(output)["result"]
+    text = result["content"][0]["text"]
+    if bool(result.get("isError")) != expect_error:
+        raise RuntimeError(f"{tool}: {text}")
+    return text if expect_error else json.loads(text)
+
+
 def coordinate(server):
     """Use the daemon-provided MCP bridge to answer the single sample question."""
-    def call(name, **arguments):
-        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                   "params": {"name": name, "arguments": arguments}}
-        output = subprocess.check_output([server["command"], *server["args"]],
-                                         input=json.dumps(request) + "\n", text=True, timeout=10)
-        result = json.loads(output)["result"]
-        text = result["content"][0]["text"]
-        if result["isError"]:
-            raise RuntimeError(text)
-        return json.loads(text)
-
-    context = call("channel_context")
+    context = call_tool(server, "channel_context")
     if context["pending"]:
         action = {"kind": "answer", "question_id": context["pending"][0]["question_id"],
                   "text": context["current"]["text"]}
     else:
         action = {"kind": "say", "text": "收到，已记录你的要求。"}
-    call("channel_commit", actions=[action])
+    call_tool(server, "channel_commit", actions=[action])
 
 
 def serve(scene):
@@ -84,6 +90,7 @@ def serve(scene):
                     continue
             channel = next((s for s in params.get("mcpServers", []) if s.get("name") == "jelli"
                             and s.get("args") and Path(s["args"][-1]).name == "channel-mcp"), None)
+            workspace = next((s for s in params.get("mcpServers", []) if s.get("name") == "jelli" and s != channel), None)
             session = params.get("sessionId") or str(uuid.uuid4())
             first = method == "session/new"
             result = {"sessionId": session,
@@ -99,6 +106,26 @@ def serve(scene):
             first = False
             if scene == "请示频道" and channel:
                 coordinate(channel)
+                send(id=turn, result={"stopReason": "end_turn"})
+                turn = None
+                continue
+            if scene == "创建助手":
+                prompt = params["prompt"][-1]["text"]
+                if prompt == CREATE_QUESTION:
+                    for name in ("复习助手", "写作助手"):
+                        call_tool(workspace, "agent_create", name=name)
+                    error = call_tool(workspace, "agent_create", name="复习助手", expect_error=True)
+                    if "已有同名 Agent" not in error:
+                        raise RuntimeError(error)
+                    chunk(session, "已经创建好了，你可以继续在这里聊天。")
+                elif prompt == EVENT_QUESTION:
+                    emitted = call_tool(workspace, "event_emit", event_type=EVENT_TYPE,
+                                        dedup_key="ordinary-event", payload="普通事件")
+                    if len(emitted["triggered"]) != 1:
+                        raise RuntimeError("普通事件没有触发预期规则")
+                    chunk(session, "普通事件已发出。")
+                else:
+                    chunk(session, "普通事件已处理。")
                 send(id=turn, result={"stopReason": "end_turn"})
                 turn = None
                 continue

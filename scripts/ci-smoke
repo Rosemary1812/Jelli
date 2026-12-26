@@ -30,3 +30,6 @@ with tempfile.TemporaryDirectory(prefix="jelli-smoke-") as folder:
         subprocess.run([".agents/skills/verify-jelli/scripts/smoke-macos"],
                        stdin=subprocess.DEVNULL, check=True)
 PY
+# Exercise the actual card-to-conversation path in both native themes, with
+# a fresh daemon and controlled MCP peer (not the simulation).
+./scripts/dev shots --headless 创建助手

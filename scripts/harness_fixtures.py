@@ -5,10 +5,12 @@ import shlex
 import sys
 import time
 
+from harness_engine import CREATE_QUESTION, EVENT_QUESTION, EVENT_TYPE
+
 
 TASKS = {"任务委派": "approval", "执行中": "running", "已完成": "completed",
          "执行失败": "failed", "已停止": "cancelled"}
-SCENES = set(TASKS) | {"正在回复", "文件", "交互页面", "请示频道", "会话恢复", "消息重试"}
+SCENES = set(TASKS) | {"正在回复", "文件", "交互页面", "请示频道", "会话恢复", "消息重试", "创建助手"}
 QUESTION = "帮我汇总沿岸站点的水温。"
 
 
@@ -135,9 +137,42 @@ def _recovery(home, rpc, scene):
     wait(rpc, scene, lambda s: s["main_status"] == "error" and "active writer" in s["error"])
 
 
+def creation_cards(state):
+    """Read the two real creation messages and a non-creation event from the daemon."""
+    by_id = {a["id"]: a["name"] for a in state["agents"]}
+    cards = [m for m in state["messages"] if m.get("agent_created")]
+    assert [by_id[m["related_agent_id"]] for m in cards] == ["复习助手", "写作助手"]
+    assert all(m["role"] == "agent" and m["status"] == "sent" and not m["text"]
+               and not m["related_task_id"] for m in cards)
+    ordinary = [m for m in state["messages"] if m["role"] == "agent"
+                and by_id.get(m.get("related_agent_id")) == "阿青" and not m["related_task_id"]]
+    assert len(ordinary) == 1
+    event, = ordinary
+    assert event["status"] == "sent" and not event["text"] and not event.get("agent_created")
+    return {"study": cards[0]["id"], "writing": cards[1]["id"], "event": event["id"]}
+
+
+def _creation(rpc, scene, helper_id):
+    # Full access is confined to these disposable sample agents and permits the
+    # controlled ACP peer to exercise the real authenticated tool path.
+    main = rpc("snapshot")["main_agent_id"]
+    rpc("set_permission", mode="full")
+    rpc("set_permission", agentId=helper_id, mode="full")
+    rpc("event_rule_create", name="普通事件通知", event_type=EVENT_TYPE,
+        source_agent_id=helper_id, target_id=main, prompt_template="处理一条普通事件。", permission="ask")
+    _ask(rpc, scene, CREATE_QUESTION)
+    rpc("chat", agentId=helper_id, id="ordinary-event", text=EVENT_QUESTION)
+    state = wait(rpc, scene, lambda s: s["main_status"] == "idle" and
+                 any(a["id"] == helper_id and a["status"] == "idle" for a in s["agents"]) and
+                 any(m["text"] == "普通事件已处理。" for m in s["messages"]))
+    creation_cards(state)
+
+
 def prepare(home, scene, rpc, helper_id):
     if scene in TASKS:
         _delegate(rpc, scene, helper_id)
+    elif scene == "创建助手":
+        _creation(rpc, scene, helper_id)
     elif scene == "正在回复":
         _replying(home, rpc, scene)
     elif scene == "会话恢复":

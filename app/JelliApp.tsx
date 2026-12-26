@@ -558,7 +558,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   const messages = () => grouped().rows;
   const threadMessages = computed(() => {
     const prior = state()?.history?.context ?? [];
-    return prior.length ? [...prior.filter(m => m.text || m.content?.length || cards().has(m.id)), ...messages()] : messages();
+    return prior.length ? [...prior.filter(visibleMessage), ...messages()] : messages();
   });
   const byId = computed(() => new Map(threadMessages().filter(m => !peerOf(m, agentId())).map(m => [m.id, m])));
   // Consecutive replies to one message share the same inline excerpt.

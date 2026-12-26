@@ -5,7 +5,18 @@ use std::collections::HashSet;
 
 const PAGE_SIZE: usize = 100;
 
-fn page_start(member: &Member, end: usize) -> usize {
+// Match the desktop creationLink predicate, including the presence of a
+// top-level Agent in the roster. Old events and failed creations stay hidden.
+fn creation_card(state: &Workspace, m: &Message) -> bool {
+    m.agent_created
+        && m.role == "agent"
+        && model::chat_text(m).is_empty()
+        && m.related_task_id.is_empty()
+        && m.status == "sent"
+        && state.members.get(&m.related_agent_id).is_some_and(|agent| agent.owner_id.is_empty())
+}
+
+fn page_start(state: &Workspace, member: &Member, end: usize) -> usize {
     member
         .messages
         .iter()
@@ -19,6 +30,7 @@ fn page_start(member: &Member, end: usize) -> usize {
                 && !exchange::private(m)
                 && (!model::chat_text(m).is_empty()
                     || !m.content.is_empty()
+                    || creation_card(state, m)
                     || (m.role == "user"
                         && matches!(
                             m.status.as_str(),
@@ -176,7 +188,7 @@ impl App {
             ("replace", 0, 0..end)
         } else if let Some((start, previous_end)) = bounds {
             if older {
-                let from = page_start(member, start);
+                let from = page_start(state, member, start);
                 if same_prefix && current && previous_end == end {
                     ("prepend", from, from..start)
                 } else {
@@ -185,11 +197,11 @@ impl App {
             } else if same_prefix {
                 ("append", start, previous_end..end)
             } else {
-                let from = start.min(page_start(member, end));
+                let from = start.min(page_start(state, member, end));
                 ("replace", from, from..end)
             }
         } else {
-            let latest = page_start(member, end);
+            let latest = page_start(state, member, end);
             let from = args["anchor"]
                 .as_str()
                 .filter(|id| !id.is_empty())
@@ -406,6 +418,90 @@ mod performance_tests {
         assert_eq!(appended["reuse_context"], true);
         assert_eq!(appended["context"].as_array().unwrap().len(), 1);
         assert_eq!(appended["context"][0]["id"], "message-0");
+    }
+
+    #[test]
+    fn creation_cards_count_toward_desktop_pages_but_blank_events_do_not() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = Workspace::new(root.path());
+        let aid = state.main.clone();
+        state.member_mut(&aid).unwrap().settings.kernel = "pi".into();
+        let mut expected_cards = Vec::new();
+        for i in 0..(PAGE_SIZE + 20) {
+            let name = format!("Created {i}");
+            let created = state.create(&aid, &json!({"name": name})).unwrap();
+            let target = created["id"].as_str().unwrap();
+            let member = state.member_mut(&aid).unwrap();
+            expected_cards.push(member.messages.last().unwrap().id.clone());
+
+            // A persisted pre-v24 blank link has no explicit creation marker.
+            let legacy: Message = serde_json::from_value(json!({
+                "id": format!("legacy-{i}"), "role": "agent", "text": "",
+                "reply_to": "", "status": "sent", "at": "",
+                "related_agent_id": target
+            })).unwrap();
+            assert!(!legacy.agent_created);
+            member.messages.push(legacy);
+            member.messages.push(Message {
+                id: format!("event-{i}"), role: "agent".into(), status: "sent".into(),
+                related_agent_id: target.into(), ..Default::default()
+            });
+            member.messages.push(Message {
+                id: format!("failed-{i}"), role: "agent".into(), status: "failed".into(),
+                related_agent_id: target.into(), agent_created: true, ..Default::default()
+            });
+            member.messages.push(Message {
+                id: format!("removed-{i}"), role: "agent".into(), status: "sent".into(),
+                related_agent_id: "not-in-roster".into(), agent_created: true, ..Default::default()
+            });
+        }
+        let count = state.member(&aid).unwrap().messages.len();
+        // A rejected creation must not insert a row, either.
+        assert!(state.create(&aid, &json!({"name": "Created 0"})).is_err());
+        assert_eq!(state.member(&aid).unwrap().messages.len(), count);
+        let app = App {
+            changes: Default::default(),
+            catalogs: Default::default(),
+            installs: Default::default(),
+            scheduler: mpsc::sync_channel(1).0,
+            db: Arc::new(Mutex::new(Database {
+                conn: Connection::open_in_memory().unwrap(),
+                state,
+                trace: Default::default(),
+            })),
+            root: root.path().into(),
+            address: Default::default(),
+            tokens: Default::default(),
+            workspace_approvals: Default::default(),
+            controls: Default::default(),
+            connections: Default::default(),
+        };
+
+        let visible_cards = |page: &Value| {
+            let db = app.db.lock().unwrap();
+            page["snapshot"]["messages"].as_array().unwrap().iter()
+                .map(|m| serde_json::from_value::<Message>(m.clone()).unwrap())
+                .filter(|m| creation_card(&db.state, m))
+                .map(|m| m.id)
+                .collect::<Vec<_>>()
+        };
+
+        let initial = app.read_snapshot(&aid, &json!({"desktop": true, "agentId": aid})).unwrap();
+        assert_eq!(initial["start"], 20 * 5);
+        assert_eq!(initial["end"], count);
+        assert_eq!(visible_cards(&initial), expected_cards[20..]);
+
+        let older = app.read_snapshot(&aid, &json!({
+            "desktop": true, "older": true, "agentId": aid,
+            "knownSequence": initial["snapshot"]["sequence"],
+            "cursor": {"start": initial["start"], "end": initial["end"], "epoch": initial["epoch"]}
+        })).unwrap();
+        assert_eq!(older["mode"], "prepend");
+        assert_eq!(older["start"], 0);
+        let mut all = visible_cards(&older);
+        assert_eq!(all, expected_cards[..20]);
+        all.extend(visible_cards(&initial));
+        assert_eq!(all, expected_cards);
     }
 
     #[test]
