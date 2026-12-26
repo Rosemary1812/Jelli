@@ -140,6 +140,16 @@ jobs:
           CARGO: ${{ github.workspace }}/scripts/ci-nsh-cargo
           CARGO_TARGET_DIR: ${{ github.workspace }}/app/target
         run: ./scripts/dev check
+      - name: Verify isolated parallel task UI
+        if: steps.scope.outputs.mode == 'full'
+        env:
+          CARGO: ${{ github.workspace }}/scripts/ci-nsh-cargo
+          CARGO_TARGET_DIR: ${{ github.workspace }}/app/target
+          JELLI_DAEMON: ${{ github.workspace }}/target/debug/jelli-daemon
+          JELLI_EXTENSION: ${{ github.workspace }}/extensions/coordinator.mjs
+        run: |
+          source scripts/rust-env
+          python3 -B tests/parallel_ui.py
       # The declaration now comes from either the exact cache hit or the native check.
       - name: Type-check all frontend sources and run headless tests
         if: steps.scope.outputs.mode != 'docs'

@@ -11,6 +11,7 @@ async function findTask(app: Awaited<ReturnType<typeof openChat>>, title: string
   await app.type("id:agent-search-input", title);
   await app.waitFor("label:小满 · " + title);
   await app.press("label:小满 · " + title);
+  await app.waitFor("id:agent-search", { state: "gone" });
 }
 
 test("parallel tasks: stop siblings independently from the composer", async () => {
@@ -41,27 +42,31 @@ test("parallel tasks: stop siblings independently from the composer", async () =
   await app.waitFor(composer, { state: "gone" });
 });
 
-test("parallel tasks: approve while a sibling waits for the directory", async () => {
+test("parallel tasks: approve while a sibling runs in the same directory", async () => {
   const app = await openChat();
   await app.waitFor("允许一次");
-  await app.waitFor(composer + " >> 排队中");
-  await findTask(app, "blocked");
+  await app.waitFor(running("shared"));
+  await app.waitFor(running("approval"));
+  expect(app.shows(composer + " >> 正在处理")).toBe(true);
+  expect(app.shows(composer + " >> 排队中")).toBe(false);
+  await findTask(app, "shared");
   expect(app.shows("id:task-panel")).toBe(false);
   await app.press("允许一次");
-  await app.waitFor(composer + " >> 正在处理");
-  await app.waitFor(composer + " >> 排队中", { state: "gone" });
-  expect(app.shows(running("blocked"))).toBe(true);
+  await app.waitFor("允许一次", { state: "gone" });
+  await app.waitFor(running("shared"));
+  expect(app.shows(composer + " >> 正在处理")).toBe(true);
+  expect(app.shows(composer + " >> 排队中")).toBe(false);
 });
 
 test("parallel tasks: inspect the interrupted task after restarting", async () => {
   const app = await openChat();
   await app.waitFor("id:avatar");
   expect(app.shows(composer)).toBe(false);
-  await findTask(app, "blocked");
+  await findTask(app, "shared");
   await app.waitFor("需要核查");
   expect(app.shows("id:task-panel")).toBe(false);
   expect(app.shows("id:task-followup-input")).toBe(false);
-  expect(app.shows(running("blocked"))).toBe(false);
+  expect(app.shows(running("shared"))).toBe(false);
 });
 
 test("parallel tasks: stop a parent while its child keeps running", async () => {
