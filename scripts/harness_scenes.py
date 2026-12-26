@@ -7,7 +7,7 @@ from harness_fixtures import QUESTION, wait
 
 
 APPROVALS = {"单个审批", "三个审批", "超长命令", "审批断线", "跨会话审批"}
-CHAT = {"会话", "正在等待", "正在思考"}
+CHAT = {"会话", "正在等待", "正在思考", "Telegram"}
 
 
 def prepare(home, scene, rpc):
@@ -25,6 +25,10 @@ def prepare(home, scene, rpc):
     proof = rpc("connect_agent", **settings)
     rpc("complete_setup", **dict(settings, name="小满", connection=proof))
     helper = rpc("create_assistant", name="阿青", mascot="ray", tint="#36b5ffff")
+    if scene == "Telegram":
+        if rpc("telegram_status")["state"] != "off":
+            raise RuntimeError("新工作区不应有 Telegram 连接")
+        return
     if scene in harness_fixtures.SCENES:
         harness_fixtures.prepare(home, scene, rpc, helper)
         return

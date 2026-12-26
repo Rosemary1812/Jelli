@@ -129,6 +129,15 @@ jobs:
           cargo test --locked -p jelli
           rustc --edition=2024 --test app/native/src/desktop_policy.rs -o "$RUNNER_TEMP/desktop-policy"
           "$RUNNER_TEMP/desktop-policy"
+      - name: Test Telegram credentials in the hosted Mac keychain
+        if: steps.scope.outputs.mode == 'full' && runner.environment == 'github-hosted'
+        run: |
+          source scripts/rust-env
+          set -o pipefail
+          test_name=telegram::secret::vault::keychain_workspace_lifecycle
+          cargo test --locked -p jelli --bin jelli-daemon "$test_name" -- --ignored --exact --color never | tee "$RUNNER_TEMP/keychain.log"
+          # An exact filter that no longer matches any tests also exits successfully.
+          grep -Fq "test $test_name ... ok" "$RUNNER_TEMP/keychain.log"
       - name: Check rules and local integrations
         if: steps.scope.outputs.mode == 'full'
         run: |

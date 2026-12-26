@@ -103,6 +103,7 @@ def selector(scene, state):
         "正在回复": "text:/已整理好/", "正在等待": "id:waiting-avatar", "文件": "水温汇总.pdf",
         "交互页面": "id:ui-open-demo-page", "请示频道": "id:channel-entry", "会话恢复": "id:reconnect",
         "跨会话审批": "id:corner-pending-" + state["main_agent_id"], "消息重试": "id:retry-question",
+        "Telegram": "id:telegram-token",
     }[scene]
 
 

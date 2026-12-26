@@ -412,7 +412,7 @@ pub struct Endpoint {
     pub token: String,
 }
 // Earlier daemons do not mark successful agent creation in chat.
-pub const DAEMON_PROTOCOL: u64 = 24;
+pub const DAEMON_PROTOCOL: u64 = 25;
 
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
@@ -492,6 +492,8 @@ pub fn call(
 fn timeout_for(method: &str) -> Duration {
     // Codex probes can take 25 seconds, including while validating a new assistant.
     let seconds = match method {
+        "telegram_connect" => 60,
+        "telegram_disconnect" | "telegram_pair" => 30,
         "create_assistant" | "diagnose_local_engine" | "connect_agent" | "engine_models" | "switch_engine" | "recover_session" => 30,
         _ => 10,
     };

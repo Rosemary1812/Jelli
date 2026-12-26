@@ -145,6 +145,8 @@ pub struct Member {
     pub last_active_at: String,
     pub error: String,
     pub messages: history::History,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_window: Option<history::SessionWindow>,
     #[serde(skip)]
     pub history_epoch: u32,
     // Only inputs folded into another turn need an explicit association.
@@ -208,6 +210,7 @@ impl Member {
             last_active_at: String::new(),
             error: String::new(),
             messages: Default::default(),
+            session_window: None,
             history_epoch: 0,
             agent_turns: BTreeMap::new(),
             usage: Default::default(),
@@ -222,6 +225,7 @@ impl Member {
     pub fn start_session(&mut self, outstanding: String) {
         // Engine switches continue the same conversation under a new session.
         let previous = std::mem::replace(&mut self.session, id());
+        self.session_window = Some(history::SessionWindow::new(self.messages.len()));
         for routine in &mut self.routines {
             if routine.plan.target_id == previous {
                 routine.plan.target_id.clone_from(&self.session);
@@ -406,6 +410,8 @@ impl Member {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Workspace {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telegram: Option<telegram::Bridge>,
     #[serde(default)]
     pub default_agent_permission: Permission,
     #[serde(default)]
@@ -477,6 +483,7 @@ impl Workspace {
             ..Default::default()
         });
         Self {
+            telegram: None,
             default_agent_permission: Permission::default(),
             channel_enabled: false,
             channel: Default::default(),

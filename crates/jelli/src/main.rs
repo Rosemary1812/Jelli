@@ -33,6 +33,7 @@ mod lifecycle;
 mod history;
 mod search;
 mod guidance;
+mod telegram;
 use fs2::FileExt;
 use model::{Input, Member, Workspace};
 use jelli::*;
@@ -82,6 +83,7 @@ struct ConnectionCheck {
 }
 #[derive(Clone)]
 struct App {
+    telegram: Arc<telegram::Service>,
     catalogs: Arc<catalog::Catalogs>,
     installs: Arc<engine_install::Installs>,
     db: Arc<Mutex<Database>>,
@@ -106,6 +108,8 @@ impl App {
         let mut next = db.state.clone();
         let result = f(&mut next)?;
         next.reconcile_consultations();
+        history::track_sessions(&db.state, &mut next);
+        telegram::record(&db.state, &mut next);
         next.sequence = next.sequence.wrapping_add(1);
         let mut pending = db.trace.pending();
         let tx=db.conn.unchecked_transaction().map_err(|e|e.to_string())?;
@@ -297,6 +301,7 @@ impl App {
     fn dispatch(&self, method: &str, args: &Value, engine: Option<&str>, aid: String, approved_creation_mode: Option<model::Permission>) -> Result<Value, String> {
         let snapshot = || self.db.lock().unwrap().state.view(&aid);
         match method {
+            "telegram_status" | "telegram_connect" | "telegram_pair" | "telegram_disconnect" | "telegram_resume" if engine.is_none() => self.telegram_api(method, args),
             "debug_events" => self.db.lock().unwrap().trace.command(&required(args,"action")?),
             "channel_set_enabled" => {
                 let enabled = args["enabled"].as_bool().ok_or("enabled 必须为布尔值")?;
@@ -1433,6 +1438,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let (scheduler, jobs) = mpsc::sync_channel(1);
     let app = App {
+        telegram: Default::default(),
         changes: Default::default(),
         catalogs: Default::default(),
         installs: Default::default(),
@@ -1452,6 +1458,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::thread::spawn(move || runtime::schedule(runner, jobs));
     app.wake_pending();
     routines::start(app.clone());
+    telegram::restore(&app);
     for mut req in server.incoming_requests() {
         let started = std::time::Instant::now();
         let respond = move |req, result| respond_timed(req, result, started.elapsed());
@@ -1501,7 +1508,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let result=app.api(&method,&request["args"],engine.as_deref(),None);
                 respond(req,result);
             });
-        } else if matches!(method.as_str(), "create_assistant" | "diagnose_local_engine" | "engine_metadata" | "local_engines" | "connect_agent" | "engine_models" | "agent_skills" | "switch_engine" | "recover_session") && engine.is_none() {
+        } else if matches!(method.as_str(), "create_assistant" | "diagnose_local_engine" | "engine_metadata" | "local_engines" | "connect_agent" | "engine_models" | "agent_skills" | "switch_engine" | "recover_session" | "telegram_connect" | "telegram_disconnect" | "telegram_pair" | "telegram_resume") && engine.is_none() {
             // A CLI handshake can take seconds. Keep snapshots and active engines responsive.
             let app = app.clone();
             std::thread::spawn(move || respond(req, app.api(&method, &request["args"], None, None)));

@@ -5,6 +5,50 @@ use super::*;
 use std::ops::{Index, IndexMut};
 
 const PAGE: usize = 64;
+
+// The desktop keeps one continuous transcript across engine switches. External
+// readers need the narrower, current session even after a disconnect/re-pair.
+// Store only the boundary and late replies, never a second copy of the text.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct SessionWindow {
+    start: usize,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    earlier: std::collections::BTreeSet<usize>,
+}
+impl SessionWindow {
+    pub fn new(start: usize) -> Self {
+        Self { start, earlier: Default::default() }
+    }
+}
+
+impl Member {
+    pub fn session_messages(&self) -> impl DoubleEndedIterator<Item = &Message> {
+        let window = self.session_window.as_ref();
+        self.messages.iter().enumerate().skip(window.map_or(0, |w| w.start))
+            .filter(move |(i, m)| Self::in_chat(m)
+                && window.is_none_or(|w| !w.earlier.contains(i))
+                && m.content.iter().all(|p| p.session.is_empty() || p.session == self.session))
+            .map(|(_, m)| m)
+    }
+}
+
+pub fn track_sessions(before: &Workspace, after: &mut Workspace) {
+    for (id, a) in &mut after.members {
+        let Some(old) = before.members.get(id) else { continue };
+        if a.messages.len() <= old.messages.len() {
+            continue;
+        }
+        // A completed input has already been removed from the new queue.
+        let running: &Member = if old.sending() { old } else { a };
+        if running.running_engine().1 == a.session {
+            continue;
+        }
+        let window = a.session_window.get_or_insert_with(|| SessionWindow::new(0));
+        window.earlier.extend((old.messages.len()..a.messages.len())
+            .filter(|i| a.messages[*i].role == "assistant"));
+    }
+}
+
 #[derive(Clone, Default, Deserialize)]
 #[serde(from = "Vec<Message>")]
 pub struct History(Vec<Arc<Vec<Message>>>);

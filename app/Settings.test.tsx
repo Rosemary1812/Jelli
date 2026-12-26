@@ -17,7 +17,7 @@ test("settings stay centered at the same height across sections and fit short wi
     expect(initial.height).toBe(expectedHeight);
     expect(initial.y).toBe((height - expectedHeight) / 2);
     expect(initial.x).toBe((width - initial.width) / 2);
-    for (const section of ["engines", "shortcuts", "experiments", "about", "general"]) {
+    for (const section of ["engines", "telegram", "shortcuts", "experiments", "about", "general"]) {
       const tab = `id:settings-tab-${section}`;
       await app.press(tab);
       await app.waitUntil(() => app.viewStyle(tab)?.backgroundColor === "#ffffffff");
