@@ -2373,8 +2373,11 @@ mod tests {
         let mut w = configured_workspace();
         let main = w.main.clone();
         let dev = create(&mut w, &main, "开发", "codex");
+        // Recovery canonicalizes a real project. The current drive need not
+        // have a /tmp directory on Windows.
+        let project = tempfile::tempdir().unwrap();
         for a in w.members.values_mut() {
-            a.settings.workspace = "/tmp".into()
+            a.settings.workspace = project.path().to_string_lossy().into_owned();
         }
         w.chat(
             &dev,
