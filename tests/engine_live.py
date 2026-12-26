@@ -17,7 +17,7 @@ def verify(kernel, home):
         extension = daemon.parents[1] / 'Resources/extensions/coordinator.mjs'
         assert extension.is_file()
         env['JELLI_EXTENSION'] = str(extension)
-    project = home / 'project'
+    project = home.parent / 'project'
     project.mkdir()
     marker = 'REEF' + uuid.uuid4().hex[:8]
     def rpc(method, **data):
@@ -93,10 +93,10 @@ def verify(kernel, home):
 
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as tmp:
-        home = Path(tmp)
+        home = Path(tmp) / 'data'
         if sys.argv[1] == 'pi':
             profile = home / 'pi-profile'
-            profile.mkdir()
+            profile.mkdir(parents=True)
             (profile / 'models.json').write_text(json.dumps({'providers':{'openai-codex':{'apiKey':"!python3 '/old app/codex-access.py'"}}}))
             (profile / 'auth.json').write_text(json.dumps({
                 'openai-codex': {'type': 'api_key', 'key': '!python3 /old/codex-access.py'},

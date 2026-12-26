@@ -39,6 +39,36 @@ def stopped(home):
         return False
 
 
+def reject_unrelated_directory(root):
+    # Even a status check can initialize the daemon. Never take ownership of
+    # a project, or propagate a new ACL into its existing files and subfolders.
+    daemon = Path(os.getenv('TEST_DAEMON', DAEMON)).resolve()
+    project = root / '项目 files'
+    sub = project / 'sub'
+    sub.mkdir(parents=True)
+    note = sub / 'notes.txt'
+    note.write_bytes(b'unchanged')
+    icacls = Path(os.environ['SystemRoot']) / 'System32/icacls.exe'
+
+    def permissions():
+        return [subprocess.check_output([icacls, p]) for p in (project, sub, note)]
+
+    before = permissions()
+    env = dict(os.environ, JELLI_HOME=str(project))
+    for args in (['cli', '--workspace', project, '--json', 'status'], ['ensure'], []):
+        try:
+            result = subprocess.run([daemon, *args], capture_output=True, timeout=10,
+                                    env=dict(env, JELLI_HOME=str(root / 'unused')) if args[:1] == ['cli'] else env)
+            assert result.returncode != 0 and b'JELLI_HOME' in result.stdout + result.stderr
+        finally:
+            if (project / 'endpoint.json').exists() and not stopped(project):
+                subprocess.run([daemon, 'rpc', 'daemon_exit'], env=env, timeout=10, check=True)
+                until(lambda: stopped(project), 'unexpected daemon shutdown', 10)
+        assert permissions() == before
+        assert set(project.rglob('*')) == {sub, note} and note.read_bytes() == b'unchanged'
+    assert not (root / 'unused').exists()
+
+
 def smoke(home):
     daemon = Path(os.getenv('TEST_DAEMON', DAEMON)).resolve()
     env = dict(os.environ, JELLI_HOME=str(home), JELLI_CODEX=str(daemon))
@@ -96,5 +126,6 @@ def smoke(home):
 
 if __name__ == '__main__':
     with isolated_home() as root:
+        reject_unrelated_directory(root)
         smoke(root / '水母 Windows')
-    print('PASS concurrent startup, local discovery, Unicode attachments, CLI restart, token rotation and shutdown')
+    print('PASS existing directory ACL preservation, concurrent startup, local discovery, Unicode attachments, CLI restart, token rotation and shutdown')

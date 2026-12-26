@@ -228,6 +228,47 @@ impl UserAcl {
         }
     }
 
+    // A workspace we already initialized has one inheritable access-allowed
+    // entry for the user, protected against permissions from the parent.
+    fn matches_directory(&self, dir: &fs::File) -> io::Result<bool> {
+        let mut acl = null_mut();
+        let mut descriptor = null_mut();
+        // SAFETY: GetSecurityInfo returns the DACL inside the returned descriptor.
+        // Read only verified, single-entry ACLs before freeing that descriptor.
+        unsafe {
+            let status = GetSecurityInfo(
+                dir.as_raw_handle(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                &mut acl,
+                null_mut(),
+                &mut descriptor,
+            );
+            if status != 0 {
+                return Err(io::Error::from_raw_os_error(status as i32));
+            }
+            let (mut control, mut revision) = (0, 0);
+            let (mut actual, mut expected) = (null_mut(), null_mut());
+            let matches = !acl.is_null()
+                && GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) != 0
+                && control & SE_DACL_PROTECTED != 0
+                && (*acl).AceCount == 1
+                && GetAce(acl, 0, &mut actual) != 0
+                && GetAce(self.0, 0, &mut expected) != 0
+                && {
+                    let bytes = |ace: *mut std::ffi::c_void| {
+                        let len = (*ace.cast::<ACE_HEADER>()).AceSize as usize;
+                        std::slice::from_raw_parts(ace.cast::<u8>(), len)
+                    };
+                    bytes(actual) == bytes(expected)
+                };
+            LocalFree(descriptor);
+            Ok(matches)
+        }
+    }
+
     pub fn descriptor(&self) -> io::Result<SECURITY_DESCRIPTOR> {
         let mut desc = SECURITY_DESCRIPTOR::default();
         unsafe {
@@ -243,6 +284,14 @@ impl UserAcl {
 }
 
 pub fn private_dir(path: &Path) -> io::Result<()> {
+    secure_directory(path, false)
+}
+
+pub fn workspace_dir(path: &Path) -> io::Result<()> {
+    secure_directory(path, true)
+}
+
+fn secure_directory(path: &Path, workspace: bool) -> io::Result<()> {
     fs::create_dir_all(path)?;
     let dir = fs::OpenOptions::new()
         .access_mode(WRITE_DAC | READ_CONTROL | FILE_GENERIC_READ)
@@ -254,6 +303,19 @@ pub fn private_dir(path: &Path) -> io::Result<()> {
         return Err(io::Error::other("私有目录不能是重解析点"));
     }
     let acl = UserAcl::new(true)?;
+    // SetSecurityInfo propagates inheritable ACEs to existing descendants.
+    // A typo in --workspace or JELLI_HOME must never rewrite a project tree.
+    // Check after listing, since another concurrent launch can initialize the
+    // empty directory and create startup.lock while we open the handle.
+    if workspace && fs::read_dir(path)?.next().transpose()?.is_some() {
+        if acl.matches_directory(&dir)? {
+            return Ok(());
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "JELLI_HOME / --workspace 必须是空目录或当前用户的 Jelli 私有数据目录。未修改现有权限。",
+        ));
+    }
     // Use the checked handle, not a second lookup of the path.
     let status = unsafe {
         SetSecurityInfo(
