@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from harness_live import backend
 from harness_scenes import APPROVALS, CHAT, prepare
-from harness_fixtures import SCENES, wait
+from harness_fixtures import SCENES, creation_cards, wait
 
 
 def check(scene, daemon):
@@ -39,6 +39,15 @@ def check(scene, daemon):
             rpc("recover_session", session=state["pi_session"], fresh=False, fork=True)
             restored = rpc("snapshot")
             assert restored["pi_session"] != state["pi_session"] and not restored["error"]
+        if scene == "创建助手":
+            links = creation_cards(state)
+            desktop = rpc("snapshot", agentId=state["main_agent_id"], desktop=True, includeExchanges=True)["snapshot"]
+            assert creation_cards(desktop) == links
+            for name in ("复习助手", "写作助手"):
+                target = next(a["id"] for a in state["agents"] if a["name"] == name)
+                assert not rpc("snapshot", agentId=target)["messages"]
+            rpc.restart(lambda: None)
+            assert creation_cards(rpc("snapshot")) == links
         if scene == "会话":
             # A second preparation must never overwrite an occupied workspace.
             try:

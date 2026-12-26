@@ -157,7 +157,7 @@ python3 tests/performance.py --agents 8 --exchanges --counts 1000 --repeats 31
 python3 tests/performance.py --receipts 5000 --counts 120 --repeats 31
 ```
 
-浏览器里的 15 个交互场景见[水母预览工程](../examples/preview/README.md)。它直接编译当前工作树的前端，用示例数据运行，无需启动原生后台或连接模型。
+浏览器里的 16 个交互场景见[水母预览工程](../examples/preview/README.md)。它直接编译当前工作树的前端，用示例数据运行，无需启动原生后台或连接模型。
 
 ```sh
 ./scripts/dev check

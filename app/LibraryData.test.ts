@@ -9,7 +9,7 @@ test("only agent outputs and delegated deliveries belong in the library", () => 
   const file = { name: "0-简报.md", path: "/attachments/group/0-简报.md", kind: "file", id: "1", size: 5 };
   const report = { ...file, name: "report.pdf", path: "/presentations/1-report.pdf" };
   const message: LibraryState["messages"][number] = {
-    id: "1", role: "user", at: earlier.toISOString(), status: "sent", relatedAgentId: "", relatedTaskId: "", statusDetail: "", replyTo: "", text: "", editedAt: "", editHistory: [], exchangeFrom: "", exchangeTo: "", agentProse: false,
+    id: "1", role: "user", at: earlier.toISOString(), status: "sent", relatedAgentId: "", relatedTaskId: "", statusDetail: "", replyTo: "", text: "", editedAt: "", editHistory: [], exchangeFrom: "", exchangeTo: "", agentProse: false, agentCreated: false,
     content: [{ id: "p", agentId: "", session: "", kind: "files", version: 1, data: JSON.stringify({ files: [file, { name: "bad" }] }) }],
   };
   const worker = { ...message.content[0], agentId: "worker", data: JSON.stringify({ files: [report] }) };
@@ -35,7 +35,7 @@ test("only explicit PR deliveries are indexed and the latest title wins", () => 
   const url = "https://github.com/owner/demo.app/pull/123";
   const pr = { id: "pr", agentId: "owner", session: "", kind: "pull_request", version: 1, data: JSON.stringify({ url, title: "Initial" }) };
   const message: LibraryState["messages"][number] = {
-    id: "1", role: "assistant", at: "100", status: "sent", relatedAgentId: "", relatedTaskId: "", statusDetail: "", replyTo: "", text: url, editedAt: "", editHistory: [], exchangeFrom: "", exchangeTo: "", agentProse: false,
+    id: "1", role: "assistant", at: "100", status: "sent", relatedAgentId: "", relatedTaskId: "", statusDetail: "", replyTo: "", text: url, editedAt: "", editHistory: [], exchangeFrom: "", exchangeTo: "", agentProse: false, agentCreated: false,
     content: [pr],
   };
   const worker = { ...pr, agentId: "worker", data: JSON.stringify({ url, title: "Final" }) };

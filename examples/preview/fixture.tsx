@@ -8,7 +8,7 @@ let sequence = 1,
 let setup = scene.startsWith("setup-") ? "new" : "ready";
 const agents = ["章鱼", "鳐鱼", "钟形水母", "海星", "海月水母"].map((name, i) => ({
   id: String(i),
-  name,
+  name: scene === "created" && i === 3 ? "复习助手" : scene === "created" && i === 4 ? "写作助手" : name,
   status: "idle",
   duty: "",
   kernel: "codex",
@@ -49,6 +49,17 @@ histories.set("0", [
   message("如果下雨呢？", "user"),
   message("码头旁边有座海洋博物馆。下雨就先逛展，雨停了再沿岸走一段。"),
 ]);
+if (scene === "created") {
+  histories.set("0", [
+    message("帮我创建一个复习助手和一个写作助手。", "user"),
+    { ...message("", "agent"), agentCreated: true, relatedAgentId: "3", status: "sent" },
+    { ...message("", "agent"), agentCreated: true, relatedAgentId: "4", status: "sent" },
+    { ...message("", "agent"), relatedAgentId: "1", status: "sent" },
+    message("已经创建好了，你可以继续在这里聊天。"),
+  ]);
+  histories.set("3", []);
+  histories.set("4", []);
+}
 const engines = ["codex", "claude", "pi"].map((kernel, i) => ({
   kernel,
   id: kernel,

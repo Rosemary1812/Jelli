@@ -1,4 +1,4 @@
-import { open, test } from "nsh/test";
+import { expect, open, test } from "nsh/test";
 import options from "./live-options.json";
 
 for (const colorScheme of ["light", "dark"] as const) {
@@ -11,6 +11,22 @@ for (const colorScheme of ["light", "dark"] as const) {
     if (options.scene === "审批断线") {
       await app.waitFor("id:reconnect", { state: "gone", timeout: 12000 });
       await app.waitFor("允许一次");
+    }
+    if (options.creation) {
+      const { study, writing, event } = options.creation;
+      await app.waitFor(`id:created-agent-${study} >> 复习助手`);
+      await app.waitFor(`id:created-agent-${writing} >> 写作助手`);
+      expect(app.shows(`id:message-${event}`)).toBe(false);
+      expect(app.shows(`id:created-agent-${event}`)).toBe(false);
+      await app.press(`id:created-agent-${study}`);
+      await app.waitFor("给复习助手发消息");
+      await app.press("id:agent-小满");
+      await app.waitFor(`id:created-agent-${writing}`);
+      await app.press(`id:created-agent-${writing}`);
+      await app.waitFor("给写作助手发消息");
+      // Leave the conversation on the original agent for the other theme.
+      await app.press("id:agent-小满");
+      await app.waitFor(`id:created-agent-${study}`);
     }
     // Both hosts use the same isolated daemon. Only advance the last one.
     if (options.scene === "三个审批" && colorScheme === "dark") {

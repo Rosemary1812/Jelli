@@ -118,6 +118,7 @@ const scenes = [
   ["task", "委派任务状态"],
   ["approval", "多项审批"],
   ["files", "文件消息"],
+  ["created", "对话中创建 Agent"],
 ];
 const commit = spawnSync("git", ["-C", root, "rev-parse", "--short", "HEAD"], {
   encoding: "utf8",

@@ -27,7 +27,7 @@ Each keeps its own conversations, memory, and assignments.</p>
 
 ## Get started
 
-- **Explore the interface** with [15 browser scenes](docs/build.md#browser-preview) using sample data. No model account required.
+- **Explore the interface** with [16 browser scenes](docs/build.md#browser-preview) using sample data. No model account required.
 - **Use your own agents** on macOS. [Build Jelli from source](docs/build.md), connect a local CLI, and name your first agent. Press <kbd>⌘</kbd> <kbd>N</kbd> to add another.
 
 [Workspace guide (中文)](docs/guide.md) · [CLI and schedules (中文)](docs/guide.md#命令行和定时任务) · [Runtime (中文)](docs/runtime.md)
