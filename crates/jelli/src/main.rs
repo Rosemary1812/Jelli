@@ -1,3 +1,6 @@
+mod platform;
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 mod attachments;
 mod awareness;
 mod collaboration;
@@ -40,7 +43,6 @@ use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::PathBuf,
     sync::{Arc, Mutex, mpsc},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -1295,12 +1297,13 @@ fn review_checks_the_turn_question_and_evidence() {
     assert!(review(&args,&task).is_err());
 }
 fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(unix)]
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
     use std::time::Instant;
 
     let root = data_dir();
-    fs::create_dir_all(&root)?;
+    platform::private_dir(&root)?;
     // Multiple windows can launch together. Only this check and replacement are serialized.
     let startup = OpenOptions::new()
         .create(true)
@@ -1340,12 +1343,16 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
         .create(true)
         .append(true)
         .open(root.join("daemon.log"))?;
-    let mut child = Command::new(std::env::current_exe()?)
+    let mut command = Command::new(std::env::current_exe()?);
+    command
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
-        .stderr(log)
-        .process_group(0)
-        .spawn()?;
+        .stderr(log);
+    #[cfg(unix)]
+    command.process_group(0);
+    #[cfg(windows)]
+    platform::windows::background(&mut command);
+    let mut child = command.spawn()?;
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {
         if request("snapshot", json!({"probe":true})).is_ok_and(|state| jelli::compatible_daemon(&state)) {
@@ -1363,6 +1370,8 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(windows)]
+    platform::windows::isolate_stdio()?;
     match std::env::args().nth(1).as_deref() {
         Some("codex-access") if env_var("JELLI_KERNEL").as_deref() == Ok("pi") => return login::access(),
         Some("cli") => return cli::main(),
@@ -1402,8 +1411,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let root = data_dir();
+    platform::private_dir(&root)?;
     fs::create_dir_all(root.join("workspace"))?;
-    fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
     let lock = OpenOptions::new()
         .write(true)
         .create(true)
@@ -1436,11 +1445,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         controls: Default::default(),
         connections: Default::default(),
     };
-    let tmp = root.join("endpoint.tmp");
-    let mut ep = File::create(&tmp)?;
-    ep.set_permissions(fs::Permissions::from_mode(0o600))?;
+    let mut ep = tempfile::NamedTempFile::new_in(&root)?;
     ep.write_all(&serde_json::to_vec(&endpoint)?)?;
-    fs::rename(tmp, root.join("endpoint.json"))?;
+    ep.persist(root.join("endpoint.json"))?;
     let runner = app.clone();
     std::thread::spawn(move || runtime::schedule(runner, jobs));
     app.wake_pending();

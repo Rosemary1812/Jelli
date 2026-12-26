@@ -505,6 +505,7 @@ impl Workspace {
                     }
                     return Err(format!("无法归档转发附件 {name}：{e}"));
                 }
+                #[cfg(unix)]
                 let _ = fs::set_permissions(&dest, fs::Permissions::from_mode(0o600));
                 created_files.push(dest.clone());
                 dest

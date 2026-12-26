@@ -1106,7 +1106,7 @@ impl Workspace {
                 {
                     return Err("不能将工作空间内部状态目录指定为任务工作目录".into());
                 }
-                context.settings.workspace = canon.to_string_lossy().into_owned();
+                context.settings.workspace = dunce::simplified(&canon).to_string_lossy().into_owned();
                 if !args["worktree"].is_null() {
                     crate::execution_dir::configure(&mut context, &args["worktree"], root)?;
                 }

@@ -9,7 +9,7 @@ import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-DAEMON = ROOT / "target/debug/jelli-daemon"
+DAEMON = ROOT / "target/debug" / ("jelli-daemon.exe" if os.name == "nt" else "jelli-daemon")
 
 
 def until(read, description, seconds=240):

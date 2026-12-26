@@ -95,8 +95,7 @@ pub fn update_profile(
     preferences: Option<&str>,
 ) -> Result<(), String> {
     let dir = root.join("agents").join(&member.id);
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    crate::platform::private_dir(&dir).map_err(|e| e.to_string())?;
     let profile = dir.join("PROFILE.md");
     let marker = dir.join(".profile-initialized");
     if !profile.exists() {
@@ -118,8 +117,9 @@ pub fn update_profile(
     };
     sync_name(&mut text, &member.settings.name);
     fn upsert_section(doc: &mut String, heading: &str, body: &str) {
-        let header = format!("## {heading}\n");
-        let clean = body.trim();
+        let newline = line_ending(doc);
+        let header = format!("## {heading}{newline}");
+        let clean = body.trim().replace("\r\n", "\n").replace('\n', newline);
         if let Some(pos) = doc.find(&header) {
             let body_start = pos + header.len();
             let rest = &doc[body_start..];
@@ -147,12 +147,12 @@ pub fn update_profile(
                 }
                 offset += line.len();
             }
-            doc.replace_range(body_start..body_end, &format!("{clean}\n"));
+            doc.replace_range(body_start..body_end, &format!("{clean}{newline}"));
         } else {
             if !doc.ends_with('\n') {
-                doc.push('\n');
+                doc.push_str(newline);
             }
-            doc.push_str(&format!("\n## {heading}\n{clean}\n"));
+            doc.push_str(&format!("{newline}{header}{clean}{newline}"));
         }
     }
     if let Some(b) = bio {
@@ -170,8 +170,7 @@ pub fn update_profile(
 
 pub fn load(root: &Path, member: &Member) -> Result<Documents, String> {
     let dir = root.join("agents").join(&member.id);
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    crate::platform::private_dir(&dir).map_err(|e| e.to_string())?;
     let profile = dir.join("PROFILE.md");
     let memory = dir.join("MEMORY.md");
     let marker = dir.join(".initialized");
@@ -312,7 +311,7 @@ pub fn update_memory(
     // may require a fresh read, but can never make a pre-forgetting request current again.
     let tmp = dir.join(format!(".generation-{}.tmp", id()));
     file::write_new(&tmp, &id()).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, &generation).map_err(|e| e.to_string())?;
+    jelli::replace_file(&tmp, &generation).map_err(|e| format!("更新记忆版本标记失败：{e}"))?;
     file::sync_parent(&generation).map_err(|e| e.to_string())?;
     file::replace(&memory, &before, content)
 }
@@ -324,7 +323,24 @@ fn initialize(path: &Path, content: &str) -> Result<(), String> {
     let tmp = path.with_file_name(format!(".initial-{}.tmp", id()));
     let result = (|| {
         file::write_new(&tmp, content).map_err(|e| e.to_string())?;
-        match fs::hard_link(&tmp, path) {
+        // A deleted hard link on Windows can leave the surviving name
+        // delete-pending while a scanner still has the temporary name open.
+        // Move without replacement so racing editors keep their file.
+        #[cfg(windows)]
+        let published = {
+            use crate::platform::windows::wide;
+            use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+            let src = wide(tmp.as_os_str()).map_err(|e|e.to_string())?;
+            let dest = wide(path.as_os_str()).map_err(|e|e.to_string())?;
+            if unsafe { MoveFileExW(src.as_ptr(), dest.as_ptr(), 0) } == 0 {
+                Err(std::io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        };
+        #[cfg(unix)]
+        let published = fs::hard_link(&tmp, path);
+        match published {
             Ok(()) => file::sync_parent(path).map_err(|e| e.to_string()),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
             Err(e) => Err(e.to_string()),
@@ -332,6 +348,24 @@ fn initialize(path: &Path, content: &str) -> Result<(), String> {
     })();
     let _ = fs::remove_file(tmp);
     result
+}
+
+fn line_ending(text: &str) -> &'static str {
+    if text.contains("\r\n") { "\r\n" } else { "\n" }
+}
+
+fn sync_name(text: &mut String, name: &str) {
+    let newline = line_ending(text);
+    for prefix in ["jelli", "tidepool"] {
+        let start = format!("<!-- {prefix}-name:start -->{newline}");
+        let end = format!("{newline}<!-- {prefix}-name:end -->");
+        if let Some(begin) = text.find(&start).map(|n| n + start.len())
+            && let Some(len) = text[begin..].find(&end)
+        {
+            text.replace_range(begin..begin + len, name);
+            return;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -373,6 +407,20 @@ mod tests {
         assert_eq!(restored.memory, initial.memory);
         assert_ne!(restored.memory_revision.unwrap(), revision);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn windows_profile_edits_preserve_crlf_and_unmanaged_text() {
+        let root = tempfile::tempdir().unwrap();
+        let mut member = Member::new(Settings::default());
+        let dir = root.path().join("agents").join(&member.id);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("PROFILE.md");
+        let original = "<!-- tidepool-name:start -->\r\n旧名\r\n<!-- tidepool-name:end -->\r\n## 简介\r\n旧简介\r\n## Custom\r\nkeep this\r\n";
+        fs::write(&path,original).unwrap();
+        member.settings.name = "新名".into();
+        update_profile(root.path(),&member,Some("新简介\n下一行"),None,None).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), original.replace("旧名","新名").replace("旧简介","新简介\r\n下一行"));
     }
 
     #[test]
@@ -436,18 +484,5 @@ mod tests {
         fs::remove_file(&file).unwrap();
         assert_eq!(load(&root, &member).unwrap().memory, "# 记忆\n");
         fs::remove_dir_all(root).unwrap();
-    }
-}
-
-fn sync_name(text: &mut String, name: &str) {
-    for prefix in ["jelli", "tidepool"] {
-        let start = format!("<!-- {prefix}-name:start -->\n");
-        let end = format!("\n<!-- {prefix}-name:end -->");
-        if let Some(begin) = text.find(&start).map(|n| n + start.len())
-            && let Some(len) = text[begin..].find(&end)
-        {
-            text.replace_range(begin..begin + len, name);
-            return;
-        }
     }
 }

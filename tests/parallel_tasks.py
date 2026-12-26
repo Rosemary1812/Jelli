@@ -7,7 +7,8 @@ import json
 import os
 from pathlib import Path
 import re
-import select
+import queue
+import threading
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,17 @@ def peer(directory):
         result = json.loads(raw)["result"]
         assert not result.get("isError"), result
 
+    # Windows select() only supports sockets. Read the ACP pipe on its own
+    # thread so file-controlled events can still release a pending turn.
+    inbox = queue.Queue()
+
+    def read_input():
+        with os.fdopen(os.dup(sys.stdin.fileno()), encoding="utf-8") as stream:
+            for line in stream:
+                inbox.put(line)
+        inbox.put(None)
+
+    threading.Thread(target=read_input, daemon=True).start()
     while True:
         if pending:
             key, prompt_id = pending
@@ -49,9 +61,10 @@ def peer(directory):
             if (directory / (key + ".release")).exists():
                 finish(prompt_id, "DONE_" + key)
                 pending = None
-        if not select.select([sys.stdin], [], [], 0.05)[0]:
+        try:
+            line = inbox.get(timeout=0.05)
+        except queue.Empty:
             continue
-        line = sys.stdin.readline()
         if not line:
             return
         request = json.loads(line)

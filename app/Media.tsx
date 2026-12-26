@@ -1,13 +1,14 @@
 import { ActionTip } from "./Shortcuts";
 import { t, localizeError } from "./i18n";
 import { c } from "./palette";
-import { AudioPlayer, Canvas, createAnimatedValue, reduceMotion, Scroll, type ScrollRef, type ViewRef, cleanup, computed, effect, linkedSignal, colorScheme, Image, signal, Text, Video, View, type ContextMenuEvent } from "nsh";
+import { platform, AudioPlayer, Canvas, createAnimatedValue, reduceMotion, Scroll, type ScrollRef, type ViewRef, cleanup, computed, effect, linkedSignal, colorScheme, Image, signal, Text, Video, View, type ContextMenuEvent } from "nsh";
 import { Menu } from "nsh/desktop";
 import { Button, Dialog, Tooltip } from "nsh/base";
 import type { Jelli } from "jelli/native";
 import { parseFiles, fileSize, type MediaFile } from "./media-data";
 
 type Presentation = Awaited<ReturnType<typeof Jelli.snapshot>>["messages"][number]["content"][number];
+const revealLabel = () => platform.os === "windows" ? t("在文件资源管理器中显示", "Show in File Explorer") : t("在访达中显示", "Show in Finder");
 const dark = () => colorScheme() === "dark";
 const ink = () => dark() ? "#eeeeee" : "#262529";
 const muted = () => dark() ? "#aaa7b0" : "#716d77";
@@ -61,7 +62,7 @@ function FileCard(p: { client: typeof Jelli; file: MediaFile; width: number; gro
   function showMenu(e: ContextMenuEvent) {
     void Menu.popup([
       { label: t("打开文件", "Open file"), onSelect: () => { void open(false); } },
-      { label: t("在访达中显示", "Show in Finder"), onSelect: () => { void open(true); } },
+      { label: revealLabel(), onSelect: () => { void open(true); } },
     ], e.pagePosition).catch(reason => error.set(String(reason)));
   }
   if (p.compact || p.file.kind === "image" || p.file.kind === "file") {
@@ -141,7 +142,7 @@ function FileCard(p: { client: typeof Jelli; file: MediaFile; width: number; gro
         </View>
         <View style={{ flexDirection: "row", gap: 2 }}>
           <MediaAction icon="open" label={t("打开文件", "Open file")} press={() => { void open(false); }} />
-          <MediaAction icon="folder" label={t("在访达中显示", "Show in Finder")} press={() => { void open(true); }} />
+          <MediaAction icon="folder" label={revealLabel()} press={() => { void open(true); }} />
         </View>
       </View>
       <If when={!isVideo}>

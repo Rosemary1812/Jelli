@@ -51,7 +51,7 @@ impl App {
         if profile.command.contains('\0') || profile.args.iter().any(|arg| arg.contains('\0')) {
             return Err("可执行文件或参数包含无效字符".into());
         }
-        if profile.command.contains('/') && !std::path::Path::new(&profile.command).is_absolute() {
+        if (profile.command.contains('/') || (cfg!(windows) && profile.command.contains('\\'))) && !std::path::Path::new(&profile.command).is_absolute() {
             return Err("请填写 PATH 中的程序名称或绝对路径".into());
         }
         self.edit(|w| {

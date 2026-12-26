@@ -1,5 +1,5 @@
 """Exercise migration, compatibility clients, revisions and forgetting through the real daemon."""
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from legacy_workspace import write_legacy_workspace
 import json
 import os
@@ -45,7 +45,7 @@ def test(root):
         owner = rpc('snapshot')['main_agent_id']
     old_memory = 'fixture tea preference'
     old_duty = '只做摄影，不处理编程'
-    with sqlite3.connect(root/'jelli.sqlite') as db:
+    with closing(sqlite3.connect(root/'jelli.sqlite')) as db:
         state = json.loads(db.execute('SELECT body FROM agents_workspace').fetchone()[0])
         member = state['members'][owner]
         member['settings'].update(name='摄影助手', duty=old_duty, kernel='pi')
@@ -107,7 +107,7 @@ def test(root):
         assert rpc('memory_list') == []
         rejected(rpc,'memory_update','memory_read',**add)
         rpc('memory_update', revision=recovered['revision'], content='- fresh')
-    with sqlite3.connect(root/'jelli.sqlite') as db:
+    with closing(sqlite3.connect(root/'jelli.sqlite')) as db:
         state = json.loads(db.execute('SELECT body FROM agents_workspace').fetchone()[0])
         assert state['members'][owner]['memories'][0]['text'] == old_memory
         assert state['members'][owner]['settings']['duty'] == old_duty

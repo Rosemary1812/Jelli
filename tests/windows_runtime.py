@@ -1,0 +1,100 @@
+"""Exercise Windows startup, restart and private desktop RPC without a signed-in agent."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
+import http.client
+import json
+import msvcrt
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+from agent_workspace import DAEMON, until
+
+
+@contextmanager
+def isolated_home(parent=None):
+    tmp = tempfile.TemporaryDirectory(prefix='windows-', dir=parent)
+    try:
+        yield Path(tmp.name)
+    finally:
+        # Windows can release daemon.lock slightly before the SQLite mapping.
+        for _ in range(100):
+            try:
+                tmp.cleanup()
+                break
+            except PermissionError:
+                time.sleep(.05)
+        else:
+            tmp.cleanup()
+
+
+def stopped(home):
+    try:
+        with (home / 'daemon.lock').open('r+b') as lock:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            return True
+    except PermissionError:
+        return False
+
+
+def smoke(home):
+    daemon = Path(os.getenv('TEST_DAEMON', DAEMON)).resolve()
+    env = dict(os.environ, JELLI_HOME=str(home), JELLI_CODEX=str(daemon))
+
+    def command(*args):
+        return subprocess.check_output([daemon, *args], env=env, timeout=25)
+
+    def rpc(method, **args):
+        return json.loads(command('rpc', method, json.dumps(args)))
+
+    def endpoint():
+        return json.loads((home / 'endpoint.json').read_bytes())
+
+    def exit_daemon():
+        rpc('daemon_exit')
+        until(lambda: stopped(home), 'daemon lock release', 10)
+
+    def launch(_):
+        command('ensure')
+        return endpoint()['address']
+
+    try:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            addresses = set(pool.map(launch, range(4)))
+        assert len(addresses) == 1
+        first = endpoint()
+        assert first['address'].startswith('127.0.0.1:')
+        agent = rpc('snapshot')['main_agent_id']
+        assert 'codex' in rpc('discover_agents')
+        assert rpc('status')['notification'] == 'unavailable'
+        path = home / 'attachments' / '0-中文 资料.txt'
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b'hello')
+        files = rpc('attachment_preview', text=f'- `{path}`')['files']
+        assert len(files) == 1 and files[0]['size'] == 5 and files[0]['name'] == '中文 资料.txt'
+        exit_daemon()
+        # Exercise CLI's --workspace child on Windows, with an unrelated default home.
+        status = json.loads(subprocess.check_output(
+            [daemon, 'cli', '--workspace', home, '--json', 'status'],
+            env=dict(env, JELLI_HOME=str(home / 'unused')), timeout=25))
+        assert Path(status['workspace']) == home
+        assert not (home / 'unused').exists()
+        assert rpc('snapshot')['main_agent_id'] == agent
+        second = endpoint()
+        assert second['token'] != first['token']
+        with closing(http.client.HTTPConnection(second['address'], timeout=5)) as conn:
+            conn.request('POST', '/rpc', '{"method":"snapshot","args":{}}',
+                         {'Authorization': 'Bearer ' + first['token']})
+            result = json.loads(conn.getresponse().read())
+            assert 'error' in result and 'result' not in result
+    finally:
+        if (home / 'endpoint.json').is_file() and not stopped(home):
+            exit_daemon()
+
+
+if __name__ == '__main__':
+    with isolated_home() as root:
+        smoke(root / '水母 Windows')
+    print('PASS concurrent startup, local discovery, Unicode attachments, CLI restart, token rotation and shutdown')
