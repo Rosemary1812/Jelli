@@ -20,11 +20,14 @@ case "$action" in
   acp-test) cargo build -p jelli; exec python3 tests/acp.py "$@" ;;
   recovery-test) cargo build -p jelli; exec python3 tests/recovery.py -v ;;
   recovery-ui-test) cargo build -p jelli; exec python3 tests/recovery-ui.py ;;
-  avatar-test) "$cli" test app/Avatar.test.tsx "$@" ;;
-  ui-test) "$cli" test app/App.test.tsx "$@" ;;
+  avatar-test) "$root/scripts/nsh-isolated" "$cli" test app/Avatar.test.tsx "$@" ;;
+  ui-test) "$root/scripts/nsh-isolated" "$cli" test app/App.test.tsx "$@" ;;
   run)
     cargo build -p jelli
     export JELLI_DAEMON="$root/target/debug/jelli-daemon"
+    if [[ -n "${CODEX_THREAD_ID:-}${CODEX_SESSION_ID:-}${CLAUDECODE:-}" || "${JELLI_AUTOMATION:-}" == 1 ]]; then
+      exec "$root/scripts/nsh-isolated" "$cli" run app/App.tsx --target macos "$@"
+    fi
     exec "$cli" run app/App.tsx --target macos "$@" ;;
   *) echo 'Usage: scripts/dev {harness|shots|run|backend|use-codex-login|rpc|check|test|ui-test|avatar-test|document-test|acp-test|recovery-test|recovery-ui-test}' >&2; exit 2 ;;
 esac

@@ -79,6 +79,8 @@ def project_at(folder):
     shutil.copytree(source, project, ignore=shutil.ignore_patterns('.nsh', 'native', 'target', 'node_modules'))
     manifest = json.loads((source / 'nsh.json').read_text())
     del manifest['rust']
+    for capability in ('clipboard', 'picker', 'openUrl', 'audio'):
+        manifest['capabilities'].pop(capability, None)
     manifest.update(id='local.jelli.harness.' + uuid.uuid4().hex, name='Jelli · 示例引擎')
     (project / 'nsh.json').write_text(json.dumps(manifest))
     bridge = project / 'node_modules/jelli/native.ts'
@@ -183,9 +185,7 @@ def run(cli, action, selected, headless, temp):
             env = dict(rpc.env, NSH_RUNTIME=str(pair))
             if action == 'harness':
                 env.setdefault('NSH_CACHE', str(Path.home() / 'Library/Caches/nsh'))
-                command = [cli, 'run', project / 'App.tsx', '--target', 'macos', '--auto-reload']
-                if headless:
-                    command.append('--headless')
+                command = [ROOT / 'scripts/nsh-isolated', cli, 'run', project / 'App.tsx', '--target', 'macos', '--auto-reload']
             else:
                 test = project / 'HarnessLive.test.tsx'
                 shutil.copyfile(ROOT / 'scripts' / test.name, test)
@@ -194,5 +194,5 @@ def run(cli, action, selected, headless, temp):
                                creation=creation_cards(state) if scene == "创建助手" else None,
                                output='' if headless else str(Path(temp) / scene))
                 (project / 'live-options.json').write_text(json.dumps(options))
-                command = [cli, 'test', test, '--target', 'macos', '--headless']
+                command = [ROOT / 'scripts/nsh-isolated', cli, 'test', test, '--target', 'macos']
             drive(command, env, project, scene, action == 'harness')
