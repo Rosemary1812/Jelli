@@ -6,7 +6,8 @@ const composer = "id:running-tasks";
 const running = (title: string) => "label:停止事项 · " + title;
 
 async function findTask(app: Awaited<ReturnType<typeof openChat>>, title: string) {
-  await app.keyboard.press("mod+k");
+  // Use the real sidebar navigation before assuming keyboard focus in a newly opened offscreen host.
+  await app.press("搜索工作区");
   await app.waitFor("id:agent-search-input");
   await app.type("id:agent-search-input", title);
   await app.waitFor("label:小满 · " + title);
@@ -51,6 +52,12 @@ test("parallel tasks: approve while a sibling runs in the same directory", async
   expect(app.shows(composer + " >> 排队中")).toBe(false);
   await findTask(app, "shared");
   expect(app.shows("id:task-panel")).toBe(false);
+  // The shortcut must still work after a real user interaction, with the
+  // approval pending and the other worker active.
+  await app.keyboard.press("mod+k");
+  await app.waitFor("id:agent-search-input");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:agent-search", { state: "gone" });
   await app.press("允许一次");
   await app.waitFor("允许一次", { state: "gone" });
   await app.waitFor(running("shared"));
