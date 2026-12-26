@@ -1,7 +1,7 @@
 use super::*;
 use std::{
     io::{BufRead, BufReader},
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{ChildStdin, Stdio},
     time::Instant,
 };
 
@@ -10,7 +10,7 @@ pub enum Control {
     Approval(String, String),
 }
 struct Process {
-    child: Child,
+    child: platform::ManagedChild,
     stdin: Option<ChildStdin>,
     events: mpsc::Receiver<Value>,
 }
@@ -52,7 +52,7 @@ fn start(app: &App, member: &Member, token: &str) -> Result<Process, String> {
         k if model::kernel(k).is_ok() => std::env::current_exe().map_err(|e|e.to_string())?,
         _ => return Err("不支持的内核".into()),
     };
-    let mut cmd = Command::new(&command);
+    let mut cmd = platform::command(&command).map_err(|e| e.to_string())?;
     if settings.kernel != "pi" {
         cmd.arg("adapter");
     } else {
@@ -136,7 +136,7 @@ fn start(app: &App, member: &Member, token: &str) -> Result<Process, String> {
         }).collect();
         cmd.envs(aliases);
     }
-    let mut child = cmd.spawn().map_err(|e| {
+    let mut child = platform::spawn_adapter(&mut cmd).map_err(|e| {
         format!(
             "启动 {} 内核失败（{}）：{}",
             settings.kernel,

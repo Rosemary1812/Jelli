@@ -1106,7 +1106,7 @@ impl Workspace {
                 {
                     return Err("不能将工作空间内部状态目录指定为任务工作目录".into());
                 }
-                context.settings.workspace = canon.to_string_lossy().into_owned();
+                context.settings.workspace = dunce::simplified(&canon).to_string_lossy().into_owned();
                 if !args["worktree"].is_null() {
                     crate::execution_dir::configure(&mut context, &args["worktree"], root)?;
                 }
@@ -2366,8 +2366,11 @@ mod tests {
         let mut w = configured_workspace();
         let main = w.main.clone();
         let dev = create(&mut w, &main, "开发", "codex");
+        // Recovery canonicalizes a real project. The current drive need not
+        // have a /tmp directory on Windows.
+        let project = tempfile::tempdir().unwrap();
         for a in w.members.values_mut() {
-            a.settings.workspace = "/tmp".into()
+            a.settings.workspace = project.path().to_string_lossy().into_owned();
         }
         w.chat(
             &dev,

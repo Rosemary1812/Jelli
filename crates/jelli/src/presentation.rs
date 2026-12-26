@@ -1,5 +1,6 @@
 use super::*;
 use serde::Deserialize;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 
 #[derive(Deserialize)]
@@ -345,10 +346,10 @@ impl App {
                         }
                     }
                 }
-                let mut file = OpenOptions::new()
-                    .read(true)
-                    .custom_flags(libc::O_NONBLOCK)
-                    .open(&source)
+                let mut options = OpenOptions::new();
+                #[cfg(unix)]
+                options.custom_flags(libc::O_NONBLOCK);
+                let mut file = options.read(true).open(&source)
                     .map_err(|e| format!("{}: {e}", source.display()))?;
                 let meta = file.metadata().map_err(|e| e.to_string())?;
                 if !meta.is_file() || meta.len() > 100 * 1024 * 1024 {
@@ -386,6 +387,8 @@ impl App {
                 data: json!({"files":files,"caption":input.caption}).to_string(),
                 ..Default::default()
             };
+            // Each file was flushed above. Windows cannot open a directory as a regular file.
+            #[cfg(unix)]
             File::open(&dir)
                 .and_then(|f| f.sync_all())
                 .map_err(|e| e.to_string())?;

@@ -52,9 +52,11 @@ def verify(kernel, home):
             reply = next((m for m in view['messages'] if m['id'] == 'reply:' + mid), {})
             if reply.get('status') == 'streaming' and reply['text']:
                 streaming = True
-                if stop and not stopped:
-                    rpc('main_stop')
-                    stopped = True
+            # The daemon buffers text deltas until message_end. Wait for the
+            # engine's turn_started signal so we interrupt an actual accepted turn.
+            if stop and not stopped and (streaming or view['activity'] == '正在回复'):
+                rpc('main_stop')
+                stopped = True
             if view['main_status'] == 'idle' and user['status'] not in ('sending','queued'):
                 print(kernel, user['status'], 'streaming', streaming, 'stop', stopped, flush=True)
                 if stop:
@@ -82,6 +84,8 @@ def verify(kernel, home):
         turn('Repeat the test code from the previous message. Reply with just the code, no tools.')
         print(kernel, 'resumed', flush=True)
         turn('Output the numbers from 1 through 500, one number per line in words. No tools, no commentary.', True)
+        turn(f'Reply with just {marker}. Do not use tools.')
+        print(kernel, 'restarted after stop', flush=True)
     finally:
         proc.terminate()
         proc.wait(timeout=10)

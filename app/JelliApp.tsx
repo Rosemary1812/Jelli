@@ -25,7 +25,7 @@ import { createMessageArrivals } from "./message-arrivals";
 import { createMessageMotion } from "./MessageMotion";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
-import { Storage, Canvas, Path2D, batch, cleanup, openUrl, createAnimatedValue, Easing, lifecycle, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle, type JSX } from "nsh";
+import { Storage, platform, Canvas, Path2D, batch, cleanup, openUrl, createAnimatedValue, Easing, lifecycle, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle, type JSX } from "nsh";
 import { pickedRanges, pickSkill, restoredDoc, skillEditor, skillText, textOffset, type Picked } from "./skill-editor";
 import { Button, Dialog, Input, Popover, RichEditor, RichEditorPlugin, type RichEditorSession, Scrollbar, Tooltip } from "nsh/base";
 import { Application, currentWindow, Tray } from "nsh/desktop";
@@ -521,9 +521,11 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     if (workspaceBlocked() || state()?.setup === "new") return;
     if (searchOpen()) closeSearch(); else openSearch();
   }, { when: "always", overFocused: true }));
+  // Windows RichEditor handles Ctrl+N itself when focused. Keep the shortcut
+  // available after dismissing search, except during IME composition or dialogs.
   cleanup(keymap.bind(bindings.create, () => {
     if (!workspaceBlocked() && !searchOpen() && !reply() && !exchange()) startCreating();
-  }, { when: "always" }));
+  }, { when: "always", overFocused: platform.os === "windows" }));
   const threadOffset = createAnimatedValue(0);
   // Keep the first row clear of the fade at the start of either scroll viewport.
   const threadFade = 24;

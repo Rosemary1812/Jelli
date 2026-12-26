@@ -95,8 +95,7 @@ pub fn update_profile(
     preferences: Option<&str>,
 ) -> Result<(), String> {
     let dir = root.join("agents").join(&member.id);
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    crate::platform::private_dir(&dir).map_err(|e| e.to_string())?;
     let profile = dir.join("PROFILE.md");
     let marker = dir.join(".profile-initialized");
     if !profile.exists() {
@@ -118,41 +117,32 @@ pub fn update_profile(
     };
     sync_name(&mut text, &member.settings.name);
     fn upsert_section(doc: &mut String, heading: &str, body: &str) {
-        let header = format!("## {heading}\n");
-        let clean = body.trim();
-        if let Some(pos) = doc.find(&header) {
-            let body_start = pos + header.len();
-            let rest = &doc[body_start..];
-            let mut offset = 0usize;
-            let mut body_end = doc.len();
-            let mut in_fence: Option<(char, usize)> = None;
-            for line in rest.split_inclusive('\n') {
-                let trimmed = line.trim_start();
-                if let Some((ch, min_len)) = in_fence {
-                    let count = trimmed.chars().take_while(|&c| c == ch).count();
-                    if count >= min_len && trimmed[count..].trim().is_empty() {
-                        in_fence = None;
-                    }
-                } else if trimmed.starts_with("```") {
-                    let count = trimmed.chars().take_while(|&c| c == '`').count();
-                    if !trimmed[count..].contains('`') {
-                        in_fence = Some(('`', count));
-                    }
-                } else if trimmed.starts_with("~~~") {
-                    let count = trimmed.chars().take_while(|&c| c == '~').count();
-                    in_fence = Some(('~', count));
-                } else if line.starts_with("# ") || line.starts_with("## ") {
-                    body_end = body_start + offset;
-                    break;
-                }
-                offset += line.len();
-            }
-            doc.replace_range(body_start..body_end, &format!("{clean}\n"));
+        let header = format!("## {heading}");
+        let section = {
+            let mut lines = profile_lines(doc);
+            lines.find(|(_, line)| line.trim_end() == header).map(|(pos, line)| {
+                let end = lines
+                    .find(|(_, line)| line.starts_with("# ") || line.starts_with("## "))
+                    .map_or(doc.len(), |(pos, _)| pos);
+                pos + line.len()..end
+            })
+        };
+        let start = section.as_ref().map_or(doc.len(), |range| range.start);
+        let newline = line_ending(&doc[..start]);
+        let clean = body.trim().replace("\r\n", "\n").replace('\n', newline);
+        if let Some(section) = section {
+            let before = if doc[..start].ends_with('\n') { "" } else { newline };
+            let after = if doc[..section.end].ends_with('\n') {
+                line_ending(&doc[..section.end])
+            } else {
+                ""
+            };
+            doc.replace_range(section, &format!("{before}{clean}{after}"));
         } else {
             if !doc.ends_with('\n') {
-                doc.push('\n');
+                doc.push_str(newline);
             }
-            doc.push_str(&format!("\n## {heading}\n{clean}\n"));
+            doc.push_str(&format!("{newline}{header}{newline}{clean}{newline}"));
         }
     }
     if let Some(b) = bio {
@@ -170,8 +160,7 @@ pub fn update_profile(
 
 pub fn load(root: &Path, member: &Member) -> Result<Documents, String> {
     let dir = root.join("agents").join(&member.id);
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    crate::platform::private_dir(&dir).map_err(|e| e.to_string())?;
     let profile = dir.join("PROFILE.md");
     let memory = dir.join("MEMORY.md");
     let marker = dir.join(".initialized");
@@ -312,7 +301,7 @@ pub fn update_memory(
     // may require a fresh read, but can never make a pre-forgetting request current again.
     let tmp = dir.join(format!(".generation-{}.tmp", id()));
     file::write_new(&tmp, &id()).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, &generation).map_err(|e| e.to_string())?;
+    jelli::replace_file(&tmp, &generation).map_err(|e| format!("更新记忆版本标记失败：{e}"))?;
     file::sync_parent(&generation).map_err(|e| e.to_string())?;
     file::replace(&memory, &before, content)
 }
@@ -324,7 +313,24 @@ fn initialize(path: &Path, content: &str) -> Result<(), String> {
     let tmp = path.with_file_name(format!(".initial-{}.tmp", id()));
     let result = (|| {
         file::write_new(&tmp, content).map_err(|e| e.to_string())?;
-        match fs::hard_link(&tmp, path) {
+        // A deleted hard link on Windows can leave the surviving name
+        // delete-pending while a scanner still has the temporary name open.
+        // Move without replacement so racing editors keep their file.
+        #[cfg(windows)]
+        let published = {
+            use crate::platform::windows::wide;
+            use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+            let src = wide(tmp.as_os_str()).map_err(|e|e.to_string())?;
+            let dest = wide(path.as_os_str()).map_err(|e|e.to_string())?;
+            if unsafe { MoveFileExW(src.as_ptr(), dest.as_ptr(), 0) } == 0 {
+                Err(std::io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        };
+        #[cfg(unix)]
+        let published = fs::hard_link(&tmp, path);
+        match published {
             Ok(()) => file::sync_parent(path).map_err(|e| e.to_string()),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
             Err(e) => Err(e.to_string()),
@@ -332,6 +338,59 @@ fn initialize(path: &Path, content: &str) -> Result<(), String> {
     })();
     let _ = fs::remove_file(tmp);
     result
+}
+
+// Work with byte offsets in the original text. Do not normalize user-authored lines
+// or interpret example headings and markers inside fenced Markdown as profile fields.
+fn profile_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut offset = 0;
+    let mut fence: Option<(char, usize)> = None;
+    text.split_inclusive('\n').filter_map(move |line| {
+        let start = offset;
+        offset += line.len();
+        let trimmed = line.trim_start();
+        if let Some((ch, min_len)) = fence {
+            let count = trimmed.chars().take_while(|&c| c == ch).count();
+            if count >= min_len && trimmed[count..].trim().is_empty() {
+                fence = None;
+            }
+        } else if trimmed.starts_with("```") {
+            let count = trimmed.chars().take_while(|&c| c == '`').count();
+            if !trimmed[count..].contains('`') {
+                fence = Some(('`', count));
+            }
+        } else if trimmed.starts_with("~~~") {
+            let count = trimmed.chars().take_while(|&c| c == '~').count();
+            fence = Some(('~', count));
+        } else {
+            return Some((start, line));
+        }
+        None
+    })
+}
+
+fn line_ending(prefix: &str) -> &'static str {
+    if prefix.rsplit_once('\n').is_some_and(|(line, _)| line.ends_with('\r')) {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
+fn sync_name(text: &mut String, name: &str) {
+    for prefix in ["jelli", "tidepool"] {
+        let start = format!("<!-- {prefix}-name:start -->");
+        let end = format!("<!-- {prefix}-name:end -->");
+        let range = {
+            let mut lines = profile_lines(text);
+            let Some((pos, line)) = lines.find(|(_, line)| line.trim_end() == start) else { continue };
+            let Some((stop, _)) = lines.find(|(_, line)| line.trim_end() == end) else { continue };
+            pos + line.len()..stop
+        };
+        let newline = line_ending(&text[..range.end]);
+        text.replace_range(range, &format!("{name}{newline}"));
+        return;
+    }
 }
 
 #[cfg(test)]
@@ -373,6 +432,60 @@ mod tests {
         assert_eq!(restored.memory, initial.memory);
         assert_ne!(restored.memory_revision.unwrap(), revision);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn windows_profile_edits_preserve_crlf_and_unmanaged_text() {
+        let root = tempfile::tempdir().unwrap();
+        let mut member = Member::new(Settings::default());
+        let dir = root.path().join("agents").join(&member.id);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("PROFILE.md");
+        let original = "<!-- tidepool-name:start -->\r\n旧名\r\n<!-- tidepool-name:end -->\r\n## 简介\r\n旧简介\r\n## Custom\r\nkeep this\r\n";
+        fs::write(&path,original).unwrap();
+        member.settings.name = "新名".into();
+        update_profile(root.path(),&member,Some("新简介\n下一行"),None,None).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), original.replace("旧名","新名").replace("旧简介","新简介\r\n下一行"));
+    }
+
+    #[test]
+    fn mixed_profile_endings_update_existing_names_and_sections_in_place() {
+        for (prefix, local, other) in [("jelli", "\n", "\r\n"), ("tidepool", "\r\n", "\n")] {
+            let root = tempfile::tempdir().unwrap();
+            let mut member = Member::new(Settings::default());
+            let dir = root.path().join("agents").join(&member.id);
+            fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("PROFILE.md");
+            let original = format!(
+                "# Agent 身份{other}<!-- {prefix}-name:start -->{local}旧名{other}<!-- {prefix}-name:end -->{other}\
+                 ## 简介{local}旧简介{local}## 职责{other}旧职责{other}## Custom{local}keep this{other}"
+            );
+            fs::write(&path, &original).unwrap();
+            member.settings.name = "新名".into();
+            update_profile(root.path(), &member, Some("新简介\n下一行"), Some("新职责\r\n更多"), None).unwrap();
+            let expected = original.replace("旧名", "新名")
+                .replace("旧简介", &format!("新简介{local}下一行"))
+                .replace("旧职责", &format!("新职责{other}更多"));
+            assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+            member.settings.name = "再次改名".into();
+            update_profile(root.path(), &member, Some("再次修改"), None, None).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), expected.replace("新名", "再次改名")
+                .replace(&format!("新简介{local}下一行"), "再次修改"));
+        }
+    }
+
+    #[test]
+    fn profile_headings_outside_examples_do_not_require_a_final_newline() {
+        let root = tempfile::tempdir().unwrap();
+        let mut member = Member::new(Settings::default());
+        member.settings.name = "改名".into();
+        let dir = root.path().join("agents").join(&member.id);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("PROFILE.md");
+        let example = "示例 ## 简介\r\n~~~\n<!-- jelli-name:start -->\r\n示例名\r\n<!-- jelli-name:end -->\n## 简介\r\n示例内容\n~~~\r\n";
+        fs::write(&path, format!("{example}## 简介")).unwrap();
+        update_profile(root.path(), &member, Some("实际简介"), None, None).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), format!("{example}## 简介\r\n实际简介"));
     }
 
     #[test]
@@ -436,18 +549,5 @@ mod tests {
         fs::remove_file(&file).unwrap();
         assert_eq!(load(&root, &member).unwrap().memory, "# 记忆\n");
         fs::remove_dir_all(root).unwrap();
-    }
-}
-
-fn sync_name(text: &mut String, name: &str) {
-    for prefix in ["jelli", "tidepool"] {
-        let start = format!("<!-- {prefix}-name:start -->\n");
-        let end = format!("\n<!-- {prefix}-name:end -->");
-        if let Some(begin) = text.find(&start).map(|n| n + start.len())
-            && let Some(len) = text[begin..].find(&end)
-        {
-            text.replace_range(begin..begin + len, name);
-            return;
-        }
     }
 }

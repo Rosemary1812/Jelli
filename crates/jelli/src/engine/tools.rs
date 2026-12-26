@@ -1,5 +1,12 @@
 use super::*;
-use std::os::unix::net::{UnixListener, UnixStream};
+#[cfg(unix)]
+use std::os::unix::net::{UnixListener, UnixStream as Stream};
+#[cfg(windows)]
+use std::fs::File as Stream;
+#[cfg(windows)]
+mod pipe;
+#[cfg(windows)]
+pub use pipe::bridge;
 use std::sync::LazyLock;
 fn schema(channel: bool) -> Value {
     let raw = if channel {
@@ -97,7 +104,7 @@ pub(super) fn dynamic(tx: mpsc::Sender<Event>, rid: Value, p: Value) {
 pub fn server(address: &Path) -> Result<Value> {
     Ok(json!({"command":env::current_exe()?,"args":["bridge",address]}))
 }
-fn handle(mut socket: UnixStream) -> Result<()> {
+fn handle(mut socket: Stream) -> Result<()> {
     let mut line = String::new();
     BufReader::new(&socket).read_line(&mut line)?;
     let result = match invoke(&serde_json::from_str(&line)?, true) {
@@ -107,6 +114,7 @@ fn handle(mut socket: UnixStream) -> Result<()> {
     writeln!(socket, "{result}")?;
     Ok(())
 }
+#[cfg(unix)]
 pub fn bridge() -> Result<tempfile::TempDir> {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::Builder::new()
@@ -127,10 +135,15 @@ fn forward(address: Option<&Path>, params: &Value) -> Result<String> {
     let Some(address) = address else {
         return invoke(params, false);
     };
-    let mut socket = UnixStream::connect(address)?;
-    socket.set_read_timeout(Some(Duration::from_secs(310)))?;
-    writeln!(socket, "{params}")?;
-    let result: Value = serde_json::from_reader(socket)?;
+    #[cfg(unix)]
+    let result: Value = {
+        let mut socket = Stream::connect(address)?;
+        socket.set_read_timeout(Some(Duration::from_secs(310)))?;
+        writeln!(socket, "{params}")?;
+        serde_json::from_reader(socket)?
+    };
+    #[cfg(windows)]
+    let result = pipe::request(address, params)?;
     if let Some(e) = result["error"].as_str() {
         return Err(e.into());
     }

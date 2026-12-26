@@ -1,4 +1,7 @@
 mod diagnostics;
+#[cfg(windows)]
+mod windows;
+#[cfg(any(test, target_os = "macos"))]
 mod desktop_policy;
 #[cfg(target_os = "macos")]
 mod interaction_macos;
@@ -42,7 +45,7 @@ impl Jelli {
             diagnostics::record("launch", "desktop", 0);
             let executable = std::env::current_exe().map_err(|e| e.to_string())?;
             let bin = executable.parent().ok_or("找不到客户端目录")?;
-            let daemon = bin.join("jelli-daemon");
+            let daemon = bin.join(format!("jelli-daemon{}", std::env::consts::EXE_SUFFIX));
             if request("snapshot", json!({"probe":true})).is_ok_and(|state| jelli::compatible_daemon(&state)) {
                 return Ok(());
             }
@@ -50,16 +53,26 @@ impl Jelli {
                 return ensure(std::process::Command::new(dev_daemon));
             }
             if !daemon.is_file() {
-                return Err("找不到本地后台，请使用 scripts/dev run 启动开发版。".into());
+                return Err(if cfg!(windows) {
+                    "找不到 jelli-daemon.exe，请完整解压 Jelli 或使用 python scripts/windows.py run 启动开发版。"
+                } else {
+                    "找不到本地后台，请使用 scripts/dev run 启动开发版。"
+                }.into());
             }
             let root = jelli::data_dir();
             std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+            #[cfg(windows)]
+            let resources = bin.join("resources");
+            #[cfg(not(windows))]
             let resources = bin.parent().ok_or("找不到应用资源")?.join("Resources");
+            #[cfg(not(windows))]
             let home = std::env::var("HOME").unwrap_or_default();
+            #[cfg(not(windows))]
             let path = format!("{home}/.local/bin:{home}/.grok/bin:{home}/.local/share/fnm/aliases/default/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:{}", std::env::var("PATH").unwrap_or_default());
             let mut command = std::process::Command::new(daemon);
-            command.env("PATH", path)
-                .env("JELLI_EXTENSION", resources.join("extensions/coordinator.mjs"));
+            #[cfg(not(windows))]
+            command.env("PATH", path);
+            command.env("JELLI_EXTENSION", resources.join("extensions/coordinator.mjs"));
             ensure(command)
         }).await.map_err(|e| e.to_string())?
     }
@@ -431,28 +444,38 @@ impl Jelli {
         blocking(move || request("attachment_preview", json!({"text":text})).map(|v| v.to_string()))
             .await.map_err(|e| e.to_string())?
     }
-    /// Open a stored file or show it in Finder after a user action.
+    /// Open a stored file or reveal it in the system file manager.
     pub async fn open_media(path: String, reveal: bool) -> Result<(), String> {
         require_desktop()?;
         blocking(move || {
             let path = stored_media(&path)?;
-            let mut command = std::process::Command::new("/usr/bin/open");
-            if reveal { command.arg("-R"); }
-            let status = command.arg(&path).status().map_err(|e| e.to_string())?;
-            if !status.success() { return Err("无法打开文件".into()); }
-            Ok(())
+            #[cfg(windows)]
+            { windows::open(&path, reveal) }
+            #[cfg(not(windows))]
+            {
+                let mut command = std::process::Command::new("/usr/bin/open");
+                if reveal { command.arg("-R"); }
+                let status = command.arg(&path).status().map_err(|e| e.to_string())?;
+                if !status.success() { return Err("无法打开文件".into()); }
+                Ok(())
+            }
         }).await.map_err(|e| e.to_string())?
     }
-    /// Preview a stored attachment in the macOS Quick Look window.
+    /// Preview a stored attachment with the system viewer.
     pub async fn preview_media(path: String) -> Result<(), String> {
         require_desktop()?;
         blocking(move || {
             let file = stored_media(&path)?;
-            let status = std::process::Command::new("/usr/bin/qlmanage")
-                .arg("-p").arg(file).stdout(std::process::Stdio::null())
-                .status().map_err(|e| format!("无法启动快速查看：{e}"))?;
-            if !status.success() { return Err("无法预览此文件".into()); }
-            Ok(())
+            #[cfg(windows)]
+            { windows::open(&file, false) }
+            #[cfg(not(windows))]
+            {
+                let status = std::process::Command::new("/usr/bin/qlmanage")
+                    .arg("-p").arg(file).stdout(std::process::Stdio::null())
+                    .status().map_err(|e| format!("无法启动快速查看：{e}"))?;
+                if !status.success() { return Err("无法预览此文件".into()); }
+                Ok(())
+            }
         }).await.map_err(|e| e.to_string())?
     }
     /// Restore a draft from the private data directory.
@@ -484,6 +507,8 @@ fn stored_media(path: &str) -> Result<std::path::PathBuf, String> {
     Ok(path)
 }
 fn ensure(mut command: std::process::Command) -> Result<(), String> {
+    #[cfg(windows)]
+    windows::configure_daemon(&mut command);
     let output = command.arg("ensure").output().map_err(|e| e.to_string())?;
     if output.status.success() {
         Ok(())
@@ -557,6 +582,9 @@ fn isolated_launch() -> bool {
 fn native(registry: &mut Registry) {
     #[cfg(target_os = "macos")]
     ISOLATED.get_or_init(isolated_launch);
+    #[cfg(windows)]
+    ISOLATED.get_or_init(|| std::env::var("JELLI_AUTOMATION").as_deref() == Ok("1")
+        || std::env::args_os().any(|arg| arg == "--headless"));
     registry.module::<Jelli>();
 }
 

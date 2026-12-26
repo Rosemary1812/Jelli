@@ -55,7 +55,7 @@ export function Responsiveness(p: { client: JelliModule }) {
       <SettingButton id="response-refresh" label={t("刷新记录", "Refresh log")} disabled={busy()} onPress={() => { void read("read"); }} />
       <SettingButton label={t("清空响应记录", "Erase log")} disabled={busy()} onPress={() => { void read("clear"); }} />
     </View>
-    <Note text={t("独立于开发者模式，重启后保留。仅在本机保存操作类型、时间、进程和请求编号，最多 512 KB。关闭此开关会删除记录。", "Independent of developer mode. Up to 512 KB of action types, times, process and request numbers stay on this Mac across restarts. Switching off erases them.")} />
+    <Note text={t("独立于开发者模式，重启后保留。仅在本机保存操作类型、时间、进程和请求编号，最多 512 KB。关闭此开关会删除记录。", "Independent of developer mode. Up to 512 KB of action types, times, process and request numbers stay on this device across restarts. Switching off erases them.")} />
     <Note text={t("按时间倒序。请求耗时从发起时累计，后台处理单独计时。帧回调和窗口更新不能证明画面已显示。", "Newest first. RPC times are cumulative except daemon work. Frame callbacks and window updates do not confirm display.")} />
     <If when={failed()}><Note error text={t("无法读写本机记录，请检查目录权限和磁盘空间。", "Could not access the log. Check permissions and free space.")} /></If>
     <If when={log().missed > 0}><Note error text={t("未能写入的事件数", "Events not written") + " · " + log().missed} /></If>
