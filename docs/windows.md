@@ -21,6 +21,13 @@ The first build compiles NSH 0.10.1 and the Windows host. Select Codex, connect 
 
 首次构建会编译锁定的 NSH 0.10.1 和 Windows 宿主。选中 Codex，验证连接后给助手起名。Ctrl+N 新建助手，Ctrl+K 搜索，Shift+Enter 换行。
 
+| A test conversation with Codex · 测试对话 | Reopened chat and draft · 重启后恢复会话与草稿 |
+| --- | --- |
+| ![Windows light mode with a live test reply](images/windows-chat.png) | ![Windows dark mode with the same chat and a restored draft](images/windows-restored.png) |
+
+Captured offscreen with a dedicated test workspace and a signed-in Codex CLI.
+截图来自隔离的 Windows 离屏宿主。对话使用测试内容，回复来自已登录的 Codex CLI。
+
 Development data defaults to `.local/workspace-data` in the checkout. A portable build defaults to `%LOCALAPPDATA%\Jelli`. Set `$env:JELLI_HOME` to a **dedicated directory** to override. The daemon restricts access to the current user. Never point it at a project or an entire profile. Back up an existing workspace with all clients and the daemon stopped before upgrading.
 
 开发版默认在仓库的 `.local/workspace-data` 保存数据，便携版默认使用 `%LOCALAPPDATA%\Jelli`。自定义 `JELLI_HOME` 必须使用专用目录，后台会将该目录限制为当前用户访问。不要指向项目或个人主目录。升级前先关闭客户端，退出后台，备份整个旧工作区。
