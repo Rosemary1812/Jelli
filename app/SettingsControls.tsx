@@ -1,24 +1,41 @@
-import { Text, View } from "nsh";
+import { Canvas, Path2D, reduceMotion, signal, Text, View } from "nsh";
 import { t } from "./i18n";
 import { Button, Input, Select, Switch } from "nsh/base";
 import { ActionTip, keys } from "./Shortcuts";
 import { c, dark, row } from "./palette";
 
+const chevron = new Path2D("M3 6L7 10L11 6");
+
 export function SettingChoice(p: {
   id: string; label: string; value: string; disabled: boolean; first?: boolean;
   items: { value: string; title: string }[]; change: (value: string) => void;
 }) {
+  const open = signal(false);
   return <View style={{ ...row, minHeight: 56, paddingVertical: 10, paddingHorizontal: 16,
     borderTopWidth: p.first ? 0 : 1, borderColor: c.line }}>
     <Text style={{ flex: 1, fontSize: 14, fontWeight: "500", color: c.text }}>{p.label}</Text>
     <Select testID={p.id} accessibilityLabel={p.label} items={p.items} value={p.value} disabled={p.disabled}
+      onOpenChange={e => open.set(e.open)}
       onChange={e => { if (e.value !== null && e.value !== p.value) p.change(e.value); }}
-      popupStyle={{ width: 158, padding: 4, backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: 9 }}
+      cover={false} offset={4}
+      popupStyle={{ width: 158, padding: 4, backgroundColor: c.card, borderColor: dark() ? "#494949" : "#e6e6e6",
+        borderWidth: 1, borderRadius: 9, boxShadow: "0 7px 20px rgba(0,0,0,0.12)",
+        transitionProperty: "opacity, transform", transitionDuration: reduceMotion() ? 0 : 130,
+        transitionTimingFunction: "cubic-bezier(0.16, 1, 0.3, 1)" }}
+      popupStartingStyle={reduceMotion() ? {} : { opacity: 0, transform: "translateY(-3px) scale(0.98)" }}
       itemStyle={{ paddingHorizontal: 10, paddingVertical: 7, color: c.text, fontSize: 13 }}
-      trigger={<View style={{ ...row, width: 148, height: 32, paddingHorizontal: 10, borderRadius: 7,
-        borderWidth: 1, borderColor: dark() ? "#575757" : "#d4d4d8", opacity: p.disabled ? 0.55 : 1 }}>
+      trigger={<View style={{ ...row, width: 148, height: 32, paddingLeft: 10, paddingRight: 9, borderRadius: 7,
+        borderWidth: 1, borderColor: open() ? dark() ? "#777777" : "#aaaab0" : dark() ? "#505050" : "#dedee2",
+        backgroundColor: open() ? c.bubble : c.card, opacity: p.disabled ? 0.55 : 1 }}>
         <Text style={{ flex: 1, fontSize: 13, color: c.text }}>{p.items.find(item => item.value === p.value)?.title ?? t("未读取", "Not loaded")}</Text>
-        <Text style={{ color: c.muted, fontSize: 14 }}>⌄</Text>
+        <View testID={`${p.id}-chevron`} style={{ width: 16, height: 16, alignItems: "center", justifyContent: "center",
+          transform: open() ? "rotate(180deg)" : "rotate(0deg)", transitionProperty: "transform",
+          transitionDuration: reduceMotion() ? 0 : 130 }}>
+          <Canvas style={{ width: 14, height: 14 }} draw={ctx => {
+            ctx.strokeStyle = c.muted; ctx.lineWidth = 1.35; ctx.lineCap = "round"; ctx.lineJoin = "round";
+            ctx.stroke(chevron);
+          }} />
+        </View>
       </View>} />
   </View>;
 }

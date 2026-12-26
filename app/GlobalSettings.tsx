@@ -18,11 +18,11 @@ const sections = [
 ] as const;
 type Section = typeof sections[number]["id"];
 const icons: Record<Section, Path2D> = {
-  general: new Path2D("M2 5H5M9 5H18M5 3H9V7H5Z M2 14H11M15 14H18M11 12H15V16H11Z"),
-  engines: new Path2D("M2 3H18V14H2Z M10 14V17M7 17H13"),
-  shortcuts: new Path2D("M1 4H19V16H1Z M4 8h.4M8 8h.4M12 8h.4M16 8h.4M6 12H14"),
-  experiments: new Path2D("M7 2H13 M8 2V8L3 16Q2 18 5 18H15Q18 18 17 16L12 8V2 M6 12H14"),
-  about: new Path2D("M18 10a8 8 0 1 1-16 0a8 8 0 1 1 16 0 M10 9V14M10 6V6.2"),
+  general: new Path2D("M3 5H7M11 5H17M7 3V7M3 14H12M16 14H17M12 12V16"),
+  engines: new Path2D("M3 4H17V14H3Z M10 14V17M7 17H13"),
+  shortcuts: new Path2D("M2.5 5H17.5V15H2.5Z M5 8H5.5M8.5 8H9M12 8H12.5M15 8H15.5M6 12H14"),
+  experiments: new Path2D("M7 3H13M8 3V8L3.5 15.5Q2.5 17.5 5 17.5H15Q17.5 17.5 16.5 15.5L12 8V3M6 13H14"),
+  about: new Path2D("M17.5 10a7.5 7.5 0 1 1-15 0a7.5 7.5 0 1 1 15 0M10 9V14M10 6V6.2"),
 };
 type Appearance = "system" | "light" | "dark";
 const appearances = [{ value: "system", label: () => t("跟随系统", "System") }, { value: "light", label: () => t("浅色", "Light") }, { value: "dark", label: () => t("深色", "Dark") }] as const;
@@ -152,7 +152,7 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
   const width = () => Math.min(880, p.viewport.width - 24);
   const height = () => Math.min(640, p.viewport.height - 28);
   const compact = () => width() < 660;
-  const group = () => ({ backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.line });
+  const group = () => ({ backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: dark() ? "#383838" : "#ededed" });
   const heading = () => ({ fontSize: 14, fontWeight: "600" as const, color: c.text });
   return <Dialog testID="app-settings" accessibilityLabel={t("设置", "Settings")} onOpenChange={e => { if (!e.open) s.close(); }}
     backdropStyle={{ backgroundColor: "#00000030" }}
@@ -163,15 +163,17 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
       <If when={!compact()}><Text style={{ padding: 10, marginBottom: 14, fontSize: 14, fontWeight: "600", color: c.muted }}>{t("设置", "Settings")}</Text></If>
       <View style={{ flexDirection: compact() ? "row" : "column", flexWrap: compact() ? "wrap" : "nowrap", gap: 3 }}>
         <Each of={[...sections]}>{item => <Button accessibilityLabel={item().label()} testID={`settings-tab-${item().id}`}
-          onPress={() => p.press("settings", () => s.section.set(item().id))} hoverStyle={{ backgroundColor: s.section() === item().id ? c.lift : c.bubble }}
-          style={{ ...row, paddingHorizontal: compact() ? 8 : 11, paddingVertical: 7, borderRadius: 8,
+          onPress={() => p.press("settings", () => s.section.set(item().id))}
+          hoverStyle={{ backgroundColor: s.section() === item().id ? dark() ? "#4c4c4c" : "#f0f0f0" : c.bubble }}
+          focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
+          style={{ ...row, gap: 10, minHeight: 34, paddingHorizontal: compact() ? 8 : 11, borderRadius: 8,
             backgroundColor: s.section() === item().id ? c.lift : "transparent" }}>
           <If when={!compact()}><Canvas style={{ width: 20, height: 20 }} draw={ctx => {
             ctx.strokeStyle = s.section() === item().id ? c.text : c.muted;
-            ctx.lineWidth = 1.5; ctx.lineCap = "round"; ctx.lineJoin = "round";
+            ctx.lineWidth = 1.35; ctx.lineCap = "round"; ctx.lineJoin = "round";
             ctx.stroke(icons[item().id]);
           }} /></If>
-          <Text style={{ fontSize: 14, fontWeight: s.section() === item().id ? "600" : "400", color: s.section() === item().id ? c.text : c.muted }}>{item().label()}</Text>
+          <Text style={{ fontSize: 14, fontWeight: s.section() === item().id ? "600" : "500", color: s.section() === item().id ? c.text : c.muted }}>{item().label()}</Text>
         </Button>}</Each>
       </View>
     </View>

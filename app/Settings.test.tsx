@@ -28,6 +28,34 @@ test("settings stay centered at the same height across sections and fit short wi
 });
 
 for (const scheme of ["light", "dark"] satisfies ("light" | "dark")[]) {
+  test(`${scheme}: General selectors keep aligned chevrons and respond to selection`, async () => {
+    const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, colorScheme: scheme, reducedMotion: true });
+    await app.waitFor("id:agent-roster");
+    await app.press("设置");
+    await app.waitFor("id:app-settings");
+    const selected = scheme === "dark" ? "#424242ff" : "#ffffffff";
+    const hovered = scheme === "dark" ? "#4c4c4cff" : "#f0f0f0ff";
+    await app.hover("id:settings-tab-general");
+    await app.waitUntil(() => app.viewStyle("id:settings-tab-general")?.backgroundColor === hovered);
+    await app.hover("id:chat-font");
+    await app.waitUntil(() => app.viewStyle("id:settings-tab-general")?.backgroundColor === selected);
+    for (const [id, option] of [["language", "English"], ["appearance", "跟随系统"], ["chat-font", "大"]]) {
+      const chevron = `id:${id}-chevron`;
+      await app.waitFor(chevron);
+      expect(app.layout(chevron)?.width).toBe(16);
+      expect(app.layout(chevron)?.height).toBe(16);
+      await app.press(`id:${id}`);
+      await app.waitFor(option);
+      await app.keyboard.press("escape");
+    }
+    await app.press("id:appearance");
+    await app.press("深色");
+    await app.waitUntil(() => app.storage().appearance === "dark");
+    await app.press("id:chat-font");
+    await app.press("大");
+    await app.waitUntil(() => app.storage().chatFontSize === "19");
+  });
+
   test(`${scheme}: settings and appearance survive reopening`, async () => {
     const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, colorScheme: scheme, reducedMotion: true });
     await app.waitFor("id:agent-roster");
