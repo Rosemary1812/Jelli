@@ -42,10 +42,9 @@ fn visible(text: &str) -> String {
         .join("\n")
 }
 
-fn public(m: &Message) -> bool {
+fn chat_item(m: &Message) -> bool {
     !exchange::private(m)
         && Member::in_chat(m)
-        && m.status == "sent"
         && matches!(&*m.role, "user" | "assistant")
         && m.related_task_id.is_empty()
         && !m.id.starts_with("ui-event-")
@@ -114,12 +113,17 @@ impl Bridge {
         self.message(aid, &label, vec![kb]);
     }
     pub(super) fn recent(&mut self, w: &Workspace, aid: &str) {
-        let history = &self.topics[aid].recent;
-        let mut last: Vec<_> = w.members[aid]
-            .chat_messages()
+        let a = &w.members[aid];
+        let mut last: Vec<_> = a
+            .session_messages()
             .rev()
-            .filter(|m| public(m) && history.contains(&m.id))
-            .take(history.len())
+            .filter(|m| {
+                chat_item(m)
+                    && (m.status == "sent"
+                        || (m.role == "user"
+                            && m.status == "sending"
+                            && a.running_engine().1 == a.session))
+            })
             .filter_map(|m| {
                 let value = model::chat_text(m).trim();
                 let value = if value.is_empty() && !m.content.is_empty() {
@@ -141,6 +145,7 @@ impl Bridge {
                 }
                 Some(format!("{who} · {snippet}"))
             })
+            .take(6)
             .collect();
         last.reverse();
         let message = if last.is_empty() {
@@ -245,7 +250,7 @@ impl Bridge {
                     t.paused = true;
                     t.retry = false;
                     if t.session != a.session {
-                        t.recent.clear();
+                        t.first_message = None;
                         t.session.clone_from(&a.session);
                     }
                     self.invalidate(aid);
@@ -260,13 +265,7 @@ impl Bridge {
                         since: seconds(),
                         paused: false,
                         retry: false,
-                        recent: a
-                            .chat_messages()
-                            .rev()
-                            .filter(|m| public(m))
-                            .take(6)
-                            .map(|m| m.id.clone())
-                            .collect(),
+                        first_message: None,
                     },
                 );
                 self.welcome(aid);
@@ -368,12 +367,6 @@ fn changes(b: &mut Bridge, before: &Workspace, w: &Workspace) {
             {
                 continue;
             }
-            if subscribed && public(m) {
-                let recent = &mut b.topics.get_mut(aid).unwrap().recent;
-                recent.retain(|id| id != &m.id);
-                recent.push_front(m.id.clone());
-                recent.truncate(6);
-            }
             if m.role == "user" && subscribed && m.related_task_id.is_empty() {
                 let status = match &*m.status {
                     "failed" | "not_sent" | "interrupted" => Some("本轮未完成，请在电脑上查看。"),
@@ -395,7 +388,7 @@ fn changes(b: &mut Bridge, before: &Workspace, w: &Workspace) {
             if m.role != "assistant" || m.status != "sent" {
                 continue;
             }
-            let direct = subscribed && public(m);
+            let direct = subscribed && chat_item(m);
             // Delegations can surface twice (worker and owner's library).
             // Forward only their explicit deliverables to the requesting agent.
             let destination = if direct {
@@ -587,7 +580,12 @@ pub(super) fn deliver(app: &App, generation: &str, bot: &dyn Bot) -> Result<bool
                     return Ok(());
                 };
                 match &response {
-                    Ok(_) => {
+                    Ok(message) => {
+                        if let Some(t) = b.topics.get_mut(&p.aid)
+                            && t.first_message.is_none()
+                        {
+                            t.first_message = message["message_id"].as_i64().filter(|id| *id > 0);
+                        }
                         b.pending.remove(i);
                     }
                     Err(e) if !e.topic_missing() && matches!(p.body, Body::Image(_)) => {
@@ -604,6 +602,7 @@ pub(super) fn deliver(app: &App, generation: &str, bot: &dyn Bot) -> Result<bool
                             t.retry = true;
                             if thread != 0 && e.topic_missing() {
                                 t.thread = None;
+                                t.first_message = None;
                             }
                         }
                     }

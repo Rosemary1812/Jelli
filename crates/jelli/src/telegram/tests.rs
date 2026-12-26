@@ -36,6 +36,7 @@ impl Bot for Fake {
                 json!(true)
             }
             "getWebhookInfo" => json!({"url":""}),
+            "sendMessage" => json!({"message_id":501,"date":seconds()}),
             _ => json!(true),
         })
     }
@@ -658,6 +659,167 @@ fn reconfirmed_topic_accepts_fresh_buttons_but_never_delivers_previous_engine_ou
         !events.iter().any(|(_, v)| text(v, "text").contains("old ")),
         "{events:?}"
     );
+    // Re-pairing must not rebuild /recent from a different engine's late replies.
+    app.telegram_api("telegram_disconnect", &json!({})).unwrap();
+    app.edit(|w| {
+        w.telegram = Some(Bridge {
+            generation: "next".into(),
+            bot_id: 95,
+            ..Default::default()
+        });
+        Ok(())
+    })
+    .unwrap();
+    *app.telegram.live.lock().unwrap() = Live {
+        generation: "next".into(),
+        code: "xyz".into(),
+        expires: seconds() + 60,
+        ..Default::default()
+    };
+    inbox::receive(&app, "next", &bot, &msg(8, 0, "/start xyz")).unwrap();
+    inbox::receive(&app, "next", &bot, &msg(9, 0, "/recent")).unwrap();
+    while outbox::deliver(&app, "next", &bot).unwrap() {}
+    let events = bot.drain();
+    assert!(
+        !events.iter().any(|(_, v)| text(v, "text").contains("old ")),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn replies_to_new_welcome_are_not_confused_with_previous_session_replies() {
+    let (_dir, app, bot, main) = fixture();
+    pair(&app, &bot);
+    let sid = app
+        .edit(|w| {
+            let a = w.member_mut(&main)?;
+            a.start_session(String::new());
+            Ok(a.session.clone())
+        })
+        .unwrap();
+    app.telegram_api("telegram_resume", &json!({"agentId":main, "sessionId":sid}))
+        .unwrap();
+    flush(&app, &bot);
+    let since = app
+        .db
+        .lock()
+        .unwrap()
+        .state
+        .telegram
+        .as_ref()
+        .unwrap()
+        .topics[&main]
+        .since;
+    for (uid, reply_to, body) in [(6, 500, "old"), (7, 501, "new")] {
+        let mut question = msg(uid, 0, body);
+        question["message"]["message_id"] = json!(510 + uid);
+        question["message"]["date"] = json!(since + 10);
+        question["message"]["reply_to_message"] = json!({
+            "from":{"id":95,"is_bot":true},"message_id":reply_to, "date":since-1
+        });
+        receive(&app, &bot, question);
+    }
+    let db = app.db.lock().unwrap();
+    let queue = &db.state.members[&main].queue;
+    assert_eq!(queue.len(), 1);
+    assert_eq!(queue[0].text, "new");
+}
+
+#[test]
+fn recent_includes_the_active_desktop_prompt_but_never_a_queued_input() {
+    let (_dir, app, bot, main) = fixture();
+    app.edit(|w| {
+        let a = w.member_mut(&main)?;
+        for text in ["active desktop", "queued desktop"] {
+            a.enqueue(
+                text.into(),
+                text.into(),
+                text.into(),
+                "user",
+                String::new(),
+                None,
+            );
+        }
+        a.delivery("active desktop", "sending");
+        Ok(())
+    })
+    .unwrap();
+    pair(&app, &bot);
+    receive(&app, &bot, msg(6, 0, "/recent"));
+    let replies = flush(&app, &bot);
+    assert!(
+        replies
+            .iter()
+            .any(|(_, v)| text(v, "text").contains("active desktop"))
+    );
+    assert!(
+        replies
+            .iter()
+            .all(|(_, v)| !text(v, "text").contains("queued desktop"))
+    );
+}
+
+#[test]
+fn revocation_discards_late_steer_rejections() {
+    let (_dir, app, bot, main) = fixture();
+    pair(&app, &bot);
+    let turn = app
+        .edit(|w| {
+            let a = w.member_mut(&main)?;
+            a.enqueue(
+                "A".into(),
+                "a".into(),
+                "a".into(),
+                "user",
+                String::new(),
+                None,
+            );
+            a.delivery("A", "sending");
+            a.status = "running".into();
+            a.effective_permission = Some(model::Permission::Ask);
+            Ok(a.queue[0].clone())
+        })
+        .unwrap();
+    receive(&app, &bot, msg(6, 0, "remote"));
+    let guide = app
+        .guidance(&main, &turn, model::Permission::Ask, true, false)
+        .unwrap()
+        .unwrap();
+    app.telegram_api("telegram_disconnect", &json!({})).unwrap();
+    app.edit(|w| {
+        w.member_mut(&main)?.delivery(&guide.id, "deferred");
+        w.finish(&main, &turn, "ok", "review", "");
+        Ok(())
+    })
+    .unwrap();
+    assert!(app.db.lock().unwrap().state.members[&main].queue.is_empty());
+}
+
+#[test]
+fn old_paired_workspace_reopens_without_new_delivery_or_button_metadata() {
+    let (dir, app, bot, main) = fixture();
+    pair(&app, &bot);
+    drop(app);
+    let conn = Connection::open(database_path(dir.path())).unwrap();
+    let raw: String = conn
+        .query_row("SELECT body FROM workspace_meta WHERE id=1", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let mut state: Value = serde_json::from_str(&raw).unwrap();
+    let topic = state["telegram"]["topics"][&main].as_object_mut().unwrap();
+    for field in ["retry", "recent", "first_message"] {
+        topic.remove(field);
+    }
+    state["telegram"]["controls"] = json!([{"key":"old","aid":main,"session":"a","expires":seconds()+60,
+        "target":{"Task":{"id":"task","turn":"turn","revision":1}}}]);
+    conn.execute(
+        "UPDATE workspace_meta SET body=?1 WHERE id=1",
+        [state.to_string()],
+    )
+    .unwrap();
+    let w = storage::open(&conn, dir.path()).unwrap();
+    assert!(w.telegram.unwrap().controls.is_empty());
 }
 
 #[test]

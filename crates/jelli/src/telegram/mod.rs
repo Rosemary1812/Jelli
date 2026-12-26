@@ -75,8 +75,12 @@ struct Topic {
     paused: bool,
     // A failed delivery can be retried for this session. A changed identity
     // must instead discard old deliveries and wait for desktop confirmation.
+    #[serde(default)]
     retry: bool,
-    recent: VecDeque<String>,
+    // Telegram dates have second precision. This id disambiguates replies
+    // to the welcome message sent immediately after re-confirmation.
+    #[serde(default)]
+    first_message: Option<i64>,
 }
 
 fn accessible(member: &Member) -> bool {
@@ -124,7 +128,10 @@ impl App {
     fn telegram_status(&self) -> Value {
         let db = self.db.lock().unwrap();
         let live = self.telegram.live.lock().unwrap();
-        let mut status = json!({"state":"off","device":device(),"error":"","bot":"","link":"","code":"","expires":0,"topics":[]});
+        let mut status = json!({
+            "state":"off", "device":device(), "error":"", "bot":"", "link":"",
+            "code":"", "expires":0, "topics":[]
+        });
         let Some(b) = db.state.telegram.as_ref() else {
             return status;
         };
@@ -234,6 +241,7 @@ impl App {
                     topic.session = sid;
                     if !retry {
                         topic.since = seconds() + 1;
+                        topic.first_message = None;
                     }
                     if main {
                         topic.thread = Some(0)
@@ -264,6 +272,8 @@ impl App {
                                             &*q.status,
                                             "queued"
                                                 | "guiding"
+                                                | "dispatching"
+                                                | "accepted"
                                                 | "deferred"
                                                 | "paused"
                                                 | "not_sent"
@@ -275,7 +285,13 @@ impl App {
                             for mid in ids {
                                 a.queue.retain(|q| q.id != mid);
                                 if let Some(m) = a.messages.by_id_mut(&mid) {
-                                    m.status = "cancelled".into()
+                                    m.status =
+                                        if matches!(m.status.as_str(), "dispatching" | "accepted") {
+                                            "unconfirmed"
+                                        } else {
+                                            "cancelled"
+                                        }
+                                        .into()
                                 }
                             }
                         }

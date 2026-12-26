@@ -108,6 +108,7 @@ impl App {
         let mut next = db.state.clone();
         let result = f(&mut next)?;
         next.reconcile_consultations();
+        history::track_sessions(&db.state, &mut next);
         telegram::record(&db.state, &mut next);
         next.sequence = next.sequence.wrapping_add(1);
         let mut pending = db.trace.pending();

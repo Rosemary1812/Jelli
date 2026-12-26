@@ -19,6 +19,7 @@ pub(super) enum Target {
         id: String,
         revision: u32,
         turn: String,
+        #[serde(default)]
         status: String,
     },
 }
@@ -100,11 +101,15 @@ pub(super) fn poll(app: App, generation: String, bot: Arc<dyn Bot>) {
         if app.telegram.live.lock().unwrap().stopped {
             return;
         }
-        let result=bot.call("getUpdates",json!({"offset":offset,"limit":30,"timeout":15,"allowed_updates":["message","callback_query"]}))
+        let result = bot.call("getUpdates", json!({
+            "offset":offset, "limit":30, "timeout":15, "allowed_updates":["message","callback_query"]
+        }))
             .and_then(|batch| {
                 for update in batch.as_array().ok_or_else(local_error)? {
-                    if !app.active_bridge(&generation){break}
-                    receive(&app,&generation,bot.as_ref(),update)?;
+                    if !app.active_bridge(&generation) {
+                        break;
+                    }
+                    receive(&app, &generation, bot.as_ref(), update)?;
                 }
                 Ok(())
             });
@@ -181,11 +186,16 @@ impl<'a> Envelope<'a> {
         if self.callback.is_some() {
             return Some(aid);
         }
-        let date = self.msg["date"].as_u64()?;
-        if date < t.since
-            || self.msg["reply_to_message"]["date"]
-                .as_u64()
-                .is_some_and(|v| v < t.since)
+        let current = |m: &Value| {
+            m["date"].as_u64().is_some_and(|v| v >= t.since)
+                || t.first_message
+                    .is_some_and(|first| m["message_id"].as_i64().is_some_and(|id| id >= first))
+        };
+        if !current(self.msg)
+            || self
+                .msg
+                .get("reply_to_message")
+                .is_some_and(|m| !current(m))
         {
             return None;
         }
