@@ -464,8 +464,8 @@ impl Member {
     }
 }
 
-pub fn start(app: App) {
-    std::thread::spawn(move || {
+pub fn start(app: App) -> std::io::Result<()> {
+    std::thread::Builder::new().spawn(move || {
         // Retire legacy timers before admitting overdue occurrences.
         if let Err(error) = app.reconcile() {
             eprintln!("清理旧通知失败：{error}");
@@ -501,7 +501,8 @@ pub fn start(app: App) {
             }
             std::thread::sleep(Duration::from_secs(1));
         }
-    });
+    })?;
+    Ok(())
 }
 
 #[cfg(test)]

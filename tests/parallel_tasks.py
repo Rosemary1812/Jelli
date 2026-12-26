@@ -160,6 +160,30 @@ class Run:
 
 def check(run):
     run.connect("custom")
+    run.env["JELLI_MAX_BACKGROUND_TASKS"] = "1"
+    run.stop()
+    run.start()
+    run.task("occupied", worktree=str(run.project))
+    run.wait(lambda s: bool(run.marks("occupied")), "configured slot occupied")
+    cancelled = run.task("cancelled", worktree=str(run.project))
+    run.task("next", worktree=str(run.project))
+    run.wait(lambda s: s["queued_session_count"] == 2, "tasks wait for configured slot")
+    run.rpc("chat", id="foreground", text="JOB-foreground")
+    run.wait(lambda s: bool(run.marks("foreground")), "foreground bypasses background budget")
+    assert not run.marks("next") and not run.marks("cancelled")
+    run.rpc("task_stop", id=cancelled)
+    run.release("foreground")
+    run.release("occupied")
+    run.wait(lambda s: bool(run.marks("next")), "slot reused after completion")
+    run.release("next")
+    run.wait(lambda s: s["main_status"] == "idle" and all(t["status"] in ("review", "cancelled")
+             for t in s["tasks"]), "budget drained")
+    assert not run.marks("cancelled") and len(run.marks("next")) == 1
+    print("PASS configured budget, queued cancellation, foreground chat and slot reuse")
+    del run.env["JELLI_MAX_BACKGROUND_TASKS"]
+    run.env.pop("PERSONAL_MAX_BACKGROUND_TASKS", None)  # Legacy environment alias
+    run.stop()
+    run.start()
     run.rpc("chat", id="pair", text="DISPATCH_PAIR")
     # Authorize only the two scripted requests made by the coordinator via MCP.
     for name in ("first", "second"):
@@ -174,21 +198,29 @@ def check(run):
     first, second = (run.marks(k)[0] for k in ("first", "second"))
     assert first["session"] != second["session"] and first["cwd"] != second["cwd"]
     assert Path(first["cwd"]).is_dir() and first["permission"] == second["permission"] == "ask"
-    run.task("third")
-    fourth = run.task("fourth")
-    run.wait(lambda s: s["running_session_count"] == 3 and
-             any(t["status"] == "queued" for t in s["tasks"]), "fourth task waits")
-    assert not run.marks("fourth")
-    run.rpc("task_stop", id=fourth)
+    # Cross both former limits before releasing any worker. Keep the first two
+    # isolated checkouts and dispatch the rest into one shared directory.
+    extra = ("third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth")
+    for name in extra:
+        run.task(name, worktree=str(run.project))
+    names = ("first", "second", *extra)
+    view = run.wait(lambda s: s["running_session_count"] == 9 and all(run.marks(k) for k in names),
+                    "nine concurrent sessions for one agent")
+    assert view["queued_session_count"] == 0
+    assert {t["assignee_id"] for t in view["tasks"]} == {view["main_agent_id"]}
+    assert len({run.marks(k)[0]["session"] for k in names}) == 9
+    assert all(Path(run.marks(k)[0]["cwd"]) == run.project.resolve() for k in extra)
     run.rpc("task_continue", id=tasks["first"], goal="JOB-amended")
-    run.release("first")
-    run.wait(lambda s: bool(run.marks("amended")), "targeted supplement in original session")
-    assert run.marks("amended")[0]["session"] == first["session"]
     run.rpc("task_stop", id=tasks["second"])
     run.wait(lambda s: any(t["id"] == tasks["second"] and t["status"] == "cancelled" for t in s["tasks"]),
              "targeted stop")
+    assert not run.marks("amended"), "the same session must finish its first turn before the next"
+    run.release("first")
+    run.wait(lambda s: bool(run.marks("amended")), "targeted supplement in original session")
+    assert run.marks("amended")[0]["session"] == first["session"]
     run.release("amended")
-    run.release("third")
+    for name in extra:
+        run.release(name)
     run.wait(lambda s: s["running_session_count"] == 0 and s["main_status"] == "idle" and
              any(t["id"] == tasks["first"] and "DONE_amended" in t["result"] for t in s["tasks"]), "final report")
 
@@ -224,16 +256,20 @@ def check(run):
     except RuntimeError as err:
         assert dev in str(err), err
     assert len(run.marks("continuity")) == 1
+    held = run.task("held", worktree=str(run.project))
     tid = run.task("fault")
-    run.wait(lambda s: bool(run.marks("fault")), "independent checkout after crash")
+    view = run.wait(lambda s: bool(run.marks("fault")), "independent checkout after crash")
+    assert next(t["status"] for t in view["tasks"] if t["id"] == held) == "queued"
+    assert not run.marks("held")
     (run.home / "fault.disconnect").touch()
     run.wait(lambda s: any(t["id"] == tid and t["status"] in ("failed", "unknown") for t in s["tasks"]),
              "engine failure visible")
     run.stop()
     run.start()
     assert len(run.marks("shared")) == len(run.marks("fault")) == 1
-    assert not run.marks("fourth")
-    print("PASS MCP dispatch, two native ACP sessions, permission inheritance, capacity, targeted follow-up/stop, "
+    assert not run.marks("held")
+    assert all(len(run.marks(k)) == 1 for k in names)
+    print("PASS MCP dispatch, nine concurrent ACP sessions, permission inheritance, targeted follow-up/stop, "
           "same-directory concurrency, approval, report, crash recovery and disconnect")
 
 

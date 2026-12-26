@@ -17,6 +17,8 @@ def check(run):
         subprocess.run([ROOT / "scripts/nsh-isolated", nsh, "test", "app/ParallelTasks.test.tsx", "--target", "macos", "--filter", case],
                        env=run.env, cwd=ROOT, check=True, timeout=NATIVE_BUILD_AND_TEST_TIMEOUT)
 
+    # Exercise a configured limit here. The daemon defaults to unlimited.
+    run.env["JELLI_MAX_BACKGROUND_TASKS"] = "3"
     run.start()
     run.connect("custom")
     run.rpc("agent_create", name="阿青", duty="核验")

@@ -13,7 +13,7 @@ import { t, localizeError } from "./i18n";
 import { Channel } from "./Channel";
 import { fileStillMatches, scheduleSearch, searchLimit, searchPage } from "./search-refresh";
 import { createNavigation } from "./navigation";
-import { createWindowRefresh } from "./window-refresh";
+import { createWindowRefresh, waitForRevision } from "./window-refresh";
 import { createThreadHistory, useThreadList } from "./thread-history";
 import { createDraftWriter } from "./draft-writer";
 import { createChannel } from "./channel-state";
@@ -436,8 +436,12 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
         await refresh();
         if (!state() || connectionError()) delay = 1000;
       } else {
-        const revision = await Jelli.waitForChange(current.sequence);
-        if (mounted && !deferPolling()) {
+        const revision = await waitForRevision(
+          () => Jelli.waitForChange(current.sequence),
+          async () => { if (mounted && !hidden() && !deferPolling()) await refresh(); },
+        );
+        if (revision === null) delay = 1000;
+        else if (mounted && !deferPolling()) {
           if (revision !== state()?.sequence && !hidden()) await refresh();
           else void checkRoute();
         }
