@@ -227,6 +227,12 @@ def test():
             # lock the workspace for review and hold later events in the queue.
             until(lambda: rpc("snapshot", agentId=mush_id)["main_status"] == "idle", "event review committed", 20)
 
+            # A completed event is a blank agent message, not a creation link.
+            messages = rpc("snapshot", agentId=mush_id, desktop=True, includeExchanges=True)["snapshot"]["messages"]
+            event = next(m for m in messages if m["role"] == "agent"
+                         and m["related_agent_id"] == star_id and not m["related_task_id"])
+            assert event["status"] == "sent" and not event["text"] and not event.get("agent_created")
+
             # 3. Full daemon restart recovery on the same JELLI_HOME
             proc.terminate()
             proc.wait(timeout=10)

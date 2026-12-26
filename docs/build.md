@@ -60,9 +60,9 @@ The native Jelli development host rejects visible NSH tests even when scripts ar
 
 ## Browser preview
 
-With Node.js 20 or newer, run these commands from the repository root. Open `dist/chat.html` inside `examples/preview` in your browser. The 15 scenes use Chinese sample data and simulate interactions locally. They do not start the daemon or contact a model.
+With Node.js 20 or newer, run these commands from the repository root. Open `dist/chat.html` inside `examples/preview` in your browser. The 16 scenes use Chinese sample data and simulate interactions locally. They do not start the daemon or contact a model.
 
-使用 Node.js 20 或更高版本，在仓库根目录执行以下命令。用浏览器打开 `examples/preview/dist/chat.html`。全部 15 个场景均使用中文示例数据，交互在浏览器内模拟。详见[预览说明](../examples/preview/README.md)。
+使用 Node.js 20 或更高版本，在仓库根目录执行以下命令。用浏览器打开 `examples/preview/dist/chat.html`。全部 16 个场景均使用中文示例数据，交互在浏览器内模拟。详见[预览说明](../examples/preview/README.md)。
 
 ```sh
 cd examples/preview

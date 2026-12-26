@@ -47,6 +47,9 @@ pub struct Message {
     // Legacy agent records were generated task notices.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub agent_prose: bool,
+    // Old blank links are indistinguishable from completed event triggers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent_created: bool,
     #[serde(default)]
     pub status_detail: String,
     #[serde(default)]
@@ -393,8 +396,8 @@ pub struct Endpoint {
     pub address: String,
     pub token: String,
 }
-// Earlier daemons cannot isolate OpenAI API credentials from Pi defaults.
-pub const DAEMON_PROTOCOL: u64 = 23;
+// Earlier daemons do not mark successful agent creation in chat.
+pub const DAEMON_PROTOCOL: u64 = 24;
 
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
