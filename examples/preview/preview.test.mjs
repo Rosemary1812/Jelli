@@ -159,7 +159,23 @@ test("workspace, settings and onboarding", async (t) => {
   await press(identity.getByLabel("编辑助手", { exact: true }));
   await id(identity, "selected-海星").waitFor();
   await scene(6);
-  await id(empty, "composer").waitFor();
+  const composer = id(empty, "composer");
+  await composer.waitFor();
+  if (!p) {
+    await empty.setViewportSize({ width: 480, height: 500 });
+    await empty.waitForFunction(() => innerHeight === 500);
+    const baseline = (await composer.boundingBox()).y;
+    await composer.fill("/");
+    await id(empty, "slash-logs").waitFor();
+    assert.equal((await composer.boundingBox()).y, baseline);
+    await composer.press("t");
+    await id(empty, "slash-logs").waitFor({ state: "detached" });
+    await id(empty, "slash-tides").waitFor();
+    assert.equal((await composer.boundingBox()).y, baseline);
+    await id(empty, "send").click();
+    await composer.locator('[data-node-type="skill"]').waitFor();
+    assert.equal((await composer.boundingBox()).y, baseline);
+  }
   await scene(7);
   await press(id(setup, "choose-custom"));
   await setup.getByLabel("ACP 名称").fill("Example");
@@ -194,6 +210,14 @@ test("workspace, settings and onboarding", async (t) => {
   await press(id(fail, "finish-setup"));
   await fail.getByLabel("给潮声发消息").waitFor();
   await scene(10);
+  if (!p) {
+    await create.setViewportSize({ width: 480, height: 420 });
+    await id(create, "identity-preview").waitFor({ state: "hidden" });
+    await id(create, "identity-name").fill("小浪");
+    await id(create, "create-engine").click();
+    await id(create, "create-default").click();
+    assert.equal(await id(create, "identity-name").inputValue(), "小浪");
+  }
   await press(id(create, "create-engine"));
   await press(id(create, "create-kernel-claude"));
   await press(id(create, "create-model-anthropic-demo-1"));

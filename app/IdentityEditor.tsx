@@ -3,7 +3,7 @@ import { t, localizeError } from "./i18n";
 import type { Jelli } from "jelli/native";
 import { AssistantPicker, type AssistantChoice } from "./AssistantPicker";
 import { marineColors, marinePaint } from "./marine-paint";
-import { cleanup, keymap, Canvas, signal, Text, View } from "nsh";
+import { cleanup, keymap, Canvas, Scroll, signal, Text, View } from "nsh";
 import { Button, Dialog, Input } from "nsh/base";
 import { AvatarCropper } from "./AvatarCropper";
 import type { Crop } from "./avatar-crop";
@@ -71,6 +71,9 @@ export function IdentityEditor(p: { client: typeof Jelli;
   const height = () => Math.min(compact() ? (creating ? 710 : 620) : 422, p.viewport.height - 24);
   const tile = () => Math.max(36, Math.min(compact() ? 65 : 88, Math.floor((width() - 76) / 3),
     Math.floor((height() - (compact() ? (creating ? 420 : 330) : 215)) / (compact() ? 4 : 2))));
+  // Reserve space for the name, actions and a usable model list on short windows.
+  const short = () => height() < (compact() ? (creating ? 600 : 500) : 380);
+  const choicesHeight = () => compact() ? Math.max(0, height() - (creating ? (expanded() ? 272 : 200) : 150)) : height();
   async function save() {
     if (disabled()) return;
     saving.set(true);
@@ -86,7 +89,8 @@ export function IdentityEditor(p: { client: typeof Jelli;
     backdropStyle={{ backgroundColor: "#00000028" }}
     style={{ position: "absolute", left: (p.viewport.width - width()) / 2, top: (p.viewport.height - height()) / 2,
       width: width(), height: height(), flexDirection: compact() ? "column" : "row", borderRadius: 20, overflow: "hidden", backgroundColor: c.card }}>
-    <View style={{ display: source() ? "none" : undefined, width: compact() ? "100%" : 386, padding: compact() ? 16 : 26, gap: compact() ? 10 : 20, alignItems: "stretch", justifyContent: "center" }}>
+    <Scroll style={{ display: source() ? "none" : undefined, width: compact() ? "100%" : 386, maxHeight: choicesHeight() }}
+      contentStyle={{ padding: compact() ? 16 : 26, gap: compact() ? 10 : 20, alignItems: "stretch", justifyContent: "center", minHeight: compact() ? 0 : height() }}>
       <Text style={{ fontSize: 19, fontWeight: "600", color: c.text }}>{title()}</Text>
       <View style={{ gap: 10 }}>
         <Text style={{ fontSize: 13, color: c.muted }}>{t("颜色", "Color")}</Text>
@@ -145,13 +149,13 @@ export function IdentityEditor(p: { client: typeof Jelli;
           </View>}
         </Each>
       </View>
-    </View>
+    </Scroll>
     <View style={{ display: source() ? "none" : undefined, flex: 1, backgroundColor: c.sidebar, padding: compact() ? 16 : 28, paddingTop: compact() ? 16 : 50 }}>
       <If when={!source()}><Input testID="identity-name" accessibilityLabel={t("名字", "Name")} value={name()} onChange={e => { name.set(e.value); error.set(""); }} autoFocus placeholder={creating ? t("输入名字", "Enter a name") : p.name}
         onSubmit={() => { if (creating) void save(); }}
         style={{ height: compact() ? 44 : 62, paddingHorizontal: 10, textAlign: "center", fontSize: compact() ? 24 : 32,
           fontWeight: "600", color: c.text, backgroundColor: c.bubble, borderRadius: 10 }} /></If>
-      <If when={!expanded()}><View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+      <If when={!expanded() && !short()} else={<View style={{ height: 8 }} />}><View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
         <Avatar id="identity-preview" photo={preview()} name={name()} mascot={animal()} tint={tint()} size={Math.min(compact() ? 122 : creating ? 126 : 160, tile() * 2)} state="idle" />
       </View></If>
       <If when={creating}><AssistantPicker client={p.client} kernel={p.mainKernel ?? ""} expanded={expanded()} saving={saving()}

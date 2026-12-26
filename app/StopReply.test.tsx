@@ -5,7 +5,11 @@ test("stop a streaming reply while keeping the main and quoted drafts", async ()
   const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 480, height: 780, reducedMotion: true });
   await app.waitFor("id:stop");
   expect(app.shows("id:send")).toBe(false);
+  const editorWidth = app.layout("id:composer")!.width;
+  const permissionX = app.layout("id:permission")!.x;
   await app.type("id:composer", "主聊天草稿");
+  expect(app.layout("id:composer")!.width).toBe(editorWidth);
+  expect(app.layout("id:permission")!.x).toBe(permissionX);
   expect(app.shows("id:send")).toBe(true);
   expect(app.shows("id:stop")).toBe(true);
 
