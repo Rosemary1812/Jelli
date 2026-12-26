@@ -511,10 +511,12 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       else closePanel();
     }, { when: "always" });
   });
+  // RichEditor binds Cmd/Ctrl characters while focused; workspace search is
+  // an app command, not an editor command.
   cleanup(keymap.bind(bindings.search, () => {
     if (workspaceBlocked() || state()?.setup === "new") return;
     if (searchOpen()) closeSearch(); else openSearch();
-  }, { when: "always" }));
+  }, { when: "always", overFocused: true }));
   cleanup(keymap.bind(bindings.create, () => {
     if (!workspaceBlocked() && !searchOpen() && !reply() && !exchange()) startCreating();
   }, { when: "always" }));
