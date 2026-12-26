@@ -198,13 +198,24 @@ const lightScrollbar = {
 export function App({ client: Jelli, simulated = false }: { client: JelliModule; simulated?: boolean }) {
   const ui = createInteraction(!simulated && typeof Jelli.traceInteraction === "function"
     ? (stage, detail, ms) => Jelli.traceInteraction(stage, detail, ms) : undefined);
+  const sendArrow = new Path2D("M10 17V3M4.5 8.5 10 3l5.5 5.5");
+  const attachPlus = new Path2D("M3 10H17M10 3V17");
   function Action(p: { target?: InteractionTarget; label: string; onPress: () => void; primary?: boolean; disabled?: boolean; id?: string; icon?: string; shortcut?: "send" | "close" }) {
     return <Button testID={p.id} accessibilityLabel={p.label} disabled={p.disabled} onPress={() => ui.press(p.target ?? "action", p.onPress)}
       tooltip={p.icon ? <ActionTip label={p.label} shortcut={p.shortcut && keys[p.shortcut]} showNewline={p.shortcut === "send"}
         onEscape={p.shortcut === "close" ? p.onPress : undefined} /> : undefined}
       hoverStyle={{ backgroundColor: p.primary ? c.accentHover : c.bubble }} focusVisibleStyle={{ borderColor: c.accent, borderWidth: 2 }}
       style={{ paddingHorizontal: p.icon ? 0 : 12, paddingVertical: p.icon ? 0 : 7, width: p.icon ? 32 : undefined, height: p.icon ? 32 : undefined, justifyContent: "center", alignItems: "center", borderRadius: 16, backgroundColor: p.primary ? c.accent : "transparent", opacity: p.disabled ? 0.35 : 1 }}>
-      <Text style={{ fontSize: p.icon ? 20 : 13, color: p.primary ? c.onAccent : c.muted }}>{p.icon ?? p.label}</Text>
+      <If when={p.icon === "↑" || p.icon === "＋"} else={
+        <Text style={{ fontSize: p.icon ? 20 : 13, color: p.primary ? c.onAccent : c.muted }}>{p.icon ?? p.label}</Text>
+      }>
+        <Canvas style={{ width: 20, height: 20 }} draw={ctx => {
+          ctx.strokeStyle = p.primary ? c.onAccent : c.muted;
+          ctx.lineWidth = p.icon === "↑" ? 2 : 1.5;
+          ctx.lineCap = "round"; ctx.lineJoin = "round";
+          ctx.stroke(p.icon === "↑" ? sendArrow : attachPlus);
+        }} />
+      </If>
     </Button>;
   }
   const mainAgentId = signal("");
@@ -1478,6 +1489,11 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       : hasDraft() ? "ready" : "empty");
     effect(() => ui.record(p.inReply ? "replyAvailability" : "availability", availability()));
     const options = () => Boolean(reply()) === Boolean(p.inReply) ? slashMatches() : [];
+    // Keep the centered editor anchored while results change. The picker
+    // occupies the welcome avatar's space instead of enlarging the footer.
+    const overWelcome = () => !p.inReply && welcome.centered();
+    const menuHeight = () => Math.min(192, 32 * options().length,
+      overWelcome() ? Math.max(32, viewport().height - welcome.gap() - welcome.footer() - transcriptTop() - 16) : 192);
     const cursor = signal(0);
     let skillScroll: ScrollRef | undefined;
     const skillCube = new Path2D("M7 1.3 12.2 4.1v5.8L7 12.7 1.8 9.9V4.1Z M1.8 4.1 7 7l5.2-2.9 M7 7v5.7");
@@ -1539,8 +1555,8 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
           <If when={runningTasks().length > 2}><Action label={expandedTasks() ? t("收起事项", "Show less") : t("查看全部事项", "View all tasks")} onPress={() => expandedTasks.set(!expandedTasks())} /></If>
         </View>
       </If>
-      <If when={options().length > 0}><View testID="slash-menu" style={{ padding: 5, marginBottom: 4, borderWidth: 1, borderColor: c.line, borderRadius: 14, backgroundColor: c.card }}>
-        <Scroll ref={ref => { skillScroll = ref; }} style={{ height: Math.min(192, 32 * options().length) }}>
+      <If when={options().length > 0}><View testID="slash-menu" style={{ marginTop: overWelcome() ? -menuHeight() - 16 : 0, padding: 5, marginBottom: 4, borderWidth: 1, borderColor: c.line, borderRadius: 14, backgroundColor: c.card }}>
+        <Scroll ref={ref => { skillScroll = ref; }} style={{ height: menuHeight() }}>
           <Each of={options()} key={skill => skill.reference}>{(skill, index) => {
             const active = () => selection() === skill();
             return <Button testID={`slash-${skill().name}`} selected={active()} onPress={() => choose(skill())}
@@ -1629,8 +1645,8 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
               </View>
             </Popover>
           </If>
-          <If when={!busy() || hasDraft()}>
-            <Action target="send" id={p.inReply ? "reply-send" : "send"} label={t("发送消息", "Send message")} icon="↑" shortcut="send" primary disabled={availability() !== "ready"} onPress={() => { if (!composing()) void send(p.inReply); }} />
+          <If when={!busy() || hasDraft()} else={<View style={{ width: 32 }} />}>
+            <Action target="send" id={p.inReply ? "reply-send" : "send"} label={t("发送消息", "Send message")} icon="↑" shortcut="send" primary disabled={availability() !== "ready"} onPress={submit} />
           </If>
           <If when={busy()}>
             <Action target="stop" id={p.inReply ? "reply-stop" : "stop"} label={stopping() ? t("正在停止回复", "Stopping reply") : t("停止回复", "Stop reply")} icon="■" disabled={stopping()} onPress={() => { void act(() => Jelli.stop(agentId())); }} />
@@ -1800,7 +1816,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
         <Text testID="thread-title" style={{ fontSize: 14, fontWeight: "600", color: c.text }}>{t("回复", "Replies")}</Text>
       </View></If>
       <If when={!reply() && panel() !== "profile"}>
-        <View style={{ position: "absolute", top: welcome.top(),
+        <View style={{ position: "absolute", top: welcome.top(), display: welcome.centered() && slashMatches().length ? "none" : undefined,
           left: 0, right: 0, height: headerHeight, paddingTop: 8, pointerEvents: "box-none",
           alignItems: "center", justifyContent: "center", transform: [{ translateY: welcome.rise }, { translateX: welcome.sway }] }}>
           <If when={welcome.visible()}>
