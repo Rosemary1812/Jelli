@@ -107,6 +107,7 @@ impl Jelli {
         blocking(move || {
             let mut args = json!({"agentId": agent_id, "includeExchanges": true, "desktop": true, "older": older, "anchor": anchor});
             if let Some(c) = cursor {
+                args["supportsContextDelta"] = json!(true);
                 args["knownSequence"] = json!(c.sequence);
                 args["cursor"] = json!({"start":c.start, "end":c.end, "epoch":c.epoch});
             }
@@ -128,8 +129,8 @@ impl Jelli {
         })).map(|v| v.to_string())).await.map_err(|e| e.to_string())?
     }
     /// Search visible conversations, tasks and file names in the local workspace.
-    pub async fn workspace_search(query: String) -> Result<Vec<jelli::SearchHit>, String> {
-        blocking(move || serde_json::from_value(request("workspace_search", json!({"query": query}))?)
+    pub async fn workspace_search(query: String, limit: Option<u32>) -> Result<Vec<jelli::SearchHit>, String> {
+        blocking(move || serde_json::from_value(request("workspace_search", json!({"query": query, "limit": limit}))?)
             .map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?
     }
     pub async fn set_engine_enabled(id: String, enabled: bool) -> Result<(), String> {

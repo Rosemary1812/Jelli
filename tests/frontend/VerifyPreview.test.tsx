@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 import { verifyNavigation } from "./verify-navigation";
 
-verifyNavigation("sample workspace", undefined, "./Harness.tsx");
+verifyNavigation("sample workspace", undefined, "./Harness.tsx", { query: "水温", selector: "id:search-message-question" });
 
 test("thread: Escape keeps query, selection keeps draft, explicit send includes the reference and body", async () => {
   const app = await open("./SkillHarness.tsx", { platform: "macos", reducedMotion: true });
@@ -45,6 +45,26 @@ test("keyboard selects a skill; other Agent has no actions or borrowed skills", 
   await app.type("id:composer", "/"); await app.submit("id:composer");
   await app.waitUntil(() => app.value("id:composer") === "" && app.texts().includes("/"));
   expect(app.shows("id:slash-menu")).toBe(false);
+});
+
+test("undo a pick and restore only picked references as tags", async () => {
+  const app = await open("./SkillHarness.tsx", { platform: "macos", reducedMotion: true });
+  const input = "id:composer";
+  await app.waitFor(input);
+  await app.type(input, "/ti");
+  await app.press("id:slash-tides");
+  expect(app.texts().includes("tides")).toBe(true);
+  await app.keyboard.press("mod+z");
+  expect(app.value(input)).toBe("/ti");
+  await app.keyboard.press("mod+shift+z");
+  await app.type(input, "$tides 正文");
+  await app.press("id:agent-阿青");
+  await app.waitUntil(() => app.value(input) === "");
+  await app.press("id:agent-小满");
+  await app.waitUntil(() => app.value(input) === "$tides $tides 正文");
+  expect(app.texts().filter(text => text === "tides").length).toBe(1);
+  await app.submit(input);
+  await app.waitUntil(() => app.texts().includes("$tides $tides 正文"));
 });
 
 test("narrow picker inserts the full reference for a long skill without a description", async () => {

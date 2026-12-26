@@ -12,6 +12,10 @@ fn excerpt(text: &str, query: &str) -> Option<String> {
 
 impl Workspace {
     pub fn search(&self, query: &str) -> Vec<SearchHit> {
+        self.search_limited(query, usize::MAX)
+    }
+
+    pub fn search_limited(&self, query: &str, limit: usize) -> Vec<SearchHit> {
         let query = query.trim().to_lowercase();
         let mut hits = Vec::new();
         for member in self.members.values().filter(|m| m.owner_id.is_empty()) {
@@ -33,11 +37,18 @@ impl Workspace {
             return hits;
         }
         let mut seen_files = HashSet::new();
-        for m in self.members.values() {
+        let mut message_hits = 0;
+        let mut file_hits = 0;
+        'members: for m in self.members.values() {
             for msg in m.chat_messages().rev().filter(|m| !exchange::private(m)) {
-                if m.owner_id.is_empty()
+                if message_hits == limit && file_hits == limit {
+                    break 'members;
+                }
+                if message_hits < limit
+                    && m.owner_id.is_empty()
                     && let Some(context) = excerpt(model::chat_text(msg), &query)
                 {
+                    message_hits += 1;
                     hits.push(SearchHit {
                         kind: "message".into(),
                         agent_id: m.id.clone(),
@@ -46,7 +57,13 @@ impl Workspace {
                         context: msg.at.clone(),
                     });
                 }
+                if file_hits == limit {
+                    continue;
+                }
                 for group in &msg.content {
+                    if file_hits == limit {
+                        break;
+                    }
                     if group.kind != "files"
                         || group.version != 1
                         || !(group.agent_id.is_empty() || group.agent_id == m.id)
@@ -88,15 +105,24 @@ impl Workspace {
                             title: name.into(),
                             context: msg.at.clone(),
                         });
+                        file_hits += 1;
+                        if file_hits == limit {
+                            break;
+                        }
                     }
                 }
             }
         }
+        let mut task_hits = 0;
         for task in self.tasks.iter().rev() {
+            if task_hits == limit {
+                break;
+            }
             if let Some(context) = [&task.title, &task.goal]
                 .into_iter()
                 .find_map(|s| excerpt(s, &query))
             {
+                task_hits += 1;
                 hits.push(SearchHit {
                     kind: "task".into(),
                     agent_id: task.assignee_id.clone(),
@@ -113,6 +139,58 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn excerpt_matches_ascii_and_unicode_with_empty_query() {
+        assert_eq!(
+            excerpt("SeAsIdE report", "seaside").as_deref(),
+            Some("SeAsIdE report")
+        );
+        assert_eq!(
+            excerpt("SeAsIdE report", "").as_deref(),
+            Some("SeAsIdE report")
+        );
+        assert_eq!(
+            excerpt("海边的潮汐报告", "潮汐").as_deref(),
+            Some("海边的潮汐报告")
+        );
+        assert_eq!(excerpt("İstanbul", "i").as_deref(), Some("İstanbul"));
+        assert!(excerpt("unrelated", "seaside").is_none());
+    }
+
+    #[test]
+    fn limited_search_bounds_each_result_type_without_changing_unlimited_search() {
+        let mut workspace = Workspace::new(Path::new("/tmp"));
+        let main = workspace.main.clone();
+        for i in 0..3 {
+            workspace.member_mut(&main).unwrap().messages.push(Message {
+                id: format!("message-{i}"), role: "user".into(), status: "sent".into(),
+                text: "seaside".into(),
+                content: vec![Presentation {
+                    kind: "files".into(), version: 1,
+                    data: json!({"files": [{"name": format!("seaside-{i}.txt"), "path": format!("/files/seaside-{i}.txt")}]}).to_string(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+        }
+        for i in 0..2 {
+            workspace.tasks.push(Task {
+                id: format!("task-{i}"),
+                title: "seaside task".into(),
+                ..Default::default()
+            });
+        }
+        let count = |hits: &[SearchHit], kind: &str| hits.iter().filter(|h| h.kind == kind).count();
+        let limited = workspace.search_limited("seaside", 1);
+        assert_eq!(count(&limited, "message"), 1);
+        assert_eq!(count(&limited, "file"), 1);
+        assert_eq!(count(&limited, "task"), 1);
+        let all = workspace.search("seaside");
+        assert_eq!(count(&all, "message"), 3);
+        assert_eq!(count(&all, "file"), 3);
+        assert_eq!(count(&all, "task"), 2);
+    }
 
     #[test]
     fn searches_past_the_recent_summary_and_keeps_equal_filenames_distinct() {
@@ -150,10 +228,16 @@ mod tests {
                 ..Default::default()
             });
         }
-        workspace.members.get_mut(&worker).unwrap().activity = "正在调用 github.create_issue".into();
+        workspace.members.get_mut(&worker).unwrap().activity =
+            "正在调用 github.create_issue".into();
         assert!(workspace.search("github.create_issue").is_empty());
         assert_eq!(workspace.search("阿青")[0].agent_id, worker);
-        assert!(workspace.search("修改日期").iter().any(|h| h.kind == "agent" && h.agent_id == worker));
+        assert!(
+            workspace
+                .search("修改日期")
+                .iter()
+                .any(|h| h.kind == "agent" && h.agent_id == worker)
+        );
         let old = workspace.search("航班");
         assert_eq!(old.len(), 2);
         assert!(

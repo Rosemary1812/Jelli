@@ -1,0 +1,62 @@
+"""Exercise each catalog entry with the real daemon and a fresh, isolated workspace."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from harness_live import backend
+from harness_scenes import APPROVALS, CHAT, prepare
+from harness_fixtures import SCENES, wait
+
+
+def check(scene, daemon):
+    with tempfile.TemporaryDirectory() as folder, backend(Path(folder), daemon) as rpc:
+        home = Path(folder) / "workspace"
+        prepare(home, scene, rpc)
+        state = rpc("snapshot")
+        assert state["setup"] == "ready"
+        assert {a["name"] for a in state["agents"]} >= {"小满", "阿青"}
+        if scene == "三个审批":
+            assert len([a for a in state["attention"] if a["kind"] == "approval"]) == 3
+        if scene == "跨会话审批":
+            assert len({a["agent_id"] for a in state["attention"] if a["kind"] == "approval"}) == 2
+        if scene == "正在回复":
+            assert state["main_status"] == "running"
+            assert any("已整理好" in m["text"] for m in state["messages"])
+            rpc("main_stop")
+            wait(rpc, scene, lambda s: s["main_status"] == "idle")
+        if scene == "请示频道":
+            before = rpc("channel_read")
+            rpc("channel_send", request_id="choice", text="仅北岸", visible_seq=before["sequence"])
+            wait(rpc, scene, lambda s: s["channel_pending"] == 0 and not rpc("channel_read")["busy"])
+            assert rpc("channel_read")["messages"][0]["answer"] == "仅北岸"
+        if scene == "消息重试":
+            rpc("resume_guidance", id="question")
+            wait(rpc, scene, lambda s: any(m["id"] == "reply:question" for m in s["messages"]))
+        if scene == "会话恢复":
+            rpc("recover_session", session=state["pi_session"], fresh=False, fork=True)
+            restored = rpc("snapshot")
+            assert restored["pi_session"] != state["pi_session"] and not restored["error"]
+        if scene == "会话":
+            # A second preparation must never overwrite an occupied workspace.
+            try:
+                prepare(home, scene, rpc)
+            except RuntimeError as error:
+                assert "空白工作区" in str(error)
+            else:
+                raise AssertionError("reconfigured existing assistant")
+            rpc.restart(lambda: None)
+            restored = rpc("snapshot")
+            assert restored["messages"] == state["messages"]
+            assert restored["main_agent_id"] == state["main_agent_id"]
+        print("PASS", scene, flush=True)
+
+
+if __name__ == "__main__":
+    catalog = json.loads((ROOT / "app/scene-descriptions.json").read_text())
+    assert set(catalog) == APPROVALS | CHAT | SCENES
+    binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "target/debug/jelli-daemon"
+    for name in catalog:
+        check(name, binary)
