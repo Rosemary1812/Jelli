@@ -46,7 +46,7 @@ import { WaitingAvatar } from "./WaitingAvatar";
 import { firstReply, waitingInput, type PendingSend } from "./reply-wait";
 import { Avatar } from "./Avatar";
 import { AgentEngineEditor, engineSummary } from "./AgentEngineEditor";
-import { taskCards, taskDeliveryIds } from "./task-cards";
+import { taskCards, taskDeliveryIds, taskRecordSummary } from "./task-cards";
 import { timestamp } from "./sidebar-dates";
 import { AgentLibrary } from "./AgentLibrary";
 import { avatarState, type AvatarState } from "./avatar-state";
@@ -551,16 +551,9 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     const w = Math.min(620, width - 32), h = Math.min(690, height - 64);
     return { left: (width - w) / 2, top: (height - h) / 2, width: w, height: h };
   });
-  // A review can quote the exact reply already present in both result and history.
   const taskSummary = computed(() => {
     const detail = taskDetail();
-    if (!detail) return "";
-    const { task, messages } = detail;
-    const result = task.result || task.error;
-    const inHistory = messages.some(m => m.role === "assistant" && m.text === result);
-    const review = result && task.review.endsWith("\n" + result)
-      ? task.review.slice(0, -result.length).trimEnd() : task.review;
-    return [inHistory ? "" : result, review === result ? "" : review].filter(Boolean).join("\n\n");
+    return detail ? taskRecordSummary(detail.task, detail.messages) : "";
   });
   // Deliveries can arrive without a change of status or revision.
   const taskRecordVersion = computed(() => {

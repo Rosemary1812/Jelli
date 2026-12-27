@@ -34,6 +34,7 @@ const errors: Record<string, string> = {
   "头像已失效，请重新选择图片": "Select the avatar image again.",
   "头像文件不可用，请重新选择图片": "This avatar is unavailable. Choose another image.",
   "执行已停止": "Execution stopped",
+  "事项已取消": "Task cancelled",
   "执行已停止，已继续": "Execution stopped; continued",
   "无效的头像编号": "Invalid avatar ID.",
   "请在图片内裁剪头像": "Keep the crop inside the image.",

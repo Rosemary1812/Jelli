@@ -1,4 +1,5 @@
 import type { Jelli } from "jelli/native";
+import { localizeError } from "./i18n";
 import { readFileGroup, type MediaFile } from "./media-data";
 
 type Snapshot = Awaited<ReturnType<typeof Jelli.snapshot>>;
@@ -13,6 +14,19 @@ type Card = {
   approvals: Snapshot["attention"];
   files: MediaFile[];
 };
+
+// A review can quote the exact reply already present in both result and history.
+export function taskRecordSummary(
+  task: Pick<Snapshot["tasks"][number], "result" | "error" | "review">,
+  messages: Pick<Snapshot["messages"][number], "role" | "text">[],
+) {
+  const result = task.result || task.error;
+  const inHistory = messages.some(m => m.role === "assistant" && m.text === result);
+  const review = result && task.review.endsWith("\n" + result)
+    ? task.review.slice(0, -result.length).trimEnd() : task.review;
+  const summary = task.result || localizeError(task.error);
+  return [inHistory ? "" : summary, review === result ? "" : review].filter(Boolean).join("\n\n");
+}
 
 // A delivery has the same immutable message ID in the requester's library
 // and in the assignee's chat. A task may deliver several files in one turn.
