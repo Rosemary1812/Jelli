@@ -607,6 +607,23 @@ impl Workspace {
         }
         items
     }
+    fn task_for_display(task: &Task, executor: &Member) -> Task {
+        let mut t = task.clone();
+        if executor
+            .approvals
+            .iter()
+            .any(|p| p.task_id == t.id && p.status == "pending" && p.method != "task_question")
+        {
+            t.status = "approval".into();
+        } else if executor.sending() && executor.queue.iter().any(|q| q.id == t.turn) {
+            if executor.status == "stopping" {
+                t.status = "stopping".into();
+            } else if t.status == "running" && !executor.in_flight {
+                t.status = "starting".into();
+            }
+        }
+        t
+    }
     pub fn task_detail(&self, aid: &str, id: &str) -> Result<crate::TaskDetail, String> {
         self.member(aid)?;
         let task = self.tasks.iter().find(|t| t.id == id && self.visible_task(t, aid))
@@ -617,7 +634,7 @@ impl Workspace {
                 && Member::in_chat(m) && !crate::exchange::private(m))
             .map(chat_record)
             .collect();
-        Ok(crate::TaskDetail { task: task.clone(), messages })
+        Ok(crate::TaskDetail { task: Self::task_for_display(task, executor), messages })
     }
     pub fn view(&self, aid: &str) -> Result<Snapshot, String> {
         let messages = self.member(aid)?.chat_messages().map(chat_record).collect();
@@ -642,23 +659,9 @@ impl Workspace {
             }
             approvals.extend(ui_approvals.cloned());
         }
-        let tasks = self.tasks.iter().filter(|t| self.visible_task(t, aid)).cloned().map(|mut t| {
-            let executor = &self.members[self.executor(&t)];
-            if executor
-                .approvals
-                .iter()
-                .any(|p| p.task_id == t.id && p.status == "pending" && p.method != "task_question")
-            {
-                t.status = "approval".into();
-            } else if executor.sending() && executor.queue.iter().any(|q| q.id == t.turn) {
-                if executor.status == "stopping" {
-                    t.status = "stopping".into();
-                } else if t.status == "running" && !executor.in_flight {
-                    t.status = "starting".into();
-                }
-            }
-            t
-        }).collect();
+        let tasks = self.tasks.iter().filter(|t| self.visible_task(t, aid))
+            .map(|t| Self::task_for_display(t, &self.members[self.executor(t)]))
+            .collect();
         Ok(Snapshot {
             default_agent_permission: self.default_agent_permission.label().into(),
             channel_enabled: self.channel_enabled,

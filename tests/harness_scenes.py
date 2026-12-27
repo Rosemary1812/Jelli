@@ -22,6 +22,9 @@ def check(scene, daemon):
             assert len([a for a in state["attention"] if a["kind"] == "approval"]) == 3
         if scene == "跨会话审批":
             assert len({a["agent_id"] for a in state["attention"] if a["kind"] == "approval"}) == 2
+        if scene in ("任务委派", "执行中"):
+            task = state["tasks"][0]
+            assert rpc("task_detail", id=task["id"])["task"]["status"] == task["status"]
         if scene == "事项记录":
             task = state["tasks"][0]
             detail = rpc("task_detail", id=task["id"])

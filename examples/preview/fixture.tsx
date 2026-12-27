@@ -95,6 +95,13 @@ const sidebarTasks = [
 if (scene === "profile") histories.get("0").push({ ...message("已开始整理阅读笔记。"), relatedTaskId: "sidebar-running", relatedAgentId: "1" });
 let mainAgentId = "0";
 let debug = false;
+const records = new Map();
+async function visibleTask(owner, id) {
+  const task = (await fixture.snapshot(owner)).tasks.find(item => item.id === id &&
+    (item.requesterId === owner || item.assigneeId === owner));
+  if (!task) throw new Error("事项不存在或无权查看");
+  return task;
+}
 const fixture = {
   async debugEvents(action) {
     if (action === "enable" || action === "disable")
@@ -161,6 +168,16 @@ const fixture = {
         name: setup === "new" ? "" : agent.name,
       },
     };
+  },
+  async taskDetail(owner, id) {
+    const task = await visibleTask(owner, id);
+    return { task: { ...task }, messages: records.get(id) || [] };
+  },
+  async continueTask(owner, id, text) {
+    const task = await visibleTask(owner, id);
+    records.set(id, [...(records.get(id) || []), message(text, "user")]);
+    Object.assign(task, { status: "running", revision: task.revision + 1, goal: text, result: "" });
+    sequence++;
   },
   draft: (key) => drafts.get(key) || "",
   saveDraft: (k, v) => drafts.set(k, v),

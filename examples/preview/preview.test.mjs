@@ -339,6 +339,14 @@ test("activity and file tabs preserve their existing actions", async (t) => {
   assert.equal(await id(profile, "activity-ongoing").evaluate(el =>
     Boolean(el.compareDocumentPosition(el.closest('[data-id="profile-activity"]').querySelector('[data-id="activity-completed"]')) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
   await id(profile, "activity-task-sidebar-running").click();
+  await id(profile, "activity-detail-sidebar-running").click();
+  await id(profile, "task-detail").getByText("从已有资料提取关键结论").waitFor();
+  await id(profile, "task-followup-input").fill("补充书目");
+  await profile.keyboard.press("Meta+k");
+  assert.equal(await id(profile, "agent-search").count(), 0);
+  await profile.keyboard.press("Escape");
+  await id(profile, "task-detail").waitFor({ state: "detached" });
+  assert.equal(await id(profile, "profile-activity").isVisible(), true);
   await id(profile, "activity-open-sidebar-running").click();
   await id(profile, "task-panel").waitFor({ state: "hidden" });
   await id(profile, "agent-钟形水母").click();

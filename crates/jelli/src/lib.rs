@@ -434,6 +434,7 @@ pub fn compatible_daemon(snapshot: &serde_json::Value) -> bool {
         && ["running_session_count", "queued_session_count", "approval_session_count"]
             .iter()
             .all(|key| snapshot[*key].is_u64())
+        && snapshot["supports_task_detail"] == true
 }
 
 #[test]
@@ -443,6 +444,12 @@ fn a_daemon_with_the_same_protocol_must_supply_session_counts() {
     snapshot["running_session_count"] = 0.into();
     snapshot["queued_session_count"] = 0.into();
     snapshot["approval_session_count"] = 0.into();
+    assert!(!compatible_daemon(&snapshot));
+    snapshot["daemon_protocol"] = (DAEMON_PROTOCOL + 1).into();
+    assert!(!compatible_daemon(&snapshot));
+    snapshot["supports_task_detail"] = true.into();
+    assert!(compatible_daemon(&snapshot));
+    snapshot["daemon_protocol"] = DAEMON_PROTOCOL.into();
     assert!(compatible_daemon(&snapshot));
     snapshot["daemon_protocol"] = (DAEMON_PROTOCOL - 1).into();
     assert!(!compatible_daemon(&snapshot));
