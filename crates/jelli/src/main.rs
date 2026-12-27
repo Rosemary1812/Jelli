@@ -1449,10 +1449,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::thread::Builder::new().spawn(move || runtime::schedule(runner, jobs))?;
     routines::start(app.clone())?;
     app.wake_pending();
+
+    serve_rpc(server, app, endpoint);
+    Ok(())
+}
+
+// Desktop operations that wait on an external process must not block snapshots or stops.
+fn needs_desktop_worker(method: &str) -> bool {
+    matches!(method,
+        "create_assistant" | "diagnose_local_engine" | "engine_metadata" | "local_engines" |
+        "connect_agent" | "engine_models" | "agent_skills" | "switch_engine" | "recover_session")
+}
+
+fn serve_rpc(server: Server, app: App, endpoint: Endpoint) {
     for req in server.incoming_requests() {
         handle_rpc(&app, &endpoint, req, spawn_rpc);
     }
-    Ok(())
 }
 
 type RpcJob = Box<dyn FnOnce() + Send>;
@@ -1505,9 +1517,7 @@ fn handle_rpc(
     }).map(str::to_owned);
     let wait = method == "snapshot_wait" && engine.is_none();
     let routine = matches!(method.as_str(), "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel" | "status");
-    let probe = engine.is_none() && matches!(method.as_str(),
-        "create_assistant" | "diagnose_local_engine" | "engine_metadata" | "local_engines" |
-        "connect_agent" | "engine_models" | "agent_skills" | "switch_engine" | "recover_session");
+    let probe = engine.is_none() && needs_desktop_worker(&method);
     if approval.is_none() && !wait && !routine && !probe {
         // Desktop snapshots, stops and approval decisions need no handler thread.
         return respond(req, app.api(&method, &request["args"], engine.as_deref(), None));
