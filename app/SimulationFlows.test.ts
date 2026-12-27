@@ -3,6 +3,20 @@ import { createSimulation } from "./simulation";
 
 const rejected = (pending: Promise<unknown>) => pending.then(() => false, () => true);
 
+test("task record remains read-only until an explicit follow-up targets its id", async () => {
+  const client = createSimulation("事项记录");
+  const before = await client.snapshot("demo-main");
+  const task = before.tasks[0];
+  const detail = await client.taskDetail("demo-main", task.id);
+  expect(detail.task.id).toBe(task.id);
+  expect(detail.messages.some(m => m.content.some(c => c.kind === "files"))).toBe(true);
+  expect((await client.snapshot("demo-main")).tasks[0].revision).toBe(1);
+  expect(await rejected(client.taskDetail("demo-main", "another-task"))).toBe(true);
+  await client.continueTask("demo-main", task.id, "再核对北岸");
+  expect((await client.taskDetail("demo-main", task.id)).messages.some(m => m.text === "再核对北岸")).toBe(true);
+  expect((await client.snapshot("demo-main")).tasks[0].revision).toBe(2);
+});
+
 test("requests can be quoted and answered once without modifying a second simulation", async () => {
   const client = createSimulation("请示频道");
   const first = JSON.parse(await client.channelRead());

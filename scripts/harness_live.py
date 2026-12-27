@@ -93,6 +93,8 @@ def selector(scene, state):
     from harness_fixtures import TASKS, creation_cards
     if scene == "创建助手":
         return 'id:created-agent-' + creation_cards(state)["study"]
+    if scene == "事项记录":
+        return 'id:task-card-' + state["tasks"][0]["id"]
     if scene in TASKS:
         labels = {"任务委派": "需要你确认", "执行中": "正在处理", "已完成": "已完成",
                   "执行失败": "执行失败", "已停止": "已停止"}
