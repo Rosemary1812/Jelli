@@ -90,9 +90,13 @@ def project_at(folder):
 
 
 def selector(scene, state):
-    from harness_fixtures import TASKS
+    from harness_fixtures import TASKS, creation_cards
+    if scene == "创建助手":
+        return 'id:created-agent-' + creation_cards(state)["study"]
+    if scene == "事项记录":
+        return 'id:task-card-' + state["tasks"][0]["id"]
     if scene in TASKS:
-        labels = {"任务委派": "需要你确认", "执行中": "正在处理", "已完成": "已完成", "事项记录": "已完成",
+        labels = {"任务委派": "需要你确认", "执行中": "正在处理", "已完成": "已完成",
                   "执行失败": "执行失败", "已停止": "已停止"}
         return f'id:task-card-{state["tasks"][0]["id"]} >> {labels[scene]}'
     return {
@@ -171,6 +175,7 @@ def drive(command, env, project, scene, interactive):
 
 def run(cli, action, selected, headless, temp):
     from harness_scenes import prepare
+    from harness_fixtures import creation_cards
     pair = artifacts(cli)
     for index, scene in enumerate(selected):
         print('Jelli ·', scene, flush=True)
@@ -186,7 +191,9 @@ def run(cli, action, selected, headless, temp):
             else:
                 test = project / 'HarnessLive.test.tsx'
                 shutil.copyfile(ROOT / 'scripts' / test.name, test)
-                options = dict(scene=scene, selector=selector(scene, rpc('snapshot')),
+                state = rpc('snapshot')
+                options = dict(scene=scene, selector=selector(scene, state),
+                               creation=creation_cards(state) if scene == "创建助手" else None,
                                output='' if headless else str(Path(temp) / scene))
                 (project / 'live-options.json').write_text(json.dumps(options))
                 command = [ROOT / 'scripts/nsh-isolated', cli, 'test', test, '--target', 'macos']

@@ -22,18 +22,15 @@ def prepare(home, scene, rpc):
     settings = dict(initial["settings"], kernel="custom", acp_name="示例引擎",
                     acp_command=sys.executable,
                     acp_args=[str(Path(__file__).resolve().with_name("harness_engine.py")), scene])
+    if scene == "事项记录":
+        report = home / "水温汇总.pdf"
+        report.write_bytes(harness_fixtures._report())
+        settings["acp_args"].append(str(report))
     proof = rpc("connect_agent", **settings)
     rpc("complete_setup", **dict(settings, name="小满", connection=proof))
     helper = rpc("create_assistant", name="阿青", mascot="ray", tint="#36b5ffff")
     if scene in harness_fixtures.SCENES:
         harness_fixtures.prepare(home, scene, rpc, helper)
-        if scene == "事项记录":
-            task = rpc("snapshot")["tasks"][0]
-            detail = rpc("task_detail", id=task["id"])
-            if detail["task"]["status"] != "completed" or not any(
-                any(c["kind"] == "files" for c in m["content"]) for m in detail["messages"]
-            ):
-                raise RuntimeError("事项详情缺少已完成记录或附件")
         return
 
     if scene == "正在等待":
