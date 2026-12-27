@@ -3,8 +3,6 @@ use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
 use serde_json::{Value, json};
 use std::{
     env,
-    os::unix::process::CommandExt,
-    path::PathBuf,
     thread,
     time::{Duration, Instant},
 };
@@ -357,16 +355,19 @@ fn emit(value: &Value, compact: bool) {
 fn run(args: &ArgMatches) -> Result<Option<Value>> {
     if let Some(path) = get(args, "workspace") {
         let dir = match path.strip_prefix("~/") {
-            Some(rest) => PathBuf::from(env::var("HOME")?).join(rest),
+            Some(rest) => env::home_dir().ok_or("Missing home directory")?.join(rest),
             None => std::path::absolute(path)?,
         };
         if jelli::env_os("JELLI_HOME").as_deref() != Some(dir.as_os_str()) {
-            return Err(std::process::Command::new(env::current_exe()?)
+            let mut command = std::process::Command::new(env::current_exe()?);
+            command
                 .args(env::args_os().skip(1))
                 .env("JELLI_HOME", &dir)
-                .env("PERSONAL_HOME", dir)
-                .exec()
-                .into());
+                .env("PERSONAL_HOME", dir);
+            #[cfg(unix)]
+            return Err(std::os::unix::process::CommandExt::exec(&mut command).into());
+            #[cfg(windows)]
+            std::process::exit(command.status()?.code().unwrap_or(1));
         }
     }
     let (group, g) = args.subcommand().unwrap();

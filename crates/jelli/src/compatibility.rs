@@ -53,8 +53,13 @@ fn default_dir(support: &Path) -> PathBuf {
 
 pub fn data_dir() -> PathBuf {
     env_os("JELLI_HOME").map(PathBuf::from).unwrap_or_else(|| {
-        let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
-        default_dir(&home.join("Library/Application Support"))
+        #[cfg(windows)]
+        let support = env::var_os("LOCALAPPDATA").map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| std::env::home_dir().expect("Missing user profile").join("AppData/Local"));
+        #[cfg(not(windows))]
+        let support = PathBuf::from(env::var_os("HOME").unwrap_or_default()).join("Library/Application Support");
+        default_dir(&support)
     })
 }
 
