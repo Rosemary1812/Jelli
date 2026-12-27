@@ -1253,28 +1253,6 @@ impl App {
                 }
                 Ok(json!(true))
             }
-            "daemon_exit" => {
-                if self.installs.busy() {
-                    return Err("正在安装本机引擎".into());
-                }
-                if self.db.lock().unwrap().state.members.values().any(|a| {
-                    a.queue
-                        .iter()
-                        .any(|q| matches!(q.status.as_str(), "sending" | "queued"))
-                }) {
-                    return Err("还有待处理回合".into());
-                }
-                let (ready, shutdown) = mpsc::channel();
-                std::thread::Builder::new().spawn(move || {
-                    if shutdown.recv().is_ok() {
-                        std::thread::sleep(Duration::from_millis(250));
-                        std::process::exit(0)
-                    }
-                }).map_err(|e| format!("无法安排后台退出：{e}"))?;
-                engine::shutdown_peers();
-                let _ = ready.send(());
-                Ok(json!(true))
-            }
             _ => Err("未知操作".into()),
         }
     }
@@ -1542,6 +1520,22 @@ fn handle_rpc(
         }
     };
     let method = text(&request, "method");
+    if engine.is_none() && method == "daemon_exit" {
+        if app.installs.busy() {
+            return respond(req, Err("正在安装本机引擎".into()));
+        }
+        // Keep admission closed between checking for work and flushing the
+        // response. Returning to the listener could acknowledge a lost turn.
+        let db = app.db.lock().unwrap();
+        if db.state.members.values().any(|a| {
+            a.queue.iter().any(|q| matches!(q.status.as_str(), "sending" | "queued"))
+        }) {
+            return respond(req, Err("还有待处理回合".into()));
+        }
+        engine::shutdown_peers();
+        respond(req, Ok(json!(true)));
+        std::process::exit(0);
+    }
     let sensitive = engine.as_deref().filter(|&aid| {
         if aid == channel::COORDINATOR {
             method == "channel_commit" && request["args"]["actions"].as_array().is_some_and(|a|
