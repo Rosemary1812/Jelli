@@ -909,6 +909,20 @@ mod retry_tests {
     }
 
     #[test]
+    fn startup_rejects_the_fixed_limit_scheduler_even_with_matching_session_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = Connection::open_in_memory().unwrap();
+        let state = storage::open(&conn, dir.path()).unwrap();
+        let app = storage::test_app(dir.path(), conn, state);
+        let mut probe = app.api("snapshot", &json!({"probe": true}), None, None).unwrap();
+        assert!(jelli::compatible_daemon(&probe));
+        probe.as_object_mut().unwrap().remove("supports_dynamic_dispatch");
+        assert!(!jelli::compatible_daemon(&probe));
+        probe["daemon_protocol"] = (jelli::DAEMON_PROTOCOL + 1).into();
+        assert!(!jelli::compatible_daemon(&probe));
+    }
+
+    #[test]
     fn rpc_pressure_preserves_snapshot_approval_and_stop() {
         let (dir, mut state) = queued_tasks(1);
         let (jobs, pressure) = reserve_turns::<()>(&mut state, None, || {

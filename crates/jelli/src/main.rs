@@ -372,6 +372,12 @@ impl App {
                 }
                 Ok(json!(true))
             }),
+            // Counts alone do not distinguish the older scheduler with fixed caps.
+            "snapshot" if args["probe"] == true && args["desktop"] != true => {
+                let mut probe = self.read_snapshot(&aid, args)?;
+                probe["supports_dynamic_dispatch"] = json!(true);
+                Ok(probe)
+            }
             "snapshot" => self.read_snapshot(&aid, args),
             "thread_page" => self.read_thread(&aid, args),
             "present_ui" => self.present_ui(&aid, args),
@@ -1349,6 +1355,9 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
         {
             if jelli::compatible_daemon(&snapshot) {
                 return Ok(());
+            }
+            if snapshot["daemon_protocol"].as_u64().is_some_and(|version| version > DAEMON_PROTOCOL) {
+                return Err("当前后台版本较新且缺少所需功能，请使用匹配的新版客户端。".into());
             }
             // Address this exact instance, even if another client has since replaced endpoint.json.
             call(&endpoint, "daemon_exit", json!({})).map_err(|detail| {
