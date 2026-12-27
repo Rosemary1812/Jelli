@@ -19,13 +19,14 @@ import { createDraftWriter } from "./draft-writer";
 import { createChannel } from "./channel-state";
 import { exchangeTimeline, groupExchanges, peerOf } from "./exchange-groups";
 import { Exchange, ExchangeLink, type ExchangeTarget } from "./Exchange";
+import { writerWait } from "./writer-wait";
 import { sessionProblem } from "./session-problem";
-import { reconnectId, sameNotice } from "./notice-identity";
+import { reconnectId, sameNotice, sessionRecoveryKey } from "./notice-identity";
 import { createMessageArrivals } from "./message-arrivals";
 import { createMessageMotion } from "./MessageMotion";
 import { AgentMarkdown, BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
-import { Storage, Canvas, Path2D, batch, cleanup, openUrl, createAnimatedValue, Easing, lifecycle, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle, type JSX } from "nsh";
+import { Storage, platform, Canvas, Path2D, batch, cleanup, openUrl, createAnimatedValue, Easing, lifecycle, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle, type JSX } from "nsh";
 import { pickedRanges, pickSkill, restoredDoc, skillEditor, skillText, textOffset, type Picked } from "./skill-editor";
 import { Button, Dialog, Input, Popover, RichEditor, RichEditorPlugin, type RichEditorSession, Scrollbar, Tooltip } from "nsh/base";
 import { Application, currentWindow, Tray } from "nsh/desktop";
@@ -198,13 +199,24 @@ const lightScrollbar = {
 export function App({ client: Jelli, simulated = false }: { client: JelliModule; simulated?: boolean }) {
   const ui = createInteraction(!simulated && typeof Jelli.traceInteraction === "function"
     ? (stage, detail, ms) => Jelli.traceInteraction(stage, detail, ms) : undefined);
+  const sendArrow = new Path2D("M10 17V3M4.5 8.5 10 3l5.5 5.5");
+  const attachPlus = new Path2D("M3 10H17M10 3V17");
   function Action(p: { target?: InteractionTarget; label: string; onPress: () => void; primary?: boolean; disabled?: boolean; id?: string; icon?: string; shortcut?: "send" | "close" }) {
     return <Button testID={p.id} accessibilityLabel={p.label} disabled={p.disabled} onPress={() => ui.press(p.target ?? "action", p.onPress)}
       tooltip={p.icon ? <ActionTip label={p.label} shortcut={p.shortcut && keys[p.shortcut]} showNewline={p.shortcut === "send"}
         onEscape={p.shortcut === "close" ? p.onPress : undefined} /> : undefined}
       hoverStyle={{ backgroundColor: p.primary ? c.accentHover : c.bubble }} focusVisibleStyle={{ borderColor: c.accent, borderWidth: 2 }}
       style={{ paddingHorizontal: p.icon ? 0 : 12, paddingVertical: p.icon ? 0 : 7, width: p.icon ? 32 : undefined, height: p.icon ? 32 : undefined, justifyContent: "center", alignItems: "center", borderRadius: 16, backgroundColor: p.primary ? c.accent : "transparent", opacity: p.disabled ? 0.35 : 1 }}>
-      <Text style={{ fontSize: p.icon ? 20 : 13, color: p.primary ? c.onAccent : c.muted }}>{p.icon ?? p.label}</Text>
+      <If when={p.icon === "↑" || p.icon === "＋"} else={
+        <Text style={{ fontSize: p.icon ? 20 : 13, color: p.primary ? c.onAccent : c.muted }}>{p.icon ?? p.label}</Text>
+      }>
+        <Canvas style={{ width: 20, height: 20 }} draw={ctx => {
+          ctx.strokeStyle = p.primary ? c.onAccent : c.muted;
+          ctx.lineWidth = p.icon === "↑" ? 2 : 1.5;
+          ctx.lineCap = "round"; ctx.lineJoin = "round";
+          ctx.stroke(p.icon === "↑" ? sendArrow : attachPlus);
+        }} />
+      </If>
     </Button>;
   }
   const mainAgentId = signal("");
@@ -522,9 +534,11 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     if (workspaceBlocked() || state()?.setup === "new") return;
     if (searchOpen()) closeSearch(); else openSearch();
   }, { when: "always", overFocused: true }));
+  // Windows RichEditor handles Ctrl+N itself when focused. Keep the shortcut
+  // available after dismissing search, except during IME composition or dialogs.
   cleanup(keymap.bind(bindings.create, () => {
     if (!workspaceBlocked() && !searchOpen() && !reply() && !exchange()) startCreating();
-  }, { when: "always" }));
+  }, { when: "always", overFocused: platform.os === "windows" }));
   const threadOffset = createAnimatedValue(0);
   // Keep the first row clear of the fade at the start of either scroll viewport.
   const threadFade = 24;
@@ -1117,7 +1131,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     if (!key || !value) return ui.record("blocked", "empty");
     if (importing().includes(key)) return ui.record("blocked", "loading");
     if (permissionPending()) return ui.record("blocked", windowRefresh.pending() ? "refresh" : "permission");
-    if (sending()) return ui.record("blocked", "sending");
+    if (sending() || recovering()) return ui.record("blocked", "sending");
     if (state()?.setup !== "ready") return ui.record("blocked", "setup");
     navigation++;
     const request = { id: Jelli.newId(), agent: agentId(), replyTo: inReply ? key : "" };
@@ -1171,9 +1185,11 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     }
   }
   const retrying = signal<{ agent: string; id: string } | null>(null);
-  const recovering = signal("");
+  const recoveryRequests = signal<string[]>([]);
   const failedProbe = signal<{ key: string; reason: string } | null>(null);
-  const recoveryKey = () => JSON.stringify([agentId(), state()?.piSession, state()?.error, state()?.mainStatus, state()?.messages.at(-1)?.id]);
+  const recoveryKey = computed(() => sessionRecoveryKey(agentId(), state()));
+  // A previous assistant may still be finishing its handshake after navigation.
+  const recovering = () => recoveryRequests().includes(recoveryKey());
   const probeError = () => {
     const failure = failedProbe();
     return failure?.key === recoveryKey() ? failure.reason : "";
@@ -1185,18 +1201,51 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     return s.error || t("执行失败", "Execution failed");
   });
   const writerConflict = () => state()?.settings.kernel === "codex" && sessionProblem(sessionError()).kind === "writer";
-  async function recover(fresh: boolean, fork = false) {
+  const waitingKey = computed(() => writerConflict() && /^thread \S+ already has an active writer$/.test(sessionError())
+    ? recoveryKey() : "");
+  const pausedWaits = signal<Record<string, string>>({}), elapsed = signal(0);
+  const pauseWriterWait = () => pausedWaits.set({ ...pausedWaits(), [agentId()]: recoveryKey() });
+  const waitingForWriter = () => !!waitingKey() && pausedWaits()[agentId()] !== waitingKey();
+  // Only clear a pause when its assistant leaves this failure. Retrying the
+  // same message can produce an identical recovery key on the next attempt.
+  effect(() => {
+    const id = agentId(), paused = pausedWaits();
+    if (!paused[id] || state()?.selectedAgentId !== id || paused[id] === waitingKey()) return;
+    const next = { ...paused };
+    delete next[id];
+    pausedWaits.set(next);
+  });
+  effect(() => {
+    const key = waitingKey();
+    elapsed.set(0);
+    if (!key || !waitingForWriter()) return;
+    const tick = writerWait(Date.now());
+    const timer = setInterval(() => {
+      if (!mounted || key !== waitingKey() || !waitingForWriter()) return;
+      const step = tick(Date.now(), recovering() || !!retrying() || sending() || !!connectionError());
+      elapsed.set(step.seconds);
+      if (step.probe) void recover(false, false, true);
+    }, 1000);
+    return () => clearInterval(timer);
+  });
+  async function recover(fresh: boolean, fork = false, automatic = false) {
     const s = state(), key = recoveryKey(), resolvedError = sessionError();
-    if (!s || !resolvedError || connectionError() || recovering() || sending() || ((fresh || fork) && !probeError())) return;
-    recovering.set(key);
+    if (!s || !resolvedError || connectionError() || recovering() || retrying() || sending() || ((fresh || fork) && !probeError())) return;
+    recoveryRequests.set([...recoveryRequests(), key]);
     try {
-      await Jelli.recoverSession(s.selectedAgentId, s.piSession, fresh, fork);
+      await Jelli.recoverSession(s.selectedAgentId, s.piSession, fresh, fork, automatic ? resolvedError : "");
+      if (!mounted || key !== recoveryKey()) return;
       failedProbe.set(null);
       if (sameNotice(notice(), resolvedError)) notice.set("");
       await refresh();
     } catch (e) {
+      if (!mounted || key !== recoveryKey()) return;
+      if (automatic && sameNotice(String(e), resolvedError)) return;
+      if (!sameNotice(String(e), resolvedError)) pauseWriterWait();
       failedProbe.set({ key, reason: String(e) });
-    } finally { recovering.set(""); }
+    } finally {
+      recoveryRequests.set(recoveryRequests().filter(request => request !== key));
+    }
   }
   function RecoveryLayout(p: { label: string; detail: string; raw?: string; actions: JSX.Element; hideTooltip?: boolean }) {
     const narrow = () => Math.min(width(), chatColumn().width) < 560;
@@ -1214,23 +1263,40 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   function SessionRecovery() {
     const problem = () => sessionProblem(probeError() || sessionError(), state()?.settings);
     const invalidKey = () => problem().kind === "apiKey";
-    const pending = () => recovering() === recoveryKey();
+    const engineOnly = () => ["pi", "claude"].includes(state()?.settings.kernel ?? "");
+    const waitHint = () => t(
+      `等待 Codex 释放写入权（${elapsed()} 秒）。关闭其他窗口中的会话后将自动重连，未发出的消息请手动重试。`,
+      `Waiting for Codex (${elapsed()}s). Close the other chat to reconnect automatically. Retry unsent messages manually.`);
+    const detail = () => {
+      if (waitingForWriter()) return waitHint();
+      if (probeError() && writerConflict()) {
+        return problem().kind === "writer"
+          ? t("分支会保留原对话进度，未发送的消息需手动重发。", "A branch keeps your progress. Resend unsent messages manually.")
+          : problem().hint;
+      }
+      if (probeError() && !invalidKey())
+        return t("新会话保留聊天记录，未发送的消息需手动重发。", "A new session keeps your history. Resend unsent messages manually.");
+      if (engineOnly() && !invalidKey())
+        return problem().hint + t(" 重连仅检查引擎，发送时尝试恢复原会话。", " Reconnect checks the engine only. The next send tries to resume.");
+      return problem().hint;
+    };
     return <RecoveryLayout
       raw={probeError() || sessionError()} hideTooltip={invalidKey()}
       label={probeError() && problem().kind === "writer" ? t("原会话仍被占用", "Session is still in use") : problem().label}
-      detail={probeError() && writerConflict() ?
-        (problem().kind === "writer" ? t("分支会保留原对话进度，未发送的消息需手动重发。", "A branch keeps your progress. Resend unsent messages manually.") : problem().hint)
-        : probeError() && !invalidKey() ? t("新会话保留聊天记录，未发送的消息需手动重发。", "A new session keeps your history. Resend unsent messages manually.") : problem().hint}
+      detail={detail()}
       actions={<>
         <If when={invalidKey()}>
           <Action target="engine" id="switch-engine" label={t("切换引擎", "Switch engine")} onPress={() => engineOpen.set(true)} />
         </If>
         <If when={!invalidKey()}>
-          <Action target="reconnect" id={reconnectId("session", !!connectionError())} label={pending() ? t("正在连接…", "Connecting…") : t("重新连接", "Reconnect")} disabled={!!connectionError() || !!recovering() || sending()} onPress={() => { void recover(false); }} />
-          <If when={probeError() && writerConflict()}>
-            <Action target="reconnect" id="fork-session" primary label={t("在分支中继续", "Continue in a branch")} disabled={!!connectionError() || !!recovering() || sending()} onPress={() => { void recover(false, true); }} />
+          <If when={waitingForWriter()}>
+            <Action id="cancel-writer-wait" label={t("取消等待", "Stop waiting")} onPress={pauseWriterWait} />
           </If>
-          <If when={probeError() && !writerConflict()}><Action target="reconnect" id="fresh-session" primary label={t("新建会话继续", "Continue in new session")} disabled={!!connectionError() || !!recovering() || sending()} onPress={() => { void recover(true); }} /></If>
+          <Action target="reconnect" id={reconnectId("session", !!connectionError())} label={recovering() ? t("正在连接…", "Connecting…") : waitingForWriter() ? t("立即重试", "Retry now") : t("重新连接", "Reconnect")} disabled={!!connectionError() || recovering() || !!retrying() || sending()} onPress={() => { void recover(false); }} />
+          <If when={probeError() && writerConflict()}>
+            <Action target="reconnect" id="fork-session" primary label={t("在分支中继续", "Continue in a branch")} disabled={!!connectionError() || recovering() || !!retrying() || sending()} onPress={() => { void recover(false, true); }} />
+          </If>
+          <If when={probeError() && !writerConflict()}><Action target="reconnect" id="fresh-session" primary label={t("新建会话继续", "Continue in new session")} disabled={!!connectionError() || recovering() || !!retrying() || sending()} onPress={() => { void recover(true); }} /></If>
         </If>
       </>} />;
   }
@@ -1288,7 +1354,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   }
   const canResend = (m: Message) => m.role === "user" && ["failed", "error", "interrupted"].includes(m.status)
     && !m.id.startsWith("ui-event-") && (Boolean(m.text) || m.content?.some(group => group.kind === "files"));
-  const retryDisabled = () => Boolean(retrying() || connectionError()) || permissionPending() || busy() || sending();
+  const retryDisabled = () => Boolean(retrying() || connectionError() || recovering()) || permissionPending() || busy() || sending();
   async function resendHistory(aid: string, message: Message) {
     const paths = (message.content ?? []).flatMap(group => parseFiles(group.data).map(file => file.path));
     const files = paths.map(path => "- `" + path + "`").join("\n");
@@ -1533,10 +1599,15 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     const current = computed(() => unpackDraft(p.inReply ? replyDraft() : draft()));
     const hasDraft = () => Boolean(current().text.trim() || current().files);
     const availability = computed(() => permissionPending() ? (windowRefresh.pending() ? "refresh" : "permission")
-      : sending() ? "sending" : importing().includes(p.inReply ? reply()?.id ?? "" : agentId()) ? "loading"
+      : sending() || recovering() ? "sending" : importing().includes(p.inReply ? reply()?.id ?? "" : agentId()) ? "loading"
       : hasDraft() ? "ready" : "empty");
     effect(() => ui.record(p.inReply ? "replyAvailability" : "availability", availability()));
     const options = () => Boolean(reply()) === Boolean(p.inReply) ? slashMatches() : [];
+    // Keep the centered editor anchored while results change. The picker
+    // occupies the welcome avatar's space instead of enlarging the footer.
+    const overWelcome = () => !p.inReply && welcome.centered();
+    const menuHeight = () => Math.min(192, 32 * options().length,
+      overWelcome() ? Math.max(32, viewport().height - welcome.gap() - welcome.footer() - transcriptTop() - 16) : 192);
     const cursor = signal(0);
     let skillScroll: ScrollRef | undefined;
     const skillCube = new Path2D("M7 1.3 12.2 4.1v5.8L7 12.7 1.8 9.9V4.1Z M1.8 4.1 7 7l5.2-2.9 M7 7v5.7");
@@ -1598,8 +1669,8 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
           <If when={runningTasks().length > 2}><Action label={expandedTasks() ? t("收起事项", "Show less") : t("查看全部事项", "View all tasks")} onPress={() => expandedTasks.set(!expandedTasks())} /></If>
         </View>
       </If>
-      <If when={options().length > 0}><View testID="slash-menu" style={{ padding: 5, marginBottom: 4, borderWidth: 1, borderColor: c.line, borderRadius: 14, backgroundColor: c.card }}>
-        <Scroll ref={ref => { skillScroll = ref; }} style={{ height: Math.min(192, 32 * options().length) }}>
+      <If when={options().length > 0}><View testID="slash-menu" style={{ marginTop: overWelcome() ? -menuHeight() - 16 : 0, padding: 5, marginBottom: 4, borderWidth: 1, borderColor: c.line, borderRadius: 14, backgroundColor: c.card }}>
+        <Scroll ref={ref => { skillScroll = ref; }} style={{ height: menuHeight() }}>
           <Each of={options()} key={skill => skill.reference}>{(skill, index) => {
             const active = () => selection() === skill();
             return <Button testID={`slash-${skill().name}`} selected={active()} onPress={() => choose(skill())}
@@ -1688,8 +1759,8 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
               </View>
             </Popover>
           </If>
-          <If when={!busy() || hasDraft()}>
-            <Action target="send" id={p.inReply ? "reply-send" : "send"} label={t("发送消息", "Send message")} icon="↑" shortcut="send" primary disabled={availability() !== "ready"} onPress={() => { if (!composing()) void send(p.inReply); }} />
+          <If when={!busy() || hasDraft()} else={<View style={{ width: 32 }} />}>
+            <Action target="send" id={p.inReply ? "reply-send" : "send"} label={t("发送消息", "Send message")} icon="↑" shortcut="send" primary disabled={availability() !== "ready"} onPress={submit} />
           </If>
           <If when={busy()}>
             <Action target="stop" id={p.inReply ? "reply-stop" : "stop"} label={stopping() ? t("正在停止回复", "Stopping reply") : t("停止回复", "Stop reply")} icon="■" disabled={stopping()} onPress={() => { void act(() => Jelli.stop(agentId())); }} />
@@ -1860,7 +1931,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
         <Text testID="thread-title" style={{ fontSize: 14, fontWeight: "600", color: c.text }}>{t("回复", "Replies")}</Text>
       </View></If>
       <If when={!reply() && panel() !== "profile"}>
-        <View style={{ position: "absolute", top: welcome.top(),
+        <View style={{ position: "absolute", top: welcome.top(), display: welcome.centered() && slashMatches().length ? "none" : undefined,
           left: 0, right: 0, height: headerHeight, paddingTop: 8, pointerEvents: "box-none",
           alignItems: "center", justifyContent: "center", transform: [{ translateY: welcome.rise }, { translateX: welcome.sway }] }}>
           <If when={welcome.visible()}>

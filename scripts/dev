@@ -19,7 +19,7 @@ case "$action" in
   document-test) cargo build -p jelli; exec python3 tests/agent_documents.py ;;
   acp-test) cargo build -p jelli; exec python3 tests/acp.py "$@" ;;
   recovery-test) cargo build -p jelli; exec python3 tests/recovery.py -v ;;
-  recovery-ui-test) cargo build -p jelli; exec python3 tests/recovery-ui.py ;;
+  recovery-ui-test) exec python3 -B tests/recovery-ui.py ;;
   avatar-test) "$root/scripts/nsh-isolated" "$cli" test app/Avatar.test.tsx "$@" ;;
   ui-test) "$root/scripts/nsh-isolated" "$cli" test app/App.test.tsx "$@" ;;
   run)

@@ -275,6 +275,7 @@ impl App {
         let mut snapshot = json!(view);
         snapshot["supports_task_detail"] = json!(true);
         snapshot["daemon_protocol"] = json!(jelli::DAEMON_PROTOCOL);
+        snapshot["supports_writer_probe"] = json!(true);
         Ok(snapshot)
     }
 }
