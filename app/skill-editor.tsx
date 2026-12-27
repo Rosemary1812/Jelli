@@ -18,7 +18,7 @@ export function skillEditor(text: string | RichNodeJSON, submit: () => void, col
   return editor;
 }
 
-export function skillText(doc: RichNodeJSON): string {
+function skillText(doc: RichNodeJSON): string {
   if (doc.type === "skill") return String(doc.attrs?.reference);
   if (doc.type === "hardBreak") return "\n";
   return doc.text ?? (doc.content ?? []).map(skillText).join(doc.type === "doc" ? "\n" : "");
@@ -27,17 +27,19 @@ export function skillText(doc: RichNodeJSON): string {
 // Persist only picked ranges, not editor state or markup. Validate against the
 // saved text; old drafts and user-typed references never create nodes.
 export type Picked = { at: number; name: string; reference: string };
-export function pickedRanges(doc: RichNodeJSON): Picked[] {
-  const result: Picked[] = [];
-  let at = 0;
+export function skillDraft(doc: RichNodeJSON) {
+  const picks: Picked[] = [];
+  let text = "", first = true;
   for (const block of doc.content ?? []) {
+    if (!first) text += "\n";
+    first = false;
     for (const node of block.content ?? []) {
-      if (node.type === "skill") result.push({ at, name: String(node.attrs?.name), reference: String(node.attrs?.reference) });
-      at += skillText(node).length;
+      const value = skillText(node);
+      if (node.type === "skill") picks.push({ at: text.length, name: String(node.attrs?.name), reference: value });
+      text += value;
     }
-    at++;
   }
-  return result;
+  return { text, picks };
 }
 export function restoredDoc(text: string, picks: Picked[]): RichNodeJSON | undefined {
   const content: RichNodeJSON[] = [];

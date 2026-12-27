@@ -17,3 +17,15 @@ test("only actual skills match by name or description, never parse a path or URL
   expect(insertSkill(after, tide, end)).toBe("开头\n$tide-chart \n结尾");
   expect(editEnd("/ti", "/tii")).toBe(4);
 });
+
+test("slash queries stay local to the edited line of a long draft", () => {
+  const prefix = "abcde\n".repeat(5000);
+  const before = prefix + "/潮", after = before + "汐";
+  expect(editEnd(before, after)).toBe(after.length);
+  expect(skillQuery(after)).toBe("潮汐");
+  expect(skillQuery(prefix)).toBe(undefined);
+  const suffix = "\n末尾";
+  const end = editEnd(after + suffix, before + suffix);
+  expect(end).toBe(before.length);
+  expect(skillQuery(before + suffix, end)).toBe("潮");
+});

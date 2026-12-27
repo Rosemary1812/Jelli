@@ -420,3 +420,29 @@ test("rich composer distinguishes picked skill atoms from literal references", a
   await chat.locator('[data-id="messages"]').getByText(/^\$tides +a$/).waitFor();
   await atom.waitFor({ state: "detached" });
 });
+
+test("long drafts retain line breaks, literal references and a picked skill across agents", async (t) => {
+  const { scenes: [chat] } = await open(t);
+  const editor = chat.locator('[data-id="composer"]');
+  const lines = Array(1000).fill("abcde");
+  lines.push("中文🌊 $tides", "", "/ti");
+  await editor.press("ControlOrMeta+a");
+  await editor.evaluate((el, text) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", text);
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, lines.join("\n"));
+  await chat.locator('[data-id="slash-tides"]').waitFor();
+  await editor.press("Enter");
+  const atom = editor.locator('[data-node-type="skill"]');
+  await atom.waitFor();
+  await editor.press("Shift+Enter");
+  await editor.pressSequentially("abc");
+  await chat.locator('[data-id="agent-鳐鱼"]').click();
+  await chat.getByLabel("给鳐鱼发消息").waitFor();
+  await chat.locator('[data-id="agent-章鱼"]').click();
+  await chat.getByLabel("给章鱼发消息").waitFor();
+  await atom.waitFor();
+  assert.equal(await atom.count(), 1);
+  assert.deepEqual(await editor.locator("p").allTextContents(), [...lines.slice(0, -1), "tides ", "abc"]);
+});
