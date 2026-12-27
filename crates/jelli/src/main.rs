@@ -1363,6 +1363,16 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
             call(&endpoint, "daemon_exit", json!({})).map_err(|detail| {
                 format!("旧版后台暂时无法退出（{detail}）。请在旧版 Jelli 中处理待确认的请求，等待当前任务结束后重试启动。")
             })?;
+            // Older daemons keep serving for 250 ms after acknowledging exit.
+            // Stop other windows from submitting a turn to that retiring process.
+            let route = root.join("endpoint.json");
+            if fs::read(&route).is_ok_and(|current| current == raw) {
+                match fs::remove_file(route) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
             exiting = Some(endpoint.token);
         }
         if Instant::now() >= deadline {
