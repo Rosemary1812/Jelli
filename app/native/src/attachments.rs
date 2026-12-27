@@ -6,7 +6,13 @@ const MAX_BYTES: u64 = 20 * 1024 * 1024;
 pub(super) fn local_paths(uris: Vec<String>) -> Result<Vec<PathBuf>, String> {
     uris.into_iter()
         .map(|uri| {
-            nsh_core::access::file_url_path(&uri).ok_or_else(|| "只能粘贴本地文件".to_string())
+            let path = nsh_core::access::file_url_path(&uri).ok_or("只能粘贴本地文件")?;
+            #[cfg(windows)]
+            if !matches!(path.components().next(), Some(std::path::Component::Prefix(p))
+                if matches!(p.kind(), std::path::Prefix::Disk(_))) {
+                return Err("只能粘贴本地文件".into());
+            }
+            Ok(path)
         })
         .collect()
 }
@@ -68,6 +74,13 @@ mod tests {
 
     #[test]
     fn accepts_local_file_urls_only() {
+        #[cfg(windows)]
+        {
+            assert_eq!(local_paths(vec!["file:///C:/tmp/a%20b.txt".into()]).unwrap(),
+                [PathBuf::from("C:/tmp/a b.txt")]);
+            assert!(local_paths(vec!["file://server/share/test".into()]).is_err());
+        }
+        #[cfg(unix)]
         assert_eq!(
             local_paths(vec!["file:///tmp/a%20b.txt".into()]).unwrap(),
             [PathBuf::from("/tmp/a b.txt")]

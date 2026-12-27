@@ -52,7 +52,7 @@ impl Drafts {
 
 fn replace(path: &Path, text: &str) -> io::Result<()> {
     let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-    let result = fs::write(&temp, text).and_then(|_| fs::rename(&temp, path));
+    let result = fs::write(&temp, text).and_then(|_| jelli::replace_file(&temp, path));
     if result.is_err() {
         let _ = fs::remove_file(temp);
     }

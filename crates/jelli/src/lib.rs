@@ -8,6 +8,21 @@ use std::{
     time::Duration,
 };
 
+/// Publish a completed file without deleting the old version first.
+pub fn replace_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    // Indexers and antivirus can briefly hold a Windows file without delete sharing.
+    // Retry the same rename. Never remove the destination to force replacement.
+    #[cfg(windows)]
+    for delay in [5, 10, 20, 40, 80] {
+        match fs::rename(from, to) {
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32)) =>
+                std::thread::sleep(std::time::Duration::from_millis(delay)),
+            result => return result,
+        }
+    }
+    fs::rename(from, to)
+}
+
 #[derive(PartialEq, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
 pub struct Presentation {
@@ -457,7 +472,11 @@ pub fn observed_request(
     let start = std::time::Instant::now();
     let endpoint: Endpoint = serde_json::from_slice(
         &fs::read(data_dir().join("endpoint.json"))
-            .map_err(|_| "后台尚未启动，请使用 scripts/dev run".to_string())?,
+            .map_err(|_| if cfg!(windows) {
+                "后台尚未启动，请打开 Jelli.exe 或使用 python scripts/windows.py run".to_string()
+            } else {
+                "后台尚未启动，请使用 scripts/dev run".to_string()
+            })?,
     )
     .map_err(|e| e.to_string())?;
     exchange_rpc(&endpoint, method, args, timeout_for(method), start, observe)

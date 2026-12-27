@@ -1,8 +1,21 @@
 use super::*;
+#[cfg(target_os = "macos")]
 use std::process::Command;
 
 static SYNC: Mutex<()> = Mutex::new(());
 
+#[cfg(not(target_os = "macos"))]
+fn helper() -> Option<PathBuf> {
+    None
+}
+
+// Without the macOS helper, scheduled results stay in the chat history.
+#[cfg(not(target_os = "macos"))]
+fn run(_: &std::path::Path, _: Value) -> Option<Value> {
+    None
+}
+
+#[cfg(target_os = "macos")]
 fn helper() -> Option<PathBuf> {
     let bin = std::env::current_exe().ok()?.parent()?.to_owned();
     [bin.clone(), bin.parent()?.join("Helpers")]
@@ -11,6 +24,7 @@ fn helper() -> Option<PathBuf> {
         .find(|p| p.is_dir())
 }
 
+#[cfg(target_os = "macos")]
 fn run(root: &std::path::Path, batch: Value) -> Option<Value> {
     let helper = helper()?;
     let path = root.join(format!("notifications-{}", id()));

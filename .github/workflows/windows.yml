@@ -1,0 +1,50 @@
+name: Windows desktop
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jelli-windows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      RUSTUP_TOOLCHAIN: stable
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: longbridge/nsh
+          ref: b799cb02bf7b01ffec81b2d2df6b42fee56f9b74
+          path: toolchain/nsh
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal --no-self-update
+      - name: Build the pinned NSH CLI
+        run: python scripts/windows.py prepare
+      - name: Test runtime, native module, attachments, worktrees and recovery
+        run: python scripts/windows.py test
+      - name: Check native declarations and TSX
+        run: python scripts/windows.py check
+      - name: Launch the Windows host and discover a local fixture offscreen
+        run: python scripts/windows.py ui-test
