@@ -163,7 +163,10 @@ test("workspace, settings and onboarding", async (t) => {
   await composer.waitFor();
   if (!p) {
     await empty.setViewportSize({ width: 480, height: 500 });
-    await empty.waitForFunction(() => innerHeight === 500);
+    // ResizeObserver updates the centered editor after the viewport changes.
+    // Measure only once that layout has reached the next rendered frame.
+    await empty.evaluate(() => new Promise(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const baseline = (await composer.boundingBox()).y;
     await composer.fill("/");
     await id(empty, "slash-logs").waitFor();
