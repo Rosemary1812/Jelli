@@ -422,6 +422,7 @@ pub struct DesktopPage {
 
 pub fn compatible_daemon(snapshot: &serde_json::Value) -> bool {
     snapshot["daemon_protocol"].as_u64().is_some_and(|version| version >= DAEMON_PROTOCOL)
+        && snapshot["supports_writer_probe"] == true
         && snapshot["attention"].is_array()
         && snapshot["received_files"].is_array()
         && snapshot["routines"].is_array()
@@ -433,12 +434,18 @@ pub fn compatible_daemon(snapshot: &serde_json::Value) -> bool {
 #[test]
 fn a_daemon_with_the_same_protocol_must_supply_session_counts() {
     let mut snapshot = serde_json::json!({"daemon_protocol": DAEMON_PROTOCOL, "attention": [], "received_files": [], "routines": []});
+    snapshot["supports_writer_probe"] = true.into();
     assert!(!compatible_daemon(&snapshot));
     snapshot["running_session_count"] = 0.into();
     snapshot["queued_session_count"] = 0.into();
     snapshot["approval_session_count"] = 0.into();
     assert!(compatible_daemon(&snapshot));
     snapshot["daemon_protocol"] = (DAEMON_PROTOCOL - 1).into();
+    assert!(!compatible_daemon(&snapshot));
+    // A newer protocol can still predate single-attempt, thread-scoped recovery.
+    snapshot["daemon_protocol"] = (DAEMON_PROTOCOL + 1).into();
+    assert!(compatible_daemon(&snapshot));
+    snapshot.as_object_mut().unwrap().remove("supports_writer_probe");
     assert!(!compatible_daemon(&snapshot));
 }
 

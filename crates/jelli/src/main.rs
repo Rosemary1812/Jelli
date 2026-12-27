@@ -1334,6 +1334,9 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
             if jelli::compatible_daemon(&snapshot) {
                 return Ok(());
             }
+            if snapshot["daemon_protocol"].as_u64().is_some_and(|version| version > DAEMON_PROTOCOL) {
+                return Err("当前后台版本较新且缺少所需功能，请使用匹配的新版客户端。".into());
+            }
             // Address this exact instance, even if another client has since replaced endpoint.json.
             call(&endpoint, "daemon_exit", json!({})).map_err(|detail| {
                 format!("旧版后台暂时无法退出（{detail}）。请在旧版 Jelli 中处理待确认的请求，等待当前任务结束后重试启动。")

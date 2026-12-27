@@ -399,6 +399,7 @@ class ProtocolFaults(unittest.TestCase):
 
     def test_writer_poll_is_scoped_single_attempt_and_never_resends(self):
         before = self.blocked_thread()
+        self.assertIs(self.rpc("snapshot", probe=True).get("supports_writer_probe"), True)
         args = dict(session=before["pi_session"], fresh=False, expected_writer=before["error"])
         count = len(self.calls("thread/resume"))
         for change in (dict(expected_writer="thread stale already has an active writer"),
