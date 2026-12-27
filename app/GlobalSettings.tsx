@@ -12,18 +12,28 @@ import { Keycaps, keys } from "./Shortcuts";
 import { LocalEngines } from "./LocalEngines";
 
 const sections = [
-  { id: "general", label: () => t("通用", "General") }, { id: "engines", label: () => t("本机引擎", "Local engines") },
-  { id: "shortcuts", label: () => t("快捷键", "Shortcuts") },
-  { id: "experiments", label: () => t("实验性功能", "Experiments") }, { id: "about", label: () => t("关于", "About") },
+  {
+    id: "general", label: () => t("通用", "General"),
+    icon: new Path2D("M3 5H7M11 5H17M7 3V7M3 14H12M16 14H17M12 12V16"),
+  },
+  {
+    id: "engines", label: () => t("本机引擎", "Local engines"),
+    icon: new Path2D("M3 4H17V14H3Z M10 14V17M7 17H13"),
+  },
+  {
+    id: "shortcuts", label: () => t("快捷键", "Shortcuts"),
+    icon: new Path2D("M2.5 5H17.5V15H2.5Z M5 8H5.5M8.5 8H9M12 8H12.5M15 8H15.5M6 12H14"),
+  },
+  {
+    id: "experiments", label: () => t("实验性功能", "Experiments"),
+    icon: new Path2D("M7 3H13M8 3V8L3.5 15.5Q2.5 17.5 5 17.5H15Q17.5 17.5 16.5 15.5L12 8V3M6 13H14"),
+  },
+  {
+    id: "about", label: () => t("关于", "About"),
+    icon: new Path2D("M17.5 10a7.5 7.5 0 1 1-15 0a7.5 7.5 0 1 1 15 0M10 9V14M10 6V6.2"),
+  },
 ] as const;
 type Section = typeof sections[number]["id"];
-const icons: Record<Section, Path2D> = {
-  general: new Path2D("M3 5H7M11 5H17M7 3V7M3 14H12M16 14H17M12 12V16"),
-  engines: new Path2D("M3 4H17V14H3Z M10 14V17M7 17H13"),
-  shortcuts: new Path2D("M2.5 5H17.5V15H2.5Z M5 8H5.5M8.5 8H9M12 8H12.5M15 8H15.5M6 12H14"),
-  experiments: new Path2D("M7 3H13M8 3V8L3.5 15.5Q2.5 17.5 5 17.5H15Q17.5 17.5 16.5 15.5L12 8V3M6 13H14"),
-  about: new Path2D("M17.5 10a7.5 7.5 0 1 1-15 0a7.5 7.5 0 1 1 15 0M10 9V14M10 6V6.2"),
-};
 type Appearance = "system" | "light" | "dark";
 const appearances = [{ value: "system", label: () => t("跟随系统", "System") }, { value: "light", label: () => t("浅色", "Light") }, { value: "dark", label: () => t("深色", "Dark") }] as const;
 const sendModes = [{ value: "steer", label: () => t("立即引导", "Steer") }, { value: "queue", label: () => t("排队发送", "Queue") }] as const;
@@ -171,7 +181,7 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
           <If when={!compact()}><Canvas style={{ width: 20, height: 20 }} draw={ctx => {
             ctx.strokeStyle = s.section() === item().id ? c.text : c.muted;
             ctx.lineWidth = 1.35; ctx.lineCap = "round"; ctx.lineJoin = "round";
-            ctx.stroke(icons[item().id]);
+            ctx.stroke(item().icon);
           }} /></If>
           <Text style={{ fontSize: 14, fontWeight: s.section() === item().id ? "600" : "500", color: s.section() === item().id ? c.text : c.muted }}>{item().label()}</Text>
         </Button>}</Each>
