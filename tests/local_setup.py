@@ -234,8 +234,19 @@ def test_manual_creation():
             cleared = next(a for a in rpc('snapshot')['agents'] if a['id'] == aid)
             assert not cleared['avatar_id'] and all(cleared[k] == v for k, v in look.items())
             created = rpc('agent_create', name='聊天创建')
-            link = rpc('snapshot')['messages'][-1]
-            assert link['related_agent_id'] == created['id'] and not link['text']
+            another = rpc('agent_create', name='另一位聊天创建')
+            rejected(rpc, 'agent_create', name='聊天创建')
+            rejected(rpc, 'agent_create', name='')
+            links = rpc('snapshot')['messages'][-2:]
+            assert [link['related_agent_id'] for link in links] == [created['id'], another['id']]
+            assert all(link['agent_created'] and link['role'] == 'agent' and link['status'] == 'sent'
+                       and not link['text'] and not link['related_task_id'] for link in links)
+        with running(home) as rpc:
+            reopened = rpc('snapshot')
+            assert reopened['messages'][-2:] == links
+            assert {a['id']: a['name'] for a in reopened['agents']}[created['id']] == '聊天创建'
+            assert not rpc('snapshot', agentId=created['id'])['messages']
+            assert not rpc('snapshot', agentId=another['id'])['messages']
 
 
 def install_model_fixtures(home):

@@ -9,6 +9,7 @@ import {
   onMount,
 } from "solid-js";
 export { batch } from "solid-js";
+export { Document, Paragraph, HardBreak, History, RichEditorPlugin, RichEditor, createRichEditor, defineExtension, setTextSelection } from "./rich-editor";
 // Preset actions and fixture content use Chinese, regardless of the host locale.
 export const localeSettings = () => ({ languages: ["zh-CN"] });
 export const computed = createMemo,
@@ -225,6 +226,7 @@ export function Scroll(p) {
       ref={(el) => {
         p.ref?.({
           scrollToEnd: () => (el.scrollTop = el.scrollHeight),
+          scrollTo: ({ y = 0 }) => el.scrollTo({ top: y }),
           scrollToIndex: ({ index }) =>
             el.firstElementChild.children[index]?.scrollIntoView({
               block: "nearest",

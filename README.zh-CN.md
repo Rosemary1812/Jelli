@@ -27,7 +27,7 @@
 
 ## 开始使用
 
-- **先看看界面**　用示例数据体验 [15 个交互场景](examples/preview/README.md)，无需登录模型服务。
+- **先看看界面**　用示例数据体验 [16 个交互场景](examples/preview/README.md)，无需登录模型服务。
 - **接入自己的助手**　在 macOS 上[从源码运行水母](docs/build.md)，连接本机的 Agent 程序，给第一位助手起名。按 <kbd>⌘</kbd> <kbd>N</kbd> 添加下一位。
 
 [使用指南](docs/guide.md) · [命令行与定时任务](docs/guide.md#命令行和定时任务) · [运行时与升级](docs/runtime.md)

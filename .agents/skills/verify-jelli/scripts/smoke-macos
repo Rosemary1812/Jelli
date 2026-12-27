@@ -2,9 +2,22 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../../.." && pwd)"
 cd "$root"
+# Only scripts/ci-smoke supplies an isolated home with a running test daemon.
+python3 -B - <<'PYTHON'
+import os
+from pathlib import Path
+import tempfile
+
+home = Path(os.environ.get("HOME", "")).resolve()
+workspace = home / "workspace"
+if (home.parent != Path(tempfile.gettempdir()).resolve() or not home.name.startswith("jelli-smoke-")
+        or workspace.is_symlink() or not (workspace / "endpoint.json").is_file()
+        or any(Path(os.environ.get(key, "")).resolve() != workspace for key in ("JELLI_HOME", "PERSONAL_HOME"))):
+    raise SystemExit("A disposable test workspace is required. Run ./scripts/ci-smoke.")
+PYTHON
 source scripts/toolchain.sh
 export JELLI_DAEMON="$root/target/debug/jelli-daemon"
 export JELLI_EXTENSION="$root/extensions/coordinator.mjs"
 mkdir -p .local/verification-evidence
 cargo build -p jelli
-"${NSH_BIN:-$root/toolchain/nsh/target/debug/nsh}" test app/VerifyLive.test.tsx --target macos
+"$root/scripts/nsh-isolated" "$cli" test app/VerifyLive.test.tsx --target macos

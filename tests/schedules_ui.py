@@ -33,6 +33,7 @@ with tempfile.TemporaryDirectory() as tmp:
         )
         subprocess.run(
             [
+                ROOT / "scripts/nsh-isolated",
                 os.environ.get("NSH_BIN", str(ROOT / "toolchain/nsh/target/debug/nsh")),
                 "test",
                 "app/Schedules.test.tsx",

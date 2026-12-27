@@ -6,7 +6,7 @@ import type descriptions from "./scene-descriptions.json";
 // Wait for the scene itself, not just the surrounding window or loading screen.
 const ready: Record<keyof typeof descriptions, string> = {
   单个审批: "id:approval-card-approval-1", 三个审批: "text:1 / 3", 超长命令: "text:/站点-48/", 审批断线: "id:reconnect",
-  会话: "id:message-answer", 正在思考: "id:stop", 正在回复: "text:/已整理好/", 正在等待: "id:waiting-avatar",
+  会话: "id:message-answer", 创建助手: "id:created-agent-created-writing", 正在思考: "id:stop", 正在回复: "text:/已整理好/", 正在等待: "id:waiting-avatar",
   任务委派: "id:task-card-demo-task >> 需要你确认", 执行中: "id:task-card-demo-task >> 正在处理", 已完成: "id:task-card-demo-task >> 已完成",
   执行失败: "id:task-card-demo-task >> 执行失败", 已停止: "id:task-card-demo-task >> 已停止", 文件: "水温汇总.pdf", 交互页面: "id:ui-open-demo-page",
   请示频道: "id:channel-entry", 会话恢复: "id:reconnect", 跨会话审批: "id:corner-pending-demo-main", 消息重试: "id:retry-question",
@@ -21,6 +21,20 @@ for (const scene of scenes) {
       await app.waitFor("id:avatar");
       await app.waitFor(ready[scene as keyof typeof ready]);
       if (options.output) await app.window("main").screenshot(`${options.output}/${scene}-${colorScheme}.png`);
+      if (scene === "创建助手") {
+        expect(app.shows("id:created-agent-created-study >> 复习助手")).toBe(true);
+        expect(app.shows("id:created-agent-created-study >> 打开对话")).toBe(true);
+        expect(app.shows("id:created-agent-created-study >> ↗")).toBe(true);
+        expect(app.shows("id:created-avatar-created-study")).toBe(true);
+        expect(app.shows("id:message-event")).toBe(false);
+        expect(app.shows("给小满发消息")).toBe(true);
+        await app.press("id:created-agent-created-study");
+        await app.waitFor("给复习助手发消息");
+        await app.press("id:agent-小满");
+        await app.waitFor("id:created-agent-created-writing");
+        await app.press("id:created-agent-created-writing");
+        await app.waitFor("给写作助手发消息");
+      }
       if (scene === "三个审批") {
         await app.press("允许一次");
         await app.waitFor("id:approval-card-approval-2");

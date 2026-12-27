@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { scheduleSearch } from "./search-refresh";
+import { fileStillMatches, scheduleSearch, searchPage } from "./search-refresh";
 
 function clock() {
   let pending: (() => Promise<void>) | undefined;
@@ -62,4 +62,29 @@ test("closing search suppresses both errors and queued refreshes", async () => {
   await pending;
   expect(failed).toBe(false);
   expect(timer.idle()).toBe(true);
+});
+
+const files = Array.from({ length: 120 }, (_, i) => ({ kind: "file", agentId: "main", id: String(i) }));
+
+test("legacy search results are capped only for overflowing categories", () => {
+  const groups = [["agent", "Agent"], ["file", "Files"], ["task", "Tasks"]] as const;
+  expect(searchPage(files.slice(0, 100), groups).capped).toBe(false);
+  const agents = files.map(hit => ({ ...hit, kind: "agent" }));
+  const task = { kind: "task", agentId: "main", id: "task" };
+  const page = searchPage([...files, ...agents, task], groups);
+  expect(page.capped).toBe(true);
+  expect(page.hits).toEqual([...agents, ...files.slice(0, 100), task]);
+});
+
+test("a file pushed past the search cutoff is still checked by owner and path", async () => {
+  const selected = files[99]!;
+  const inserted = [{ ...selected, id: "new" }, ...files];
+  const read = async (limit?: number) => inserted.slice(0, limit);
+  expect(await fileStillMatches(selected, read)).toBe(true);
+  inserted.unshift({ ...selected, id: "newer" });
+  expect(await fileStillMatches(selected, read)).toBe(true);
+  inserted.splice(101, 1);
+  expect(await fileStillMatches(selected, read)).toBe(false);
+  inserted.push({ ...selected, agentId: "other" });
+  expect(await fileStillMatches(selected, read)).toBe(false);
 });

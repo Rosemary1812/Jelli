@@ -39,7 +39,7 @@ def main():
         empty.unlink()
         assert probe.rpc("attachment_preview", text=f"- `{empty}`")["files"][0]["missing"]
         cli = os.environ.get("NSH_BIN", str(ROOT / "toolchain/nsh/target/debug/nsh"))
-        subprocess.run([cli, "test", "app/HistoryResend.test.tsx", *sys.argv[1:]],
+        subprocess.run([ROOT / "scripts/nsh-isolated", cli, "test", "app/HistoryResend.test.tsx", *sys.argv[1:]],
                        cwd=ROOT, env=dict(os.environ, JELLI_HOME=str(probe.home)), check=True)
         until(lambda: probe.rpc("snapshot")["main_status"] == "idle", "resend settled", 10)
         partial, original, later, copied = [m for m in probe.rpc("snapshot")["messages"] if m["role"] == "user"]

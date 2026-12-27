@@ -73,7 +73,7 @@ def run(home, args):
         else:
             (ROOT / ".local").mkdir(exist_ok=True)
             nsh = os.environ.get("NSH_BIN", str(ROOT / "toolchain/nsh/target/debug/nsh"))
-            subprocess.run([nsh, "test", "app/ApprovalQueue.test.tsx", "--target", "macos",
+            subprocess.run([ROOT / "scripts/nsh-isolated", nsh, "test", "app/ApprovalQueue.test.tsx", "--target", "macos",
                             "--filter", "restricted" if args.restricted else "before" if args.before else "session" if args.session else "after"],
                            env=dict(os.environ, JELLI_HOME=str(home)), cwd=ROOT, check=True)
         receipt = home / "replies.json"

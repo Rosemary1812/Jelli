@@ -1,5 +1,10 @@
 #!/bin/bash
 set -euo pipefail
+# The packaged release runner does not implement NSH's --headless flag.
+if [[ ${GITHUB_ACTIONS:-} != true || ${RUNNER_ENVIRONMENT:-} != github-hosted || ${RUNNER_OS:-} != macOS ]]; then
+  echo "bundle-runtime opens the packaged app. Only run on a GitHub-hosted macOS runner." >&2
+  exit 2
+fi
 cd "$(dirname "$0")/.."
 app="$PWD/build/Jelli.app"
 daemon="$app/Contents/MacOS/jelli-daemon"
