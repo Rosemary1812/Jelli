@@ -1133,13 +1133,22 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   const writerConflict = () => state()?.settings.kernel === "codex" && sessionProblem(sessionError()).kind === "writer";
   const waitingKey = computed(() => writerConflict() && /^thread \S+ already has an active writer$/.test(sessionError())
     ? recoveryKey() : "");
-  const pausedWait = signal(""), elapsed = signal(0);
-  const waitingForWriter = () => !!waitingKey() && pausedWait() !== waitingKey();
+  const pausedWaits = signal<Record<string, string>>({}), elapsed = signal(0);
+  const pauseWriterWait = () => pausedWaits.set({ ...pausedWaits(), [agentId()]: recoveryKey() });
+  const waitingForWriter = () => !!waitingKey() && pausedWaits()[agentId()] !== waitingKey();
+  // Only clear a pause when its assistant leaves this failure. Retrying the
+  // same message can produce an identical recovery key on the next attempt.
+  effect(() => {
+    const id = agentId(), paused = pausedWaits();
+    if (!paused[id] || state()?.selectedAgentId !== id || paused[id] === waitingKey()) return;
+    const next = { ...paused };
+    delete next[id];
+    pausedWaits.set(next);
+  });
   effect(() => {
     const key = waitingKey();
-    pausedWait.set("");
     elapsed.set(0);
-    if (!key) return;
+    if (!key || !waitingForWriter()) return;
     const tick = writerWait(Date.now());
     const timer = setInterval(() => {
       if (!mounted || key !== waitingKey() || !waitingForWriter()) return;
@@ -1162,7 +1171,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     } catch (e) {
       if (!mounted || key !== recoveryKey()) return;
       if (automatic && sameNotice(String(e), resolvedError)) return;
-      if (!sameNotice(String(e), resolvedError)) pausedWait.set(key);
+      if (!sameNotice(String(e), resolvedError)) pauseWriterWait();
       failedProbe.set({ key, reason: String(e) });
     } finally {
       recoveryRequests.set(recoveryRequests().filter(request => request !== key));
@@ -1211,7 +1220,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
         </If>
         <If when={!invalidKey()}>
           <If when={waitingForWriter()}>
-            <Action id="cancel-writer-wait" label={t("取消等待", "Stop waiting")} onPress={() => pausedWait.set(recoveryKey())} />
+            <Action id="cancel-writer-wait" label={t("取消等待", "Stop waiting")} onPress={pauseWriterWait} />
           </If>
           <Action target="reconnect" id={reconnectId("session", !!connectionError())} label={recovering() ? t("正在连接…", "Connecting…") : waitingForWriter() ? t("立即重试", "Retry now") : t("重新连接", "Reconnect")} disabled={!!connectionError() || recovering() || !!retrying() || sending()} onPress={() => { void recover(false); }} />
           <If when={probeError() && writerConflict()}>

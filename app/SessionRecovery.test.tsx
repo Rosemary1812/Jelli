@@ -39,3 +39,23 @@ test("only a failed reconnect offers a branch and neither operation resends", as
   expect(app.value("id:composer")).toBe("保留草稿");
   expect(app.shows("id:retry-blocked")).toBe(true);
 }, 45000);
+
+test("cancelled waiting survives navigation and a new conflict on the same thread can recover", async () => {
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 950, height: 610, reducedMotion: true });
+  await app.waitFor("id:cancel-writer-wait");
+  await app.press("id:cancel-writer-wait");
+  await app.waitFor("id:cancel-writer-wait", { state: "gone" });
+  await app.type("id:composer", "保留草稿");
+  await app.press("id:agent-Other");
+  await app.waitFor("id:reconnect", { state: "gone" });
+  await app.press("id:agent-Fixture");
+  await app.waitFor("id:reconnect");
+  await app.wait(3000);
+  expect(app.shows("id:cancel-writer-wait")).toBe(false);
+  expect(app.shows("id:reconnect")).toBe(true);
+  await app.press("id:retry-blocked");
+  await app.waitFor("id:cancel-writer-wait", { timeout: 12000 });
+  await app.waitUntil(() => !app.shows("id:reconnect"), { timeout: 15000 });
+  expect(app.value("id:composer")).toBe("保留草稿");
+  expect(app.shows("id:retry-blocked")).toBe(true);
+}, 45000);
