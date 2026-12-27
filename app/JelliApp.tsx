@@ -21,7 +21,7 @@ import { exchangeTimeline, groupExchanges, peerOf } from "./exchange-groups";
 import { Exchange, ExchangeLink, type ExchangeTarget } from "./Exchange";
 import { writerWait } from "./writer-wait";
 import { sessionProblem } from "./session-problem";
-import { reconnectId, sameNotice } from "./notice-identity";
+import { reconnectId, sameNotice, sessionRecoveryKey } from "./notice-identity";
 import { createMessageArrivals } from "./message-arrivals";
 import { createMessageMotion } from "./MessageMotion";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
@@ -1117,7 +1117,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   const retrying = signal<{ agent: string; id: string } | null>(null);
   const recoveryRequests = signal<string[]>([]);
   const failedProbe = signal<{ key: string; reason: string } | null>(null);
-  const recoveryKey = () => JSON.stringify([agentId(), state()?.piSession, state()?.settings.kernel, state()?.error, state()?.mainStatus, state()?.messages.at(-1)?.id]);
+  const recoveryKey = computed(() => sessionRecoveryKey(agentId(), state()));
   // A previous assistant may still be finishing its handshake after navigation.
   const recovering = () => recoveryRequests().includes(recoveryKey());
   const probeError = () => {
