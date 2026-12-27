@@ -852,13 +852,8 @@ mod retry_tests {
         let server = Server::http("127.0.0.1:0").unwrap();
         let endpoint = Endpoint { address: server.server_addr().to_string(), token: id() };
         let engine = Endpoint { address: endpoint.address.clone(), token: id() };
-        let app = App {
-            root: dir.path().into(), address: endpoint.address.clone(),
-            db: Arc::new(Mutex::new(Database { conn, state, trace: Default::default() })),
-            scheduler: mpsc::sync_channel(1).0, changes: Default::default(),
-            catalogs: Default::default(), installs: Default::default(), connections: Default::default(),
-            controls: Default::default(), tokens: Default::default(), workspace_approvals: Default::default(),
-        };
+        let mut app = storage::test_app(dir.path(), conn, state);
+        app.address = endpoint.address.clone();
         let (tx, controls) = mpsc::channel();
         app.controls.lock().unwrap().insert(aid.clone(), tx);
         app.tokens.lock().unwrap().insert(engine.token.clone(), aid);
