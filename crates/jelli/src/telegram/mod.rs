@@ -1,7 +1,7 @@
 //! One private Telegram chat per workspace. The local session and its owner stay
 //! authoritative. A topic is never resolved via the desktop's current selection.
 use super::*;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::thread;
 
 mod inbox;
@@ -85,6 +85,57 @@ struct Topic {
 
 fn accessible(member: &Member) -> bool {
     member.owner_id.is_empty() && member.id != channel::COORDINATOR && member.setup() == "ready"
+}
+
+// Revoke unsent mobile inputs only. A running turn remains under desktop control.
+fn revoke_inputs(a: &mut Member, prefix: &str) -> bool {
+    let revoked: HashSet<_> = a
+        .queue
+        .iter()
+        .filter(|q| {
+            q.id.starts_with(prefix)
+                && matches!(
+                    q.status.as_str(),
+                    "queued"
+                        | "guiding"
+                        | "dispatching"
+                        | "accepted"
+                        | "deferred"
+                        | "paused"
+                        | "not_sent"
+                )
+        })
+        .flat_map(|q| std::iter::once(&q.id).chain(&q.joined))
+        .cloned()
+        .collect();
+    if revoked.is_empty() {
+        return false;
+    }
+    a.queue.retain(|q| !revoked.contains(&q.id));
+    for m in a.messages.matching_mut(|m| revoked.contains(&m.id)) {
+        m.status = if matches!(m.status.as_str(), "dispatching" | "accepted") {
+            "unconfirmed"
+        } else {
+            "cancelled"
+        }
+        .into();
+    }
+
+    // A desktop steer cannot run without its parent until the user confirms.
+    // A private agent message can still run as its own exchange with the sender.
+    let mut wake = false;
+    for i in 0..a.queue.len() {
+        let q = &mut a.queue[i];
+        if q.status != "guiding" || !revoked.contains(&q.parent) {
+            continue;
+        }
+        q.parent.clear();
+        let mid = q.id.clone();
+        let private = a.exchange_sender(&a.queue[i]).is_some();
+        a.delivery(&mid, if private { "queued" } else { "paused" });
+        wake |= private;
+    }
+    wake
 }
 
 impl Bridge {
@@ -257,47 +308,19 @@ impl App {
                 // Wait for any already-started transfer. After revocation
                 // returns no outstanding worker can start another upload.
                 let _transfer = self.telegram.delivery.lock().unwrap();
-                self.edit(|w| {
+                let wake = self.edit(|w| {
+                    let mut wake = false;
                     if let Some(b) = w.telegram.take() {
                         let prefix = format!("tg:{}:", b.generation);
-                        // Unsent inputs are revoked. A turn already running on the computer
-                        // remains under desktop control, as do unrelated local requests.
                         for a in w.members.values_mut() {
-                            let ids: Vec<_> = a
-                                .queue
-                                .iter()
-                                .filter(|q| {
-                                    q.id.starts_with(&prefix)
-                                        && matches!(
-                                            &*q.status,
-                                            "queued"
-                                                | "guiding"
-                                                | "dispatching"
-                                                | "accepted"
-                                                | "deferred"
-                                                | "paused"
-                                                | "not_sent"
-                                        )
-                                })
-                                .flat_map(|q| std::iter::once(&q.id).chain(&q.joined))
-                                .cloned()
-                                .collect();
-                            for mid in ids {
-                                a.queue.retain(|q| q.id != mid);
-                                if let Some(m) = a.messages.by_id_mut(&mid) {
-                                    m.status =
-                                        if matches!(m.status.as_str(), "dispatching" | "accepted") {
-                                            "unconfirmed"
-                                        } else {
-                                            "cancelled"
-                                        }
-                                        .into()
-                                }
-                            }
+                            wake |= revoke_inputs(a, &prefix);
                         }
                     }
-                    Ok(())
+                    Ok(wake)
                 })?;
+                if wake {
+                    self.wake_pending();
+                }
                 *self.telegram.live.lock().unwrap() = Live::default();
                 secret::remove(&self.root)?;
             }

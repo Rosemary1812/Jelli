@@ -878,3 +878,97 @@ fn missing_topic_keeps_results_across_restart_and_does_not_block_other_agents() 
         1
     );
 }
+
+#[test]
+fn disconnect_preserves_desktop_guidance_on_a_queued_mobile_turn() {
+    let (dir, app, bot, main) = fixture();
+    let other = app
+        .edit(|w| {
+            let other = Member::new(w.members[&main].settings.clone());
+            let id = other.id.clone();
+            w.members.insert(id.clone(), other);
+            w.member_mut(&main)?.permission = model::Permission::Ask;
+            Ok(id)
+        })
+        .unwrap();
+    pair(&app, &bot);
+    receive(&app, &bot, msg(6, 0, "revoke this"));
+    for (aid, mid) in [(&main, "desktop"), (&other, "local"), (&other, "follow")] {
+        app.api(
+            "chat",
+            &json!({"agentId":aid,"id":mid,"text":"keep this","sendMode":"steer"}),
+            None,
+            None,
+        )
+        .unwrap();
+    }
+    app.edit(|w| {
+        let a = w.member_mut(&main)?;
+        assert_eq!(a.queue[1].parent, a.queue[0].id);
+        assert_eq!(a.queue[1].status, "guiding");
+        a.permission = model::Permission::Full;
+        Ok(())
+    })
+    .unwrap();
+    app.telegram_api("telegram_disconnect", &json!({})).unwrap();
+    drop(app);
+    let app = open(&dir);
+    {
+        let db = app.db.lock().unwrap();
+        let a = &db.state.members[&main];
+        assert_eq!(a.messages[0].status, "cancelled");
+        assert_eq!(a.messages[1].status, "paused");
+        assert_eq!(a.queue.len(), 1);
+        assert_eq!(a.queue[0].status, "paused");
+        let local = &db.state.members[&other].queue;
+        assert_eq!(local[0].status, "queued");
+        assert_eq!(local[1].parent, "local");
+        assert_eq!(local[1].status, "guiding");
+    }
+    for _ in 0..2 {
+        app.api(
+            "resume_guidance",
+            &json!({"agentId":main,"id":"desktop"}),
+            None,
+            None,
+        )
+        .unwrap();
+    }
+    let db = app.db.lock().unwrap();
+    let a = &db.state.members[&main];
+    assert_eq!(a.messages[1].status, "queued");
+    assert_eq!(a.queue.len(), 1);
+    let q = &a.queue[0];
+    assert_eq!(q.id, "desktop");
+    assert_eq!(q.text, "keep this");
+    assert_eq!(q.status, "queued");
+    assert!(q.parent.is_empty());
+    assert_eq!(q.permission_cap, Some(model::Permission::Ask));
+}
+
+#[test]
+fn disconnect_returns_private_guidance_to_the_senders_conversation() {
+    let (dir, app, bot, main) = fixture();
+    pair(&app, &bot);
+    receive(&app, &bot, msg(6, 0, "revoke this"));
+    let sender = app
+        .edit(|w| {
+            let other = Member::new(w.members[&main].settings.clone());
+            let id = other.id.clone();
+            w.members.insert(id.clone(), other);
+            let result = w.agent_message(
+                dir.path(),
+                &id,
+                &json!({"target_id":main,"text":"private","mode":"steer"}),
+            )?;
+            assert_eq!(result["delivery_status"], "guiding");
+            Ok(id)
+        })
+        .unwrap();
+    app.telegram_api("telegram_disconnect", &json!({})).unwrap();
+    let db = app.db.lock().unwrap();
+    let a = &db.state.members[&main];
+    assert_eq!(a.queue.len(), 1);
+    assert_eq!(a.queue[0].status, "queued");
+    assert_eq!(a.exchange_sender(&a.queue[0]), Some(sender.as_str()));
+}
