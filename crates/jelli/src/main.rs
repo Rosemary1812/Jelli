@@ -1458,7 +1458,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::thread::spawn(move || runtime::schedule(runner, jobs));
     app.wake_pending();
     routines::start(app.clone());
+
     telegram::restore(&app);
+    serve_rpc(server, app, endpoint);
+    Ok(())
+}
+
+// Desktop operations that wait on an external process must not block snapshots or stops.
+fn needs_desktop_worker(method: &str) -> bool {
+    matches!(method,
+        "create_assistant" | "diagnose_local_engine" | "engine_metadata" | "local_engines" |
+        "connect_agent" | "engine_models" | "agent_skills" | "switch_engine" | "recover_session" |
+        "telegram_connect" | "telegram_disconnect" | "telegram_pair" | "telegram_resume")
+}
+
+fn serve_rpc(server: Server, app: App, endpoint: Endpoint) {
     for mut req in server.incoming_requests() {
         let started = std::time::Instant::now();
         let respond = move |req, result| respond_timed(req, result, started.elapsed());
@@ -1508,15 +1522,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let result=app.api(&method,&request["args"],engine.as_deref(),None);
                 respond(req,result);
             });
-        } else if matches!(method.as_str(), "create_assistant" | "diagnose_local_engine" | "engine_metadata" | "local_engines" | "connect_agent" | "engine_models" | "agent_skills" | "switch_engine" | "recover_session" | "telegram_connect" | "telegram_disconnect" | "telegram_pair" | "telegram_resume") && engine.is_none() {
-            // A CLI handshake can take seconds. Keep snapshots and active engines responsive.
+        } else if engine.is_none() && needs_desktop_worker(&method) {
             let app = app.clone();
             std::thread::spawn(move || respond(req, app.api(&method, &request["args"], None, None)));
         } else {
             respond(req, app.api(&method, &request["args"], engine.as_deref(), None));
         }
     }
-    Ok(())
 }
 
 fn read_rpc(req: &mut tiny_http::Request) -> Result<Value, String> {
