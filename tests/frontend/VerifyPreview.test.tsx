@@ -89,3 +89,14 @@ test("send literal slash text, paths and URLs", async () => {
     await app.waitUntil(() => app.value("id:composer") === "" && app.texts().includes(text));
   }
 }, 30000);
+
+test("a running task shows a new file without reopening or losing its draft", async () => {
+  const app = await open("./TaskDeliveryHarness.tsx", { platform: "macos", reducedMotion: true, localeSettings: { languages: ["zh-CN"] } });
+  await app.waitFor("id:task-card-demo-task");
+  await app.press("id:task-card-demo-task");
+  await app.waitFor("id:task-followup-input");
+  await app.type("id:task-followup-input", "待发草稿");
+  await app.waitFor("id:task-detail >> 水温汇总.pdf");
+  expect(app.shows("id:task-detail >> text:/正在处理.*第 1 版/")).toBe(true);
+  expect(app.value("id:task-followup-input")).toBe("待发草稿");
+});

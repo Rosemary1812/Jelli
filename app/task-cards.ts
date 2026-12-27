@@ -14,6 +14,19 @@ type Card = {
   files: MediaFile[];
 };
 
+// A delivery has the same immutable message ID in the requester's library
+// and in the assignee's chat. A task may deliver several files in one turn.
+export function taskDeliveryIds(state: Pick<Source, "messages" | "receivedFiles">, taskId: string) {
+  const ids = new Set<string>();
+  for (const rows of [state.messages, state.receivedFiles ?? []]) {
+    for (const m of rows) {
+      if (m.relatedTaskId !== taskId || m.exchangeFrom || m.role === "user") continue;
+      if (m.content?.some(group => group.kind === "files" || group.kind === "pull_request")) ids.add(m.id);
+    }
+  }
+  return [...ids];
+}
+
 export function taskCards(state: Source | null) {
   const byMessage = new Map<string, Card>();
   if (!state) return byMessage;

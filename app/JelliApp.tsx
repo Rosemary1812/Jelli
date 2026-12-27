@@ -46,7 +46,7 @@ import { WaitingAvatar } from "./WaitingAvatar";
 import { firstReply, waitingInput, type PendingSend } from "./reply-wait";
 import { Avatar } from "./Avatar";
 import { AgentEngineEditor, engineSummary } from "./AgentEngineEditor";
-import { taskCards } from "./task-cards";
+import { taskCards, taskDeliveryIds } from "./task-cards";
 import { timestamp } from "./sidebar-dates";
 import { AgentLibrary } from "./AgentLibrary";
 import { avatarState, type AvatarState } from "./avatar-state";
@@ -562,12 +562,15 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       ? task.review.slice(0, -result.length).trimEnd() : task.review;
     return [inHistory ? "" : result, review === result ? "" : review].filter(Boolean).join("\n\n");
   });
-  // A task can finish while its dialog is open. Ignore unrelated workspace changes.
+  // Deliveries can arrive without a change of status or revision.
   const taskRecordVersion = computed(() => {
     const record = taskRecord();
     if (!record) return "";
-    const task = state()?.tasks.find(item => item.id === record.id);
-    return JSON.stringify([task?.revision, task?.turn, task?.status, task?.result, task?.review, task?.error]);
+    const view = state();
+    const task = view?.tasks.find(item => item.id === record.id);
+    if (!view || !task) return "";
+    return JSON.stringify([task.revision, task.turn, task.status, task.result, task.review, task.error,
+      taskDeliveryIds(view, record.id)]);
   });
   effect(() => {
     const record = taskRecord();
