@@ -6,7 +6,9 @@ pub mod windows;
 #[cfg(windows)]
 pub use windows::spawn as spawn_adapter;
 #[cfg(windows)]
-pub use windows::{ManagedChild, private_dir, spawn, terminate};
+pub use windows::{ManagedChild, private_dir, spawn, terminate, workspace_dir};
+#[cfg(unix)]
+pub use private_dir as workspace_dir;
 
 pub fn command(binary: impl AsRef<Path>) -> io::Result<Command> {
     let path = binary.as_ref();

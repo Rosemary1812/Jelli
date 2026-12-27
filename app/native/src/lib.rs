@@ -41,8 +41,8 @@ impl Jelli {
     /// Start the bundled coordinator when the native app is opened directly.
     pub async fn start() -> Result<(), String> {
         blocking(|| {
-            diagnostics::start();
-            diagnostics::record("launch", "desktop", 0);
+            #[cfg(not(windows))]
+            record_launch();
             let executable = std::env::current_exe().map_err(|e| e.to_string())?;
             let bin = executable.parent().ok_or("找不到客户端目录")?;
             let daemon = bin.join(format!("jelli-daemon{}", std::env::consts::EXE_SUFFIX));
@@ -74,7 +74,12 @@ impl Jelli {
             command.env("PATH", path);
             command.env("JELLI_EXTENSION", resources.join("extensions/coordinator.mjs"));
             ensure(command)
-        }).await.map_err(|e| e.to_string())?
+        }).await.map_err(|e| e.to_string())??;
+        // The Windows daemon validates a new workspace before any client
+        // creates diagnostic files or other private data in that directory.
+        #[cfg(windows)]
+        record_launch();
+        Ok(())
     }
     /// Record a whitelisted UI milestone without waiting for disk or the daemon.
     pub fn trace_interaction(stage: String, detail: String, ms: u32) {
@@ -506,6 +511,11 @@ fn stored_media(path: &str) -> Result<std::path::PathBuf, String> {
     }
     Ok(path)
 }
+fn record_launch() {
+    diagnostics::start();
+    diagnostics::record("launch", "desktop", 0);
+}
+
 fn ensure(mut command: std::process::Command) -> Result<(), String> {
     #[cfg(windows)]
     windows::configure_daemon(&mut command);

@@ -1303,7 +1303,7 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
     use std::time::Instant;
 
     let root = data_dir();
-    platform::private_dir(&root)?;
+    platform::workspace_dir(&root)?;
     // Multiple windows can launch together. Only this check and replacement are serialized.
     let startup = OpenOptions::new()
         .create(true)
@@ -1391,7 +1391,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     match std::env::args().nth(1).as_deref() {
         Some("codex-access") => return login::access(),
-        Some("use-codex-login") => return login::configure(&data_dir(), true),
+        Some("use-codex-login") => {
+            #[cfg(windows)]
+            platform::workspace_dir(&data_dir())?;
+            return login::configure(&data_dir(), true);
+        }
         _ => {}
     }
     if std::env::args().nth(1).as_deref() == Some("ensure") {
@@ -1411,7 +1415,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let root = data_dir();
-    platform::private_dir(&root)?;
+    platform::workspace_dir(&root)?;
     fs::create_dir_all(root.join("workspace"))?;
     let lock = OpenOptions::new()
         .write(true)

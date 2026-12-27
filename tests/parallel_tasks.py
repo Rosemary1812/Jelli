@@ -121,9 +121,10 @@ def peer(directory):
 class Run:
     def __init__(self, directory):
         self.home = directory
+        self.data = directory / "data"
         self.project = directory / "project"
         self.project.mkdir()
-        self.env = dict(os.environ, JELLI_HOME=str(directory))
+        self.env = dict(os.environ, JELLI_HOME=str(self.data))
         subprocess.run(["git", "init", "-q", str(self.project)], check=True)
         subprocess.run(["git", "-C", str(self.project), "-c", "user.name=Fixture", "-c",
                         "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "fixture"], check=True)
@@ -131,9 +132,9 @@ class Run:
         self.process = None
 
     def start(self):
-        (self.home / "endpoint.json").unlink(missing_ok=True)
+        (self.data / "endpoint.json").unlink(missing_ok=True)
         self.process = subprocess.Popen([DAEMON], env=self.env, stdout=self.log, stderr=self.log)
-        until(lambda: (self.home / "endpoint.json").exists(), "daemon startup", 10)
+        until(lambda: (self.data / "endpoint.json").exists(), "daemon startup", 10)
 
     def stop(self):
         if self.process and self.process.poll() is None:
