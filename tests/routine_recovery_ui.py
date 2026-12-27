@@ -20,7 +20,7 @@ def test():
                    weekdays=[1], time="08:35", timezone="Asia/Shanghai")
         env = {**os.environ, "JELLI_HOME": folder, "JELLI_DAEMON": str(DAEMON)}
         with ThreadPoolExecutor(max_workers=1) as pool:
-            ui = pool.submit(subprocess.run, [cli, "test", "app/RoutineRecovery.test.tsx", "--target", "macos"],
+            ui = pool.submit(subprocess.run, [ROOT / "scripts/nsh-isolated", cli, "test", "app/RoutineRecovery.test.tsx", "--target", "macos"],
                              cwd=ROOT, env=env, check=True, timeout=NATIVE_BUILD_AND_TEST_TIMEOUT)
             try:
                 until(lambda: ui.done() or not rpc("routine_list")[0]["enabled"],

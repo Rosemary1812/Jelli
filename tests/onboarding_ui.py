@@ -53,7 +53,7 @@ def run(case):
                     write_legacy_workspace(db, state)
                 proc = start()
             cli = os.environ.get('NSH_BIN', str(ROOT / 'toolchain/nsh/target/debug/nsh'))
-            subprocess.run([cli, 'test', 'app/AgentSetup.test.tsx', '--filter', case, *sys.argv[1:]],
+            subprocess.run([ROOT / "scripts/nsh-isolated", cli, 'test', 'app/AgentSetup.test.tsx', '--filter', case, *sys.argv[1:]],
                            cwd=ROOT, env=env, check=True)
             view = rpc('snapshot')
             if case in ('large inventory', 'empty detection'):

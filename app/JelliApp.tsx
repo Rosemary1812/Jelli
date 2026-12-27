@@ -2,7 +2,7 @@ import { createWelcome } from "./welcome";
 import { WelcomeHint, welcomeHintWidth } from "./WelcomeHint";
 import { createInteraction, type InteractionTarget } from "./interaction";
 import { ActionTip, bindings, Keycaps, keys } from "./Shortcuts";
-import { editEnd, insertSkill, matchingSkills, skillQuery, type AgentSkill } from "./slash-commands";
+import { editEnd, matchingSkills, skillQuery, type AgentSkill } from "./slash-commands";
 import { createSidePanels } from "./SidePanels";
 import { AgentConfirmation, AgentMenu, AgentActions, type AgentChange } from "./AgentMenu";
 import { manualUnread, sidebarAgents, restorePins, restoreReadState, rosterMarker, createReadTracker, type ReadState } from "./roster-read";
@@ -11,7 +11,7 @@ import { ApprovalQueue, type Decision } from "./ApprovalCard";
 import { permissionChoices } from "./permissions";
 import { t, localizeError } from "./i18n";
 import { Channel } from "./Channel";
-import { scheduleSearch } from "./search-refresh";
+import { fileStillMatches, scheduleSearch, searchLimit, searchPage } from "./search-refresh";
 import { createNavigation } from "./navigation";
 import { createWindowRefresh } from "./window-refresh";
 import { createThreadHistory, useThreadList } from "./thread-history";
@@ -25,8 +25,9 @@ import { createMessageArrivals } from "./message-arrivals";
 import { createMessageMotion } from "./MessageMotion";
 import { BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
-import { Storage, Canvas, Path2D, batch, cleanup, openUrl, createAnimatedValue, Easing, lifecycle, linkedSignal, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle, type JSX } from "nsh";
-import { Button, Dialog, Input, Popover, Scrollbar, Tooltip } from "nsh/base";
+import { Storage, Canvas, Path2D, batch, cleanup, openUrl, createAnimatedValue, Easing, lifecycle, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle, type JSX } from "nsh";
+import { pickedRanges, pickSkill, restoredDoc, skillEditor, skillText, textOffset, type Picked } from "./skill-editor";
+import { Button, Dialog, Input, Popover, RichEditor, RichEditorPlugin, type RichEditorSession, Scrollbar, Tooltip } from "nsh/base";
 import { Application, currentWindow, Tray } from "nsh/desktop";
 import type { JelliModule } from "jelli/native";
 import { parseFiles } from "./media-data";
@@ -54,6 +55,10 @@ import { mergePage, recoverRemovedAgent, withContext, type DesktopState as State
 type Agent = State["agents"][number];
 type Message = State["messages"][number];
 type Settings = State["settings"];
+function creationLink(message: Message, agents: Agent[]) {
+  if (!message.agentCreated || message.role !== "agent" || message.text || message.relatedTaskId || message.status !== "sent") return undefined;
+  return agents.find(agent => agent.id === message.relatedAgentId);
+}
 type Panel = "closed" | "profile";
 const defaultSettings: Settings = { thinkingEffort: "", codexModel: "", acpName: "", acpCommand: "", acpArgs: [], acpModel: "", name: "", duty: "", kernel: "", workspace: "", piPath: "pi", codexPath: "codex", provider: "", model: "" };
 const permissionLabel = (mode: string | undefined) => permissionChoices().find(choice => choice.mode === mode)?.label ?? t("待确认", "Pending");
@@ -154,17 +159,17 @@ const canStopTask = (status: string) => ["queued", "starting", "running", "appro
 // Keep existing plain-text drafts readable. Imported files stay out of the
 // editable input, even when a caption is typed after pasting an image.
 const draftPrefix = "\u0000attachments:";
-function unpackDraft(raw: string) {
+function unpackDraft(raw: string): { text: string; files: string; picks?: Picked[] } {
   if (raw.startsWith(draftPrefix)) {
     try {
-      const { text, files } = JSON.parse(raw.slice(draftPrefix.length));
-      if (typeof text === "string" && typeof files === "string") return { text, files };
+      const { text, files, picks } = JSON.parse(raw.slice(draftPrefix.length));
+      if (typeof text === "string" && typeof files === "string") return { text, files, picks: Array.isArray(picks) ? picks : undefined };
     } catch {}
   }
   return { text: raw, files: "" };
 }
-function packDraft(text: string, files: string) {
-  return files ? draftPrefix + JSON.stringify({ text, files }) : text;
+function packDraft(text: string, files: string, picks?: Picked[]) {
+  return files || picks?.length ? draftPrefix + JSON.stringify({ text, files, picks: picks?.length ? picks : undefined }) : text;
 }
 
 function EngineSummary(p: { value: Settings; open: () => void }) {
@@ -235,7 +240,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   // agent still shows its progress in a visible, inactive window.
   const pauseIdleAvatar = computed(() => lifecycle() !== "active");
   const avatarActivity = computed(() => avatarState(state(), sending(), Boolean(connectionError())));
-  let list: ListRef | undefined, replyList: ScrollRef | ListRef | undefined, mainInput: InputRef | undefined, replyInput: InputRef | undefined;
+  let list: ListRef | undefined, replyList: ScrollRef | ListRef | undefined, mainInput: Pick<InputRef, "focus" | "blur"> | undefined, replyInput: Pick<InputRef, "focus" | "blur"> | undefined;
   const arrivals = createMessageArrivals();
   const startupError = signal("");
   let mounted = true, started = false, starting = false;
@@ -510,10 +515,12 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       else closePanel();
     }, { when: "always" });
   });
+  // RichEditor binds Cmd/Ctrl characters while focused; workspace search is
+  // an app command, not an editor command.
   cleanup(keymap.bind(bindings.search, () => {
     if (workspaceBlocked() || state()?.setup === "new") return;
     if (searchOpen()) closeSearch(); else openSearch();
-  }, { when: "always" }));
+  }, { when: "always", overFocused: true }));
   cleanup(keymap.bind(bindings.create, () => {
     if (!workspaceBlocked() && !searchOpen() && !reply() && !exchange()) startCreating();
   }, { when: "always" }));
@@ -542,7 +549,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   });
   const timeline = computed(() => exchangeTimeline(localMessages(), localWindow(), m => timestamp(m.at) ?? 0));
   const visibleMessage = (m: Message) =>
-    m.text || m.content?.length || (m.role === "user" && ["paused", "unconfirmed", "failed", "interrupted"].includes(m.status)) || cards().has(m.id);
+    m.text || m.content?.length || (m.role === "user" && ["paused", "unconfirmed", "failed", "interrupted"].includes(m.status)) || cards().has(m.id) || Boolean(creationLink(m, state()?.agents ?? []));
   const exchangeMessages = computed(() => {
     const older = state()?.history?.context.filter(m => peerOf(m, agentId())) ?? [];
     const rows = timeline().all.filter(visibleMessage);
@@ -553,7 +560,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   const messages = () => grouped().rows;
   const threadMessages = computed(() => {
     const prior = state()?.history?.context ?? [];
-    return prior.length ? [...prior.filter(m => m.text || m.content?.length || cards().has(m.id)), ...messages()] : messages();
+    return prior.length ? [...prior.filter(visibleMessage), ...messages()] : messages();
   });
   const byId = computed(() => new Map(threadMessages().filter(m => !peerOf(m, agentId())).map(m => [m.id, m])));
   // Consecutive replies to one message share the same inline excerpt.
@@ -585,8 +592,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     const root = reply();
     if (!root) return [];
     const page = earlier.page();
-    const prior = page?.messages.filter(m => m.text || m.content?.length || cards().has(m.id) ||
-      (m.role === "user" && ["paused", "unconfirmed", "failed", "interrupted"].includes(m.status))) ?? [];
+    const prior = page?.messages.filter(visibleMessage) ?? [];
     const replies = repliesByRoot().get(root.id) ?? [];
     const first = byId().get(root.id) ?? root;
     const more = page ? page.start > 0 : earlier.current()?.lazy;
@@ -687,27 +693,19 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     });
     ui.applied("agent");
   }
-  let searchButton: ViewRef | undefined;
-  const searchAnchor = signal<{ x: number; y: number } | null>(null);
-  async function openSearch(fromSidebar = false) {
-    const owner = ++navigation, ticket = ++searchNavigation;
-    const button = fromSidebar ? await searchButton?.measure() : null;
-    if (owner !== navigation || ticket !== searchNavigation || workspaceBlocked()) return ui.record("blocked", "search");
-    searchAnchor.set(button ? {
-      x: button.pagePosition.x + button.bounds.size.width / 2,
-      y: button.pagePosition.y + button.bounds.size.height + 8,
-    } : null);
+  function openSearch() {
+    ++navigation;
+    ++searchNavigation;
+    if (workspaceBlocked()) return ui.record("blocked", "search");
     prepareSearch(searchQuery());
     searchOpen.set(true);
     ui.applied("search");
   }
   const searchFrame = computed(() => {
-    const { width, height } = viewport(), anchor = searchAnchor();
+    const { width, height } = viewport();
     const w = Math.min(560, width - 24);
-    // Align the magnifier with the toolbar button. Keyboard search stays centered.
-    const x = anchor ? anchor.x - 30 : (width - w) / 2;
-    return { left: Math.max(12, Math.min(x, width - w - 12)), width: w,
-      top: Math.max(16, Math.min(anchor?.y ?? height * 0.12, height - 160)) };
+    return { left: (width - w) / 2, width: w,
+      top: Math.max(16, Math.min(height * 0.12, height - 160)) };
   });
   function closeSearch() { searchNavigation++; searchOpen.set(false); }
   function rosterState(a: Agent): AvatarState {
@@ -723,25 +721,22 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   const searchGroups = () => [
     ["agent", "Agent"], ["message", t("历史消息", "Messages")], ["task", t("事项", "Tasks")], ["file", t("文件", "Files")],
   ] as const;
-  const hits = signal<Hit[]>([]), searchError = signal(""), loadingSearch = signal(false);
+  const searchResults = signal<{ hits: Hit[]; capped: boolean }>({ hits: [], capped: false }), searchError = signal(""), loadingSearch = signal(false);
   // Opening or clearing search uses the roster without a desktop round trip.
-  const results = computed<Hit[]>(() => searchQuery().trim() ? hits() :
+  const results = computed<Hit[]>(() => searchQuery().trim() ? searchResults().hits :
     roster().map(a => ({ kind: "agent", agentId: a.id, id: a.id, title: a.name, context: a.name })));
   const selectedHit = signal(""), highlightedMessage = signal("");
   const hitKey = (h: Hit) => JSON.stringify([h.kind, h.agentId, h.id]);
   const searchRowHeight = 46, searchHeadingHeight = 30;
-  const searchListHeight = computed(() => {
-    const hits = results();
-    const headings = new Set(hits.map(hit => hit.kind)).size;
-    return Math.min(Math.max(0, viewport().height - searchFrame().top - 78), viewport().height * 0.62, hits.length * searchRowHeight + headings * searchHeadingHeight);
-  });
+  const searchListHeight = computed(() =>
+    Math.max(0, Math.min(350, viewport().height - searchFrame().top - 78, viewport().height * 0.62)));
   const hitIndex = () => Math.max(0, results().findIndex(h => hitKey(h) === selectedHit()));
   const searchRevision = computed(() => state()?.sequence);
   let searchList: ListRef | undefined, searchNavigation = 0;
   let lastQuery: string | undefined;
   function prepareSearch(query: string) {
     if (searchOpen() && query === searchQuery()) return;
-    if (lastQuery !== query) { hits.set([]); selectedHit.set(""); searchNavigation++; }
+    if (lastQuery !== query) { searchResults.set({ hits: [], capped: false }); selectedHit.set(""); searchNavigation++; }
     lastQuery = query;
     loadingSearch.set(Boolean(query.trim())); searchError.set("");
     searchQuery.set(query);
@@ -752,12 +747,12 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     const query = searchQuery();
     if (!query.trim()) return;
     const search = scheduleSearch(
-      () => Jelli.workspaceSearch(query),
+      () => Jelli.workspaceSearch(query, searchLimit + 1),
       found => {
-        hits.set(searchGroups().flatMap(([kind]) => found.filter(h => h.kind === kind)));
+        searchResults.set(searchPage(found, searchGroups()));
         searchError.set(""); loadingSearch.set(false);
       },
-      error => { hits.set([]); searchError.set(String(error)); loadingSearch.set(false); },
+      error => { searchResults.set({ hits: [], capped: false }); searchError.set(String(error)); loadingSearch.set(false); },
     );
     refreshSearch = search.refresh;
     return () => { search.stop(); refreshSearch = undefined; };
@@ -820,9 +815,9 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     const current = () => mounted && ticket === searchNavigation && searchOpen() && query === searchQuery() && owner === agentId() && !sending();
     try {
       if (hit.kind === "file") {
-        const latest = await Jelli.workspaceSearch(query);
+        const present = await fileStillMatches(hit, limit => Jelli.workspaceSearch(query, limit));
         if (!current()) return;
-        if (!latest.some(h => hitKey(h) === hitKey(hit))) throw new Error(t("这份文件已移除", "This file was removed"));
+        if (!present) throw new Error(t("这份文件已移除", "This file was removed"));
         await Jelli.previewMedia(hit.id);
         return;
       }
@@ -861,7 +856,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     const round = () => !compact() && (p.kind === "search" || p.kind === "add");
     const footer = p.kind === "settings" || p.kind === "github";
     const size = p.kind === "settings" ? 19 : p.kind === "github" ? 17 : 22;
-    return <Button testID={p.id} ref={ref => { if (p.kind === "search") searchButton = ref; }} accessibilityLabel={p.label} onPress={() => ui.press(p.kind, p.onPress)}
+    return <Button testID={p.id} accessibilityLabel={p.label} onPress={() => ui.press(p.kind, p.onPress)}
       tooltip={<ActionTip label={p.label} placement={compact() ? "right" : footer ? "top" : "bottom"}
         shortcut={p.kind === "add" ? keys.create : p.kind === "search" ? keys.search : undefined} />}
       hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }} style={{ width: compact() ? 38 : 36, height: compact() && !footer ? 38 : 36, borderRadius: compact() ? 10 : 18, alignItems: "center", justifyContent: "center",
@@ -1051,8 +1046,8 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     threadOffset.set(0);
     panel.set("closed"); replyDraft.set(Jelli.draft(root.id)); reply.set(root);
   }
-  function edit(text: string, inReply = false, files = unpackDraft(inReply ? replyDraft() : draft()).files) {
-    const value = packDraft(text, files);
+  function edit(text: string, inReply = false, files = unpackDraft(inReply ? replyDraft() : draft()).files, picks?: Picked[]) {
+    const value = packDraft(text, files, picks);
     const key = inReply ? reply()?.id : agentId();
     if (!key) return;
     if (inReply) replyDraft.set(value); else draft.set(value);
@@ -1107,7 +1102,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       const current = unpackDraft(Jelli.draft(key));
       const all = [current.files, files].filter(Boolean).join("\n");
       if (all.split("\n").length > 10) throw new Error("一条消息最多添加 10 个文件");
-      const value = packDraft(current.text, all);
+      const value = packDraft(current.text, all, current.picks);
       drafts.save(key, value);
       if (!inReply && key === agentId()) draft.set(value); else if (reply()?.id === key) replyDraft.set(value);
     } catch (e) {
@@ -1306,6 +1301,8 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     const count = () => repliesByRoot().get(p.message().id)?.length ?? 0;
     const source = () => p.thread ? undefined : excerpts().get(p.message().id);
     const card = () => cards().get(p.message().id);
+    const stackedCreation = () => chatColumn().width < 250;
+    const createdAgent = () => creationLink(p.message(), state()?.agents ?? []);
     const cardStatus = () => taskStatus(card()?.approvals.length ? "approval" : card()?.task.status ?? "");
     const previewingFile = signal(false), previewError = signal("");
     async function previewFile(path: string) {
@@ -1362,9 +1359,27 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       <If when={!p.message().text && !user() && !p.thread && p.message().content?.length}>
         <Action target="reply" id={`reply-${p.message().id}`} label={t("引用回复", "Reply in thread")} icon="↩" onPress={() => { void quote(p.message(), anchor); }} />
       </If>
-      <If when={card()} else={<View style={row}>
+      <If when={card()} else={<If when={createdAgent()} else={<View style={row}>
         <If when={p.message().relatedAgentId}><Action target="agent" label={agentName(p.message().relatedAgentId) ?? t("打开 Agent", "Open agent")} onPress={() => openAgent(p.message().relatedAgentId)} /></If>
-      </View>}>{current =>
+      </View>}>{created => <Button testID={`created-agent-${p.message().id}`} accessibilityLabel={t(`打开${created().name}的对话`, `Open ${created().name}'s conversation`)}
+        onPress={() => ui.press("agent", () => openAgent(created().id))}
+        style={{ flexDirection: stackedCreation() ? "column" : "row", alignItems: "center", alignSelf: "flex-start",
+          width: 320, maxWidth: "100%", borderRadius: 18, borderWidth: 1, borderColor: c.line, backgroundColor: c.card,
+          gap: stackedCreation() ? 8 : 13, paddingHorizontal: stackedCreation() ? 10 : 16, paddingVertical: 14 }}
+        hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderColor: c.accent, borderWidth: 2 }}>
+        <View style={{ width: 58, height: 58, borderRadius: 29, alignItems: "center", justifyContent: "center",
+          backgroundColor: agentTint(created().id).slice(0, 7) + (dark() ? "38" : "24") }}>
+          <Avatar id={`created-avatar-${p.message().id}`} name={created().name} photo={agentPhoto(created().id)}
+            mascot={agentMascot(created().id)} tint={agentTint(created().id)} size={43} state="idle" static />
+        </View>
+        <View style={{ flex: stackedCreation() ? undefined : 1, maxWidth: "100%", minWidth: 0, gap: 5,
+          alignItems: stackedCreation() ? "center" : "flex-start" }}>
+          <Text style={{ maxWidth: "100%", textAlign: stackedCreation() ? "center" : "left", color: c.text,
+            fontSize: appSettings.fontSize(), fontWeight: "600", numberOfLines: stackedCreation() ? 2 : 1 }}>{created().name}</Text>
+          <Text style={{ fontSize: 13, color: c.muted }}>{t("打开对话", "Open chat")}</Text>
+        </View>
+        <If when={!stackedCreation()}><Text style={{ color: c.text, fontSize: 19 }}>↗</Text></If>
+      </Button>}</If>}>{current =>
         <View style={{ alignSelf: "flex-start", alignItems: "flex-start", maxWidth: "100%", marginTop: p.message().text ? 12 : 0, gap: 6 }}>
           <View testID={`task-card-${current().task.id}`}
             style={{ ...row, maxWidth: "100%", gap: 7, paddingHorizontal: 14, minHeight: 40, paddingVertical: 8,
@@ -1430,11 +1445,14 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   }
   function RunningTasks() {
     const count = computed(() => runningTasks().length);
-    const multiple = computed(() => count() > 1);
-    const position = linkedSignal(() => { count(); return 0; });
+    const position = signal(0);
     effect(() => {
-      if (!multiple() || hidden()) return;
-      const timer = setInterval(() => position.set((position() + 1) % count()), 4000);
+      // Give the first task a full interval after changing assistants or task counts.
+      agentId();
+      const total = count();
+      position.set(0);
+      if (total < 2 || hidden()) return;
+      const timer = setInterval(() => position.set((position() + 1) % total), 4000);
       cleanup(() => clearInterval(timer));
     });
     return <View testID="running-tasks" style={{ ...row, paddingHorizontal: 12, paddingBottom: 4 }}>
@@ -1446,7 +1464,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
           <Text style={{ fontSize: 12, color: c.muted, flexShrink: 0 }}>{task().status === "running" ? "…" : taskStatus(task().status)}</Text>
         </View>
       }</Each>
-      <If when={multiple()}>
+      <If when={count() > 1}>
         <Text style={{ fontSize: 12, color: c.muted, flexShrink: 0, paddingHorizontal: 8 }}>{`${position() + 1} / ${count()}`}</Text>
       </If>
     </View>;
@@ -1490,31 +1508,39 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     let skillScroll: ScrollRef | undefined;
     const skillCube = new Path2D("M7 1.3 12.2 4.1v5.8L7 12.7 1.8 9.9V4.1Z M1.8 4.1 7 7l5.2-2.9 M7 7v5.7");
     const selection = () => options()[cursor()] ?? options()[0];
+    const pickerKeys = new RichEditorPlugin("skillPicker").captureKeys(["ArrowUp", "ArrowDown", "Escape"], key => {
+      if (key === "Escape") { slashOwner.set(""); return; }
+      const count = options().length;
+      if (!count) return;
+      const index = (options().indexOf(selection()) + (key === "ArrowDown" ? 1 : -1) + count) % count;
+      cursor.set(index); skillScroll?.scrollTo({ y: Math.max(0, index - 2) * 32, animated: false });
+    });
+    effect(() => { pickerKeys.capturing = !composing() && (options().length > 0 || (Boolean(reply()) === Boolean(p.inReply) && skillsLoading())); });
+    const rich = signal<RichEditorSession | null>(null);
+    let richOwner = "", generation = 0;
+    const owner = () => p.inReply ? reply()?.id ?? "" : agentId();
+    effect(() => {
+      const editor = rich();
+      const saved = current(), key = owner();
+      if (editor && richOwner === key && skillText(editor.doc) === saved.text) return;
+      const doc = saved.picks?.length && restoredDoc(saved.text, saved.picks);
+      richOwner = key;
+      generation++;
+      rich.set(skillEditor(doc || saved.text, submit, c, pickerKeys));
+    });
     function choose(skill: AgentSkill) {
       if (!options().includes(skill)) return;
       slashOwner.set("");
-      const text = current().text, end = slashEnd();
-      const next = insertSkill(text, skill, end), input = p.inReply ? replyInput : mainInput;
-      edit(next, p.inReply);
-      input?.focus();
-      input?.setSelection(next.length - (text.length - end));
+      const editor = rich();
+      if (!editor || !pickSkill(editor, slashEnd(), skill)) return;
+      edit(skillText(editor.doc), p.inReply, current().files, pickedRanges(editor.doc));
+      editor.focus();
     }
     function submit() {
       if (composing() || skillsLoading()) return;
       const skill = selection();
       if (skill) choose(skill); else void send(p.inReply);
     }
-    effect(() => {
-      const count = options().length;
-      if (!count && !(Boolean(reply()) === Boolean(p.inReply) && skillsLoading())) return;
-      const move = (step: number) => {
-        if (!count) return;
-        const index = (options().indexOf(selection()) + step + count) % count;
-        cursor.set(index);
-        skillScroll?.scrollTo({ y: Math.max(0, index - 2) * 32, animated: false });
-      };
-      return keymap.bind({ up: () => move(-1), down: () => move(1), escape: () => slashOwner.set("") }, { when: "always", forFocus: true });
-    });
     const stopping = () => state()?.mainStatus === "stopping";
     return <View ref={ref => { composer = ref; }}
       onLayout={e => { if (!p.inReply) welcome.footer.set(e.bounds.size.height); }}
@@ -1555,32 +1581,27 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
           };
         }} onRemove={path => {
           const { text, files } = current();
-          edit(text, p.inReply, files.split("\n").filter(line => line !== "- `" + path + "`").join("\n"));
+          edit(text, p.inReply, files.split("\n").filter(line => line !== "- `" + path + "`").join("\n"), current().picks);
         }} />
         <View style={{ ...row, gap: 4, alignItems: "flex-end" }}>
           <Action target="attach" label={t("添加文件", "Attach files")} icon="＋" onPress={() => { void attach(Boolean(p.inReply), () => Jelli.attachFiles()); }} />
-          <Input ref={ref => { if (p.inReply) replyInput = ref; else mainInput = ref; }} autoFocus accessibilityLabel={p.inReply ? t("引用回复内容", "Thread reply") : t(`给${state()?.settings.name ?? ""}发消息`, `Message ${state()?.settings.name ?? ""}`)}
-            testID={p.inReply ? "reply-input" : "composer"} value={current().text} onChange={e => {
-              const end = editEnd(current().text, e.value);
-              edit(e.value, p.inReply); cursor.set(0); slashEnd.set(end);
-              slashOwner.set(skillQuery(e.value, end) !== undefined ? commandOwner(p.inReply) ?? "" : "");
-            }} onSelectionChange={e => {
-              if (slashOwner() === commandOwner(p.inReply) && (e.start !== slashEnd() || e.end !== e.start)) slashOwner.set("");
-            }} placeholder={p.inReply ? t("回复这条消息…", "Reply to this message…") : t("发消息…", "Message…")}
-            pasteBehavior="report" onPaste={({ text, files, uris }) => {
-              if (!files.length && !uris.length) {
-                if (text) (p.inReply ? replyInput : mainInput)?.insertText(text);
-                return;
-              }
-              void attach(Boolean(p.inReply), async () => {
-                if (files.length + uris.length > 10) throw new Error(t("一次最多添加 10 个文件", "Attach up to 10 files at a time"));
-                if (files.some(file => file.size > 20 * 1024 * 1024)) throw new Error(t("请粘贴不超过 20 MB 的图片", "Paste images up to 20 MB each"));
-                const images = await Promise.all(files.map(async file => new Uint8Array(await file.arrayBuffer())));
-                return Jelli.attachPastedFiles(uris, images);
-              });
-            }}
-            onCompositionChange={e => composing.set(e.composing)} multiline submitBehavior="submit" onSubmit={submit} onContentSizeChange={e => resize(e.size.height)}
-            style={{ flex: 1, height: Math.max(height(), appSettings.fontSize() + 6) + 10, paddingHorizontal: 4, paddingVertical: 5, fontSize: appSettings.fontSize(), lineHeight: appSettings.fontSize() + 6, color: c.text, placeholderColor: c.muted }} />
+          <Each of={rich() ? [rich()!] : []} key={() => generation}>{session => <RichEditor editor={session()} ref={ref => { if (p.inReply) replyInput = ref; else mainInput = ref; }} autoFocus testID={p.inReply ? "reply-input" : "composer"}
+              accessibilityLabel={p.inReply ? t("引用回复内容", "Thread reply") : t(`给${state()?.settings.name ?? ""}发消息`, `Message ${state()?.settings.name ?? ""}`)}
+              placeholder={p.inReply ? t("回复这条消息…", "Reply to this message…") : t("发消息…", "Message…")}
+              onSelectionChange={({ selection: caret }) => { const editor = session();
+                if (!caret.empty) editor.dispatch({ steps: [], meta: { "closeHistory$": true } });
+                if (slashOwner() && slashOwner() === commandOwner(p.inReply) && (!caret.empty || textOffset(editor.doc, caret.head) !== slashEnd())) slashOwner.set(""); }}
+              onChange={() => { const editor = session(); if (editor !== rich() || richOwner !== owner()) return;
+                const next = skillText(editor.doc), end = editEnd(current().text, next);
+                edit(next, p.inReply, current().files, pickedRanges(editor.doc)); cursor.set(0); slashEnd.set(end);
+                slashOwner.set(skillQuery(next, end) !== undefined ? commandOwner(p.inReply) ?? "" : ""); }}
+              onCompositionChange={e => composing.set(e.composing)} onContentSizeChange={e => resize(e.contentSize.height)}
+              pasteMaxSize={20 * 1024 * 1024} onPasteFiles={({ paste }) => { void attach(Boolean(p.inReply), async () => {
+                if (paste.tooLarge.length) throw new Error(t("请粘贴不超过 20 MB 的图片", "Paste images up to 20 MB each"));
+                if (paste.files.length + paste.uris.length > 10) throw new Error(t("一次最多添加 10 个文件", "Attach up to 10 files at a time"));
+                return Jelli.attachPastedFiles(paste.uris, paste.files.map(file => file.data)); }); }}
+              styles={{ content: { paddingHorizontal: 4, paddingVertical: 5 }, nodes: { paragraph: { fontSize: appSettings.fontSize(), lineHeight: appSettings.fontSize() + 6, color: c.text } } }}
+              style={{ flex: 1, height: Math.max(height(), appSettings.fontSize() + 6) + 10 }} />}</Each>
           <If when={state()?.setup === "ready"}>
             <Popover open={open()} onOpenChange={e => { if (e.open) slashOwner.set(""); menuFor.set(e.open ? agentId() : ""); }}
               placement="top" align="end" offset={8} margin={8}
@@ -1732,7 +1753,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     <If when={layout().left > 0}><View testID="agent-roster" style={{ width: layout().left, paddingTop: compact() ? titleBarHeight : 0, paddingHorizontal: compact() ? 9 : 10, paddingBottom: 14, borderRightWidth: 1, borderColor: c.line, backgroundColor: rosterBackground() }}>
       <View style={{ height: compact() ? undefined : titleBarHeight, flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "flex-end", gap: compact() ? 5 : 10, marginBottom: 18 }}>
         <SidebarIcon kind="collapse" label={compact() ? t("展开侧栏", "Expand sidebar") : t("收起侧栏", "Collapse sidebar")} onPress={toggleRosterSize} />
-        <SidebarIcon kind="search" label={t("搜索工作区", "Search workspace")} onPress={() => { void openSearch(true); }} />
+        <SidebarIcon kind="search" label={t("搜索工作区", "Search workspace")} onPress={() => { openSearch(); }} />
         <If when={state()?.setup === "ready"}><SidebarIcon kind="add" label={t("新建 Agent", "New agent")} onPress={startCreating} /></If>
       </View>
       <View style={{ flex: 1 }}>
@@ -1892,14 +1913,15 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
           onChange={e => prepareSearch(e.value)} onCompositionChange={e => composing.set(e.composing)}
           placeholder={viewport().width < 575 ? t("搜索工作区…", "Search workspace…") : t("搜索 Agent、消息、事项或文件名…", "Search agents, messages, tasks or filenames…")} onSubmit={() => { void openHit(results()[hitIndex()]); }}
           style={{ flex: 1, height: 42, fontSize: 17, color: c.text }} />
-        <If when={results().length && !composing()}><View style={{ ...row, gap: 3 }}>
+        <If when={viewport().width >= 700}><View style={{ ...row, gap: 3 }}>
           <Keycaps keys={keys.up} /><Keycaps keys={keys.down} />
           <Text style={{ color: c.muted, fontSize: 12, marginRight: 5 }}>{t("选择", "Select")}</Text>
           <Keycaps keys={keys.send} /><Text style={{ color: c.muted, fontSize: 12 }}>{t("打开", "Open")}</Text>
         </View></If>
       </View>
+      <View style={{ height: searchListHeight() }}>
       <If when={results().length}><List ref={restoreSearchList} each={results()} keyExtractor={hitKey} estimatedItemSize={searchRowHeight}
-        style={{ height: searchListHeight() }}>{(item, index) => <View>
+        style={{ height: Math.max(0, searchListHeight() - 24) }}>{(item, index) => <View>
         <If when={!index() || results()[index() - 1]?.kind !== item().kind}>
           <Text style={{ color: c.muted, fontSize: 12, height: searchHeadingHeight, paddingHorizontal: 10, paddingVertical: 7 }}>{searchGroups().find(([kind]) => kind === item().kind)?.[1]}</Text>
         </If>
@@ -1911,6 +1933,10 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
           <Text style={{ maxWidth: "30%", fontSize: 12, color: c.muted, numberOfLines: 1 }}>{item().kind === "agent" ? (hitIndex() === index() ? "↵" : "") : agentName(item().agentId)}</Text>
         </Button></View>}</List></If>
       <If when={searchError() || (!loadingSearch() && !results().length)}><Text style={{ padding: 24, textAlign: "center", fontSize: 14, color: c.muted }}>{localizeError(searchError()) || t("没有找到匹配的结果", "No results found")}</Text></If>
+      <View style={{ height: 24, alignItems: "center", justifyContent: "center" }}><If when={searchResults().capped}>
+        <Text style={{ fontSize: 11, color: c.muted }}>{t("每类最多显示 100 项，请细化关键词", "Up to 100 per type; refine your search")}</Text>
+      </If></View>
+      </View>
     </Dialog></If>
     </>}>
       <AgentSetup client={Jelli} width={viewport().width} height={viewport().height} agentId={agentId()} initial={state()?.settings ?? defaultSettings} migration={state()?.setup === "migration"} photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} refresh={refresh} history={() => migrating.set(false)} />

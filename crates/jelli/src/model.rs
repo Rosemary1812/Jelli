@@ -701,7 +701,15 @@ impl Workspace {
         let member = Member::new(settings);
         let summary = member.summary();
         self.insert_agent_with_permission(member, self.creation_permission(args)?)?;
-        self.member_mut(caller)?.link(String::new(), &summary.id, "");
+        self.member_mut(caller)?.messages.push(Message {
+            id: id(),
+            role: "agent".into(),
+            status: "sent".into(),
+            at: now(),
+            related_agent_id: summary.id.clone(),
+            agent_created: true,
+            ..Default::default()
+        });
         Ok(json!(summary))
     }
     pub fn insert_agent(&mut self, member: Member) -> Result<(), String> {

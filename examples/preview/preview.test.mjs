@@ -20,7 +20,7 @@ async function open(t, prepare) {
   execFileSync(process.execPath, ["build.mjs", dir, ...(prepare ? [dir] : [])]);
   const manifest = join(dir, "manifest.json");
   const { frames } = JSON.parse(readFileSync(manifest, "utf8"));
-  assert.equal(frames.length, 15);
+  assert.equal(frames.length, 16);
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const errors = [];
@@ -70,6 +70,7 @@ test("workspace, settings and onboarding", async (t) => {
     task,
     approval,
     files,
+    created,
   ] = scenes;
   const id = (frame, key) => frame.locator(`[data-id="${key}"]`);
   const press = async (locator) => locator.evaluate((el) => el.click());
@@ -203,7 +204,7 @@ test("workspace, settings and onboarding", async (t) => {
   await id(retry, "composer").fill("草稿");
   await press(id(retry, "retry-unsent"));
   await id(retry, "retry-unsent").waitFor({ state: "detached" });
-  assert.equal(await id(retry, "composer").inputValue(), "草稿");
+  assert.equal(await id(retry, "composer").textContent(), "草稿");
   await scene(12);
   const card = id(task, "task-card-demo-task");
   await card.getByText("汇总沿岸水温记录").waitFor();
@@ -223,6 +224,36 @@ test("workspace, settings and onboarding", async (t) => {
   await approval.getByText("已批准本次读取。").waitFor();
   await scene(14);
   await files.getByText("水温汇总.pdf").first().waitFor();
+  await scene(15);
+  const cards = created.locator('[data-id^="created-agent-"]');
+  const study = cards.nth(0), writing = cards.nth(1);
+  assert.equal(await cards.count(), 2);
+  await study.getByText("复习助手").waitFor();
+  await writing.getByText("写作助手").waitFor();
+  await created.locator('[data-id^="created-avatar-"]').first().waitFor();
+  await created.getByLabel("给章鱼发消息").waitFor();
+  if (!p) {
+    const original = created.viewportSize();
+    await created.setViewportSize({ width: 390, height: 720 });
+    await press(created.getByLabel("切换 Agent"));
+    const action = study.getByText("打开对话", { exact: true });
+    // ResizeObserver reports the narrower chat column after the roster opens.
+    await created.waitForFunction(card => getComputedStyle(card).flexDirection === "column",
+      await study.elementHandle());
+    const lines = await action.evaluate(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getClientRects().length;
+    });
+    assert.equal(lines, 1, "chat action should stay on one line beside an open roster");
+    await created.setViewportSize(original);
+  }
+  await press(study);
+  await created.getByLabel("给复习助手发消息").waitFor();
+  await press(id(created, "agent-章鱼"));
+  await writing.waitFor();
+  await press(writing);
+  await created.getByLabel("给写作助手发消息").waitFor();
   await scene(2);
   await press(id(settings, "settings-tab-experiments"));
   await press(id(settings, "debug-switch"));
@@ -231,7 +262,7 @@ test("workspace, settings and onboarding", async (t) => {
   await press(settings.getByText("× 关闭 水母 · 开发者工具"));
   if (!p) return;
   await p.click("#compare");
-  assert.equal(await p.locator("article:visible").count(), 15);
+  assert.equal(await p.locator("article:visible").count(), 16);
   await p.click("#reset");
   assert.equal(await p.locator("#notes button").count(), 1);
   await p.setViewportSize({ width: 375, height: 780 });
@@ -402,7 +433,52 @@ test("stopped message becomes a stable continue control on hover", async (t) => 
   await retry.waitForFunction(({ idle }) => document.querySelector('[data-id="status-stopped"] canvas').toDataURL() === idle, { idle });
   await stopped.click();
   await retry.getByText("继续执行，请先核对当前实际进度，避免重复已完成的操作。", { exact: true }).waitFor();
-  assert.equal(await id("composer").inputValue(), "草稿");
+  assert.equal(await id("composer").textContent(), "草稿");
   assert.equal(await stopped.getAttribute("aria-label"), "执行已停止，已继续");
   assert.equal(await id("retry-unsent").count(), 1);
+});
+
+test("rich composer distinguishes picked skill atoms from literal references", async (t) => {
+  const { scenes: [chat] } = await open(t);
+  const editor = chat.locator('[data-id="composer"]');
+  const atom = editor.locator('[data-node-type="skill"]');
+  await editor.fill("$tides");
+  assert.equal(await atom.count(), 0);
+  await editor.press("ControlOrMeta+a");
+  await editor.evaluate(el => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "$tides\nliteral");
+    data.setData("text/html", "<p><strong>$tides</strong></p><p>literal</p>");
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  assert.deepEqual(await editor.locator("p").allTextContents(), ["$tides", "literal"]);
+  assert.equal(await atom.count(), 0);
+  assert.equal(await editor.locator("strong").count(), 0);
+  await editor.fill("/ti");
+  await chat.locator('[data-id="slash-tides"]').waitFor();
+  await editor.press("Enter");
+  await atom.waitFor();
+  assert.equal(await atom.textContent(), "tides");
+  await editor.press("ControlOrMeta+z");
+  await atom.waitFor({ state: "detached" });
+  assert.equal(await editor.textContent(), "/ti");
+  await editor.press("ControlOrMeta+Shift+z");
+  await atom.waitFor();
+  await editor.press("ControlOrMeta+a");
+  assert.equal(await editor.evaluate(el => {
+    const data = new DataTransfer();
+    el.dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }));
+    return data.getData("text/plain");
+  }), "$tides ");
+  await editor.press("End");
+  await editor.press("Space");
+  await editor.press("a");
+  await chat.locator('[data-id="agent-鳐鱼"]').click();
+  await chat.getByLabel("给鳐鱼发消息").waitFor();
+  await chat.locator('[data-id="agent-章鱼"]').click();
+  await chat.getByLabel("给章鱼发消息").waitFor();
+  await atom.waitFor();
+  await editor.press("Enter");
+  await chat.locator('[data-id="messages"]').getByText(/^\$tides +a$/).waitFor();
+  await atom.waitFor({ state: "detached" });
 });

@@ -19,6 +19,20 @@ test("paging separates the local window from remote exchanges and older context"
   expect(mergePage(older, start).messages.map(m => m.id)).toEqual(["b", "remote"]);
 });
 
+test("append upgrades a file summary to its full quoted message and adds new roots", async () => {
+  const snapshot = await createSimulation("会话").snapshot("");
+  const row = (id: string) => ({ ...snapshot.messages[0]!, id });
+  const page = { start: 100, end: 200, epoch: 7, mode: "replace", localCount: 1, reuseExchanges: false, reuseContext: false,
+    context: [{ ...row("file"), text: "" }, row("other")], snapshot: { ...snapshot, messages: [row("current")] } };
+  const initial = mergePage(null, page);
+  const appended = mergePage(initial, { ...page, mode: "append", end: 201, reuseContext: true,
+    context: [{ ...row("file"), text: "附件说明" }, row("quoted")],
+    snapshot: { ...snapshot, messages: [{ ...row("reply"), replyTo: "file" }] } });
+  expect(appended.history?.context[0]?.text).toBe("附件说明");
+  expect(initial.history?.context[0]?.text).toBe("");
+  expect(withContext(appended)?.messages.map(m => m.id)).toEqual(["file", "other", "quoted", "current", "reply"]);
+});
+
 test("an activity change retains message objects without duplicating history", async () => {
   const snapshot = await createSimulation("会话").snapshot("");
   const initial = mergePage(null, { snapshot, start: 0, end: 2, epoch: 7, mode: "replace",

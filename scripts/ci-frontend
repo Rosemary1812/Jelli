@@ -27,4 +27,4 @@ fi
 rm "$unit"/*.test.tsx
 cp app/{About,Avatar,ChatLinks,Shots}.test.tsx tests/frontend/VerifyPreview.test.tsx "$unit/"
 jq 'del(.rust)' app/nsh.json > "$unit/nsh.json"
-"$cli" test "$unit" -j 3
+scripts/nsh-isolated "$cli" test "$unit" -j 3
