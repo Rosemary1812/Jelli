@@ -835,6 +835,79 @@ mod retry_tests {
         (dir, w)
     }
 
+    fn permission_fixture() -> (tempfile::TempDir, App, String, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut state, aid, _, _) = setup();
+        let member = state.member_mut(&aid).unwrap();
+        member.permission = model::Permission::Full;
+        member.queue[0].permission_cap = Some(model::Permission::Full);
+        let conn = Connection::open_in_memory().unwrap();
+        storage::open(&conn, dir.path()).unwrap();
+        let app = storage::test_app(dir.path(), conn, state);
+        let token = id();
+        app.tokens.lock().unwrap().insert(token.clone(), aid.clone());
+        (dir, app, aid, token)
+    }
+
+    #[test]
+    fn first_tool_request_uses_the_permission_reported_after_dispatch() {
+        let (_dir, app, aid, token) = permission_fixture();
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let endpoint = Endpoint { address: server.server_addr().to_string(), token: id() };
+        let engine = Endpoint { address: endpoint.address.clone(), token };
+        let call = std::thread::spawn(move || {
+            call_with_timeout(&engine, "agent_create", json!({"name":"复习助手"}), Duration::from_secs(3))
+        });
+        let req = server.recv_timeout(Duration::from_secs(3)).unwrap().unwrap();
+        let mut pending = None;
+        handle_rpc(&app, &endpoint, req, |job| { pending = Some(job); Ok(()) });
+
+        // The RPC was routed before the adapter's permission_mode event committed.
+        app.edit(|w| {
+            w.member_mut(&aid)?.effective_permission = Some(model::Permission::Full);
+            Ok(())
+        }).unwrap();
+        let worker = std::thread::spawn(pending.unwrap());
+        assert_eq!(call.join().unwrap().unwrap()["name"], "复习助手");
+        worker.join().unwrap();
+        assert!(app.db.lock().unwrap().state.members[&aid].approvals.is_empty());
+    }
+
+    #[test]
+    fn stopping_turn_cannot_use_a_late_full_permission_report() {
+        let (_dir, app, aid, token) = permission_fixture();
+        app.edit(|w| {
+            let member = w.member_mut(&aid)?;
+            member.status = "stopping".into();
+            member.effective_permission = Some(model::Permission::Full);
+            Ok(())
+        }).unwrap();
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let desktop = Endpoint { address: server.server_addr().to_string(), token: id() };
+        let engine = Endpoint { address: desktop.address.clone(), token };
+        let call = std::thread::spawn(move || {
+            call_with_timeout(&engine, "agent_create", json!({"name":"复习助手"}), Duration::from_secs(3))
+        });
+        let req = server.recv_timeout(Duration::from_secs(3)).unwrap().unwrap();
+        handle_rpc(&app, &desktop, req, spawn_rpc);
+        assert_eq!(call.join().unwrap().unwrap_err(), "回合已结束");
+        assert_eq!(app.db.lock().unwrap().state.members.len(), 1);
+    }
+
+    #[test]
+    fn configured_full_never_substitutes_for_a_live_turn_permission() {
+        let (_dir, app, aid, token) = permission_fixture();
+        let permission = || app.workspace_permission(&aid, &token, Duration::ZERO);
+        assert_eq!(permission().unwrap_err(), "内核尚未确认本回合权限，请稍后重试");
+        for mode in [model::Permission::Ask, model::Permission::Auto, model::Permission::Full] {
+            app.edit(|w| { w.member_mut(&aid)?.effective_permission = Some(mode); Ok(()) }).unwrap();
+            assert_eq!(permission(), Ok(mode));
+        }
+        app.tokens.lock().unwrap().remove(&token);
+        assert_eq!(permission().unwrap_err(), "回合已结束");
+        assert!(app.workspace_approvals.lock().unwrap().is_empty());
+    }
+
     #[test]
     fn rpc_pressure_preserves_snapshot_approval_and_stop() {
         let (dir, mut state) = queued_tasks(1);

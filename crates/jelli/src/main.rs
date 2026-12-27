@@ -117,7 +117,29 @@ impl App {
         self.changes.notify_all();
         Ok(result)
     }
+    // Adapter events and tool RPCs arrive on different threads. Wait on the
+    // request worker for this turn's permission_mode, never the configured mode.
+    fn workspace_permission(&self, aid: &str, token: &str, timeout: Duration) -> Result<model::Permission, String> {
+        let (db, _) = self.changes.wait_timeout_while(self.db.lock().unwrap(), timeout, |db| {
+            db.state.member(aid).is_ok_and(|a|
+                a.status == "running" && a.sending() && a.effective_permission.is_none())
+        }).unwrap();
+        let member = db.state.member(aid)?;
+        if member.status != "running" || !member.sending() {
+            return Err("回合已结束".into());
+        }
+        let mode = member.effective_permission.ok_or("内核尚未确认本回合权限，请稍后重试")?;
+        drop(db);
+        // The same member may have started a new turn while we were waiting.
+        if self.tokens.lock().unwrap().get(token).map(String::as_str) != Some(aid) {
+            return Err("回合已结束".into());
+        }
+        Ok(mode)
+    }
     fn approve_workspace(&self, aid: &str, token: &str, method: &str, args: &Value) -> Result<Option<model::Permission>, String> {
+        if self.workspace_permission(aid, token, Duration::from_secs(5))? == model::Permission::Full {
+            return Ok(None);
+        }
         let mut approved_creation_mode = None;
         let live = || {
             self.tokens.lock().unwrap().contains_key(token)
@@ -1501,8 +1523,8 @@ fn handle_rpc(
         }
     };
     let method = text(&request, "method");
-    let approval = engine.as_deref().filter(|&aid| {
-        let sensitive = if aid == channel::COORDINATOR {
+    let sensitive = engine.as_deref().filter(|&aid| {
+        if aid == channel::COORDINATOR {
             method == "channel_commit" && request["args"]["actions"].as_array().is_some_and(|a|
                 a.iter().any(|item| matches!(item["kind"].as_str(), Some("stop" | "start"))))
         } else {
@@ -1511,14 +1533,12 @@ fn handle_rpc(
                 "event_rule_update" | "event_emit" | "task_start" | "task_continue" | "task_stop" |
                 "task_review" | "memory_update" | "routine_create" | "routine_set_enabled" |
                 "routine_edit" | "routine_cancel")
-        };
-        sensitive && app.db.lock().unwrap().state.member(aid).ok()
-            .and_then(|a| a.effective_permission) != Some(model::Permission::Full)
+        }
     }).map(str::to_owned);
     let wait = method == "snapshot_wait" && engine.is_none();
     let routine = matches!(method.as_str(), "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel" | "status");
     let probe = engine.is_none() && needs_desktop_worker(&method);
-    if approval.is_none() && !wait && !routine && !probe {
+    if sensitive.is_none() && !wait && !routine && !probe {
         // Desktop snapshots, stops and approval decisions need no handler thread.
         return respond(req, app.api(&method, &request["args"], engine.as_deref(), None));
     }
@@ -1530,7 +1550,7 @@ fn handle_rpc(
     let worker = spawn(Box::new(move || {
         let Ok(req) = receive.recv() else { return };
         let args = &request["args"];
-        let result = if let Some(aid) = &approval {
+        let result = if let Some(aid) = &sensitive {
             app.approve_workspace(aid, &auth, &method, args)
                 .and_then(|mode| app.api(&method, args, Some(aid), mode))
         } else if wait {
