@@ -23,6 +23,9 @@ for (const scene of scenes) {
       if (scene === "事项记录") {
         await app.press("id:task-card-demo-task");
         await app.waitFor("id:task-detail");
+        const dialog = app.layout("id:task-detail")!;
+        expect(Math.abs(dialog.x * 2 + dialog.width - 1000) <= 1).toBe(true);
+        expect(Math.abs(dialog.y * 2 + dialog.height - 780) <= 1).toBe(true);
         expect(app.shows("id:task-detail >> 水温汇总.pdf")).toBe(true);
         expect(app.shows("id:task-detail >> 追问将发送给 阿青，继续此事项")).toBe(true);
       }

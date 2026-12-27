@@ -23,7 +23,7 @@ import { sessionProblem } from "./session-problem";
 import { reconnectId, sameNotice } from "./notice-identity";
 import { createMessageArrivals } from "./message-arrivals";
 import { createMessageMotion } from "./MessageMotion";
-import { BubbleBody, bubbleStyle } from "./ChatBubble";
+import { AgentMarkdown, BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
 import { Storage, Canvas, Path2D, batch, cleanup, openUrl, createAnimatedValue, Easing, lifecycle, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle, type JSX } from "nsh";
 import { pickedRanges, pickSkill, restoredDoc, skillEditor, skillText, textOffset, type Picked } from "./skill-editor";
@@ -546,6 +546,22 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   const taskDetail = signal<Awaited<ReturnType<typeof Jelli.taskDetail>> | null>(null);
   const taskDetailError = signal(""), taskDetailDraft = signal("");
   const taskDetailBusy = signal(false);
+  const taskRecordFrame = computed(() => {
+    const { width, height } = viewport();
+    const w = Math.min(620, width - 32), h = Math.min(690, height - 64);
+    return { left: (width - w) / 2, top: (height - h) / 2, width: w, height: h };
+  });
+  // A review can quote the exact reply already present in both result and history.
+  const taskSummary = computed(() => {
+    const detail = taskDetail();
+    if (!detail) return "";
+    const { task, messages } = detail;
+    const result = task.result || task.error;
+    const inHistory = messages.some(m => m.role === "assistant" && m.text === result);
+    const review = result && task.review.endsWith("\n" + result)
+      ? task.review.slice(0, -result.length).trimEnd() : task.review;
+    return [inHistory ? "" : result, review === result ? "" : review].filter(Boolean).join("\n\n");
+  });
   // A task can finish while its dialog is open. Ignore unrelated workspace changes.
   const taskRecordVersion = computed(() => {
     const record = taskRecord();
@@ -1898,7 +1914,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     }} client={Jelli} developer={developer} settings={appSettings} viewport={viewport()} /></If>
     <If when={taskRecord()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="task-detail" accessibilityLabel={t("事项记录", "Task record")}
       onOpenChange={e => { if (!e.open) closeTaskDetail(); }} backdropStyle={{ backgroundColor: "#00000040" }}
-      style={{ width: Math.min(620, viewport().width - 32), height: Math.min(690, viewport().height - 48), borderRadius: 20, backgroundColor: c.paper, padding: 20, gap: 14, boxShadow: "0 18px 52px rgba(0,0,0,0.18)" }}>
+      style={{ position: "absolute", ...taskRecordFrame(), borderRadius: 20, backgroundColor: c.paper, padding: 20, gap: 14, boxShadow: "0 18px 52px rgba(0,0,0,0.18)" }}>
       <View style={{ ...row, justifyContent: "space-between", gap: 12 }}>
         <Text style={{ fontSize: 18, fontWeight: "600", color: c.text, flex: 1, numberOfLines: 2 }}>{taskDetail()?.task.title || t("事项记录", "Task record")}</Text>
         <Action id="task-detail-close" label={t("返回聊天", "Back to chat")} icon="×" onPress={closeTaskDetail} />
@@ -1912,11 +1928,11 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
           <Scroll testID="task-detail-record" style={{ flex: 1 }} contentStyle={{ gap: 14, paddingBottom: 12 }}>
             <View style={{ gap: 4 }}><Text style={{ fontSize: 12, color: c.muted }}>{t("要求", "Request")}</Text>
               <Text style={{ fontSize: 14, color: c.text }}>{detail().task.goal}</Text></View>
-            <If when={detail().task.trace}><View style={{ gap: 4 }}><Text style={{ fontSize: 12, color: c.muted }}>{t("此前记录", "Previous revisions")}</Text><Text style={{ fontSize: 14, color: c.text }}>{detail().task.trace}</Text></View></If>
-            <If when={detail().task.result || detail().task.error || detail().task.review}><View style={{ gap: 4 }}>
+            <If when={detail().task.trace}><View style={{ gap: 4 }}><Text style={{ fontSize: 12, color: c.muted }}>{t("此前记录", "Previous revisions")}</Text><Text style={{ fontSize: 14, color: c.text }}>{detail().task.trace.trim().replace(/^第 (\d+) 版要求（(\w+)）：/gm,
+              (_, version, state) => t(`第 ${version} 版（${taskStatus(state)}）`, `Revision ${version} (${taskStatus(state)}) · `))}</Text></View></If>
+            <If when={taskSummary()}><View style={{ gap: 4 }}>
               <Text style={{ fontSize: 12, color: c.muted }}>{t("执行结果", "Result")}</Text>
-              <Text style={{ fontSize: 14, color: c.text }}>{detail().task.result || detail().task.error}</Text>
-              <If when={detail().task.review}><Text style={{ fontSize: 13, color: c.muted }}>{detail().task.review}</Text></If>
+              <AgentMarkdown text={taskSummary()} size={14} lineHeight={20} />
             </View></If>
             <Text style={{ fontSize: 12, color: c.muted }}>{t("会话记录", "Conversation")}</Text>
             <If when={!detail().messages.some(m => m.text || m.content?.length)}><Text style={{ fontSize: 13, color: c.muted }}>{t("暂无可读取的执行记录，旧事项可能未保存独立会话。", "No execution history is available; older tasks may not have saved a separate session.")}</Text></If>
