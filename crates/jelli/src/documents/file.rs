@@ -1,5 +1,7 @@
 use super::*;
+#[cfg(unix)]
 use std::ffi::CString;
+#[cfg(unix)]
 use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
 
 pub(super) struct Snapshot {
@@ -8,36 +10,76 @@ pub(super) struct Snapshot {
     stamp: String,
 }
 
-fn stamp(m: &fs::Metadata) -> String {
-    format!(
+#[cfg(unix)]
+fn stamp(_: &File, m: &fs::Metadata) -> std::io::Result<String> {
+    Ok(format!(
         "{}-{}-{}-{}-{}",
         m.dev(),
         m.ino(),
         m.len(),
         m.mtime(),
         m.mtime_nsec()
-    )
+    ))
+}
+
+#[cfg(unix)]
+fn change(m: &fs::Metadata) -> String {
+    format!("{}-{}", m.ctime(), m.ctime_nsec())
+}
+
+#[cfg(windows)]
+fn stamp(file: &File, _: &fs::Metadata) -> std::io::Result<String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::*;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let time = info.ftLastWriteTime;
+    Ok(format!(
+        "{}-{}-{}-{}-{}-{}-{}",
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+        info.nFileSizeHigh,
+        info.nFileSizeLow,
+        time.dwHighDateTime,
+        time.dwLowDateTime
+    ))
+}
+
+#[cfg(windows)]
+fn change(m: &fs::Metadata) -> String {
+    use std::os::windows::fs::MetadataExt;
+    format!("{}-{}", m.creation_time(), m.last_write_time())
 }
 
 pub(super) fn read(path: &Path) -> Result<Snapshot, String> {
     let read = || -> std::io::Result<Snapshot> {
-        let mut file = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)?;
+        let mut options = OpenOptions::new();
+        #[cfg(unix)]
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::custom_flags(
+            &mut options,
+            windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT,
+        );
+        let mut file = options.read(true).open(path)?;
         let before = file.metadata()?;
         if !before.is_file() {
             return Err(std::io::Error::other("预期普通文档文件"));
         }
+        #[cfg(windows)]
+        if std::os::windows::fs::MetadataExt::file_attributes(&before) & 0x400 != 0 {
+            return Err(std::io::Error::other("文档不能是重解析点"));
+        }
+        let stamp_before = stamp(&file, &before)?;
         let mut bytes = Vec::new();
         (&mut file)
             .take((DOCUMENT_LIMIT + 1) as u64)
             .read_to_end(&mut bytes)?;
         let after = file.metadata()?;
-        let stamp_before = stamp(&before);
-        if stamp_before != stamp(&after)
-            || (before.ctime(), before.ctime_nsec()) != (after.ctime(), after.ctime_nsec())
-        {
+        if stamp_before != stamp(&file, &after)? || change(&before) != change(&after) {
             return Err(std::io::Error::other("文档正在被修改，请重新读取"));
         }
         let content = if bytes.len() > DOCUMENT_LIMIT {
@@ -50,7 +92,7 @@ pub(super) fn read(path: &Path) -> Result<Snapshot, String> {
         };
         Ok(Snapshot {
             content,
-            version: format!("{stamp_before}-{}-{}", after.ctime(), after.ctime_nsec()),
+            version: format!("{stamp_before}-{}", change(&after)),
             stamp: stamp_before,
         })
     };
@@ -58,19 +100,63 @@ pub(super) fn read(path: &Path) -> Result<Snapshot, String> {
 }
 
 pub(super) fn write_new(path: &Path, content: &str) -> std::io::Result<()> {
-    let mut f = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut f = options.write(true).create_new(true).open(path)?;
     f.write_all(content.as_bytes())?;
     f.sync_all()
 }
 
+#[cfg(windows)]
+pub(super) fn sync_parent(_: &Path) -> std::io::Result<()> {
+    // Windows does not support syncing directory handles. write_new flushes the file.
+    Ok(())
+}
+
+#[cfg(unix)]
 pub(super) fn sync_parent(path: &Path) -> std::io::Result<()> {
     File::open(path.parent().unwrap())?.sync_all()
 }
 
+#[cfg(windows)]
+fn exchange(a: &Path, b: &Path) -> std::io::Result<()> {
+    use crate::platform::windows::wide;
+    use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
+    let backup = a.with_file_name(format!(".conflict-{}.md", id()));
+    let (target, replacement, previous) = (
+        wide(a.as_os_str())?,
+        wide(b.as_os_str())?,
+        wide(backup.as_os_str())?,
+    );
+    // ReplaceFile publishes the new content and retains the displaced file, including
+    // an external editor's open handles. Never delete the backup on a partial failure.
+    if unsafe {
+        ReplaceFileW(
+            target.as_ptr(),
+            replacement.as_ptr(),
+            previous.as_ptr(),
+            0,
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    } == 0
+    {
+        let error = std::io::Error::last_os_error();
+        if backup.exists() {
+            return Err(std::io::Error::other(format!(
+                "{error}，请检查备份 {}",
+                backup.display()
+            )));
+        }
+        return Err(error);
+    }
+    jelli::replace_file(&backup, b).map_err(|e| {
+        std::io::Error::other(format!("文档已替换，上一版本在 {}：{e}", backup.display()))
+    })
+}
+
+#[cfg(unix)]
 fn exchange(a: &Path, b: &Path) -> std::io::Result<()> {
     let a = CString::new(a.as_os_str().as_bytes())?;
     let b = CString::new(b.as_os_str().as_bytes())?;
@@ -117,7 +203,7 @@ fn retire_previous(path: &Path, prefix: &str) -> Result<(), String> {
             continue;
         };
         let old = entry.path();
-        if stamp(&fs::metadata(&old).map_err(|e| e.to_string())?) == expected {
+        if read(&old).is_ok_and(|snapshot| snapshot.stamp == expected) {
             fs::remove_file(old).map_err(|e| e.to_string())?;
         } else {
             let recovery = path.with_file_name(format!(
@@ -153,10 +239,16 @@ fn replace_with(
     let recovery = path.with_file_name(format!(".{name}.conflict-{}.md", id()));
     write_new(&recovery, content).map_err(|e| e.to_string())?;
     if let Err(e) = exchange(path, &recovery) {
-        let _ = fs::remove_file(&recovery);
+        #[cfg(unix)]
+        {
+            let _ = fs::remove_file(&recovery);
+            return Err(format!("无法原子交换 {}，原文档未替换：{e}", path.display()));
+        }
+        #[cfg(windows)]
         return Err(format!(
-            "无法原子交换 {}，原文档未替换：{e}",
-            path.display()
+            "无法原子交换 {}，请检查原文档和 {}：{e}",
+            path.display(),
+            recovery.display()
         ));
     }
     sync_parent(path).map_err(|e| {
@@ -196,7 +288,7 @@ fn replace_with(
         ));
     }
     let previous = path.with_file_name(format!("{prefix}{}", displaced.stamp));
-    fs::rename(&recovery, &previous)
+    jelli::replace_file(&recovery, &previous)
         .map_err(|e| format!("已写入，上一版本保存在 {}：{e}", recovery.display()))?;
     sync_parent(path).map_err(|e| format!("已写入，磁盘同步失败：{e}"))
 }
@@ -226,6 +318,7 @@ mod tests {
             .unwrap()
             .path();
         assert_eq!(fs::read_to_string(&conflict).unwrap(), "proposed");
+        #[cfg(unix)]
         assert_eq!(
             fs::metadata(conflict).unwrap().permissions().mode() & 0o777,
             0o600

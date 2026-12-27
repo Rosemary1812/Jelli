@@ -1,10 +1,10 @@
-import { Text, View } from "nsh";
+import { platform, Text, View } from "nsh";
 import { Tooltip } from "nsh/base";
 import { t } from "./i18n";
 import { c, dark, row } from "./palette";
 
 export const bindings = { create: "mod+n", search: "mod+k", close: "escape", up: "up", down: "down" } as const;
-const command = (binding: string) => ["⌘", binding.split("+")[1].toUpperCase()];
+const command = (binding: string) => [platform.os === "windows" ? "Ctrl" : "⌘", binding.split("+")[1].toUpperCase()];
 export const keys = {
   create: command(bindings.create), search: command(bindings.search),
   send: ["↩"], newline: ["⇧", "↩"], close: ["Esc"], up: ["↑"], down: ["↓"],

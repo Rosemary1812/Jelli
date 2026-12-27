@@ -1,6 +1,5 @@
 use super::*;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Binding {
@@ -12,8 +11,10 @@ pub struct Binding {
 }
 
 fn git(cwd: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
-        .arg("-C")
+    let mut command = platform::command("git").map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    platform::windows::background(&mut command);
+    let output = command.arg("-C")
         .arg(cwd)
         .args(["-c", "core.hooksPath=/dev/null"])
         .args(args)
@@ -25,12 +26,14 @@ fn git(cwd: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim_end().into())
 }
 
+// Git for Windows rejects verbatim paths (\\?\C:\...) as worktree destinations.
+// Preserve canonical comparisons and use normal drive paths where equivalent.
 fn repository_root(cwd: &Path) -> Option<PathBuf> {
-    fs::canonicalize(git(cwd, &["rev-parse", "--show-toplevel"]).ok()?).ok()
+    dunce::canonicalize(git(cwd, &["rev-parse", "--show-toplevel"]).ok()?).ok()
 }
 
 fn common_dir(cwd: &Path) -> Result<PathBuf, String> {
-    fs::canonicalize(git(
+    dunce::canonicalize(git(
         cwd,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )?)
@@ -42,9 +45,9 @@ fn verify(source: &Path, target: &Path) -> Result<(), String> {
     let registered = listing
         .split('\0')
         .filter_map(|field| field.strip_prefix("worktree "))
-        .any(|path| fs::canonicalize(path).ok().as_deref() == Some(target));
+        .any(|path| dunce::canonicalize(path).ok().as_deref() == Some(target));
     if !registered
-        || fs::canonicalize(target).ok().as_deref() != Some(target)
+        || dunce::canonicalize(target).ok().as_deref() != Some(target)
         || repository_root(target).as_deref() != Some(target)
         || common_dir(source)? != common_dir(target)?
     {
@@ -55,12 +58,12 @@ fn verify(source: &Path, target: &Path) -> Result<(), String> {
 
 pub fn configure(context: &mut Member, requested: &Value, home: &Path) -> Result<(), String> {
     if !requested.is_null() {
-        let source = fs::canonicalize(&context.settings.workspace).map_err(|e| e.to_string())?;
+        let source = dunce::canonicalize(&context.settings.workspace).map_err(|e| e.to_string())?;
         let raw = requested
             .as_str()
             .filter(|s| Path::new(s).is_absolute())
             .ok_or("worktree 必须是现有工作目录的绝对路径")?;
-        let target = fs::canonicalize(raw).map_err(|e| e.to_string())?;
+        let target = dunce::canonicalize(raw).map_err(|e| e.to_string())?;
         if target != source {
             if repository_root(&source).as_deref() != Some(&source) {
                 return Err("仅可从 Git 工作树根目录切换工作树".into());
@@ -74,11 +77,11 @@ pub fn configure(context: &mut Member, requested: &Value, home: &Path) -> Result
         }
         context.settings.workspace = target.to_string_lossy().into();
     } else if context.writes_project()
-        && let Ok(source) = fs::canonicalize(&context.settings.workspace)
+        && let Ok(source) = dunce::canonicalize(&context.settings.workspace)
         && repository_root(&source).as_deref() == Some(&source)
         && let Ok(commit) = git(&source, &["rev-parse", "--verify", "HEAD^{commit}"])
     {
-        let home = fs::canonicalize(home).map_err(|e| e.to_string())?;
+        let home = dunce::canonicalize(home).map_err(|e| e.to_string())?;
         context.settings.workspace = home
             .join("worktrees")
             .join(&context.id)

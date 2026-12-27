@@ -22,22 +22,29 @@ BINARY = ROOT / 'target/debug/jelli-daemon'
 
 FAKE_PI = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys
-home=pathlib.Path(os.environ['JELLI_HOME'])
-p=home/'pi-launches'; n=int(p.read_text())+1 if p.exists() else 1; p.write_text(str(n))
+home=pathlib.Path(__file__).resolve().parent
+p=home/'pi-launches'
+# Setup and reconnect probes must not consume the first real turn.
+n=0 if '--no-session' in sys.argv else (int(p.read_text())+1 if p.exists() else 1)
+if n: p.write_text(str(n))
+model={'provider':'fixture','id':'local'}
 mode=(home/'pi-mode').read_text()
 def emit(v): print(json.dumps(v),flush=True)
 for line in sys.stdin:
  v=json.loads(line)
  with (home/'pi-input.jsonl').open('a') as f: f.write(json.dumps({'launch':n,**v})+'\n')
  if n==1 and mode=='connect-stall': continue
- if v.get('type')=='get_state': emit({'id':'state','type':'response','success':True,'data':{}})
+ if v.get('type')=='get_state': emit({'id':v['id'],'type':'response','success':True,'data':{'model':model}})
+ elif v.get('type')=='get_available_models': emit({'id':v['id'],'type':'response','success':True,'data':{'models':[model]}})
  elif v.get('type')=='prompt':
-  if n==1 and mode=='turn-stall':
+  if n==1 and mode in ('turn-stall','turn-stop'):
    emit({'type':'response','command':'prompt','success':True})
    emit({'type':'message_start','message':{'role':'assistant'}})
    emit({'type':'message_update','assistantMessageEvent':{'type':'text_delta','delta':'partial'}})
+   emit({'type':'message_end','message':{'role':'assistant'}})
    continue
   emit({'id':v.get('id'),'type':'response','command':'prompt','success':True,'data':{'disposition':'handled'}})
+  if mode in ('turn-stall','turn-stop'): emit({'type':'agent_settled','aborted':False})
  elif v.get('type')=='abort' and not (n==1 and mode=='turn-stall'):
   emit({'type':'response','command':'abort','success':True})
   emit({'type':'agent_settled','aborted':True})

@@ -3,7 +3,6 @@ use serde_json::{Value, json};
 use std::{
     fs,
     io::ErrorKind,
-    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -79,13 +78,7 @@ pub fn save(root: &Path, key: &str) -> Result<(), String> {
         return Err("OpenAI API Key 格式无效".into());
     }
     let dir = directory(root)?;
-    if !dir.exists() {
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&dir)
-            .map_err(|_| STORAGE)?;
-    }
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|_| STORAGE)?;
+    crate::platform::private_dir(&dir).map_err(|_| STORAGE)?;
     let mut file = tempfile::NamedTempFile::new_in(&dir).map_err(|_| STORAGE)?;
     serde_json::to_writer(&mut file, &json!({"openai":{"type":"api_key","key":key}}))
         .map_err(|_| STORAGE)?;
@@ -109,7 +102,11 @@ fn key_is_private_replaceable_and_never_interpreted_as_a_command() {
     save(root, "sk-test-example-key-1234567890").unwrap();
     let dir = profile(root).unwrap();
     let file = dir.join("auth.json");
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+    #[cfg(unix)]
     assert_eq!(dir.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+    #[cfg(unix)]
     assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
     let first = fs::read(&file).unwrap();
     for bad in [

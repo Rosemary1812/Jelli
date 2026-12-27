@@ -41,11 +41,11 @@ fn run(action: &str, settings: &Settings, input: &Value) -> Result<Value, String
             configure_pi(&mut command, settings, &jelli::data_dir())?;
         }
     }
-    let mut child = command
+    command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped());
+    let mut child = crate::platform::spawn_adapter(&mut command)
         .map_err(|e| format!("无法启动本地连接检查：{e}"))?;
     let input = serde_json::to_vec(input).map_err(|e| e.to_string())?;
     let written = child.stdin.take().unwrap().write_all(&input);

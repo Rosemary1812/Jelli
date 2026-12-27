@@ -341,10 +341,17 @@ impl Turn {
             }
         }
     }
-    pub(super) fn claude_args(&self, address: &Path, system: &str) -> Result<Vec<String>> {
+    pub(super) fn claude_args(
+        &self,
+        address: &Path,
+        system: &str,
+    ) -> Result<(Vec<String>, tempfile::TempDir)> {
         let mcp = json!({"mcpServers":{"jelli":tools::server(address)?}});
-        let path = address.with_file_name("system-prompt.txt");
-        fs::write(&path, system)?;
+        // A Windows MCP address is a named pipe, not a filesystem directory.
+        let prompt = tempfile::Builder::new().prefix("jelli-claude-").tempdir()?;
+        crate::platform::private_dir(prompt.path())?;
+        let path = prompt.path().join("system-prompt.txt");
+        fs::File::create_new(&path)?.write_all(system.as_bytes())?;
         let allowed = items(&tools::SCHEMA)
             .map(|t| format!("mcp__jelli__{}", field(t, "name")))
             .collect::<Vec<_>>()
@@ -388,7 +395,7 @@ impl Turn {
             args.push("--model".into());
             args.push(model);
         }
-        Ok(args)
+        Ok((args, prompt))
     }
     fn claude_mode(&self) -> &str {
         self.native_mode(["manual", "auto", "bypassPermissions"])
@@ -497,6 +504,36 @@ impl Turn {
 }
 fn interrupt(peer: &mut Peer, thread: &str, turn: &str) -> Result<()> {
     peer.send(json!({"id":"interrupt","method":"turn/interrupt","params":{"threadId":thread,"turnId":turn}}))
+}
+
+#[cfg(test)]
+#[test]
+fn claude_prompt_is_a_private_file_independent_of_the_mcp_transport() {
+    let bridge = tools::bridge().unwrap();
+    let address = bridge.path().join(tools::socket_name());
+    let turn = Turn {
+        require_resume: false,
+        kernel: "claude".into(),
+        mode: "ask".into(),
+        binding: id(),
+        path: PathBuf::new(),
+        state: Value::Null,
+        argv: Vec::new(),
+    };
+    let system = "私人提示\nline two";
+    let (args, prompt) = turn.claude_args(&address, system).unwrap();
+    let argument = |flag| &args[args.iter().position(|a| a == flag).unwrap() + 1];
+    let path = PathBuf::from(argument("--append-system-prompt-file"));
+    let config: Value = serde_json::from_str(argument("--mcp-config")).unwrap();
+    assert_eq!(config["mcpServers"]["jelli"]["args"][1], json!(address));
+    assert!(!args.iter().any(|a| a.contains(system)));
+    assert_eq!(fs::read_to_string(&path).unwrap(), system);
+    assert_ne!(path.parent(), address.parent());
+    assert_eq!(path.parent(), Some(prompt.path()));
+    #[cfg(unix)]
+    assert_eq!(fs::metadata(prompt.path()).unwrap().permissions().mode() & 0o777, 0o700);
+    drop(prompt);
+    assert!(!path.parent().unwrap().exists());
 }
 
 #[cfg(test)]
