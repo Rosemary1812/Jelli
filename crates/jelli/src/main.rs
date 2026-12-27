@@ -1301,6 +1301,58 @@ fn review_checks_the_turn_question_and_evidence() {
     args["evidence"] = json!([]);
     assert!(review(&args,&task).is_err());
 }
+
+// Older daemons keep accepting work for 250 ms after acknowledging exit.
+// Even clients that cached the address must commit their turn before replying.
+// Reserve the SQLite writer until we own the daemon lock. Never change the route.
+fn retire_daemon(
+    root: &std::path::Path,
+    daemon_lock: &File,
+    exit: impl FnOnce() -> Result<Value, String>,
+) -> Result<(), String> {
+    let db = Connection::open_with_flags(database_path(root), rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(|e| e.to_string())?;
+    db.busy_timeout(Duration::ZERO).map_err(|e| e.to_string())?;
+    db.execute_batch("BEGIN IMMEDIATE").map_err(|e| e.to_string())?;
+    // If the response was lost, the old process may still be about to exit.
+    let error = exit().err();
+    let timeout = if error.is_some() { Duration::from_millis(600) } else { Duration::from_secs(8) };
+    let start = std::time::Instant::now();
+    while daemon_lock.try_lock_exclusive().is_err() {
+        if start.elapsed() >= timeout {
+            return Err(error.unwrap_or_else(|| "等待旧版后台退出超时".into()));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
+}
+
+#[test]
+fn legacy_exit_blocks_late_writes_even_if_the_reply_is_lost() {
+    let root = tempfile::tempdir().unwrap();
+    let lock = root.path().join("daemon.lock");
+    let old = File::create(&lock).unwrap();
+    old.lock_exclusive().unwrap();
+    let next = OpenOptions::new().write(true).open(lock).unwrap();
+    let db = Connection::open(database_path(root.path())).unwrap();
+    db.busy_timeout(Duration::ZERO).unwrap();
+    db.execute_batch("CREATE TABLE turns(id INTEGER)").unwrap();
+    let mut peer = None;
+    retire_daemon(root.path(), &next, || {
+        peer = Some(std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(25));
+            let result = db.execute("INSERT INTO turns VALUES (1)", []);
+            drop(old);
+            result
+        }));
+        Err("lost reply".into())
+    }).unwrap();
+    let late_write = peer.unwrap().join().unwrap().unwrap_err();
+    assert_eq!(late_write.sqlite_error_code(), Some(rusqlite::ErrorCode::DatabaseBusy));
+    let db = Connection::open(database_path(root.path())).unwrap();
+    assert_eq!(db.execute("INSERT INTO turns VALUES (2)", []).unwrap(), 1);
+}
+
 fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(unix)]
     use std::os::unix::process::CommandExt;
@@ -1322,21 +1374,35 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
         .write(true)
         .open(root.join("daemon.lock"))?;
     let deadline = Instant::now() + Duration::from_secs(8);
-    let mut exiting = None;
     while daemon_lock.try_lock_exclusive().is_err() {
         if let Ok(raw) = fs::read(root.join("endpoint.json"))
             && let Ok(endpoint) = serde_json::from_slice::<Endpoint>(&raw)
-            && exiting.as_ref() != Some(&endpoint.token)
             && let Ok(snapshot) = call(&endpoint, "snapshot", json!({"probe":true}))
         {
             if jelli::compatible_daemon(&snapshot) {
                 return Ok(());
             }
-            // Address this exact instance, even if another client has since replaced endpoint.json.
-            call(&endpoint, "daemon_exit", json!({})).map_err(|detail| {
-                format!("旧版后台暂时无法退出（{detail}）。请在旧版 Jelli 中处理待确认的请求，等待当前任务结束后重试启动。")
-            })?;
-            exiting = Some(endpoint.token);
+            if snapshot["daemon_protocol"].as_u64().is_some_and(|version| version > DAEMON_PROTOCOL) {
+                return Err("当前后台版本较新且缺少所需功能，请使用匹配的新版客户端。".into());
+            }
+            let busy = |detail: &str| format!(
+                "旧版后台暂时无法退出（{detail}）。请在旧版 Jelli 中处理待确认的请求，等待当前任务结束后重试启动。"
+            );
+            // Give submissions already in flight priority over an upgrade.
+            // Otherwise their commits can stall behind the reservation below.
+            std::thread::sleep(Duration::from_millis(25));
+            let current = call(&endpoint, "snapshot", json!({"probe":true}))?;
+            if current["sequence"] != snapshot["sequence"]
+                || ["running_session_count", "queued_session_count", "approval_session_count"]
+                    .iter().any(|key| current[*key].as_u64().is_some_and(|n| n > 0))
+                || current["attention"].as_array().is_some_and(|items| items.iter().any(|a| a["kind"] == "approval"))
+            {
+                return Err(busy("还有待处理回合").into());
+            }
+            // Address the instance we probed, even if another launcher changes the route.
+            retire_daemon(&root, &daemon_lock, || call(&endpoint, "daemon_exit", json!({})))
+                .map_err(|detail| busy(&detail))?;
+            break;
         }
         if Instant::now() >= deadline {
             return Err("后台尚未就绪，请稍后重试启动。".into());
