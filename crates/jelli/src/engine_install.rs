@@ -5,7 +5,6 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     env, io,
-    os::unix::process::CommandExt,
     path::PathBuf,
     process::{Command, Stdio},
     sync::{Arc, Mutex},
@@ -161,13 +160,20 @@ impl Installs {
             .env("HOMEBREW_NO_AUTO_UPDATE", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0);
+            .stderr(Stdio::null());
         for key in [
             "PATH",
             "HOME",
             "USER",
             "TMPDIR",
+            #[cfg(windows)] "SystemRoot",
+            #[cfg(windows)] "USERPROFILE",
+            #[cfg(windows)] "LOCALAPPDATA",
+            #[cfg(windows)] "APPDATA",
+            #[cfg(windows)] "TEMP",
+            #[cfg(windows)] "TMP",
+            #[cfg(windows)] "ComSpec",
+            #[cfg(windows)] "PATHEXT",
             "LANG",
             "HTTPS_PROXY",
             "HTTP_PROXY",
@@ -185,7 +191,7 @@ impl Installs {
             }
             job.status = "installing";
         }
-        let mut child = command.spawn()?;
+        let mut child = crate::platform::spawn(&mut command)?;
         let started = Instant::now();
         loop {
             let status = child.try_wait();
@@ -195,10 +201,7 @@ impl Installs {
             {
                 // The manager may itself be waiting for a package script.
                 if !matches!(status, Ok(Some(_))) {
-                    unsafe {
-                        libc::killpg(child.id() as i32, libc::SIGKILL);
-                    }
-                    let _ = child.wait();
+                    crate::platform::terminate(&mut child);
                 }
                 return Ok("failed");
             }

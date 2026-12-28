@@ -1,5 +1,5 @@
 """Install a legacy-format workspace in a stopped test daemon's disposable database."""
-import fcntl
+import os
 import json
 from pathlib import Path
 
@@ -7,7 +7,13 @@ from pathlib import Path
 def write_legacy_workspace(db, state):
     home = Path(db.execute("PRAGMA database_list").fetchone()[2]).parent
     with (home / "daemon.lock").open("r+") as lock, db:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if os.name == "nt":
+            import msvcrt
+            # Overlaps the daemon's whole-file LockFileEx range until close.
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         db.execute("BEGIN IMMEDIATE")
         kind, = db.execute("SELECT type FROM sqlite_master WHERE name='agents_workspace'").fetchone()
         if kind == "view":

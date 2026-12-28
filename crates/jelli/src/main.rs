@@ -1,3 +1,6 @@
+mod platform;
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 mod attachments;
 mod awareness;
 mod collaboration;
@@ -40,7 +43,6 @@ use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::PathBuf,
     sync::{Arc, Mutex, mpsc},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -351,6 +353,7 @@ impl App {
                 Ok(json!(true))
             }),
             "snapshot" => self.read_snapshot(&aid, args),
+            "task_detail" => Ok(json!(self.db.lock().unwrap().state.task_detail(&aid, &required(args, "id")?)?)),
             "thread_page" => self.read_thread(&aid, args),
             "present_ui" => self.present_ui(&aid, args),
             "ui_submit" => self.ui_submit(&aid, args),
@@ -1008,8 +1011,16 @@ impl App {
                     None => false,
                     Some(v) => v.as_bool().ok_or("无效的恢复方式")?,
                 };
+                // A delayed poll must never recover a different failure or start a new session.
+                let expected = args["expected_writer"].as_str().unwrap_or_default();
+                let automatic = !expected.is_empty();
                 if fork && fresh { return Err("不能同时创建分支和新会话".into()); }
                 let check = |a: &model::Member| {
+                    if automatic && (fresh || fork || a.settings.kernel != "codex"
+                        || a.error != expected || !expected.ends_with(" already has an active writer"))
+                    {
+                        return Err("会话占用状态已变化，请刷新后重试".into());
+                    }
                     if a.session != session || a.status != "error" || a.sending() || !a.owner_id.is_empty() {
                         return Err("会话状态已变化，请刷新后重试".to_string());
                     }
@@ -1022,7 +1033,7 @@ impl App {
                     check(a)?;
                     // A second click while the RPC is in flight must not mint
                     // another native fork before the first one is committed.
-                    let guard = if a.settings.kernel == "codex" && dir.is_dir() {
+                    let guard = if dir.is_dir() {
                         let file = OpenOptions::new().create(true).append(true)
                             .open(dir.join("recovery.lock")).map_err(|e| e.to_string())?;
                         file.try_lock_exclusive().map_err(|_| "会话正在恢复，请稍后重试")?;
@@ -1033,8 +1044,9 @@ impl App {
                 // Never hold the workspace lock during a provider handshake.
                 let forked = if fresh { None } else {
                     self.require_engine_enabled(&settings)?;
-                    connection::reconnect(&settings, &dir, &session, permission, &error, fork)
+                    connection::reconnect(&settings, &dir, &session, permission, &error, fork, automatic)
                         .inspect_err(|reason| {
+                            if automatic { return; }
                             let db = self.db.lock().unwrap();
                             if let Ok(a) = db.state.member(&aid) && a.session == session {
                                 let _ = lifecycle::failed_recovery(&db.conn, a, fork, reason);
@@ -1081,6 +1093,7 @@ impl App {
                         }
                     }
                     a.recovery = Some(crate::lifecycle::Recovery {
+                        automatic,
                         fork: forked.as_ref().map(|f| (f.source_thread.clone(), f.thread.clone())), fresh,
                     });
                     a.status = "idle".into();
@@ -1294,13 +1307,66 @@ fn review_checks_the_turn_question_and_evidence() {
     args["evidence"] = json!([]);
     assert!(review(&args,&task).is_err());
 }
+
+// Older daemons keep accepting work for 250 ms after acknowledging exit.
+// Even clients that cached the address must commit their turn before replying.
+// Reserve the SQLite writer until we own the daemon lock. Never change the route.
+fn retire_daemon(
+    root: &std::path::Path,
+    daemon_lock: &File,
+    exit: impl FnOnce() -> Result<Value, String>,
+) -> Result<(), String> {
+    let db = Connection::open_with_flags(database_path(root), rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(|e| e.to_string())?;
+    db.busy_timeout(Duration::ZERO).map_err(|e| e.to_string())?;
+    db.execute_batch("BEGIN IMMEDIATE").map_err(|e| e.to_string())?;
+    // If the response was lost, the old process may still be about to exit.
+    let error = exit().err();
+    let timeout = if error.is_some() { Duration::from_millis(600) } else { Duration::from_secs(8) };
+    let start = std::time::Instant::now();
+    while daemon_lock.try_lock_exclusive().is_err() {
+        if start.elapsed() >= timeout {
+            return Err(error.unwrap_or_else(|| "等待旧版后台退出超时".into()));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
+}
+
+#[test]
+fn legacy_exit_blocks_late_writes_even_if_the_reply_is_lost() {
+    let root = tempfile::tempdir().unwrap();
+    let lock = root.path().join("daemon.lock");
+    let old = File::create(&lock).unwrap();
+    old.lock_exclusive().unwrap();
+    let next = OpenOptions::new().write(true).open(lock).unwrap();
+    let db = Connection::open(database_path(root.path())).unwrap();
+    db.busy_timeout(Duration::ZERO).unwrap();
+    db.execute_batch("CREATE TABLE turns(id INTEGER)").unwrap();
+    let mut peer = None;
+    retire_daemon(root.path(), &next, || {
+        peer = Some(std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(25));
+            let result = db.execute("INSERT INTO turns VALUES (1)", []);
+            drop(old);
+            result
+        }));
+        Err("lost reply".into())
+    }).unwrap();
+    let late_write = peer.unwrap().join().unwrap().unwrap_err();
+    assert_eq!(late_write.sqlite_error_code(), Some(rusqlite::ErrorCode::DatabaseBusy));
+    let db = Connection::open(database_path(root.path())).unwrap();
+    assert_eq!(db.execute("INSERT INTO turns VALUES (2)", []).unwrap(), 1);
+}
+
 fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(unix)]
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
     use std::time::Instant;
 
     let root = data_dir();
-    fs::create_dir_all(&root)?;
+    platform::workspace_dir(&root)?;
     // Multiple windows can launch together. Only this check and replacement are serialized.
     let startup = OpenOptions::new()
         .create(true)
@@ -1314,21 +1380,35 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
         .write(true)
         .open(root.join("daemon.lock"))?;
     let deadline = Instant::now() + Duration::from_secs(8);
-    let mut exiting = None;
     while daemon_lock.try_lock_exclusive().is_err() {
         if let Ok(raw) = fs::read(root.join("endpoint.json"))
             && let Ok(endpoint) = serde_json::from_slice::<Endpoint>(&raw)
-            && exiting.as_ref() != Some(&endpoint.token)
             && let Ok(snapshot) = call(&endpoint, "snapshot", json!({"probe":true}))
         {
             if jelli::compatible_daemon(&snapshot) {
                 return Ok(());
             }
-            // Address this exact instance, even if another client has since replaced endpoint.json.
-            call(&endpoint, "daemon_exit", json!({})).map_err(|detail| {
-                format!("旧版后台暂时无法退出（{detail}）。请在旧版 Jelli 中处理待确认的请求，等待当前任务结束后重试启动。")
-            })?;
-            exiting = Some(endpoint.token);
+            if snapshot["daemon_protocol"].as_u64().is_some_and(|version| version > DAEMON_PROTOCOL) {
+                return Err("当前后台版本较新且缺少所需功能，请使用匹配的新版客户端。".into());
+            }
+            let busy = |detail: &str| format!(
+                "旧版后台暂时无法退出（{detail}）。请在旧版 Jelli 中处理待确认的请求，等待当前任务结束后重试启动。"
+            );
+            // Give submissions already in flight priority over an upgrade.
+            // Otherwise their commits can stall behind the reservation below.
+            std::thread::sleep(Duration::from_millis(25));
+            let current = call(&endpoint, "snapshot", json!({"probe":true}))?;
+            if current["sequence"] != snapshot["sequence"]
+                || ["running_session_count", "queued_session_count", "approval_session_count"]
+                    .iter().any(|key| current[*key].as_u64().is_some_and(|n| n > 0))
+                || current["attention"].as_array().is_some_and(|items| items.iter().any(|a| a["kind"] == "approval"))
+            {
+                return Err(busy("还有待处理回合").into());
+            }
+            // Address the instance we probed, even if another launcher changes the route.
+            retire_daemon(&root, &daemon_lock, || call(&endpoint, "daemon_exit", json!({})))
+                .map_err(|detail| busy(&detail))?;
+            break;
         }
         if Instant::now() >= deadline {
             return Err("后台尚未就绪，请稍后重试启动。".into());
@@ -1340,12 +1420,16 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
         .create(true)
         .append(true)
         .open(root.join("daemon.log"))?;
-    let mut child = Command::new(std::env::current_exe()?)
+    let mut command = Command::new(std::env::current_exe()?);
+    command
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
-        .stderr(log)
-        .process_group(0)
-        .spawn()?;
+        .stderr(log);
+    #[cfg(unix)]
+    command.process_group(0);
+    #[cfg(windows)]
+    platform::windows::background(&mut command);
+    let mut child = command.spawn()?;
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {
         if request("snapshot", json!({"probe":true})).is_ok_and(|state| jelli::compatible_daemon(&state)) {
@@ -1363,6 +1447,8 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(windows)]
+    platform::windows::isolate_stdio()?;
     match std::env::args().nth(1).as_deref() {
         Some("codex-access") if env_var("JELLI_KERNEL").as_deref() == Ok("pi") => return login::access(),
         Some("cli") => return cli::main(),
@@ -1382,7 +1468,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     match std::env::args().nth(1).as_deref() {
         Some("codex-access") => return login::access(),
-        Some("use-codex-login") => return login::configure(&data_dir(), true),
+        Some("use-codex-login") => {
+            #[cfg(windows)]
+            platform::workspace_dir(&data_dir())?;
+            return login::configure(&data_dir(), true);
+        }
         _ => {}
     }
     if std::env::args().nth(1).as_deref() == Some("ensure") {
@@ -1402,8 +1492,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let root = data_dir();
+    platform::workspace_dir(&root)?;
     fs::create_dir_all(root.join("workspace"))?;
-    fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
     let lock = OpenOptions::new()
         .write(true)
         .create(true)
@@ -1436,11 +1526,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         controls: Default::default(),
         connections: Default::default(),
     };
-    let tmp = root.join("endpoint.tmp");
-    let mut ep = File::create(&tmp)?;
-    ep.set_permissions(fs::Permissions::from_mode(0o600))?;
+    let mut ep = tempfile::NamedTempFile::new_in(&root)?;
     ep.write_all(&serde_json::to_vec(&endpoint)?)?;
-    fs::rename(tmp, root.join("endpoint.json"))?;
+    ep.persist(root.join("endpoint.json"))?;
     let runner = app.clone();
     std::thread::spawn(move || runtime::schedule(runner, jobs));
     app.wake_pending();

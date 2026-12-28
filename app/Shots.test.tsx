@@ -7,9 +7,9 @@ import type descriptions from "./scene-descriptions.json";
 const ready: Record<keyof typeof descriptions, string> = {
   单个审批: "id:approval-card-approval-1", 三个审批: "text:1 / 3", 超长命令: "text:/站点-48/", 审批断线: "id:reconnect",
   会话: "id:message-answer", 创建助手: "id:created-agent-created-writing", 正在思考: "id:stop", 正在回复: "text:/已整理好/", 正在等待: "id:waiting-avatar",
-  任务委派: "id:task-card-demo-task >> 需要你确认", 执行中: "id:task-card-demo-task >> 正在处理", 已完成: "id:task-card-demo-task >> 已完成",
+  任务委派: "id:task-card-demo-task >> 需要你确认", 执行中: "id:task-card-demo-task >> 正在处理", 已完成: "id:task-card-demo-task >> 已完成", 事项记录: "id:task-card-demo-task >> 已完成",
   执行失败: "id:task-card-demo-task >> 执行失败", 已停止: "id:task-card-demo-task >> 已停止", 文件: "水温汇总.pdf", 交互页面: "id:ui-open-demo-page",
-  请示频道: "id:channel-entry", 会话恢复: "id:reconnect", 跨会话审批: "id:corner-pending-demo-main", 消息重试: "id:retry-question",
+  请示频道: "id:channel-entry", 会话恢复: "id:cancel-writer-wait", 跨会话审批: "id:corner-pending-demo-main", 消息重试: "id:retry-question",
 };
 const selected: string[] = options.selected;
 for (const scene of scenes) {
@@ -20,7 +20,22 @@ for (const scene of scenes) {
         reducedMotion: true, localeSettings: { languages: ["zh-CN"] }, storage: { "harness.scene": scene } });
       await app.waitFor("id:avatar");
       await app.waitFor(ready[scene as keyof typeof ready]);
+      if (scene === "事项记录") {
+        await app.press("id:task-card-demo-task");
+        await app.waitFor("id:task-detail");
+        const dialog = app.layout("id:task-detail")!;
+        expect(Math.abs(dialog.x * 2 + dialog.width - 1000) <= 1).toBe(true);
+        expect(Math.abs(dialog.y * 2 + dialog.height - 780) <= 1).toBe(true);
+        expect(app.shows("id:task-detail >> 水温汇总.pdf")).toBe(true);
+        expect(app.shows("id:task-detail >> 追问将发送给 阿青，继续此事项")).toBe(true);
+      }
       if (options.output) await app.window("main").screenshot(`${options.output}/${scene}-${colorScheme}.png`);
+      if (scene === "会话恢复") {
+        await app.press("id:cancel-writer-wait");
+        await app.waitUntil(() => !app.shows("id:cancel-writer-wait"));
+        await app.press("id:reconnect");
+        await app.waitFor("id:fork-session");
+      }
       if (scene === "创建助手") {
         expect(app.shows("id:created-agent-created-study >> 复习助手")).toBe(true);
         expect(app.shows("id:created-agent-created-study >> 打开对话")).toBe(true);
@@ -39,6 +54,11 @@ for (const scene of scenes) {
         await app.press("允许一次");
         await app.waitFor("id:approval-card-approval-2");
         expect(app.shows("text:2 / 3")).toBe(true);
+      }
+      if (scene === "事项记录") {
+        await app.press("id:task-detail-close");
+        await app.waitFor("id:task-detail", { state: "gone" });
+        expect(app.shows("id:task-card-demo-task")).toBe(true);
       }
     });
   }

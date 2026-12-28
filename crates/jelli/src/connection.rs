@@ -41,11 +41,11 @@ fn run(action: &str, settings: &Settings, input: &Value) -> Result<Value, String
             configure_pi(&mut command, settings, &jelli::data_dir())?;
         }
     }
-    let mut child = command
+    command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped());
+    let mut child = crate::platform::spawn_adapter(&mut command)
         .map_err(|e| format!("无法启动本地连接检查：{e}"))?;
     let input = serde_json::to_vec(input).map_err(|e| e.to_string())?;
     let written = child.stdin.take().unwrap().write_all(&input);
@@ -144,12 +144,16 @@ pub fn reconnect(
     permission: crate::model::Permission,
     error: &str,
     fork: bool,
+    automatic: bool,
 ) -> Result<Option<CodexFork>, String> {
     if settings.kernel != "codex" {
         if fork { return Err("只有 Codex 会话可以创建分支".into()); }
-        return probe(settings).map(|_| None);
+        // Claude auth and Pi's --no-session probe only check engine readiness.
+        if matches!(settings.kernel.as_str(), "pi" | "claude") {
+            return probe(settings).map(|_| None);
+        }
     }
-    let path = dir.join(format!("codex-{session}.json"));
+    let path = dir.join(format!("{}-{session}.json", settings.kernel));
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && !fork
@@ -160,12 +164,21 @@ pub fn reconnect(
     };
     let state: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     let source_thread = crate::required(&state, "session")?;
+    if settings.kernel != "codex" {
+        let mut input = serde_json::json!(settings);
+        input["resume_thread"] = serde_json::json!(source_thread);
+        input["permission"] = serde_json::json!(permission);
+        input["previous_permission"] = state["permission_mode"].clone();
+        run("resume", settings, &input)?;
+        return Ok(None);
+    }
     if (fork || error.ends_with(" already has an active writer")) && error != writer_error(&source_thread) {
         return Err("会话占用状态已变化，请刷新后重试".into());
     }
     let mut input = serde_json::json!(settings);
     input["resume_thread"] = serde_json::json!(source_thread);
     input["permission"] = serde_json::json!(permission);
+    input["automatic"] = serde_json::json!(automatic);
     input["tool_schema"] = state["tool_schema"].clone();
     let result = run(if fork { "fork" } else { "resume" }, settings, &input)?;
     if !fork { return Ok(None); }

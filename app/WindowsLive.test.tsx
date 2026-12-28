@@ -1,0 +1,52 @@
+import { expect, open, test } from "nsh/test";
+
+// Run only against a fresh, isolated JELLI_HOME with the local Codex CLI.
+test("Windows desktop connects Codex, edits a draft and receives a real reply", async () => {
+  const app = await open("./App.tsx", { platform: "windows", width: 1000, height: 780,
+    colorScheme: "light", reducedMotion: true, localeSettings: { languages: ["zh-CN"] } });
+  await app.waitFor("id:choose-codex", { timeout: 30000 });
+  await app.waitUntil(() => app.enabled("id:rescan"));
+  await app.window("main").screenshot(".local/windows-setup.png");
+  await app.press("id:toggle-all");
+  await app.press("id:choose-codex");
+  await app.waitFor("连接 Codex");
+  await app.press("id:connect-agent");
+  await app.waitFor("助手名字", { timeout: 60000 });
+  await app.type("助手名字", "小满");
+  await app.press("id:finish-setup");
+  await app.waitFor("id:composer", { timeout: 30000 });
+  const prompt = "请只回复“水母已就绪”这五个字，不要调用工具。";
+  await app.type("id:composer", prompt);
+  await app.compose("id:composer", "中文候选");
+  await app.keyboard.press("ctrl+n");
+  expect(app.shows("id:identity-name")).toBe(false);
+  await app.compose("id:composer", "");
+  await app.keyboard.press("ctrl+k");
+  await app.waitFor("id:agent-search-input");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:agent-search", { state: "gone" });
+  await app.keyboard.press("ctrl+n");
+  await app.waitFor("id:identity-name");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:identity-name", { state: "gone" });
+  expect(app.value("id:composer")).toBe(prompt);
+  await app.paste("id:composer", { files: ["app/assets/icon.png"] });
+  await app.waitFor("预览 image.png");
+  await app.press("预览 image.png");
+  await app.waitFor("关闭图库");
+  await app.window("main").screenshot(".local/windows-gallery.png");
+  await app.press("关闭图库");
+  await app.waitFor("关闭图库", { state: "gone" });
+  await app.hover("预览 image.png");
+  await app.press("移除 image.png");
+  await app.waitFor("预览 image.png", { state: "gone" });
+  expect(app.value("id:composer")).toBe(prompt);
+  await app.waitUntil(() => app.enabled("id:send"));
+  await app.press("id:send");
+  await app.waitFor("text:/^水母已就绪$/", { timeout: 120000 });
+  await app.waitFor("id:stop", { state: "gone", timeout: 30000 });
+  expect(app.shows("id:send")).toBe(true);
+  await app.window("main").screenshot(".local/windows-chat.png");
+  await app.type("id:composer", "重开后保留这条草稿");
+  await app.wait(300);
+}, 240000);

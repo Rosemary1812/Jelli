@@ -30,7 +30,7 @@ fn inventory(s: &Value, profiles: &Value, discover: bool) -> Result<Value> {
 /// Pi runs with --no-skills; other adapters do not expose a verified skills-only catalog.
 pub(crate) fn agent_skills(settings: &jelli::Settings) -> Result<Value> {
     if settings.kernel != "codex" { return Ok(json!([])); }
-    let cwd = fs::canonicalize(&settings.workspace)?;
+    let cwd = dunce::canonicalize(&settings.workspace)?;
     let argv = probe_argv(&json!(settings))?;
     let mut peer = Peer::start(&argv, Some(Instant::now() + Duration::from_secs(8)), |cmd| {
         cmd.current_dir(&cwd);
@@ -250,10 +250,35 @@ impl Prepared {
 // A running process may outlive an uninstall or upgrade. The next turn
 // must still be able to launch the same executable from the same workspace.
 type Identity = (u64, u64, i64, i64);
+#[cfg(unix)]
 fn identity(meta: fs::Metadata) -> Identity {
     use std::os::unix::fs::MetadataExt;
     (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec())
 }
+#[cfg(windows)]
+fn file_identity(path: &Path) -> Option<Identity> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::*;
+    let file = fs::File::open(path).ok()?;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return None;
+    }
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    let time = info.ftLastWriteTime;
+    let written = (i64::from(time.dwHighDateTime) << 32) | i64::from(time.dwLowDateTime);
+    Some((u64::from(info.dwVolumeSerialNumber), index, written, file.metadata().ok()?.len() as i64))
+}
+#[cfg(unix)]
+fn file_identity(path: &Path) -> Option<Identity> {
+    path.metadata().ok().map(identity)
+}
+#[cfg(windows)]
+fn launch_identity(binary: &str, cwd: &Path) -> Option<Identity> {
+    let path = crate::platform::windows::resolve(binary, cwd)?;
+    file_identity(&path)
+}
+#[cfg(unix)]
 fn launch_identity(binary: &str, cwd: &Path) -> Option<Identity> {
     let path = if binary.contains('/') {
         cwd.join(binary)
@@ -273,8 +298,8 @@ fn profile_identity(kernel: &str, cwd: &Path) -> Vec<Option<Identity>> {
         _ => return vec![],
     };
     let root = env::var_os(var).map(|v| cwd.join(v))
-        .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(fallback));
-    names.iter().map(|name| root.join(name).metadata().ok().map(identity)).collect()
+        .unwrap_or_else(|| env::home_dir().unwrap_or_default().join(fallback));
+    names.iter().map(|name| file_identity(&root.join(name))).collect()
 }
 
 pub(crate) fn catalog_identity(settings: &jelli::Settings) -> Option<(Identity, Vec<Option<Identity>>)> {
@@ -295,7 +320,7 @@ pub(crate) fn prepare(settings: jelli::Settings) -> std::result::Result<(Value, 
                 return Err("请使用独立的 Pi 登录配置".into());
             }
             let deadline = Instant::now() + Duration::from_secs(timeout(k, "models"));
-            let cwd = fs::canonicalize(&settings.workspace)?;
+            let cwd = dunce::canonicalize(&settings.workspace)?;
             let mut cfg = json!(settings);
             let profile = profile_identity(k, &cwd);
             let (mut peer, argv, launch, native_rows) = with_pi_retry(&mut cfg, deadline, |s| {
@@ -340,7 +365,7 @@ pub(crate) fn prepare(settings: jelli::Settings) -> std::result::Result<(Value, 
                 let Ok((next, reply)) = requests.recv_timeout(left) else { break };
                 if next.kernel != *k || next.workspace != settings.workspace
                     || probe_argv(&json!(next))? != argv
-                    || fs::canonicalize(&settings.workspace).ok().as_ref() != Some(&cwd)
+                    || dunce::canonicalize(&settings.workspace).ok().as_ref() != Some(&cwd)
                     || launch_identity(&argv[0], &cwd) != Some(launch)
                     || profile_identity(k, &cwd) != profile
                 {
@@ -506,6 +531,7 @@ fn with_pi_retry<T>(s: &mut Value, deadline: Instant, mut read: impl FnMut(&Valu
 fn timeout(kernel: &str, action: &str) -> u64 {
     match kernel {
         "codex" => 25,
+        _ if action == "resume" => 25,
         "qoder" if matches!(action, "models" | "probe") => 28,
         // Pi may retry without a stale model and ACP initializes a session before listing.
         _ if action == "models" => 16,
@@ -540,9 +566,22 @@ pub fn run(action: &str) -> Result<()> {
             } else {
                 "thread/resume"
             };
-            let thread = peer.codex_open(method, opts)?;
+            let thread = peer.codex_open(method, opts, s["automatic"] != true)?;
             peer.release_codex(&thread);
             json!(thread)
+        }
+        "resume" => {
+            let kernel = field(&s, "kernel");
+            if acp::needs_fresh(kernel, &s["previous_permission"], field(&s, "permission")) {
+                return Err("权限已变化，无法恢复原会话，请选择新会话".into());
+            }
+            let mut peer = Peer::start(&command(kernel, &s)?, Some(deadline), |_| Ok(()))?;
+            let mut acp = acp::Acp::new(&mut peer, kernel);
+            let method = acp::resume_method(&acp.initialize()?)
+                .ok_or("此引擎不支持恢复原会话，请选择新会话")?;
+            // Loading history is sufficient. Never prompt or change the user's model here.
+            acp.open(method, json!([]), &required(&s, "resume_thread")?)?;
+            json!(true)
         }
         "probe" => {
             probe(&s, false, deadline)?;

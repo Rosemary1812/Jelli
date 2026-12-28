@@ -159,7 +159,26 @@ test("workspace, settings and onboarding", async (t) => {
   await press(identity.getByLabel("编辑助手", { exact: true }));
   await id(identity, "selected-海星").waitFor();
   await scene(6);
-  await id(empty, "composer").waitFor();
+  const composer = id(empty, "composer");
+  await composer.waitFor();
+  if (!p) {
+    await empty.setViewportSize({ width: 480, height: 500 });
+    // ResizeObserver updates the centered editor after the viewport changes.
+    // Measure only once that layout has reached the next rendered frame.
+    await empty.evaluate(() => new Promise(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const baseline = (await composer.boundingBox()).y;
+    await composer.fill("/");
+    await id(empty, "slash-logs").waitFor();
+    assert.equal((await composer.boundingBox()).y, baseline);
+    await composer.press("t");
+    await id(empty, "slash-logs").waitFor({ state: "detached" });
+    await id(empty, "slash-tides").waitFor();
+    assert.equal((await composer.boundingBox()).y, baseline);
+    await id(empty, "send").click();
+    await composer.locator('[data-node-type="skill"]').waitFor();
+    assert.equal((await composer.boundingBox()).y, baseline);
+  }
   await scene(7);
   await press(id(setup, "choose-custom"));
   await setup.getByLabel("ACP 名称").fill("Example");
@@ -194,6 +213,14 @@ test("workspace, settings and onboarding", async (t) => {
   await press(id(fail, "finish-setup"));
   await fail.getByLabel("给潮声发消息").waitFor();
   await scene(10);
+  if (!p) {
+    await create.setViewportSize({ width: 480, height: 420 });
+    await id(create, "identity-preview").waitFor({ state: "hidden" });
+    await id(create, "identity-name").fill("小浪");
+    await id(create, "create-engine").click();
+    await id(create, "create-default").click();
+    assert.equal(await id(create, "identity-name").inputValue(), "小浪");
+  }
   await press(id(create, "create-engine"));
   await press(id(create, "create-kernel-claude"));
   await press(id(create, "create-model-anthropic-demo-1"));
@@ -211,14 +238,26 @@ test("workspace, settings and onboarding", async (t) => {
   await card.getByText("鳐鱼").waitFor();
   await task.getByText("已将汇总工作交给鳐鱼。").waitFor();
   await card.getByText("已完成").waitFor();
+  await id(task, "composer").fill("原聊天草稿");
   await press(card);
+  await id(task, "task-detail").waitFor();
   assert.equal(await id(task, "task-panel").count(), 0);
+  assert.equal(await id(task, "task-followup-input").count(), 1);
+  assert.equal((await task.getByText(/追问将发送给/).textContent()).includes("鳐鱼"), true);
+  assert.equal(await card.getByText("已完成").count(), 1);
+  await id(task, "task-followup-input").fill("再核对北岸");
+  await press(id(task, "task-followup-send"));
+  await id(task, "task-detail-record").getByText("再核对北岸", { exact: true }).last().waitFor();
+  await press(id(task, "task-detail-close"));
+  await id(task, "task-detail").waitFor({ state: "detached" });
+  assert.equal(await id(task, "composer").textContent(), "原聊天草稿");
   await press(id(task, "avatar"));
   await press(id(task, "profile-library"));
   await id(task, "agent-library").waitFor();
   await press(card);
   assert.equal(await id(task, "agent-library").isVisible(), true);
-  assert.equal(await id(task, "task-followup-input").count(), 0);
+  await id(task, "task-detail").waitFor();
+  await press(id(task, "task-detail-close"));
   await scene(13);
   await press(approval.getByRole("button", { name: "允许一次" }));
   await approval.getByText("已批准本次读取。").waitFor();
@@ -389,6 +428,14 @@ test("activity and file tabs preserve their existing actions", async (t) => {
   assert.equal(await id(profile, "activity-ongoing").evaluate(el =>
     Boolean(el.compareDocumentPosition(el.closest('[data-id="profile-activity"]').querySelector('[data-id="activity-completed"]')) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
   await id(profile, "activity-task-sidebar-running").click();
+  await id(profile, "activity-detail-sidebar-running").click();
+  await id(profile, "task-detail").getByText("从已有资料提取关键结论").waitFor();
+  await id(profile, "task-followup-input").fill("补充书目");
+  await profile.keyboard.press("Meta+k");
+  assert.equal(await id(profile, "agent-search").count(), 0);
+  await profile.keyboard.press("Escape");
+  await id(profile, "task-detail").waitFor({ state: "detached" });
+  assert.equal(await id(profile, "profile-activity").isVisible(), true);
   await id(profile, "activity-open-sidebar-running").click();
   await id(profile, "task-panel").waitFor({ state: "hidden" });
   await id(profile, "agent-钟形水母").click();

@@ -17,6 +17,7 @@ REPLIES = {
     "文件": SUMMARY,
     "交互页面": SUMMARY,
     "已完成": SUMMARY,
+    "事项记录": SUMMARY,
     "消息重试": SUMMARY,
 }
 FILES = ["观测记录.csv", "站点目录.csv", "历史水温.csv"]
@@ -129,6 +130,8 @@ def serve(scene):
                 send(id=turn, result={"stopReason": "end_turn"})
                 turn = None
                 continue
+            if active == "事项记录":
+                call_tool(workspace, "present_files", files=[{"path": sys.argv[2]}])
             if active in ("正在思考", "正在等待", "执行中", "已停止"):
                 continue
             files = approval_targets(active, params["prompt"][-1]["text"])
