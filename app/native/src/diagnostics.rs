@@ -67,7 +67,8 @@ fn lock(root: &Path) -> io::Result<fs::File> {
     fs::create_dir_all(root)?;
     let file = OpenOptions::new()
         .create(true)
-        .append(true)
+        .write(true)
+        .truncate(false)
         .open(root.join("interaction.lock"))?;
     file.lock()?;
     Ok(file)
@@ -90,7 +91,7 @@ fn append(root: &Path, row: &Value) -> io::Result<()> {
         .is_ok_and(|m| m.len() + bytes.len() as u64 > LIMIT)
     {
         remove(root.join(PREVIOUS))?;
-        fs::rename(&file, root.join(PREVIOUS))?;
+        jelli::replace_file(&file, &root.join(PREVIOUS))?;
     }
     let mut options = OpenOptions::new();
     #[cfg(unix)]

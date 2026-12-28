@@ -1,5 +1,7 @@
 # Run Jelli from source
 
+[Windows native build and tests · Windows 原生构建与测试](windows.md)
+
 [English](../README.md) · [简体中文](../README.zh-CN.md)
 
 On macOS, install Git, Node.js and stable Rust 1.97 or newer. Run one conversation in your preferred agent CLI to verify its configuration.

@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="docs/images/jelli.svg" width="286" alt="Jelli · Agent Workspace for macOS">
+  <img src="docs/images/jelli.svg" width="286" alt="Jelli · Agent Workspace">
 </p>
 
-<p align="center">Give your agents a place to work together on your Mac.<br>
+<p align="center">Give your agents a place to work together on macOS or Windows.<br>
 Each keeps its own conversations, memory, and assignments.</p>
 
 <p align="center">
-  <a href="docs/build.md">Build for macOS</a>　·　<a href="docs/build.md#browser-preview">Try the preview</a>　·　<a href="docs/design.md">Architecture</a>　·　<a href="README.zh-CN.md">简体中文</a>
+  <a href="docs/build.md">Build for macOS</a>　·　<a href="docs/windows.md">Windows preview</a>　·　<a href="docs/build.md#browser-preview">Try the preview</a>　·　<a href="docs/design.md">Architecture</a>　·　<a href="README.zh-CN.md">简体中文</a>
 </p>
 
 ![Octopus checks tide times with Bell Jelly and lighthouse hours with Ray to plan a Saturday outing.](docs/images/mac-en.png)
@@ -19,7 +19,7 @@ Each keeps its own conversations, memory, and assignments.</p>
 
 **Keep talking while work runs.** An agent can start a background task or delegate it to a teammate. Open an active task card to add a detail or stop that task. You can also go straight to the teammate’s conversation.
 
-**Pick up where you left off.** Press <kbd>⌘</kbd> <kbd>K</kbd> to search messages, tasks, and attachment names. Schedule recurring work and check the results when you return. The local daemon keeps working after you close the window.
+**Pick up where you left off.** Press <kbd>⌘</kbd> <kbd>K</kbd> or <kbd>Ctrl</kbd> <kbd>K</kbd> to search messages, tasks, and attachment names. Schedule recurring work and check the results when you return. The local daemon keeps working after you close the window.
 
 [![Octopus delegates a temperature check to Ray, then answers a follow-up question](docs/images/workspace-en.gif)](docs/images/workspace-en.png)
 
@@ -28,6 +28,6 @@ Each keeps its own conversations, memory, and assignments.</p>
 ## Get started
 
 - **Explore the interface** with [16 browser scenes](docs/build.md#browser-preview) using sample data. No model account required.
-- **Use your own agents** on macOS. [Build Jelli from source](docs/build.md), connect a local CLI, and name your first agent. Press <kbd>⌘</kbd> <kbd>N</kbd> to add another.
+- **Use your own agents** on [Windows](docs/windows.md) or macOS. [Build Jelli from source](docs/build.md), connect a local CLI, and name your first agent. Press <kbd>⌘</kbd> <kbd>N</kbd> or <kbd>Ctrl</kbd> <kbd>N</kbd> to add another.
 
 [Workspace guide (中文)](docs/guide.md) · [CLI and schedules (中文)](docs/guide.md#命令行和定时任务) · [Runtime (中文)](docs/runtime.md)

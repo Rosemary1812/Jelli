@@ -206,7 +206,7 @@ export function AgentSetup(p: { client: typeof Jelli; agentId: string; initial: 
         <If when={page() === "choose"}>
           <View style={{ gap: 5 }}>
             <View style={{ ...row, justifyContent: "space-between" }}>
-              <Text style={{ flex: 1, fontSize: 17, fontWeight: "500", color: c.text }}>{scanning() ? t("正在检测…", "Scanning…") : error() && !found().length ? t("检测未完成", "Scan incomplete") : found().length ? t("在此 Mac 上找到 " + found().length + " 个 Agent", "Agents on this Mac: " + found().length) : t("未找到本地 Agent", "No local agents found")}</Text>
+              <Text style={{ flex: 1, fontSize: 17, fontWeight: "500", color: c.text }}>{scanning() ? t("正在检测…", "Scanning…") : error() && !found().length ? t("检测未完成", "Scan incomplete") : found().length ? t("在本机找到 " + found().length + " 个 Agent", "Local agents found: " + found().length) : t("未找到本地 Agent", "No local agents found")}</Text>
               <Control label={t("↻  重新检测", "↻  Scan again")} id="rescan" disabled={scanning()} press={() => { void discover(); }} />
             </View>
             <If when={available().length > 0}><View style={{ ...row, justifyContent: "space-between" }}>

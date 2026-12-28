@@ -17,4 +17,8 @@ for arg in args:
 # without it, even on an older CLI. A target-less test stays in the JS runner.
 args = [arg for arg in args if arg != '--headless']
 os.environ['JELLI_AUTOMATION'] = '1'
+if os.name == 'nt':
+    # Windows exec does not propagate the new process's exit status to Cargo/CI.
+    import subprocess
+    sys.exit(subprocess.call([cli, action, '--headless', *args]))
 os.execvp(cli, [cli, action, '--headless', *args])

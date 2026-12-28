@@ -8,7 +8,7 @@ import time
 from harness_engine import CREATE_QUESTION, EVENT_QUESTION, EVENT_TYPE
 
 
-TASKS = {"任务委派": "approval", "执行中": "running", "已完成": "completed",
+TASKS = {"任务委派": "approval", "执行中": "running", "已完成": "completed", "事项记录": "completed",
          "执行失败": "failed", "已停止": "cancelled"}
 SCENES = set(TASKS) | {"正在回复", "文件", "交互页面", "请示频道", "会话恢复", "消息重试", "创建助手"}
 QUESTION = "帮我汇总沿岸站点的水温。"
@@ -36,7 +36,7 @@ def _delegate(rpc, scene, helper):
     # The worker keeps the requested script. The requester must also handle
     # the automatic task report, even when the worker is blocked or fails.
     config = rpc("snapshot")["settings"]
-    config["acp_args"][-1] = "委派说明"
+    config["acp_args"] = [config["acp_args"][0], "委派说明"]
     rpc("settings", **config)
     _ask(rpc, scene)
     tid = rpc("task_start", target_id=helper, title="汇总沿岸水温记录",
@@ -50,7 +50,7 @@ def _delegate(rpc, scene, helper):
     if scene == "已停止":
         await_task("running")
         rpc("task_stop", id=tid)
-    elif scene == "已完成":
+    elif scene in ("已完成", "事项记录"):
         task = await_task("review")
         rpc("task_review", id=tid, accept=True, requirements_revision=task["revision"],
             worker_request_id=task["turn"], summary="已核对三站点水温", evidence=[task["result"]])

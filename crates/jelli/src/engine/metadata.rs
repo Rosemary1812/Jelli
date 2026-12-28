@@ -16,19 +16,17 @@ fn parse_version(line: &str) -> Option<String> {
 }
 
 fn version(binary: &str, kernel: &str) -> Option<String> {
-    let mut cmd = Command::new(binary);
+    let mut cmd = crate::platform::command(binary).ok()?;
     if kernel == "grok" {
         cmd.arg("--no-auto-update");
     }
     clear_adapter_env(&mut cmd);
-    let mut child = cmd
+    cmd
         .arg("--version")
-        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+        .stderr(Stdio::null());
+    let mut child = crate::platform::spawn(&mut cmd).ok()?;
     let output = child.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
@@ -36,10 +34,7 @@ fn version(binary: &str, kernel: &str) -> Option<String> {
         tx.send(parse_version(&line)).ok()
     });
     let result = rx.recv_timeout(Duration::from_secs(3)).ok().flatten();
-    unsafe {
-        libc::killpg(child.id() as i32, libc::SIGKILL);
-    }
-    let _ = child.wait();
+    crate::platform::terminate(&mut child);
     result
 }
 

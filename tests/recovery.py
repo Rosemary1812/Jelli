@@ -22,22 +22,29 @@ BINARY = ROOT / 'target/debug/jelli-daemon'
 
 FAKE_PI = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys
-home=pathlib.Path(os.environ['JELLI_HOME'])
-p=home/'pi-launches'; n=int(p.read_text())+1 if p.exists() else 1; p.write_text(str(n))
+home=pathlib.Path(__file__).resolve().parent
+p=home/'pi-launches'
+# Setup and reconnect probes must not consume the first real turn.
+n=0 if '--no-session' in sys.argv else (int(p.read_text())+1 if p.exists() else 1)
+if n: p.write_text(str(n))
+model={'provider':'fixture','id':'local'}
 mode=(home/'pi-mode').read_text()
 def emit(v): print(json.dumps(v),flush=True)
 for line in sys.stdin:
  v=json.loads(line)
  with (home/'pi-input.jsonl').open('a') as f: f.write(json.dumps({'launch':n,**v})+'\n')
  if n==1 and mode=='connect-stall': continue
- if v.get('type')=='get_state': emit({'id':'state','type':'response','success':True,'data':{}})
+ if v.get('type')=='get_state': emit({'id':v['id'],'type':'response','success':True,'data':{'model':model}})
+ elif v.get('type')=='get_available_models': emit({'id':v['id'],'type':'response','success':True,'data':{'models':[model]}})
  elif v.get('type')=='prompt':
-  if n==1 and mode=='turn-stall':
+  if n==1 and mode in ('turn-stall','turn-stop'):
    emit({'type':'response','command':'prompt','success':True})
    emit({'type':'message_start','message':{'role':'assistant'}})
    emit({'type':'message_update','assistantMessageEvent':{'type':'text_delta','delta':'partial'}})
+   emit({'type':'message_end','message':{'role':'assistant'}})
    continue
   emit({'id':v.get('id'),'type':'response','command':'prompt','success':True,'data':{'disposition':'handled'}})
+  if mode in ('turn-stall','turn-stop'): emit({'type':'agent_settled','aborted':False})
  elif v.get('type')=='abort' and not (n==1 and mode=='turn-stall'):
   emit({'type':'response','command':'abort','success':True})
   emit({'type':'agent_settled','aborted':True})
@@ -396,6 +403,34 @@ class ProtocolFaults(unittest.TestCase):
         prompt = (self.home / "last-prompt").read_text()
         self.assertIn("history", prompt)
         self.assertEqual(prompt.count("follow-up"), 1)
+
+    def test_writer_poll_is_scoped_single_attempt_and_never_resends(self):
+        before = self.blocked_thread()
+        self.assertIs(self.rpc("snapshot", probe=True).get("supports_writer_probe"), True)
+        args = dict(session=before["pi_session"], fresh=False, expected_writer=before["error"])
+        count = len(self.calls("thread/resume"))
+        for change in (dict(expected_writer="thread stale already has an active writer"),
+                       dict(fresh=True), dict(fork=True)):
+            with self.assertRaises(ValueError):
+                self.rpc("recover_session", **{**args, **change})
+        self.assertEqual(len(self.calls("thread/resume")), count)
+        with self.assertRaisesRegex(ValueError, "active writer"):
+            self.rpc("recover_session", **args)
+        self.assertEqual(len(self.calls("thread/resume")), count + 1)
+        self.assertEqual(self.rpc("snapshot")["main_status"], "error")
+        self.mode.write_text("complete")
+        self.rpc("recover_session", **args)
+        after = self.rpc("snapshot")
+        self.assertEqual(after["main_status"], "idle")
+        self.assertEqual(after["pi_session"], before["pi_session"])
+        self.assertEqual(after["messages"], before["messages"])
+        with self.assertRaises(ValueError):
+            self.rpc("recover_session", **args)
+        self.assertEqual(len(self.calls("turn/start")), 1)
+        events = [e["detail"] for e in self.rpc("events", session_id=args["session"])
+                  if e["kind"] == "session"]
+        self.assertFalse(any(e["action"] == "reconnect_failed" for e in events))
+        self.assertTrue(any(e["source"] == "adapter" and e["reason"] == "reconnect" for e in events))
 
     def test_reconnect_checks_original_thread_without_replay(self):
         before = self.blocked_thread()

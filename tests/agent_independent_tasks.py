@@ -169,15 +169,16 @@ def acp_cfg(base, log, name, workspace, tag):
 
 def test():
     with tempfile.TemporaryDirectory(prefix="jelli-pr4-") as tmp:
-        home = Path(tmp)
-        log = home / "spy.jsonl"
+        fixtures = Path(tmp)
+        home = fixtures / "data"
+        log = fixtures / "spy.jsonl"
         log.touch()
-        ws_star = home / "ws-star"
-        proj_a = home / "proj-a"
-        proj_b = home / "proj-b"
+        ws_star = fixtures / "ws-star"
+        proj_a = fixtures / "proj-a"
+        proj_b = fixtures / "proj-b"
         for d in (ws_star, proj_a, proj_b):
             d.mkdir()
-        env = {**os.environ, "JELLI_HOME": tmp, "JELLI_EXTENSION": str(ROOT / "extensions/coordinator.mjs")}
+        env = {**os.environ, "JELLI_HOME": str(home), "JELLI_EXTENSION": str(ROOT / "extensions/coordinator.mjs")}
         proc = subprocess.Popen([DAEMON], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
         def rpc(method, **fields):

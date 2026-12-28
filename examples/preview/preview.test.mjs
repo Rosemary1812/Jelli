@@ -159,7 +159,26 @@ test("workspace, settings and onboarding", async (t) => {
   await press(identity.getByLabel("编辑助手", { exact: true }));
   await id(identity, "selected-海星").waitFor();
   await scene(6);
-  await id(empty, "composer").waitFor();
+  const composer = id(empty, "composer");
+  await composer.waitFor();
+  if (!p) {
+    await empty.setViewportSize({ width: 480, height: 500 });
+    // ResizeObserver updates the centered editor after the viewport changes.
+    // Measure only once that layout has reached the next rendered frame.
+    await empty.evaluate(() => new Promise(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const baseline = (await composer.boundingBox()).y;
+    await composer.fill("/");
+    await id(empty, "slash-logs").waitFor();
+    assert.equal((await composer.boundingBox()).y, baseline);
+    await composer.press("t");
+    await id(empty, "slash-logs").waitFor({ state: "detached" });
+    await id(empty, "slash-tides").waitFor();
+    assert.equal((await composer.boundingBox()).y, baseline);
+    await id(empty, "send").click();
+    await composer.locator('[data-node-type="skill"]').waitFor();
+    assert.equal((await composer.boundingBox()).y, baseline);
+  }
   await scene(7);
   await press(id(setup, "choose-custom"));
   await setup.getByLabel("ACP 名称").fill("Example");
@@ -194,6 +213,14 @@ test("workspace, settings and onboarding", async (t) => {
   await press(id(fail, "finish-setup"));
   await fail.getByLabel("给潮声发消息").waitFor();
   await scene(10);
+  if (!p) {
+    await create.setViewportSize({ width: 480, height: 420 });
+    await id(create, "identity-preview").waitFor({ state: "hidden" });
+    await id(create, "identity-name").fill("小浪");
+    await id(create, "create-engine").click();
+    await id(create, "create-default").click();
+    assert.equal(await id(create, "identity-name").inputValue(), "小浪");
+  }
   await press(id(create, "create-engine"));
   await press(id(create, "create-kernel-claude"));
   await press(id(create, "create-model-anthropic-demo-1"));
@@ -211,14 +238,26 @@ test("workspace, settings and onboarding", async (t) => {
   await card.getByText("鳐鱼").waitFor();
   await task.getByText("已将汇总工作交给鳐鱼。").waitFor();
   await card.getByText("已完成").waitFor();
+  await id(task, "composer").fill("原聊天草稿");
   await press(card);
+  await id(task, "task-detail").waitFor();
   assert.equal(await id(task, "task-panel").count(), 0);
+  assert.equal(await id(task, "task-followup-input").count(), 1);
+  assert.equal((await task.getByText(/追问将发送给/).textContent()).includes("鳐鱼"), true);
+  assert.equal(await card.getByText("已完成").count(), 1);
+  await id(task, "task-followup-input").fill("再核对北岸");
+  await press(id(task, "task-followup-send"));
+  await id(task, "task-detail-record").getByText("再核对北岸", { exact: true }).last().waitFor();
+  await press(id(task, "task-detail-close"));
+  await id(task, "task-detail").waitFor({ state: "detached" });
+  assert.equal(await id(task, "composer").textContent(), "原聊天草稿");
   await press(id(task, "avatar"));
   await press(id(task, "profile-library"));
   await id(task, "agent-library").waitFor();
   await press(card);
   assert.equal(await id(task, "agent-library").isVisible(), true);
-  assert.equal(await id(task, "task-followup-input").count(), 0);
+  await id(task, "task-detail").waitFor();
+  await press(id(task, "task-detail-close"));
   await scene(13);
   await press(approval.getByRole("button", { name: "允许一次" }));
   await approval.getByText("已批准本次读取。").waitFor();
@@ -270,6 +309,68 @@ test("workspace, settings and onboarding", async (t) => {
     await p.evaluate(() => document.documentElement.scrollWidth),
     375,
   );
+});
+
+test("composer rotates one task every four seconds with a read-only counter", async (t) => {
+  const { page, scenes: [chat] } = await open(t);
+  const browserPage = page ?? chat;
+  const { clock } = browserPage;
+  const start = new Date("2026-01-01T00:00:00Z");
+  await clock.install({ time: start });
+  await clock.pauseAt(new Date(start.getTime() + 60_000));
+  await chat.goto(chat.url() + "?task-row=1");
+  const rows = chat.locator('[data-id="running-tasks"]');
+  const visibleTasks = () => rows.locator('[data-id^="task-row-"]:visible')
+    .evaluateAll(nodes => nodes.map(node => node.dataset.id.slice("task-row-".length)));
+  const checkRow = async (task, index) => {
+    assert.deepEqual(await visibleTasks(), [task]);
+    assert.ok(await rows.getByText(`${index} / 3`, { exact: true }).isVisible());
+    assert.equal(await rows.getByRole("button").count(), 0);
+    assert.equal(await rows.getByText("停止", { exact: true }).count(), 0);
+  };
+  await rows.waitFor();
+  await checkRow("row-third", 1);
+  await rows.getByText("1 / 3", { exact: true }).click();
+  await clock.runFor(3999);
+  await checkRow("row-third", 1);
+  await clock.runFor(1);
+  await checkRow("row-long", 2);
+  await clock.runFor(4000);
+  await checkRow("row-short", 3);
+  await clock.runFor(4000);
+  await checkRow("row-third", 1);
+  await clock.runFor(4000);
+  await checkRow("row-long", 2);
+
+  const evidence = process.env.TASK_ROW_EVIDENCE;
+  const title = rows.getByText("核查跨会话恢复后的任务列表与多窗口状态是否正确同步并记录结果", { exact: true });
+  for (const width of [1100, 620, 420]) {
+    await browserPage.setViewportSize({ width, height: 780 });
+    const geometry = await title.evaluate(el => {
+      const row = el.closest('[data-id="task-row-row-long"]').getBoundingClientRect();
+      const text = el.getBoundingClientRect();
+      return { inside: text.left >= row.left && text.right <= row.right, truncated: el.scrollWidth > el.clientWidth };
+    });
+    assert.ok(geometry.inside);
+    if (width === 420) assert.ok(geometry.truncated);
+    if (evidence) await browserPage.screenshot({ path: join(evidence, `task-row-after-${width}.png`) });
+  }
+  await browserPage.setViewportSize({ width: 1100, height: 780 });
+  await chat.getByLabel("设置", { exact: true }).click();
+  await chat.locator('[data-id="appearance"]').selectOption("dark");
+  await chat.getByLabel("关闭应用设置").click();
+  await browserPage.setViewportSize({ width: 620, height: 780 });
+  if (evidence) await browserPage.screenshot({ path: join(evidence, "task-row-after-dark.png") });
+  await checkRow("row-long", 2);
+
+  await chat.goto(chat.url() + "&reply-running=1");
+  const stopReply = chat.getByRole("button", { name: "停止回复" });
+  await stopReply.waitFor();
+  await checkRow("row-third", 1);
+  await clock.runFor(4000);
+  await checkRow("row-long", 2);
+  assert.ok(await stopReply.isVisible());
+  await clock.resume();
 });
 
 test("Jelli attachment menu selects or dismisses inside the board", async (t) => {
@@ -327,6 +428,14 @@ test("activity and file tabs preserve their existing actions", async (t) => {
   assert.equal(await id(profile, "activity-ongoing").evaluate(el =>
     Boolean(el.compareDocumentPosition(el.closest('[data-id="profile-activity"]').querySelector('[data-id="activity-completed"]')) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
   await id(profile, "activity-task-sidebar-running").click();
+  await id(profile, "activity-detail-sidebar-running").click();
+  await id(profile, "task-detail").getByText("从已有资料提取关键结论").waitFor();
+  await id(profile, "task-followup-input").fill("补充书目");
+  await profile.keyboard.press("Meta+k");
+  assert.equal(await id(profile, "agent-search").count(), 0);
+  await profile.keyboard.press("Escape");
+  await id(profile, "task-detail").waitFor({ state: "detached" });
+  assert.equal(await id(profile, "profile-activity").isVisible(), true);
   await id(profile, "activity-open-sidebar-running").click();
   await id(profile, "task-panel").waitFor({ state: "hidden" });
   await id(profile, "agent-钟形水母").click();
