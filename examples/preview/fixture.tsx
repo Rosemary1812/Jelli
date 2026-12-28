@@ -1,6 +1,7 @@
 // Each frame owns its data. No native calls, workspace reads or persisted settings.
 import { createSimulation } from "jelli-simulation";
 const scene = window.board.id;
+const taskRowDemo = scene === "chat" && new URLSearchParams(location.search).has("task-row");
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let sequence = 1,
   serial = 0,
@@ -94,7 +95,21 @@ const sidebarTasks = [
   result: "", trace: "", review: "", error: "", ...task }));
 if (scene === "profile") histories.get("0").push({ ...message("已开始整理阅读笔记。"), relatedTaskId: "sidebar-running", relatedAgentId: "1" });
 let mainAgentId = "0";
+let composerTasks = taskRowDemo ? [
+  { id: "row-short", title: "独立复核引擎管理按钮修复", status: "running" },
+  { id: "row-long", title: "核查跨会话恢复后的任务列表与多窗口状态是否正确同步并记录结果", status: "waiting" },
+  { id: "row-third", title: "整理设计验收记录", status: "queued" },
+].map(task => ({ ...task, requesterId: "0", assigneeId: "0", parentId: "", cwd: "", session: "", turn: "", revision: 1,
+  originalGoal: "", eventChainDepth: 0, permissionCeiling: "ask", model: "", handoff: false,
+  goal: "", result: "", trace: "", review: "", error: "" })) : [];
 let debug = false;
+const records = new Map();
+async function visibleTask(owner, id) {
+  const task = (await fixture.snapshot(owner)).tasks.find(item => item.id === id &&
+    (item.requesterId === owner || item.assigneeId === owner));
+  if (!task) throw new Error("事项不存在或无权查看");
+  return task;
+}
 const fixture = {
   async debugEvents(action) {
     if (action === "enable" || action === "disable")
@@ -120,6 +135,10 @@ const fixture = {
     sequence++;
   },
   async start() {},
+  async stopTask(_, id) {
+    composerTasks = composerTasks.filter(task => task.id !== id);
+    sequence++;
+  },
   async notificationRoute() {
     return "";
   },
@@ -133,10 +152,10 @@ const fixture = {
       mainAgentId,
       selectedAgentId: id,
       agents: agents.map(a => ({ ...a })),
-      mainStatus: "idle",
+      mainStatus: taskRowDemo && new URLSearchParams(location.search).has("reply-running") ? "running" : "idle",
       runningSessionCount: 0,
       messages: [...histories.get(id)],
-      tasks: scene === "profile" ? sidebarTasks : [],
+      tasks: scene === "profile" ? sidebarTasks : composerTasks,
       attention: [],
       approvals: [],
       routines: [],
@@ -161,6 +180,16 @@ const fixture = {
         name: setup === "new" ? "" : agent.name,
       },
     };
+  },
+  async taskDetail(owner, id) {
+    const task = await visibleTask(owner, id);
+    return { task: { ...task }, messages: records.get(id) || [] };
+  },
+  async continueTask(owner, id, text) {
+    const task = await visibleTask(owner, id);
+    records.set(id, [...(records.get(id) || []), message(text, "user")]);
+    Object.assign(task, { status: "running", revision: task.revision + 1, goal: text, result: "" });
+    sequence++;
   },
   draft: (key) => drafts.get(key) || "",
   saveDraft: (k, v) => drafts.set(k, v),

@@ -19,14 +19,15 @@ import { createDraftWriter } from "./draft-writer";
 import { createChannel } from "./channel-state";
 import { exchangeTimeline, groupExchanges, peerOf } from "./exchange-groups";
 import { Exchange, ExchangeLink, type ExchangeTarget } from "./Exchange";
+import { writerWait } from "./writer-wait";
 import { sessionProblem } from "./session-problem";
-import { reconnectId, sameNotice } from "./notice-identity";
+import { reconnectId, sameNotice, sessionRecoveryKey } from "./notice-identity";
 import { createMessageArrivals } from "./message-arrivals";
 import { createMessageMotion } from "./MessageMotion";
-import { BubbleBody, bubbleStyle } from "./ChatBubble";
+import { AgentMarkdown, BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
-import { Storage, Canvas, Path2D, batch, cleanup, openUrl, createAnimatedValue, Easing, lifecycle, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle, type JSX } from "nsh";
-import { pickedRanges, pickSkill, restoredDoc, skillEditor, skillText, textOffset, type Picked } from "./skill-editor";
+import { Storage, platform, Canvas, Path2D, batch, cleanup, openUrl, createAnimatedValue, Easing, lifecycle, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle, type JSX } from "nsh";
+import { pickSkill, restoredDoc, skillDraft, skillEditor, textOffset, type Picked } from "./skill-editor";
 import { Button, Dialog, Input, Popover, RichEditor, RichEditorPlugin, type RichEditorSession, Scrollbar, Tooltip } from "nsh/base";
 import { Application, currentWindow, Tray } from "nsh/desktop";
 import type { JelliModule } from "jelli/native";
@@ -46,7 +47,7 @@ import { WaitingAvatar } from "./WaitingAvatar";
 import { firstReply, waitingInput, type PendingSend } from "./reply-wait";
 import { Avatar } from "./Avatar";
 import { AgentEngineEditor, engineSummary } from "./AgentEngineEditor";
-import { taskCards } from "./task-cards";
+import { taskCards, taskDeliveryIds, taskRecordSummary } from "./task-cards";
 import { timestamp } from "./sidebar-dates";
 import { AgentLibrary } from "./AgentLibrary";
 import { avatarState, type AvatarState } from "./avatar-state";
@@ -198,13 +199,24 @@ const lightScrollbar = {
 export function App({ client: Jelli, simulated = false }: { client: JelliModule; simulated?: boolean }) {
   const ui = createInteraction(!simulated && typeof Jelli.traceInteraction === "function"
     ? (stage, detail, ms) => Jelli.traceInteraction(stage, detail, ms) : undefined);
+  const sendArrow = new Path2D("M10 17V3M4.5 8.5 10 3l5.5 5.5");
+  const attachPlus = new Path2D("M3 10H17M10 3V17");
   function Action(p: { target?: InteractionTarget; label: string; onPress: () => void; primary?: boolean; disabled?: boolean; id?: string; icon?: string; shortcut?: "send" | "close" }) {
     return <Button testID={p.id} accessibilityLabel={p.label} disabled={p.disabled} onPress={() => ui.press(p.target ?? "action", p.onPress)}
       tooltip={p.icon ? <ActionTip label={p.label} shortcut={p.shortcut && keys[p.shortcut]} showNewline={p.shortcut === "send"}
         onEscape={p.shortcut === "close" ? p.onPress : undefined} /> : undefined}
       hoverStyle={{ backgroundColor: p.primary ? c.accentHover : c.bubble }} focusVisibleStyle={{ borderColor: c.accent, borderWidth: 2 }}
       style={{ paddingHorizontal: p.icon ? 0 : 12, paddingVertical: p.icon ? 0 : 7, width: p.icon ? 32 : undefined, height: p.icon ? 32 : undefined, justifyContent: "center", alignItems: "center", borderRadius: 16, backgroundColor: p.primary ? c.accent : "transparent", opacity: p.disabled ? 0.35 : 1 }}>
-      <Text style={{ fontSize: p.icon ? 20 : 13, color: p.primary ? c.onAccent : c.muted }}>{p.icon ?? p.label}</Text>
+      <If when={p.icon === "↑" || p.icon === "＋"} else={
+        <Text style={{ fontSize: p.icon ? 20 : 13, color: p.primary ? c.onAccent : c.muted }}>{p.icon ?? p.label}</Text>
+      }>
+        <Canvas style={{ width: 20, height: 20 }} draw={ctx => {
+          ctx.strokeStyle = p.primary ? c.onAccent : c.muted;
+          ctx.lineWidth = p.icon === "↑" ? 2 : 1.5;
+          ctx.lineCap = "round"; ctx.lineJoin = "round";
+          ctx.stroke(p.icon === "↑" ? sendArrow : attachPlus);
+        }} />
+      </If>
     </Button>;
   }
   const mainAgentId = signal("");
@@ -212,6 +224,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   effect(() => Scrollbar.setTheme(dark() ? null : lightScrollbar));
   const engineOpen = signal(false);
   const searchOpen = signal(false), searchQuery = signal("");
+  const taskRecord = signal<{ owner: string; id: string } | null>(null);
   const migrating = signal(false);
   const creating = signal<Mascot | null>(null);
   const exchange = signal<ExchangeTarget | null>(null);
@@ -282,7 +295,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     if (!current?.mainAgentId || current.setup !== "ready" || owner !== (current.rosterId || current.mainAgentId)) return;
     const win = window.state();
     const visible = (simulated || (win?.focused && win.visible && !win.minimized)) && !channel.active() && !exchange() && !reply() &&
-      !appSettings.section() && !editing() && !change() && panel() === "closed" && !searchOpen() ? current.selectedAgentId : "";
+      !appSettings.section() && !editing() && !change() && panel() === "closed" && !searchOpen() && !taskRecord() ? current.selectedAgentId : "";
     return { agents: current.agents, visible };
   }, value => persist("roster.read.v1.", value));
   // Only reuse snapshots at the current workspace revision (including permissions).
@@ -350,7 +363,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   async function checkRoute() {
     if (!started || routing) return;
     const ticket = navigation;
-    const current = () => mounted && !sending() && !searchOpen() && ticket === navigation;
+    const current = () => mounted && !sending() && !searchOpen() && !taskRecord() && ticket === navigation;
     if (!current()) return;
     routing = true;
     try {
@@ -482,7 +495,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     const focused = computed(() => window.state()?.focused);
     effect(() => { if (focused()) void checkRoute(); });
   }
-  const workspaceBlocked = () => change() || creating() || editing() || engineOpen() || appSettings.section() || composing() || migrating();
+  const workspaceBlocked = () => taskRecord() || change() || creating() || editing() || engineOpen() || appSettings.section() || composing() || migrating();
   const savingPermission = signal(false), importing = signal<string[]>([]);
   const permissionPending = () => savingPermission() || windowRefresh.pending();
   const slashOwner = signal(""), slashEnd = signal(0);
@@ -525,9 +538,11 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     if (workspaceBlocked() || state()?.setup === "new") return;
     if (searchOpen()) closeSearch(); else openSearch();
   }, { when: "always", overFocused: true }));
+  // Windows RichEditor handles Ctrl+N itself when focused. Keep the shortcut
+  // available after dismissing search, except during IME composition or dialogs.
   cleanup(keymap.bind(bindings.create, () => {
     if (!workspaceBlocked() && !searchOpen() && !reply() && !exchange()) startCreating();
-  }, { when: "always" }));
+  }, { when: "always", overFocused: platform.os === "windows" }));
   const threadOffset = createAnimatedValue(0);
   // Keep the first row clear of the fade at the start of either scroll viewport.
   const threadFade = 24;
@@ -546,6 +561,61 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   const busy = () => ["running", "stopping"].includes(state()?.mainStatus ?? "");
   const indexed = computed(() => withContext(state()));
   const cards = computed(() => taskCards(indexed()));
+  const taskDetail = signal<Awaited<ReturnType<typeof Jelli.taskDetail>> | null>(null);
+  const taskDetailError = signal(""), taskDetailDraft = signal("");
+  const taskDetailBusy = signal(false);
+  const taskRecordFrame = computed(() => {
+    const { width, height } = viewport();
+    const w = Math.min(620, width - 32), h = Math.min(690, height - 64);
+    return { left: (width - w) / 2, top: (height - h) / 2, width: w, height: h };
+  });
+  const taskSummary = computed(() => {
+    const detail = taskDetail();
+    return detail ? taskRecordSummary(detail.task, detail.messages) : "";
+  });
+  // Deliveries can arrive without a change of status or revision.
+  const taskRecordVersion = computed(() => {
+    const record = taskRecord();
+    if (!record) return "";
+    const view = state();
+    const task = view?.tasks.find(item => item.id === record.id);
+    if (!view || !task) return "";
+    return JSON.stringify([task.revision, task.turn, task.status, task.result, task.review, task.error,
+      taskDeliveryIds(view, record.id)]);
+  });
+  effect(() => {
+    const record = taskRecord();
+    if (!record) return;
+    taskRecordVersion();
+    let current = true;
+    void Jelli.taskDetail(record.owner, record.id).then(detail => {
+      if (current) taskDetail.set(detail);
+    }, error => {
+      if (current) taskDetailError.set(localizeError(String(error)));
+    });
+    return () => { current = false; };
+  });
+  function closeTaskDetail() {
+    taskRecord.set(null); taskDetail.set(null); taskDetailError.set("");
+    taskDetailDraft.set(""); taskDetailBusy.set(false);
+  }
+  function openTaskDetail(id: string) {
+    if (!sending()) taskRecord.set({ owner: agentId(), id });
+  }
+  async function followUpTask() {
+    const record = taskRecord(), draft = taskDetailDraft();
+    if (!record || record.owner !== agentId() || taskDetail()?.task.id !== record.id || !draft.trim() || taskDetailBusy()) return;
+    taskDetailBusy.set(true); taskDetailError.set("");
+    try {
+      await Jelli.continueTask(record.owner, record.id, draft.trim());
+      if (record === taskRecord() && draft === taskDetailDraft()) taskDetailDraft.set("");
+      await refresh();
+    } catch (error) {
+      if (record === taskRecord()) taskDetailError.set(localizeError(String(error)));
+    } finally {
+      if (record === taskRecord()) taskDetailBusy.set(false);
+    }
+  }
   const localMessages = computed(() => state()?.messages ?? []);
   const localWindow = computed(() => {
     const h = state()?.history;
@@ -687,6 +757,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     polling = undefined;
     arrivals.clear();
     batch(() => {
+      closeTaskDetail();
       channel.active.set(false); exchange.set(null); engineOpen.set(false); migrating.set(false);
       updateRoster(next);
       acknowledge(id);
@@ -1064,7 +1135,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     if (!key || !value) return ui.record("blocked", "empty");
     if (importing().includes(key)) return ui.record("blocked", "loading");
     if (permissionPending()) return ui.record("blocked", windowRefresh.pending() ? "refresh" : "permission");
-    if (sending()) return ui.record("blocked", "sending");
+    if (sending() || recovering()) return ui.record("blocked", "sending");
     if (state()?.setup !== "ready") return ui.record("blocked", "setup");
     navigation++;
     const request = { id: Jelli.newId(), agent: agentId(), replyTo: inReply ? key : "" };
@@ -1118,9 +1189,11 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     }
   }
   const retrying = signal<{ agent: string; id: string } | null>(null);
-  const recovering = signal("");
+  const recoveryRequests = signal<string[]>([]);
   const failedProbe = signal<{ key: string; reason: string } | null>(null);
-  const recoveryKey = () => JSON.stringify([agentId(), state()?.piSession, state()?.error, state()?.mainStatus, state()?.messages.at(-1)?.id]);
+  const recoveryKey = computed(() => sessionRecoveryKey(agentId(), state()));
+  // A previous assistant may still be finishing its handshake after navigation.
+  const recovering = () => recoveryRequests().includes(recoveryKey());
   const probeError = () => {
     const failure = failedProbe();
     return failure?.key === recoveryKey() ? failure.reason : "";
@@ -1132,18 +1205,51 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     return s.error || t("执行失败", "Execution failed");
   });
   const writerConflict = () => state()?.settings.kernel === "codex" && sessionProblem(sessionError()).kind === "writer";
-  async function recover(fresh: boolean, fork = false) {
+  const waitingKey = computed(() => writerConflict() && /^thread \S+ already has an active writer$/.test(sessionError())
+    ? recoveryKey() : "");
+  const pausedWaits = signal<Record<string, string>>({}), elapsed = signal(0);
+  const pauseWriterWait = () => pausedWaits.set({ ...pausedWaits(), [agentId()]: recoveryKey() });
+  const waitingForWriter = () => !!waitingKey() && pausedWaits()[agentId()] !== waitingKey();
+  // Only clear a pause when its assistant leaves this failure. Retrying the
+  // same message can produce an identical recovery key on the next attempt.
+  effect(() => {
+    const id = agentId(), paused = pausedWaits();
+    if (!paused[id] || state()?.selectedAgentId !== id || paused[id] === waitingKey()) return;
+    const next = { ...paused };
+    delete next[id];
+    pausedWaits.set(next);
+  });
+  effect(() => {
+    const key = waitingKey();
+    elapsed.set(0);
+    if (!key || !waitingForWriter()) return;
+    const tick = writerWait(Date.now());
+    const timer = setInterval(() => {
+      if (!mounted || key !== waitingKey() || !waitingForWriter()) return;
+      const step = tick(Date.now(), recovering() || !!retrying() || sending() || !!connectionError());
+      elapsed.set(step.seconds);
+      if (step.probe) void recover(false, false, true);
+    }, 1000);
+    return () => clearInterval(timer);
+  });
+  async function recover(fresh: boolean, fork = false, automatic = false) {
     const s = state(), key = recoveryKey(), resolvedError = sessionError();
-    if (!s || !resolvedError || connectionError() || recovering() || sending() || ((fresh || fork) && !probeError())) return;
-    recovering.set(key);
+    if (!s || !resolvedError || connectionError() || recovering() || retrying() || sending() || ((fresh || fork) && !probeError())) return;
+    recoveryRequests.set([...recoveryRequests(), key]);
     try {
-      await Jelli.recoverSession(s.selectedAgentId, s.piSession, fresh, fork);
+      await Jelli.recoverSession(s.selectedAgentId, s.piSession, fresh, fork, automatic ? resolvedError : "");
+      if (!mounted || key !== recoveryKey()) return;
       failedProbe.set(null);
       if (sameNotice(notice(), resolvedError)) notice.set("");
       await refresh();
     } catch (e) {
+      if (!mounted || key !== recoveryKey()) return;
+      if (automatic && sameNotice(String(e), resolvedError)) return;
+      if (!sameNotice(String(e), resolvedError)) pauseWriterWait();
       failedProbe.set({ key, reason: String(e) });
-    } finally { recovering.set(""); }
+    } finally {
+      recoveryRequests.set(recoveryRequests().filter(request => request !== key));
+    }
   }
   function RecoveryLayout(p: { label: string; detail: string; raw?: string; actions: JSX.Element; hideTooltip?: boolean }) {
     const narrow = () => Math.min(width(), chatColumn().width) < 560;
@@ -1161,23 +1267,40 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   function SessionRecovery() {
     const problem = () => sessionProblem(probeError() || sessionError(), state()?.settings);
     const invalidKey = () => problem().kind === "apiKey";
-    const pending = () => recovering() === recoveryKey();
+    const engineOnly = () => ["pi", "claude"].includes(state()?.settings.kernel ?? "");
+    const waitHint = () => t(
+      `等待 Codex 释放写入权（${elapsed()} 秒）。关闭其他窗口中的会话后将自动重连，未发出的消息请手动重试。`,
+      `Waiting for Codex (${elapsed()}s). Close the other chat to reconnect automatically. Retry unsent messages manually.`);
+    const detail = () => {
+      if (waitingForWriter()) return waitHint();
+      if (probeError() && writerConflict()) {
+        return problem().kind === "writer"
+          ? t("分支会保留原对话进度，未发送的消息需手动重发。", "A branch keeps your progress. Resend unsent messages manually.")
+          : problem().hint;
+      }
+      if (probeError() && !invalidKey())
+        return t("新会话保留聊天记录，未发送的消息需手动重发。", "A new session keeps your history. Resend unsent messages manually.");
+      if (engineOnly() && !invalidKey())
+        return problem().hint + t(" 重连仅检查引擎，发送时尝试恢复原会话。", " Reconnect checks the engine only. The next send tries to resume.");
+      return problem().hint;
+    };
     return <RecoveryLayout
       raw={probeError() || sessionError()} hideTooltip={invalidKey()}
       label={probeError() && problem().kind === "writer" ? t("原会话仍被占用", "Session is still in use") : problem().label}
-      detail={probeError() && writerConflict() ?
-        (problem().kind === "writer" ? t("分支会保留原对话进度，未发送的消息需手动重发。", "A branch keeps your progress. Resend unsent messages manually.") : problem().hint)
-        : probeError() && !invalidKey() ? t("新会话保留聊天记录，未发送的消息需手动重发。", "A new session keeps your history. Resend unsent messages manually.") : problem().hint}
+      detail={detail()}
       actions={<>
         <If when={invalidKey()}>
           <Action target="engine" id="switch-engine" label={t("切换引擎", "Switch engine")} onPress={() => engineOpen.set(true)} />
         </If>
         <If when={!invalidKey()}>
-          <Action target="reconnect" id={reconnectId("session", !!connectionError())} label={pending() ? t("正在连接…", "Connecting…") : t("重新连接", "Reconnect")} disabled={!!connectionError() || !!recovering() || sending()} onPress={() => { void recover(false); }} />
-          <If when={probeError() && writerConflict()}>
-            <Action target="reconnect" id="fork-session" primary label={t("在分支中继续", "Continue in a branch")} disabled={!!connectionError() || !!recovering() || sending()} onPress={() => { void recover(false, true); }} />
+          <If when={waitingForWriter()}>
+            <Action id="cancel-writer-wait" label={t("取消等待", "Stop waiting")} onPress={pauseWriterWait} />
           </If>
-          <If when={probeError() && !writerConflict()}><Action target="reconnect" id="fresh-session" primary label={t("新建会话继续", "Continue in new session")} disabled={!!connectionError() || !!recovering() || sending()} onPress={() => { void recover(true); }} /></If>
+          <Action target="reconnect" id={reconnectId("session", !!connectionError())} label={recovering() ? t("正在连接…", "Connecting…") : waitingForWriter() ? t("立即重试", "Retry now") : t("重新连接", "Reconnect")} disabled={!!connectionError() || recovering() || !!retrying() || sending()} onPress={() => { void recover(false); }} />
+          <If when={probeError() && writerConflict()}>
+            <Action target="reconnect" id="fork-session" primary label={t("在分支中继续", "Continue in a branch")} disabled={!!connectionError() || recovering() || !!retrying() || sending()} onPress={() => { void recover(false, true); }} />
+          </If>
+          <If when={probeError() && !writerConflict()}><Action target="reconnect" id="fresh-session" primary label={t("新建会话继续", "Continue in new session")} disabled={!!connectionError() || recovering() || !!retrying() || sending()} onPress={() => { void recover(true); }} /></If>
         </If>
       </>} />;
   }
@@ -1235,7 +1358,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   }
   const canResend = (m: Message) => m.role === "user" && ["failed", "error", "interrupted"].includes(m.status)
     && !m.id.startsWith("ui-event-") && (Boolean(m.text) || m.content?.some(group => group.kind === "files"));
-  const retryDisabled = () => Boolean(retrying() || connectionError()) || permissionPending() || busy() || sending();
+  const retryDisabled = () => Boolean(retrying() || connectionError() || recovering()) || permissionPending() || busy() || sending();
   async function resendHistory(aid: string, message: Message) {
     const paths = (message.content ?? []).flatMap(group => parseFiles(group.data).map(file => file.path));
     const files = paths.map(path => "- `" + path + "`").join("\n");
@@ -1385,7 +1508,9 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
         <If when={!stackedCreation()}><Text style={{ color: c.text, fontSize: 19 }}>↗</Text></If>
       </Button>}</If>}>{current =>
         <View style={{ alignSelf: "flex-start", alignItems: "flex-start", maxWidth: "100%", marginTop: p.message().text ? 12 : 0, gap: 6 }}>
-          <View testID={`task-card-${current().task.id}`}
+          <Button testID={`task-card-${current().task.id}`} accessibilityLabel={t(`查看事项 · ${current().task.title}`, `View task · ${current().task.title}`)}
+            onPress={() => { openTaskDetail(current().task.id); }}
+            hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderColor: c.accent }}
             style={{ ...row, maxWidth: "100%", gap: 7, paddingHorizontal: 14, minHeight: 40, paddingVertical: 8,
               borderRadius: 20, borderWidth: 1, borderColor: c.line, backgroundColor: c.card }}>
             <Text style={{ maxWidth: "30%", fontSize: appSettings.fontSize(), color: c.text, fontWeight: "500", numberOfLines: 1 }}>{identity(current().task.assigneeId).name}</Text>
@@ -1394,7 +1519,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
               <Text style={{ fontSize: appSettings.fontSize(), color: c.text, numberOfLines: 1 }}>{current().task.title}</Text>
             </View>
             <Text style={{ fontSize: 13, color: c.muted, numberOfLines: 1 }}>{cardStatus()}</Text>
-          </View>
+          </Button>
           <Each of={current().files} key={f => f.path}>{f => <Action label={t(`预览 ${f().name}`, `Preview ${f().name}`)} disabled={previewingFile()} onPress={() => { void previewFile(f().path); }} />}</Each>
           <If when={previewError()}><Text style={{ color: c.muted, fontSize: 12 }}>{localizeError(previewError())}</Text></If>
         </View>
@@ -1447,8 +1572,34 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       </View>
     </If>;
   }
+  function RunningTasks() {
+    const count = computed(() => runningTasks().length);
+    const position = signal(0);
+    effect(() => {
+      // Give the first task a full interval after changing assistants or task counts.
+      agentId();
+      const total = count();
+      position.set(0);
+      if (total < 2 || hidden()) return;
+      const timer = setInterval(() => position.set((position() + 1) % total), 4000);
+      cleanup(() => clearInterval(timer));
+    });
+    return <View testID="running-tasks" style={{ ...row, paddingHorizontal: 12, paddingBottom: 4 }}>
+      <Each of={runningTasks().slice(position(), position() + 1)} key={task => task.id}>{task =>
+        <View testID={`task-row-${task().id}`} style={{ ...row, flex: 1, minWidth: 0, minHeight: 28, gap: 6 }}>
+          <View style={{ width: 6, height: 6, borderRadius: 3,
+            backgroundColor: task().status === "running" ? dark() ? "#62c8ae" : "#22866e" : c.muted }} />
+          <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 13, color: c.muted, numberOfLines: 1 }}>{task().title}</Text>
+          <Text style={{ fontSize: 12, color: c.muted, flexShrink: 0 }}>{task().status === "running" ? "…" : taskStatus(task().status)}</Text>
+        </View>
+      }</Each>
+      <If when={count() > 1}>
+        <Text style={{ fontSize: 12, color: c.muted, flexShrink: 0, paddingHorizontal: 8 }}>{`${position() + 1} / ${count()}`}</Text>
+      </If>
+    </View>;
+  }
+
   function Composer(p: { inReply?: boolean }) {
-    const expandedTasks = signal(false);
     let composer: ViewRef | undefined;
     const height = signal(22);
     function resize(contentHeight: number) {
@@ -1478,10 +1629,15 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     const current = computed(() => unpackDraft(p.inReply ? replyDraft() : draft()));
     const hasDraft = () => Boolean(current().text.trim() || current().files);
     const availability = computed(() => permissionPending() ? (windowRefresh.pending() ? "refresh" : "permission")
-      : sending() ? "sending" : importing().includes(p.inReply ? reply()?.id ?? "" : agentId()) ? "loading"
+      : sending() || recovering() ? "sending" : importing().includes(p.inReply ? reply()?.id ?? "" : agentId()) ? "loading"
       : hasDraft() ? "ready" : "empty");
     effect(() => ui.record(p.inReply ? "replyAvailability" : "availability", availability()));
     const options = () => Boolean(reply()) === Boolean(p.inReply) ? slashMatches() : [];
+    // Keep the centered editor anchored while results change. The picker
+    // occupies the welcome avatar's space instead of enlarging the footer.
+    const overWelcome = () => !p.inReply && welcome.centered();
+    const menuHeight = () => Math.min(192, 32 * options().length,
+      overWelcome() ? Math.max(32, viewport().height - welcome.gap() - welcome.footer() - transcriptTop() - 16) : 192);
     const cursor = signal(0);
     let skillScroll: ScrollRef | undefined;
     const skillCube = new Path2D("M7 1.3 12.2 4.1v5.8L7 12.7 1.8 9.9V4.1Z M1.8 4.1 7 7l5.2-2.9 M7 7v5.7");
@@ -1495,14 +1651,22 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     });
     effect(() => { pickerKeys.capturing = !composing() && (options().length > 0 || (Boolean(reply()) === Boolean(p.inReply) && skillsLoading())); });
     const rich = signal<RichEditorSession | null>(null);
-    let richOwner = "", generation = 0;
+    let richOwner = "", richText = "", generation = 0;
+    // Publish the editor's text before edit() triggers draft synchronization.
+    function saveEditor(editor: RichEditorSession) {
+      const { text, picks } = skillDraft(editor.doc);
+      richText = text;
+      edit(text, p.inReply, current().files, picks);
+      return text;
+    }
     const owner = () => p.inReply ? reply()?.id ?? "" : agentId();
     effect(() => {
       const editor = rich();
       const saved = current(), key = owner();
-      if (editor && richOwner === key && skillText(editor.doc) === saved.text) return;
+      if (editor && richOwner === key && richText === saved.text) return;
       const doc = saved.picks?.length && restoredDoc(saved.text, saved.picks);
       richOwner = key;
+      richText = saved.text;
       generation++;
       rich.set(skillEditor(doc || saved.text, submit, c, pickerKeys));
     });
@@ -1511,7 +1675,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       slashOwner.set("");
       const editor = rich();
       if (!editor || !pickSkill(editor, slashEnd(), skill)) return;
-      edit(skillText(editor.doc), p.inReply, current().files, pickedRanges(editor.doc));
+      saveEditor(editor);
       editor.focus();
     }
     function submit() {
@@ -1526,25 +1690,10 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
         width: "100%", maxWidth: width(), alignSelf: "center", paddingHorizontal: 20, paddingBottom: 18, paddingTop: 8 }}>
       <ReplyIndicator inReply={p.inReply} />
       <If when={state()?.setup === "ready" && panel() !== "profile" && Boolean(p.inReply) === Boolean(reply()) && runningTasks().length > 0}>
-        <View testID="running-tasks" style={{ paddingHorizontal: 8, paddingBottom: 4 }}>
-          <Scroll style={{ maxHeight: 140 }}>
-            <Each of={expandedTasks() ? runningTasks() : runningTasks().slice(0, 2)} key={t => t.id}>{task =>
-              <View style={{ ...row, minHeight: 32 }}>
-                <Text style={{ fontSize: 13, color: c.muted }}>{taskStatus(task().status)}</Text>
-                <Text style={{ flex: 1, fontSize: 13, color: c.text, numberOfLines: 1 }}>{task().title}</Text>
-                <Button accessibilityLabel={t(`停止事项 · ${task().title}`, `Stop task · ${task().title}`)}
-                  style={{ padding: 6, borderRadius: 8 }} hoverStyle={{ backgroundColor: c.bubble }}
-                  onPress={() => ui.press("task", () => { void act(() => Jelli.stopTask(agentId(), task().id)); })}>
-                  <Text style={{ fontSize: 13, color: c.muted }}>{t("停止", "Stop")}</Text>
-                </Button>
-              </View>
-            }</Each>
-          </Scroll>
-          <If when={runningTasks().length > 2}><Action label={expandedTasks() ? t("收起事项", "Show less") : t("查看全部事项", "View all tasks")} onPress={() => expandedTasks.set(!expandedTasks())} /></If>
-        </View>
+        <RunningTasks />
       </If>
-      <If when={options().length > 0}><View testID="slash-menu" style={{ padding: 5, marginBottom: 4, borderWidth: 1, borderColor: c.line, borderRadius: 14, backgroundColor: c.card }}>
-        <Scroll ref={ref => { skillScroll = ref; }} style={{ height: Math.min(192, 32 * options().length) }}>
+      <If when={options().length > 0}><View testID="slash-menu" style={{ marginTop: overWelcome() ? -menuHeight() - 16 : 0, padding: 5, marginBottom: 4, borderWidth: 1, borderColor: c.line, borderRadius: 14, backgroundColor: c.card }}>
+        <Scroll ref={ref => { skillScroll = ref; }} style={{ height: menuHeight() }}>
           <Each of={options()} key={skill => skill.reference}>{(skill, index) => {
             const active = () => selection() === skill();
             return <Button testID={`slash-${skill().name}`} selected={active()} onPress={() => choose(skill())}
@@ -1585,8 +1734,9 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
                 if (!caret.empty) editor.dispatch({ steps: [], meta: { "closeHistory$": true } });
                 if (slashOwner() && slashOwner() === commandOwner(p.inReply) && (!caret.empty || textOffset(editor.doc, caret.head) !== slashEnd())) slashOwner.set(""); }}
               onChange={() => { const editor = session(); if (editor !== rich() || richOwner !== owner()) return;
-                const next = skillText(editor.doc), end = editEnd(current().text, next);
-                edit(next, p.inReply, current().files, pickedRanges(editor.doc)); cursor.set(0); slashEnd.set(end);
+                const before = richText, next = saveEditor(editor);
+                const end = editEnd(before, next);
+                cursor.set(0); slashEnd.set(end);
                 slashOwner.set(skillQuery(next, end) !== undefined ? commandOwner(p.inReply) ?? "" : ""); }}
               onCompositionChange={e => composing.set(e.composing)} onContentSizeChange={e => resize(e.contentSize.height)}
               pasteMaxSize={20 * 1024 * 1024} onPasteFiles={({ paste }) => { void attach(Boolean(p.inReply), async () => {
@@ -1633,8 +1783,8 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
               </View>
             </Popover>
           </If>
-          <If when={!busy() || hasDraft()}>
-            <Action target="send" id={p.inReply ? "reply-send" : "send"} label={t("发送消息", "Send message")} icon="↑" shortcut="send" primary disabled={availability() !== "ready"} onPress={() => { if (!composing()) void send(p.inReply); }} />
+          <If when={!busy() || hasDraft()} else={<View style={{ width: 32 }} />}>
+            <Action target="send" id={p.inReply ? "reply-send" : "send"} label={t("发送消息", "Send message")} icon="↑" shortcut="send" primary disabled={availability() !== "ready"} onPress={submit} />
           </If>
           <If when={busy()}>
             <Action target="stop" id={p.inReply ? "reply-stop" : "stop"} label={stopping() ? t("正在停止回复", "Stopping reply") : t("停止回复", "Stop reply")} icon="■" disabled={stopping()} onPress={() => { void act(() => Jelli.stop(agentId())); }} />
@@ -1696,6 +1846,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
               <If when={selected() === item().id}>
                 <View style={{ gap: 8, paddingLeft: 36, paddingRight: 8, paddingBottom: 8 }}>
                   <Text style={{ fontSize: 13, lineHeight: 19, color: profile.text }}>{item().result || item().error || item().goal}</Text>
+                  <Action id={`activity-detail-${item().id}`} label={t("查看事项记录", "View task record")} disabled={sending()} onPress={() => { openTaskDetail(item().id); }} />
                   <Action id={`activity-open-${item().id}`} label={t("定位聊天记录", "Locate in chat")} disabled={sending()} onPress={() => { void locateTask(item().id); }} />
                   <If when={sessionError()}><Text style={{ fontSize: 12, color: profile.muted }}>{sessionError()}</Text></If>
                   <If when={item().assigneeId === agentId() && canStopTask(item().status)}>
@@ -1804,7 +1955,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
         <Text testID="thread-title" style={{ fontSize: 14, fontWeight: "600", color: c.text }}>{t("回复", "Replies")}</Text>
       </View></If>
       <If when={!reply() && panel() !== "profile"}>
-        <View style={{ position: "absolute", top: welcome.top(),
+        <View style={{ position: "absolute", top: welcome.top(), display: welcome.centered() && slashMatches().length ? "none" : undefined,
           left: 0, right: 0, height: headerHeight, paddingTop: 8, pointerEvents: "box-none",
           alignItems: "center", justifyContent: "center", transform: [{ translateY: welcome.rise }, { translateX: welcome.sway }] }}>
           <If when={welcome.visible()}>
@@ -1852,7 +2003,54 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       await Jelli.channelSetEnabled(enabled);
       await readSnapshot();
     }} client={Jelli} developer={developer} settings={appSettings} viewport={viewport()} /></If>
-    <If when={reply()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="reply-panel" accessibilityLabel={t("引用回复", "Reply in thread")} closeOnEscape={!pickerActive() && !searchOpen() && !composing()} onOpen={() => replyInput?.focus()} onClose={() => mainInput?.focus()} onOpenChange={e => { if (!e.open) closeReply(); }}
+    <If when={taskRecord()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="task-detail" accessibilityLabel={t("事项记录", "Task record")}
+      onOpenChange={e => { if (!e.open) closeTaskDetail(); }} backdropStyle={{ backgroundColor: "#00000040" }}
+      style={{ position: "absolute", ...taskRecordFrame(), borderRadius: 20, backgroundColor: c.paper, padding: 20, gap: 14, boxShadow: "0 18px 52px rgba(0,0,0,0.18)" }}>
+      <View style={{ ...row, justifyContent: "space-between", gap: 12 }}>
+        <Text style={{ fontSize: 18, fontWeight: "600", color: c.text, flex: 1, numberOfLines: 2 }}>{taskDetail()?.task.title || t("事项记录", "Task record")}</Text>
+        <Action id="task-detail-close" label={t("返回聊天", "Back to chat")} icon="×" onPress={closeTaskDetail} />
+      </View>
+      <If when={taskDetail()} else={<Text style={{ color: c.muted, fontSize: 14 }}>{taskDetailError() || t("正在读取事项记录…", "Loading task record…")}</Text>}>{detail =>
+        <>
+          <View style={{ gap: 5, borderBottomWidth: 1, borderColor: c.line, paddingBottom: 12 }}>
+            <Text style={{ color: c.muted, fontSize: 13 }}>{t("发起", "From")} {identity(detail().task.requesterId).name}  ·  {t("执行", "To")} {identity(detail().task.assigneeId).name}</Text>
+            <Text style={{ color: c.muted, fontSize: 13 }}>{taskStatus(detail().task.status)}  ·  {t(`第 ${detail().task.revision} 版`, `Revision ${detail().task.revision}`)}  ·  {detail().task.id.slice(0, 8)}</Text>
+          </View>
+          <Scroll testID="task-detail-record" style={{ flex: 1 }} contentStyle={{ gap: 14, paddingBottom: 12 }}>
+            <View style={{ gap: 4 }}><Text style={{ fontSize: 12, color: c.muted }}>{t("要求", "Request")}</Text>
+              <Text style={{ fontSize: 14, color: c.text }}>{detail().task.goal}</Text></View>
+            <If when={detail().task.trace}><View style={{ gap: 4 }}><Text style={{ fontSize: 12, color: c.muted }}>{t("此前记录", "Previous revisions")}</Text><Text style={{ fontSize: 14, color: c.text }}>{detail().task.trace.trim().replace(/^第 (\d+) 版要求（(\w+)）：/gm,
+              (_, version, state) => t(`第 ${version} 版（${taskStatus(state)}）`, `Revision ${version} (${taskStatus(state)}) · `))}</Text></View></If>
+            <If when={taskSummary()}><View style={{ gap: 4 }}>
+              <Text style={{ fontSize: 12, color: c.muted }}>{t("执行结果", "Result")}</Text>
+              <AgentMarkdown text={taskSummary()} size={14} lineHeight={20} />
+            </View></If>
+            <Text style={{ fontSize: 12, color: c.muted }}>{t("会话记录", "Conversation")}</Text>
+            <If when={!detail().messages.some(m => m.text || m.content?.length)}><Text style={{ fontSize: 13, color: c.muted }}>{t("暂无可读取的执行记录，旧事项可能未保存独立会话。", "No execution history is available; older tasks may not have saved a separate session.")}</Text></If>
+            <Each of={detail().messages.filter(m => m.text || m.content?.length)} key={m => m.id}>{record =>
+              <View testID={`task-record-${record().id}`} style={{ gap: 5, alignItems: record().role === "user" ? "flex-end" : "flex-start" }}>
+                <Text style={{ fontSize: 12, color: c.muted }}>{record().role === "user" ? t("你", "You") : record().role === "agent" ? identity(detail().task.requesterId).name : identity(detail().task.assigneeId).name}</Text>
+                <If when={record().text}><View style={{ ...bubbleStyle(record().role === "user"), maxWidth: "100%" }}><BubbleBody user={record().role === "user"} text={record().text} streaming={record().status === "streaming"} size={appSettings.fontSize()} /></View></If>
+                <Each of={record().content.filter(content => content.kind !== "ui")}>{content => <Media outgoing={record().role === "user"} client={Jelli} content={content()} />}</Each>
+              </View>
+            }</Each>
+          </Scroll>
+          <If when={taskDetailError()}><Text style={{ color: c.muted, fontSize: 12 }}>{taskDetailError()}</Text></If>
+          <If when={!["unknown", "stopping"].includes(detail().task.status)}>
+            <Text style={{ color: c.muted, fontSize: 12 }}>{t(`追问将发送给 ${identity(detail().task.assigneeId).name}，继续此事项`, `Follow-up goes to ${identity(detail().task.assigneeId).name} in this task`)}</Text>
+            <View style={{ ...row, gap: 8 }}>
+              <Input testID="task-followup-input" accessibilityLabel={t("追问内容", "Follow-up message")} value={taskDetailDraft()} onChange={e => taskDetailDraft.set(e.value)}
+                placeholder={t("补充要求或追问…", "Ask a follow-up…")} onSubmit={() => { void followUpTask(); }}
+                style={{ flex: 1, minHeight: 38, fontSize: 14, color: c.text, borderWidth: 1, borderColor: c.line, borderRadius: 9, paddingHorizontal: 10 }} />
+              <Action id="task-followup-send" label={t(`发送给 ${identity(detail().task.assigneeId).name}`, `Send to ${identity(detail().task.assigneeId).name}`)} icon="↑"
+                disabled={!taskDetailDraft().trim() || taskDetailBusy()} onPress={() => { void followUpTask(); }} />
+            </View>
+          </If>
+          <If when={detail().task.status === "unknown"}><Text style={{ color: c.muted, fontSize: 12 }}>{t("请先核查此事项的执行结果，再继续。", "Review this task's result before continuing.")}</Text></If>
+        </>
+      }</If>
+    </Dialog></If>
+    <If when={reply()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="reply-panel" accessibilityLabel={t("引用回复", "Reply in thread")} closeOnEscape={!taskRecord() && !pickerActive() && !searchOpen() && !composing()} onOpen={() => replyInput?.focus()} onClose={() => mainInput?.focus()} onOpenChange={e => { if (!e.open) closeReply(); }}
       backdropStyle={{ backgroundColor: "transparent" }} style={{ position: "absolute", top: threadTop(), bottom: 0, left: chatColumn().x, width: chatColumn().width, backgroundColor: "transparent" }}>
       <View style={{ flex: 1, justifyContent: "center" }}>
         <Button accessibilityLabel={t("关闭引用回复", "Close thread")} onPress={() => ui.press("reply", closeReply)} style={{ flex: longThread() ? 0 : 1, minHeight: 20 }} />

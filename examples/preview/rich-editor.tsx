@@ -177,7 +177,7 @@ export function RichEditor(p) {
       "data-id": p.testID || "", "data-layer": "RichEditor", "data-source": p.source || "",
       spellcheck: "false",
     }, (next, previous) => {
-      setEmpty(next.doc.textContent.length === 0 && next.doc.childCount === 1 && next.doc.firstChild.childCount === 0);
+      setEmpty(next.doc.childCount === 1 && next.doc.firstChild.childCount === 0);
       if (!next.doc.eq(previous.doc)) p.onChange?.();
       if (!next.selection.eq(previous.selection)) p.onSelectionChange?.({ selection: {
         empty: next.selection.empty, head: next.selection.head,

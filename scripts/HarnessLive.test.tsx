@@ -7,6 +7,14 @@ for (const colorScheme of ["light", "dark"] as const) {
       colorScheme, reducedMotion: true, localeSettings: { languages: ["zh-CN"] } });
     await app.waitFor("id:avatar");
     await app.waitFor(options.selector, { timeout: 12000 });
+    if (options.scene === "事项记录") {
+      await app.clear("id:composer");
+      await app.type("id:composer", "主聊天草稿");
+      await app.press(options.selector);
+      await app.waitFor("id:task-detail >> 水温汇总.pdf");
+      expect(app.shows("id:task-detail >> text:/已完成.*第 1 版/")).toBe(true);
+      expect(app.shows("id:task-detail >> 追问将发送给 阿青，继续此事项")).toBe(true);
+    }
     if (options.output) await app.window("main").screenshot(options.output + "-" + colorScheme + ".png");
     if (options.scene === "审批断线") {
       await app.waitFor("id:reconnect", { state: "gone", timeout: 12000 });
@@ -32,6 +40,17 @@ for (const colorScheme of ["light", "dark"] as const) {
     if (options.scene === "三个审批" && colorScheme === "dark") {
       await app.press("允许一次");
       await app.waitFor("text:2 / 3");
+    }
+    if (options.scene === "事项记录") {
+      if (colorScheme === "dark") {
+        await app.type("id:task-followup-input", "再核对北岸");
+        await app.press("id:task-followup-send");
+        await app.waitFor("id:task-detail >> text:/第 2 版/");
+        await app.waitFor("id:task-detail-record >> text:/收到，已记录你的要求/", { timeout: 8000 });
+      }
+      await app.press("id:task-detail-close");
+      await app.waitFor("id:task-detail", { state: "gone" });
+      expect(app.value("id:composer")).toBe("主聊天草稿");
     }
   });
 }

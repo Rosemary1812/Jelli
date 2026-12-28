@@ -28,7 +28,7 @@ def check(run):
     run.wait(lambda s: s["running_session_count"] == 2, "both tasks running")
     third = run.task("third")
     run.wait(lambda s: s["running_session_count"] == 3, "three tasks running")
-    native("show two titles")
+    native("rotate one title")
     # Capacity can still queue a task; sharing a directory alone cannot.
     fourth = run.task("fourth")
     run.wait(lambda s: s["running_session_count"] == 3 and

@@ -10,9 +10,8 @@ use std::{
     collections::{BTreeMap, HashMap},
     env, fs,
     io::{self, BufRead, BufReader, Write},
-    os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{ChildStdin, Command, Stdio},
     sync::{Mutex, mpsc},
     thread,
     time::{Duration, Instant},
@@ -28,6 +27,12 @@ fn items(v: &Value) -> impl Iterator<Item = &Value> {
 fn emit(v: Value) {
     println!("{v}")
 }
+use crate::platform::ManagedChild as Child;
+#[cfg(windows)]
+pub(super) use crate::platform::windows::executable;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 pub(super) fn executable(binary: &str) -> Option<PathBuf> {
     let valid = |p: &Path| {
         p.metadata()
@@ -79,6 +84,11 @@ fn command(k: &str, s: &Value) -> Result<Vec<String>> {
 // Only the bridge receives RPC credentials. Strip legacy names too.
 fn clear_adapter_env(cmd: &mut Command) {
     for (key, _) in env::vars_os() {
+        #[cfg(windows)]
+        let upper = key.to_ascii_uppercase();
+        #[cfg(windows)]
+        let bytes = upper.as_encoded_bytes();
+        #[cfg(unix)]
         let bytes = key.as_encoded_bytes();
         if bytes.starts_with(b"JELLI_")
             || bytes.starts_with(b"PERSONAL_")
@@ -125,11 +135,7 @@ struct PeerProcess {
 }
 
 fn terminate_peer(mut child: Child) {
-    // process_group(0) makes the unreaped child's own PID its group ID.
-    unsafe {
-        libc::killpg(child.id() as i32, libc::SIGKILL);
-    }
-    let _ = child.wait();
+    crate::platform::terminate(&mut child);
 }
 
 pub(crate) fn shutdown_peers() {
@@ -169,11 +175,10 @@ impl Peer {
         probe: Option<Instant>,
         setup: impl FnOnce(&mut Command) -> Result<()>,
     ) -> Result<Self> {
-        let mut cmd = Command::new(&argv[0]);
+        let mut cmd = crate::platform::command(&argv[0])?;
         cmd.args(&argv[1..])
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .process_group(0);
+            .stdout(Stdio::piped());
         clear_adapter_env(&mut cmd);
         cmd.env("JELLI_ENGINE", "1").env("TIDEPOOL_ENGINE", "1");
         if probe.is_some() {
@@ -183,7 +188,7 @@ impl Peer {
         let (child, output) = {
             let mut registry = PEERS.lock().unwrap();
             let peers = registry.as_mut().ok_or("后台正在退出")?;
-            let mut child = cmd.spawn()?;
+            let mut child = crate::platform::spawn(&mut cmd)?;
             let output = child.stdout.take().unwrap();
             let process = PeerProcess { id: child.id(), stdin: child.stdin.take() };
             peers.insert(process.id, child);
@@ -367,12 +372,19 @@ impl Turn {
             .as_str()
             .map(ToOwned::to_owned)
             .unwrap_or_else(|| prompt::render(&context));
-        let bridge = tools::bridge()?;
-        let address = bridge.path().join(tools::socket_name());
+        // Codex uses dynamic tools over stdio. Only MCP adapters need a listener.
+        let bridge = if self.kernel == "codex" { None } else { Some(tools::bridge()?) };
+        let address = || bridge.as_ref().expect("MCP adapter").path().join(tools::socket_name());
         let mut argv = self.argv.clone();
+        // Claude opens the prompt after launch. Drop the directory after the peer, even on errors.
+        let _claude_prompt;
         match self.kernel.as_str() {
             "codex" => argv.push("app-server".into()),
-            "claude" => argv.extend(self.claude_args(&address, &system)?),
+            "claude" => {
+                let (args, prompt) = self.claude_args(&address(), &system)?;
+                _claude_prompt = prompt;
+                argv.extend(args);
+            }
             "grok" => {
                 argv.splice(
                     1..1,
@@ -392,7 +404,7 @@ impl Turn {
         let result = match self.kernel.as_str() {
             "codex" => self.codex(&mut peer, message, &system),
             "claude" => self.claude(&mut peer, message),
-            _ => self.acp(&mut peer, message, system, &context, &address),
+            _ => self.acp(&mut peer, message, system, &context, &address()),
         };
         if peer.lost && peer.prompt_sent {
             return result;

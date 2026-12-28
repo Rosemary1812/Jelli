@@ -1,3 +1,6 @@
+mod platform;
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 mod attachments;
 mod awareness;
 mod collaboration;
@@ -40,7 +43,6 @@ use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::PathBuf,
     sync::{Arc, Mutex, mpsc},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -379,6 +381,7 @@ impl App {
                 Ok(probe)
             }
             "snapshot" => self.read_snapshot(&aid, args),
+            "task_detail" => Ok(json!(self.db.lock().unwrap().state.task_detail(&aid, &required(args, "id")?)?)),
             "thread_page" => self.read_thread(&aid, args),
             "present_ui" => self.present_ui(&aid, args),
             "ui_submit" => self.ui_submit(&aid, args),
@@ -1036,8 +1039,16 @@ impl App {
                     None => false,
                     Some(v) => v.as_bool().ok_or("无效的恢复方式")?,
                 };
+                // A delayed poll must never recover a different failure or start a new session.
+                let expected = args["expected_writer"].as_str().unwrap_or_default();
+                let automatic = !expected.is_empty();
                 if fork && fresh { return Err("不能同时创建分支和新会话".into()); }
                 let check = |a: &model::Member| {
+                    if automatic && (fresh || fork || a.settings.kernel != "codex"
+                        || a.error != expected || !expected.ends_with(" already has an active writer"))
+                    {
+                        return Err("会话占用状态已变化，请刷新后重试".into());
+                    }
                     if a.session != session || a.status != "error" || a.sending() || !a.owner_id.is_empty() {
                         return Err("会话状态已变化，请刷新后重试".to_string());
                     }
@@ -1050,7 +1061,7 @@ impl App {
                     check(a)?;
                     // A second click while the RPC is in flight must not mint
                     // another native fork before the first one is committed.
-                    let guard = if a.settings.kernel == "codex" && dir.is_dir() {
+                    let guard = if dir.is_dir() {
                         let file = OpenOptions::new().create(true).append(true)
                             .open(dir.join("recovery.lock")).map_err(|e| e.to_string())?;
                         file.try_lock_exclusive().map_err(|_| "会话正在恢复，请稍后重试")?;
@@ -1061,8 +1072,9 @@ impl App {
                 // Never hold the workspace lock during a provider handshake.
                 let forked = if fresh { None } else {
                     self.require_engine_enabled(&settings)?;
-                    connection::reconnect(&settings, &dir, &session, permission, &error, fork)
+                    connection::reconnect(&settings, &dir, &session, permission, &error, fork, automatic)
                         .inspect_err(|reason| {
+                            if automatic { return; }
                             let db = self.db.lock().unwrap();
                             if let Ok(a) = db.state.member(&aid) && a.session == session {
                                 let _ = lifecycle::failed_recovery(&db.conn, a, fork, reason);
@@ -1109,6 +1121,7 @@ impl App {
                         }
                     }
                     a.recovery = Some(crate::lifecycle::Recovery {
+                        automatic,
                         fork: forked.as_ref().map(|f| (f.source_thread.clone(), f.thread.clone())), fresh,
                     });
                     a.status = "idle".into();
@@ -1357,12 +1370,13 @@ fn legacy_exit_blocks_late_writes_even_if_the_reply_is_lost() {
 }
 
 fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(unix)]
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
     use std::time::Instant;
 
     let root = data_dir();
-    fs::create_dir_all(&root)?;
+    platform::workspace_dir(&root)?;
     // Multiple windows can launch together. Only this check and replacement are serialized.
     let startup = OpenOptions::new()
         .create(true)
@@ -1416,12 +1430,16 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
         .create(true)
         .append(true)
         .open(root.join("daemon.log"))?;
-    let mut child = Command::new(std::env::current_exe()?)
+    let mut command = Command::new(std::env::current_exe()?);
+    command
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
-        .stderr(log)
-        .process_group(0)
-        .spawn()?;
+        .stderr(log);
+    #[cfg(unix)]
+    command.process_group(0);
+    #[cfg(windows)]
+    platform::windows::background(&mut command);
+    let mut child = command.spawn()?;
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {
         if request("snapshot", json!({"probe":true})).is_ok_and(|state| jelli::compatible_daemon(&state)) {
@@ -1439,6 +1457,8 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(windows)]
+    platform::windows::isolate_stdio()?;
     match std::env::args().nth(1).as_deref() {
         Some("codex-access") if env_var("JELLI_KERNEL").as_deref() == Ok("pi") => return login::access(),
         Some("cli") => return cli::main(),
@@ -1458,7 +1478,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     match std::env::args().nth(1).as_deref() {
         Some("codex-access") => return login::access(),
-        Some("use-codex-login") => return login::configure(&data_dir(), true),
+        Some("use-codex-login") => {
+            #[cfg(windows)]
+            platform::workspace_dir(&data_dir())?;
+            return login::configure(&data_dir(), true);
+        }
         _ => {}
     }
     if std::env::args().nth(1).as_deref() == Some("ensure") {
@@ -1478,8 +1502,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let root = data_dir();
+    platform::workspace_dir(&root)?;
     fs::create_dir_all(root.join("workspace"))?;
-    fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
     let lock = OpenOptions::new()
         .write(true)
         .create(true)
@@ -1512,11 +1536,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         controls: Default::default(),
         connections: Default::default(),
     };
-    let tmp = root.join("endpoint.tmp");
-    let mut ep = File::create(&tmp)?;
-    ep.set_permissions(fs::Permissions::from_mode(0o600))?;
+    let mut ep = tempfile::NamedTempFile::new_in(&root)?;
     ep.write_all(&serde_json::to_vec(&endpoint)?)?;
-    fs::rename(tmp, root.join("endpoint.json"))?;
+    ep.persist(root.join("endpoint.json"))?;
     let runner = app.clone();
     std::thread::Builder::new().spawn(move || runtime::schedule(runner, jobs))?;
     routines::start(app.clone())?;

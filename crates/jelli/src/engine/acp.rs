@@ -244,6 +244,9 @@ impl<'a> Acp<'a> {
             cfg["sessionId"] = json!(session)
         }
         let info = self.request(method, cfg)?;
+        if method != "session/new" && info.get("sessionId").is_some_and(|actual| actual != session) {
+            return Err("恢复的会话不匹配，本轮未发送".into());
+        }
         self.session = if method == "session/new" {
             required(&info, "sessionId")?
         } else {
@@ -340,6 +343,20 @@ fn merge(dest: &mut Value, src: &Value) {
         dest.as_object_mut().unwrap().extend(m.clone())
     }
 }
+pub(super) fn needs_fresh(kernel: &str, previous: &Value, mode: &str) -> bool {
+    previous != mode && (matches!(kernel, "dsh" | "goose") || kernel == "opencode" && mode == "full")
+}
+
+pub(super) fn resume_method(caps: &Value) -> Option<&'static str> {
+    if caps["loadSession"] == true {
+        Some("session/load")
+    } else if caps["sessionCapabilities"]["resume"].is_object() {
+        Some("session/resume")
+    } else {
+        None
+    }
+}
+
 impl Turn {
     pub(super) fn acp_env(&self, cmd: &mut Command) -> Result<()> {
         match self.kernel.as_str() {
@@ -381,14 +398,11 @@ impl Turn {
         peer.deadline = Some(Instant::now() + Duration::from_secs(60));
         let mut acp = Acp::new(peer, &self.kernel);
         let caps = acp.initialize()?;
-        acp.resumable = caps["loadSession"] == true || caps["sessionCapabilities"]["resume"].is_object();
+        acp.resumable = resume_method(&caps).is_some();
         let mut server = tools::server(address)?;
         server["name"] = json!("jelli");
         server["env"] = json!([]);
-        let changed = self.state["permission_mode"] != self.mode;
-        let fresh = changed
-            && (matches!(self.kernel.as_str(), "dsh" | "goose")
-                || self.kernel == "opencode" && self.mode == "full");
+        let fresh = needs_fresh(&self.kernel, &self.state["permission_mode"], &self.mode);
         let previous_session = field(&self.state, "session").to_owned();
         let requested = jelli::env_var("JELLI_ACP_MODEL").unwrap_or_default();
         // Legacy bindings did not record the selected model. Do not mistake
@@ -401,13 +415,10 @@ impl Turn {
         let previous_fingerprint = text(&self.state, "context_fingerprint");
         let fingerprint = context_fingerprint(context);
         let history = text(&self.state, "history");
-        let method = if !fresh && !previous_session.is_empty() && caps["loadSession"] == true {
-            "session/load"
-        } else if !fresh
-            && !previous_session.is_empty()
-            && caps["sessionCapabilities"]["resume"].is_object()
+        let method = if let Some(method) = resume_method(&caps)
+            .filter(|_| !fresh && !previous_session.is_empty())
         {
-            "session/resume"
+            method
         } else {
             if self.state.is_object() {
                 if !tools::is_channel() && !history.is_empty() {
@@ -425,13 +436,6 @@ impl Turn {
             return Err("原会话无法恢复，补充尚未发送。请核查执行记录后再继续".into());
         }
         let info = acp.open(method, json!([server]), &previous_session)?;
-        if method != "session/new"
-            && info
-                .get("sessionId")
-                .is_some_and(|actual| actual != previous_session.as_str())
-        {
-            return Err("恢复的会话不匹配，本轮未发送".into());
-        }
         let session = acp.session.clone();
         let send_system = tools::is_channel() || should_send_system(
             method,

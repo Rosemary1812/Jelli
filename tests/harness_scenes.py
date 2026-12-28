@@ -22,6 +22,26 @@ def check(scene, daemon):
             assert len([a for a in state["attention"] if a["kind"] == "approval"]) == 3
         if scene == "跨会话审批":
             assert len({a["agent_id"] for a in state["attention"] if a["kind"] == "approval"}) == 2
+        if scene in ("任务委派", "执行中"):
+            task = state["tasks"][0]
+            assert rpc("task_detail", id=task["id"])["task"]["status"] == task["status"]
+        if scene == "事项记录":
+            task = state["tasks"][0]
+            detail = rpc("task_detail", id=task["id"])
+            assert detail["task"] == task and task["status"] == "completed"
+            files = [f for m in detail["messages"] for c in m["content"] if c["kind"] == "files"
+                     for f in json.loads(c["data"])["files"]]
+            report = home / "水温汇总.pdf"
+            assert len(files) == 1 and files[0]["name"] == report.name
+            assert Path(files[0]["path"]).read_bytes() == report.read_bytes()
+            assert rpc("snapshot")["tasks"] == state["tasks"]
+            follow = rpc("task_continue", id=task["id"], goal="再核对北岸")
+            assert follow["agent_id"] == task["assignee_id"] and follow["session_id"]
+            wait(rpc, scene, lambda s: s["tasks"][0]["status"] == "review")
+            updated = rpc("task_detail", id=task["id"])
+            assert updated["task"]["revision"] == task["revision"] + 1
+            assert updated["task"]["goal"] == "再核对北岸"
+            assert any(m["text"] == "收到，已记录你的要求。" for m in updated["messages"])
         if scene == "正在回复":
             assert state["main_status"] == "running"
             assert any("已整理好" in m["text"] for m in state["messages"])

@@ -8,7 +8,7 @@ pub fn access() -> Result<()> {
     let home = std::env::var_os("CODEX_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".codex")
+            std::env::home_dir().unwrap_or_default().join(".codex")
         });
     let data: Value = serde_json::from_slice(&fs::read(home.join("auth.json"))?)?;
     let access = data["tokens"]["access_token"]
@@ -32,6 +32,7 @@ fn managed(key: &Value) -> bool {
         && key
             .trim_end_matches(['\'', '"'])
             .ends_with("/codex-access.py"))
+        || (cfg!(windows) && key.starts_with("!\"") && key.ends_with("\\jelli-daemon.exe\" codex-access"))
         || (key.starts_with("!'") && (key.ends_with("/personal-daemon' codex-access") || key.ends_with("/jelli-daemon' codex-access")))
 }
 
@@ -62,11 +63,7 @@ pub fn configure(root: &Path, install: bool) -> Result<()> {
     if !install && !dir.exists() {
         return Ok(());
     }
-    use std::os::unix::fs::DirBuilderExt;
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)?;
+    platform::private_dir(&dir)?;
     let models = dir.join("models.json");
     let auth = dir.join("auth.json");
     let mut config = read(&models)?;
@@ -74,6 +71,16 @@ pub fn configure(root: &Path, install: bool) -> Result<()> {
     let key = &config["providers"]["openai-codex"]["apiKey"];
     let old = &credentials["openai-codex"];
     let legacy = old["type"] == "api_key" && managed(&old["key"]);
+    #[cfg(windows)]
+    let helper = {
+        let path = std::env::current_exe()?;
+        let program = path.to_str().ok_or("无法读取登录助手路径")?;
+        if program.contains(['%', '!', '"']) {
+            return Err("登录助手路径包含不支持的命令字符".into());
+        }
+        json!(format!(r#"!"{program}" codex-access"#))
+    };
+    #[cfg(unix)]
     let helper = json!(format!(
         "!'{}' codex-access",
         std::env::current_exe()?
