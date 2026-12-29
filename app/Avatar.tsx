@@ -132,8 +132,15 @@ function MarineAvatar(props: { avatar: AvatarProps }) {
   const enabled = computed(() => !p.static && !reduceMotion() && (window.state()?.visible ?? true) && !(window.state()?.minimized ?? false));
   // A resting gaze lets an idle avatar sleep, so only external pauses reset the gaze.
   const gaze = linkedSignal(() => { enabled(); return { x: 0, y: 0, attention: 0 }; });
-  // Allow the roster to finish a reply gesture before its idle clock sleeps.
-  const landing = linkedSignal(() => { enabled(); return 0; });
+  // A reply can end before the first clock tick. Reserve the tail on the
+  // state transition itself, so sleeping never cuts off a hop or a turn.
+  let previousState = p.state;
+  const landing = linkedSignal((): number => {
+    const before = previousState;
+    previousState = p.state;
+    return enabled() && p.pauseIdle && p.state === "idle" &&
+      (before === "responding" || before === "working") ? 1050 : 0;
+  });
   const awake = computed(() => landing() > 0 || !!p.swimStart || !p.pauseIdle || p.state !== "idle" || !!target() || gaze().attention > 0);
   const live = computed(() => enabled() && awake());
   const elapsed = linkedSignal(() => { live(); return 0; });
@@ -147,7 +154,7 @@ function MarineAvatar(props: { avatar: AvatarProps }) {
       previous = now;
       gaze.set(followPointer(gaze(), target(), dt));
       elapsed.update(t => t + dt);
-      if (p.pauseIdle) landing.update(left => p.state === "responding" ? 1050 : Math.max(0, left - dt));
+      if (landing() > 0) landing.update(left => Math.max(0, left - dt));
     });
   });
   function track({ position }: { position: Point }) {

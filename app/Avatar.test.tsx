@@ -161,3 +161,17 @@ test("work turns once through interruptions and never replays after a pause", ()
   expect(frame("working", 1400, false).turn).toBe(0);
   expect(frame("working", 1500, true).turn).toBe(0);
 });
+
+test("the roster completes a short reply or half turn before sleeping", async () => {
+  const app = await open("./AvatarPreview.tsx", { platform: "macos", width: 800, height: 600, reducedMotion: false, clock: {} });
+  for (const state of ["responding", "working"]) {
+    expect(app.shows("id:preview-roster-idle-still")).toBe(true);
+    await app.press("id:select-" + state);
+    await app.clock!.runFor(state === "responding" ? 10 : 480);
+    await app.press("id:select-idle");
+    await app.clock!.runFor(320);
+    expect(app.shows("id:preview-roster-idle-animated")).toBe(true);
+    await app.clock!.runFor(900);
+    expect(app.shows("id:preview-roster-idle-still")).toBe(true);
+  }
+});
