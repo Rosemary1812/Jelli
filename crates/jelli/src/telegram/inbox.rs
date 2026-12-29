@@ -389,7 +389,8 @@ fn action(
             return "已请求最近对话";
         }
         Target::Status => {
-            b.remind(aid);
+            // Leave the open approval in place. /status explicitly retrieves
+            // missing or expired reminders.
             b.progress(w, aid);
             return "正在更新进度";
         }
@@ -405,6 +406,7 @@ fn action(
                 return "这轮对话已结束";
             }
             // Do not call main_stop: it intentionally clears queued desktop inputs.
+            w.members.get_mut(aid).unwrap().begin_stop(&mid);
             fx.stop = Some((aid.into(), mid));
         }
         Target::Task {

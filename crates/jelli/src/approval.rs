@@ -122,11 +122,12 @@ impl App {
     pub(super) fn approval_committed(&self, aid: &str, key: &str, decision: &str) -> bool {
         let db = self.db.lock().unwrap();
         db.state.member(aid).is_ok_and(|member| {
-            member.approvals.iter().any(|p| {
-                p.id == key
-                    && p.status == decision
-                    && db.state.approval_task_current(&p.task_id, p.task_revision)
-            })
+            member.status == "running"
+                && member.approvals.iter().any(|p| {
+                    p.id == key
+                        && p.status == decision
+                        && db.state.approval_task_current(&p.task_id, p.task_revision)
+                })
         })
     }
 
@@ -533,6 +534,8 @@ if [ -f replies ]; then
     echo '{"type":"extension_ui_request","id":"current","method":"confirm"}'
     read -r stop
     echo "$stop" >> replies
+    read -r cancelled
+    echo "$cancelled" >> replies
     echo '{"type":"agent_settled","aborted":true}'
 else
     for request in initial late; do
@@ -643,6 +646,8 @@ fi
             None,
         )
         .unwrap();
+        let stale = json!({"id":m.approvals[2].id,"decision":"accept"});
+        assert!(app.decide_approval(&aid, &stale, |_| Ok(())).is_err());
         let m = wait(|m| !m.sending());
         assert_eq!(m.approvals[2].status, "expired");
         assert_eq!(app.db.lock().unwrap().state.tasks[0].status, "cancelled");
@@ -651,12 +656,15 @@ fi
             .lines()
             .map(|s| serde_json::from_str(s).unwrap())
             .collect();
-        assert_eq!(replies.len(), 3);
+        assert_eq!(replies.len(), 4);
         for (reply, name) in replies.iter().zip(["initial", "late"]) {
             assert_eq!(reply["id"], name);
             assert_eq!(reply["confirmed"], false);
             assert_eq!(reply["cancelled"], true);
         }
         assert_eq!(replies[2]["type"], "abort");
+        assert_eq!(replies[3]["id"], "current");
+        assert_eq!(replies[3]["confirmed"], false);
+        assert_eq!(replies[3]["cancelled"], true);
     }
 }

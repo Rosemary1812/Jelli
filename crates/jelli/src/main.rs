@@ -938,8 +938,11 @@ impl App {
             "main_stop" => {
                 let mid = self.mutate(method,args,&aid,engine,|w| {
                     let a = w.member_mut(&aid)?;
-                    if a.sending() {
-                        a.status = "stopping".into();
+                    let current = a.queue.iter()
+                        .find(|q| q.status == "sending" && (args.get("session_id").is_none() || q.assignment.is_none()))
+                        .map(|q| q.id.clone());
+                    if let Some(mid) = &current {
+                        a.begin_stop(mid);
                     }
                     let saved: Vec<_> = a.queue.iter().filter(|q| q.status == "queued" && !q.parent.is_empty())
                         .map(|q| q.id.clone()).collect();
@@ -954,11 +957,7 @@ impl App {
                     for q in pending {
                         w.finish(&aid, &q, "", "cancelled", "用户取消排队输入")
                     }
-                    Ok(w.member(&aid)?
-                        .queue
-                        .iter()
-                        .find(|q| q.status == "sending" && (args.get("session_id").is_none() || q.assignment.is_none()))
-                        .map(|q| q.id.clone()))
+                    Ok(current)
                 })?;
                 self.wake_pending();
                 if let Some(mid) = mid {

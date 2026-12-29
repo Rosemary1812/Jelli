@@ -373,7 +373,13 @@ fn changes(b: &mut Bridge, before: &Workspace, w: &Workspace) {
             {
                 continue;
             }
-            if m.role == "user" && subscribed && m.related_task_id.is_empty() {
+            // A quoted answer records the user's decision. Its separate
+            // continuation has not completed yet.
+            if m.role == "user"
+                && subscribed
+                && m.related_task_id.is_empty()
+                && !m.reply_to.starts_with("question:")
+            {
                 let status = match &*m.status {
                     "failed" | "not_sent" | "interrupted" => Some("本轮未完成，请在电脑上查看。"),
                     "cancelled" => Some("本轮已停止。"),

@@ -26,12 +26,8 @@ impl Request {
         if p.task_id.is_empty() {
             return m.id != aid || m.running_engine().1 == m.session;
         }
-        w.tasks.iter().any(|t| {
-            t.id == p.task_id
-                && t.revision == self.revision
-                && (p.task_revision == 0 || t.revision == p.task_revision)
-                && !matches!(t.status.as_str(), "completed" | "cancelled" | "failed")
-        })
+        w.approval_task_current(&p.task_id, self.revision)
+            && (p.task_revision == 0 || p.task_revision == self.revision)
     }
 }
 
@@ -325,8 +321,12 @@ impl Publication {
             if p.category == "sensitive" {
                 body = format!("敏感操作，请核对后作答。\n{body}");
             }
+            // Short answers are already legible on their buttons. Include the
+            // full text for any option that needs a shortened button label.
             for (i, opt) in p.options.iter().enumerate() {
-                body.push_str(&format!("\n{}. {opt}", i + 1));
+                if opt.chars().count() > 27 || opt.contains('\n') {
+                    body.push_str(&format!("\n{}. {opt}", i + 1));
+                }
             }
         } else {
             let prompt = match command {
@@ -349,28 +349,51 @@ impl Publication {
                 units = ch.len_utf16();
             }
         }
-        let last = chunks.len() - 1;
+        const CHOICES: usize = 8;
+        let last_body = chunks.len() - 1;
+        let last = last_body
+            + if question {
+                p.options.len().saturating_sub(1) / CHOICES
+            } else {
+                0
+            };
         let page = page.min(last);
         if last > 0 {
             self.text
                 .push_str(&format!(" · 第 {} / {} 页", page + 1, last + 1));
         }
+        let chunk = page.min(last_body);
         self.text.push_str("\n\n");
         self.text
-            .push_str(&body[chunks[page]..chunks.get(page + 1).copied().unwrap_or(body.len())]);
+            .push_str(&body[chunks[chunk]..chunks.get(chunk + 1).copied().unwrap_or(body.len())]);
         if page > 0 {
-            self.row("上一页", Action::Show(page - 1));
+            self.row(
+                if page > last_body {
+                    "上一组选项"
+                } else {
+                    "上一页"
+                },
+                Action::Show(page - 1),
+            );
         }
-        if page < last {
+        if page < last_body {
             self.row("下一页", Action::Show(page + 1));
             return;
         }
         if question {
-            self.text.push_str("\n\n回复这条消息即可作答。");
-            for (i, opt) in p.options.iter().enumerate().take(20) {
-                let snippet: String = opt.chars().take(27).collect();
+            self.text.push_str(if p.options.is_empty() {
+                "\n\n回复这条消息即可作答。"
+            } else {
+                "\n\n请选择，或直接回复这条消息。"
+            });
+            let start = (page - last_body) * CHOICES;
+            for (i, opt) in p.options.iter().enumerate().skip(start).take(CHOICES) {
+                let snippet: String = opt.lines().next().unwrap_or("").chars().take(27).collect();
                 let more = if snippet == *opt { "" } else { "…" };
                 self.row(&format!("{}. {snippet}{more}", i + 1), Action::Answer(i));
+            }
+            if page < last {
+                self.row("更多选项", Action::Show(page + 1));
             }
         } else {
             let deny = if cancel_only(p) { "取消" } else { "拒绝" };
@@ -537,10 +560,14 @@ impl<'a> Input<'a> {
             if card.page.is_none()
                 || self.reply.is_empty()
                 || req.get(w)?.method != "task_question"
-                || card
+                || (!card
                     .actions
                     .values()
-                    .any(|a| matches!(a, Action::Show(n) if Some(*n) > card.page))
+                    .any(|a| matches!(a, Action::Answer(_)))
+                    && card
+                        .actions
+                        .values()
+                        .any(|a| matches!(a, Action::Show(n) if Some(*n) > card.page)))
             {
                 return None;
             }

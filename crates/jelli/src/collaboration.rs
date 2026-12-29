@@ -270,6 +270,9 @@ impl Workspace {
             .map(str::to_owned);
         let inferred_task = {
             let m = self.member(caller)?;
+            if m.status == "stopping" {
+                return Err("回合正在停止，无法发起新的提问".into());
+            }
             if !m.owner_id.is_empty() {
                 Some(m.id.clone())
             } else {
@@ -341,6 +344,9 @@ impl Workspace {
             String::new()
         };
         let member = self.member_mut(caller)?;
+        if let Some(turn) = member.queue.iter_mut().find(|q| q.status == "sending") {
+            turn.question_ids.push(aid.clone());
+        }
         member.approvals.push(approval);
         let ts = now();
         member.last_active_at = ts.clone();
@@ -530,7 +536,7 @@ impl Workspace {
             let Some(t) = self.tasks.iter().find(|t| t.id == approval_snap.task_id) else {
                 return Err("提问关联的任务已不存在".into());
             };
-            if matches!(t.status.as_str(), "completed" | "cancelled" | "failed") {
+            if matches!(t.status.as_str(), "completed" | "cancelled" | "failed" | "unknown") {
                 return Err(format!("关联任务已结束（{}），旧提问不能再重新打开任务", t.status));
             }
             if approval_snap.task_revision != 0 && t.revision != approval_snap.task_revision {
@@ -569,17 +575,20 @@ impl Workspace {
                 "{header}\n针对提问「{}」的答复：\n{}",
                 approval_snap.detail, effective_answer
             );
+            // The user's quoted answer already lives in the owner's chat.
+            // Its internal continuation has no agent sender or visible prose.
+            let visible = if user { String::new() } else { prompt.clone() };
             let m = self.member_mut(&target_member_id)?;
             m.enqueue(
                 msg_id.clone(),
-                prompt.clone(),
                 prompt,
+                visible,
                 "agent",
                 String::new(),
                 assignment,
             );
             if let Some(last) = m.messages.last_mut() {
-                last.related_agent_id = answered_by.clone();
+                if !user { last.related_agent_id = answered_by.clone(); }
                 last.related_task_id = approval_snap.task_id.clone();
             }
             let chain_depth = approval_snap.event_chain_depth.min(u8::MAX as u32) as u8;

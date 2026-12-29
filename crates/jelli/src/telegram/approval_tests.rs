@@ -150,7 +150,10 @@ fn desktop_wins_and_status_replaces_stale_or_deleted_cards() {
 fn task_question_requires_quoted_reply_or_the_exact_option() {
     let (_dir, app, bot, main) = fixture();
     pair(&app, &bot);
-    for (i, answer) in ["表格", "一张折线图"].into_iter().enumerate() {
+    for (i, answer) in ["表格", "一张折线图", "/tmp/example"]
+        .into_iter()
+        .enumerate()
+    {
         let uid = 10 + i as i64 * 10;
         let aid = app.edit(|w| w.task_ask(&main,&json!({"question":"怎么展示水温？","options":["表格","清单"],"sensitive":true}))).unwrap();
         let details = expand(&app, &bot, uid);
@@ -188,8 +191,25 @@ fn task_question_requires_quoted_reply_or_the_exact_option() {
         assert!(a.messages.iter().any(|m| m.role == "user"
             && m.reply_to == format!("question:{}", p.id)
             && m.text == answer));
+        assert!(
+            !a.messages
+                .iter()
+                .any(|m| m.related_agent_id == "user" && exchange::private(m))
+        );
         drop(db);
-        flush(&app, &bot);
+        let ack = flush(&app, &bot);
+        assert!(!ack.iter().any(|(_, x)| x["text"] == "本轮已完成。"));
+        assert!(
+            app.edit(|w| w.chat(
+                &main,
+                id(),
+                "过期回答".into(),
+                format!("question:{}", aid["approval_id"].as_str().unwrap()),
+                String::new(),
+                model::SendMode::Steer
+            ))
+            .is_err()
+        );
     }
 }
 
@@ -309,4 +329,150 @@ fn questions_do_not_block_approvals_or_consume_commands_and_closed_replies() {
             .iter()
             .all(|p| p.status == "pending")
     );
+}
+
+#[test]
+fn all_question_options_are_reachable_and_progress_does_not_collapse_details() {
+    let (_dir, app, bot, main) = fixture();
+    pair(&app, &bot);
+    let options: Vec<_> = (1..=23).map(|i| format!("水温表{i}")).collect();
+    app.edit(|w| w.task_ask(&main, &json!({"question":"选哪一项？","options":options})))
+        .unwrap();
+    let details = expand(&app, &bot, 6);
+    let body = &details
+        .iter()
+        .find(|(m, _)| m == "editMessageText")
+        .unwrap()
+        .1["text"];
+    assert!(!body.as_str().unwrap().contains("水温表1"));
+    let more = stop_button(&details, "更多选项");
+    app.edit(|w| {
+        let mut b = w.telegram.take().unwrap();
+        b.progress(w, &main);
+        w.telegram = Some(b);
+        Ok(())
+    })
+    .unwrap();
+    let refresh = stop_button(&flush(&app, &bot), "刷新进度");
+    receive(&app, &bot, callback(7, 0, &refresh));
+    assert!(
+        !flush(&app, &bot)
+            .iter()
+            .any(|(m, _)| m == "editMessageText")
+    );
+    receive(&app, &bot, click(8, &more));
+    let next = stop_button(&flush(&app, &bot), "更多选项");
+    receive(&app, &bot, click(9, &next));
+    let last = stop_button(&flush(&app, &bot), "23. 水温表23");
+    receive(&app, &bot, click(10, &last));
+    let db = app.db.lock().unwrap();
+    assert_eq!(db.state.members[&main].approvals[0].answer, "水温表23");
+}
+
+#[test]
+fn interrupted_task_cannot_be_restarted_by_an_old_quoted_answer() {
+    let (dir, app, bot, main) = fixture();
+    pair(&app, &bot);
+    let (tid, qid) = app
+        .edit(|w| {
+            let t = w.assign(
+                &main,
+                &json!({"title":"检查数据","goal":"只读示例"}),
+                false,
+                true,
+                dir.path(),
+            )?;
+            let tid = text(&t, "id");
+            let m = w.member_mut(&tid)?;
+            m.queue[0].status = "sending".into();
+            m.status = "running".into();
+            let mid = m.queue[0].id.clone();
+            let task = w.tasks.iter_mut().find(|t| t.id == tid).unwrap();
+            task.turn = mid;
+            task.status = "running".into();
+            let ask = w.task_ask(
+                &tid,
+                &json!({"question":"导出格式？","options":["CSV"],"sensitive":true}),
+            )?;
+            Ok((tid, text(&ask, "approval_id")))
+        })
+        .unwrap();
+    let details = expand(&app, &bot, 6);
+    let choice = stop_button(&details, "1. CSV");
+    app.edit(|w| {
+        w.recover();
+        Ok(())
+    })
+    .unwrap();
+    receive(&app, &bot, click(7, &choice));
+    assert!(
+        app.edit(|w| w.chat(
+            &main,
+            id(),
+            "CSV".into(),
+            format!("question:{qid}"),
+            String::new(),
+            model::SendMode::Steer
+        ))
+        .is_err()
+    );
+    let db = app.db.lock().unwrap();
+    assert_eq!(
+        db.state.tasks.iter().find(|t| t.id == tid).unwrap().status,
+        "unknown"
+    );
+    assert_eq!(db.state.members[&tid].approvals[0].status, "expired");
+    assert!(db.state.members[&tid].queue.is_empty());
+}
+
+#[test]
+fn telegram_stop_revokes_same_turn_approvals_before_signalling_engine() {
+    let (_dir, app, bot, main) = fixture();
+    pair(&app, &bot);
+    let (previous, current) = app
+        .edit(|w| {
+            let old = w.task_ask(&main, &json!({"question":"前一次提问"}))?;
+            let m = w.member_mut(&main)?;
+            m.enqueue(
+                "B".into(),
+                "测试".into(),
+                "测试".into(),
+                "user",
+                String::new(),
+                None,
+            );
+            m.delivery("B", "sending");
+            m.status = "running".into();
+            let current = w.task_ask(&main, &json!({"question":"本轮提问"}))?;
+            Ok((text(&old, "approval_id"), text(&current, "approval_id")))
+        })
+        .unwrap();
+    let rx = install(&app, &main, vec![request("run", &["accept", "decline"])]);
+    let events = flush(&app, &bot);
+    let stop = stop_button(&events, "停止本轮");
+    receive(&app, &bot, callback(7, 0, &stop));
+    assert!(matches!(rx.try_recv(),Ok(runtime::Control::Stop(mid)) if mid=="B"));
+    assert!(
+        app.decide_approval(&main, &json!({"id":"run","decision":"accept"}), |_| Ok(()))
+            .is_err()
+    );
+    assert!(
+        app.edit(|w| w.task_ask(&main, &json!({"question":"迟到的提问"})))
+            .is_err()
+    );
+    assert!(rx.try_recv().is_err());
+    let db = app.db.lock().unwrap();
+    let m = &db.state.members[&main];
+    assert_eq!(m.status, "stopping");
+    let status = |key: &str| {
+        m.approvals
+            .iter()
+            .find(|p| p.id == key)
+            .unwrap()
+            .status
+            .as_str()
+    };
+    assert_eq!(status("run"), "expired");
+    assert_eq!(status(&previous), "pending");
+    assert_eq!(status(&current), "expired");
 }

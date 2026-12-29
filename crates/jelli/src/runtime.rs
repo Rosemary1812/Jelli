@@ -397,11 +397,15 @@ fn run_turn(
                             return Ok(());
                         }
                         p.send(json!({"id":"stop","type":"abort"}))?;
+                        // Pi extensions can still be awaiting a UI response after
+                        // abort. Release the prompts without granting permission.
+                        for (_, original) in approval_ids.drain() {
+                            if member.settings.kernel == "pi" {
+                                // A settled engine may already have closed stdin.
+                                let _ = p.write_message(approval_reply(original, "decline"));
+                            }
+                        }
                         deadline = Some(Instant::now() + Duration::from_secs(12));
-                        app.edit(|w| {
-                            w.member_mut(aid)?.status = "stopping".into();
-                            Ok(())
-                        })?;
                     }
                     Control::Approval(key, decision) => {
                         // The wake-up is queued while editing. Only a committed decision
@@ -612,7 +616,7 @@ fn run_turn(
                     let pending = app.edit(|w| {
                         let source_identity = w.member(aid)?.identity().to_owned();
                         let task_id = q.assignment.clone().unwrap_or_default();
-                        if !w.approval_task_current(&task_id, q.revision) {
+                        if w.member(aid)?.status != "running" || !w.approval_task_current(&task_id, q.revision) {
                             return Ok(false);
                         }
                         let method_name = text(&v, "method");
