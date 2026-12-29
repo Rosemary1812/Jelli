@@ -2026,9 +2026,14 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
               <Text style={{ fontSize: 12, color: c.muted }}>{t("检查意见", "Review")}</Text>
               <AgentMarkdown text={taskSummary()?.review ?? ""} size={14} lineHeight={20} />
             </View></If>
-            <Each of={detail().messages} key={m => m.id}>{record =>
-              <Each of={record().content.filter(content => content.kind !== "ui")}>{content => <Media outgoing={record().role === "user"} client={Jelli} content={content()} />}</Each>
-            }</Each>
+            <If when={!historyOpen()}>
+              <If when={detail().task.revision > 1 && detail().messages.some(m => m.content.some(content => content.kind !== "ui"))}>
+                <Text style={{ fontSize: 12, color: c.muted }}>{t("全部版本的附件", "Attachments from all revisions")}</Text>
+              </If>
+              <Each of={detail().messages.filter(m => m.content.some(content => content.kind !== "ui"))} key={m => m.id}>{record =>
+                <Each of={record().content.filter(content => content.kind !== "ui")}>{content => <Media outgoing={record().role === "user"} client={Jelli} content={content()} />}</Each>
+              }</Each>
+            </If>
             <View style={{ gap: 4 }}><Text style={{ fontSize: 12, color: c.muted }}>{t("要求", "Request")}</Text>
               <Text style={{ fontSize: 14, color: c.text }}>{detail().task.goal}</Text></View>
             <Button testID="task-history" onPress={() => historyOpen.set(!historyOpen())}
@@ -2043,10 +2048,11 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
               <If when={detail().task.trace}><View style={{ gap: 4 }}><Text style={{ fontSize: 12, color: c.muted }}>{t("此前记录", "Previous revisions")}</Text><Text style={{ fontSize: 14, color: c.text }}>{detail().task.trace.trim().replace(/^第 (\d+) 版要求（(\w+)）：/gm,
                 (_, version, state) => t(`第 ${version} 版（${taskStatus(state)}）`, `Revision ${version} (${taskStatus(state)}) · `))}</Text></View></If>
               <If when={!detail().messages.some(m => m.text || m.content?.length)}><Text style={{ fontSize: 13, color: c.muted }}>{t("暂无可读取的执行记录，旧事项可能未保存独立会话。", "No execution history is available; older tasks may not have saved a separate session.")}</Text></If>
-              <Each of={detail().messages.filter(m => m.text)} key={m => m.id}>{record =>
+              <Each of={detail().messages.filter(m => m.text || m.content.some(content => content.kind !== "ui"))} key={m => m.id}>{record =>
                 <View testID={`task-record-${record().id}`} style={{ gap: 5, alignItems: record().role === "user" ? "flex-end" : "flex-start" }}>
                   <Text style={{ fontSize: 12, color: c.muted }}>{record().role === "user" ? t("你", "You") : record().role === "agent" ? identity(detail().task.requesterId).name : identity(detail().task.assigneeId).name}</Text>
                   <If when={record().text}><View style={{ ...bubbleStyle(record().role === "user"), maxWidth: "100%" }}><BubbleBody user={record().role === "user"} text={record().text} streaming={record().status === "streaming"} size={appSettings.fontSize()} /></View></If>
+                  <Each of={record().content.filter(content => content.kind !== "ui")}>{content => <Media outgoing={record().role === "user"} client={Jelli} content={content()} />}</Each>
                 </View>
               }</Each>
             </If>

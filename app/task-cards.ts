@@ -20,9 +20,12 @@ type TaskResult = Pick<Snapshot["tasks"][number], "result" | "error" | "review">
 // Older records only have concatenated text. Keep two paragraphs together:
 // a closing acknowledgement often follows the actual outcome.
 export function taskExcerpt(result: string) {
-  const paragraphs = result.trim().split(/\n+/);
-  if (paragraphs.length < 3 || /^ {0,3}(?:```|~~~|#|[-*+] |\d+[.)] |\||>)/m.test(result)) return result;
-  return paragraphs.slice(-2).join("\n\n");
+  // Keep short replies intact even if the cause precedes a pair of closing notes.
+  if (result.length <= 140) return result;
+  const lines = result.trim().split(/\n+/);
+  if (lines.length < 3 || /^ {0,3}(?:```|~~~)/m.test(result)) return result;
+  const tail = lines.slice(-2).join("\n\n");
+  return /^ {0,3}(?:[-*+] |\d+[.)] |\||>)/m.test(tail) ? result : tail;
 }
 
 export function taskRecordSummary(

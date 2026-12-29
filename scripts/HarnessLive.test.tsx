@@ -69,6 +69,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         await app.type("id:task-followup-input", "再核对北岸");
         await app.press("id:task-followup-send");
         await app.waitFor("id:task-detail >> text:/第 2 版/");
+        await app.waitFor("id:task-detail-record >> 全部版本的附件");
         await app.waitFor("id:task-detail-record >> text:/收到，已记录你的要求/", { timeout: 8000 });
       }
       await app.press("id:task-detail-close");

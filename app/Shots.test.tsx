@@ -69,6 +69,8 @@ for (const scene of scenes) {
         expect(app.shows("text:2 / 3")).toBe(true);
       }
       if (scene === "事项记录") {
+        await app.press("id:task-history");
+        await app.waitFor("id:task-record-assignment >> 水温汇总.pdf");
         await app.press("id:task-detail-close");
         await app.waitFor("id:task-detail", { state: "gone" });
         expect(app.shows("id:task-card-demo-task")).toBe(true);

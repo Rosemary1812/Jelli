@@ -77,3 +77,10 @@ test("prefer the last complete reply and keep separate errors ahead of progress"
   expect(taskRecordSummary(task, replies).outcome).toBe("engine error\n\n" + last);
   expect(taskRecordSummary({ ...task, result: "", error: "" }, replies).outcome).toBe("");
 });
+
+test("keep short failures intact and surface the outcome after a progress heading", () => {
+  const task = { result: "配置未成功。用户未授权。\n未重复创建。\n未操作任何 PR。", review: "", error: "" };
+  expect(taskRecordSummary(task, []).outcome).toBe(task.result);
+  const result = "## 进度\n" + progress.updates.join("\n\n");
+  expect(taskRecordSummary({ ...task, result }, []).outcome).toBe(progress.updates.slice(-2).join("\n\n"));
+});
