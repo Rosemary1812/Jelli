@@ -243,8 +243,8 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
       backgroundColor: dark() ? "#373437" : "#ffffff", borderWidth: 1, borderColor: c.line,
       boxShadow: "0 4px 18px rgba(0,0,0,0.16)" }}>
       <Text style={{ flexShrink: 1, fontSize: 13, color: c.text }}>{localizeError(s.error())}</Text>
-      <If when={s.canRetry()}><SettingButton feedback id="settings-error-retry" label={t("重试", "Retry")} onPress={s.retry} /></If>
-      <SettingButton feedback id="settings-error-dismiss" label={t("关闭提示", "Dismiss")} text="×" onPress={s.clearError} />
+      <If when={s.canRetry()}><SettingButton id="settings-error-retry" label={t("重试", "Retry")} onPress={s.retry} /></If>
+      <SettingButton id="settings-error-dismiss" label={t("关闭提示", "Dismiss")} text="×" onPress={s.clearError} />
     </View></If>
     </View>
   </Dialog>;
