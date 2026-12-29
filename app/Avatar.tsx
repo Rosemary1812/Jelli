@@ -1,3 +1,5 @@
+import { marineBody } from "./marine-body";
+import { marineEyes } from "./marine-face";
 import { marinePaint } from "./marine-paint";
 import { Canvas, Image, computed, effect, linkedSignal, Path2D, reduceMotion, signal, View } from "nsh";
 import { currentWindow } from "nsh/desktop";
@@ -7,16 +9,34 @@ import { mascots, swimPeriod, swimmingPath, type Mascot } from "./sea-mascots";
 
 // Unit-width capsule, centered on the eye, 2.7 times as tall as it is wide.
 const eye = new Path2D("M-.5 -.85a.5 .5 0 0 1 1 0v1.7a.5 .5 0 0 1 -1 0Z");
-const paths = new Map<string, Path2D>();
+type Outline = { path: Path2D; controls: number[] };
+const paths = new Map<string, Outline>();
 function bodyPath(kind: Mascot, time: number, moving: boolean, period = swimPeriod[kind]) {
   const frame = moving ? Math.floor((time % period) * 48 / period) : -1;
   const key = kind + frame;
   let path = paths.get(key);
   if (!path) {
-    path = new Path2D(moving ? swimmingPath(kind, frame * Math.PI * 2 / 48) : mascots[kind].path);
+    const d = moving ? swimmingPath(kind, frame * Math.PI * 2 / 48) : mascots[kind].path;
+    path = { path: new Path2D(d), controls: d.match(/-?[0-9.]+/g)!.map(Number) };
     paths.set(key, path);
   }
   return path;
+}
+
+// Every cubic stays within its control polygon. Constrain only the displacement
+// that would take a fin outside the canvas during a simultaneous lean and jump.
+function fit(controls: number[], angle: number, sx: number, sy: number, x: number, y: number) {
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  let left = 0, right = 0, top = 0, bottom = 0;
+  for (let i = 0; i < controls.length; i += 2) {
+    const u = (controls[i] - 53) * sx, v = (controls[i + 1] - 55) * sy;
+    const a = u * cos - v * sin, b = u * sin + v * cos;
+    left = Math.min(left, a); right = Math.max(right, a);
+    top = Math.min(top, b); bottom = Math.max(bottom, b);
+  }
+  const scale = Math.min(1, 116 / (right - left), 116 / (bottom - top));
+  return { x: Math.max(1 - left * scale, Math.min(117 - right * scale, x)),
+    y: Math.max(1 - top * scale, Math.min(117 - bottom * scale, y)), scale };
 }
 
 type Point = { x: number; y: number };
@@ -112,10 +132,13 @@ function MarineAvatar(props: { avatar: AvatarProps }) {
   const enabled = computed(() => !p.static && !reduceMotion() && (window.state()?.visible ?? true) && !(window.state()?.minimized ?? false));
   // A resting gaze lets an idle avatar sleep, so only external pauses reset the gaze.
   const gaze = linkedSignal(() => { enabled(); return { x: 0, y: 0, attention: 0 }; });
-  const awake = computed(() => !!p.swimStart || !p.pauseIdle || p.state !== "idle" || !!target() || gaze().attention > 0);
+  // Allow the roster to finish a reply gesture before its idle clock sleeps.
+  const landing = linkedSignal(() => { enabled(); return 0; });
+  const awake = computed(() => landing() > 0 || !!p.swimStart || !p.pauseIdle || p.state !== "idle" || !!target() || gaze().attention > 0);
   const live = computed(() => enabled() && awake());
   const elapsed = linkedSignal(() => { live(); return 0; });
   const motion = createAvatarMotion(p.state);
+  let strokeTime = 0, sampled = 0;
   effect(() => {
     if (!live()) return;
     let previous = Date.now();
@@ -124,6 +147,7 @@ function MarineAvatar(props: { avatar: AvatarProps }) {
       previous = now;
       gaze.set(followPointer(gaze(), target(), dt));
       elapsed.update(t => t + dt);
+      if (p.pauseIdle) landing.update(left => p.state === "responding" ? 1050 : Math.max(0, left - dt));
     });
   });
   function track({ position }: { position: Point }) {
@@ -132,27 +156,41 @@ function MarineAvatar(props: { avatar: AvatarProps }) {
   return <View testID={p.id} accessibilityLabel={`${p.name ?? "小满"}，${avatarLabels[p.state]}`} role="image" onMouseEnter={track} onMouseMove={track} onMouseLeave={() => pointer.set(undefined)} style={{ width: p.size, height: p.size }}>
     <Canvas testID={`${p.id ?? "avatar"}-${p.state}-${live() ? "animated" : "still"}`} style={{ width: p.size, height: p.size }} draw={cx => {
       const kind = p.mascot ?? "octopus", art = mascots[kind];
-      const time = elapsed(), moving = live(), pose = motion(p.state, time, moving);
+      const time = elapsed(), moving = live(), pose = motion(p.state, time, moving, kind);
       const look = gaze(), focus = look.attention;
-      const zoom = kind === "ray" ? .99 : 1 + .02 * focus;
-      const stroke = Math.sin(time * 2 * Math.PI / swimPeriod[kind]);
-      // Use the existing canvas clock and each species' own fin or arm motion.
+      // Integrate speed changes so entering work never jumps to a different fin pose.
+      if (!moving || time < sampled) strokeTime = 0;
+      else strokeTime += (time - sampled) * (1 + .65 * pose.boost);
+      sampled = time;
       const ms = moving && p.swimStart ? Date.now() - p.swimStart : Infinity;
       const kick = ms < 485 ? Math.sin(Math.PI * Math.max(0, ms - 60) / 425) : 0;
       const blink = ms < 110 ? 1 - .85 * Math.sin(Math.PI * ms / 110) : 1;
+      const stroke = strokeTime + .30 * swimPeriod[kind] * kick;
+      const phase = stroke * 2 * Math.PI / swimPeriod[kind];
+      const body = marineBody(kind, phase, pose.jump, pose.boost, pose.lean, pose.turn);
+      const dx = pose.gazeX * (1 - focus) + 7 * look.x;
+      const dy = pose.gazeY * (1 - focus) + 4 * look.y;
+      const zoom = kind === "ray" ? .99 : 1 + .02 * focus;
+      const profile = 1 - (kind === "ray" ? .64 : .38) * Math.sin(pose.turn) ** 2;
+      const angle = (pose.angle + body.angle + look.x * (kind === "star" ? 7 : 3)) * Math.PI / 180;
+      const sx = zoom * body.scaleX * profile * (1 - .04 * kick), sy = zoom * body.scaleY * (1 + .05 * kick);
+      const outline = bodyPath(kind, stroke, moving);
+      const placement = fit(outline.controls, angle, sx, sy, 59 + pose.x + body.x,
+        61 + pose.y + body.y - focus * (2 + Math.sin(phase)));
       cx.save();
       cx.scale(p.size / 118, p.size / 118);
-      cx.translate(59 + pose.x, 61 + pose.y - focus * (2 + stroke));
-      cx.rotate((pose.angle + look.x * (kind === "star" ? 7 : 3)) * Math.PI / 180);
-      cx.scale(zoom * (1 - .04 * kick), zoom * (1 + .05 * kick));
+      cx.translate(placement.x, placement.y);
+      cx.rotate(angle);
+      cx.scale(sx * placement.scale, sy * placement.scale);
       cx.translate(-53, -55);
       cx.fillStyle = marinePaint(p.tint ?? art.fill);
-      cx.fill(bodyPath(kind, time + .30 * swimPeriod[kind] * kick, moving));
+      cx.fill(outline.path);
       cx.fillStyle = "#292337";
-      for (const [x, y] of art.eyes) {
+      for (const e of marineEyes(kind, pose.turn, dx, dy)) {
+        if (e.width < .1) continue;
         cx.save();
-        cx.translate(x + pose.gazeX * (1 - focus) + 6 * look.x, y + pose.gazeY * (1 - focus) + 4 * look.y);
-        cx.scale(art.eyeWidth, art.eyeWidth * pose.eyeHeight * blink * (1 + .16 * focus));
+        cx.translate(e.x, e.y);
+        cx.scale(e.width, e.height * pose.eyeHeight * blink * (1 + .16 * focus));
         cx.fill(eye);
         cx.restore();
       }

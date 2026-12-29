@@ -1,3 +1,4 @@
+import { marineEyes } from "./marine-face";
 import { expect, test } from "nsh/test";
 import { marineBody } from "./marine-body";
 import { mascots, type Mascot } from "./sea-mascots";
@@ -24,4 +25,15 @@ test("each animal has a distinct stroke and recovers its balance after turning",
     expect(Math.abs(sample(Math.PI * 2).angle - sample(0).angle) < .001).toBe(true);
   }
   expect(strokes.size).toBe(kinds.length);
+});
+
+test("a turn foreshortens the far eye, hides the face and returns to front", () => {
+  for (const kind of kinds) {
+    const eyes = (angle: number) => marineEyes(kind, angle, 0, 0);
+    const front = eyes(0), side = eyes(Math.PI / 2), back = eyes(Math.PI);
+    expect(side[0].width > 0 && side[0].width < front[0].width).toBe(true);
+    expect(side[1].width).toBe(0);
+    expect(back.every(e => e.width === 0)).toBe(true);
+    expect(eyes(2 * Math.PI).every((e, i) => Math.abs(e.x - front[i].x) < .001)).toBe(true);
+  }
 });
