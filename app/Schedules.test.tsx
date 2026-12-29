@@ -11,6 +11,10 @@ test("Profile keeps unfinished reminders and switches scoped to the open assista
   expect(app.shows("即将执行")).toBe(false);
   await app.press("暂停 晒衣服");
   await app.waitFor("启用 晒衣服");
+  expect(app.shows("id:routine-detail")).toBe(false);
+  await app.press("关闭助手面板");
+  await app.press("id:avatar");
+  await app.waitFor("启用 晒衣服");
   await app.waitFor("已暂停");
   await app.press("查看定时任务 晒衣服");
   await app.waitFor("原定时间");
@@ -25,6 +29,10 @@ test("Profile keeps unfinished reminders and switches scoped to the open assista
   await app.press("关闭详情");
   await app.waitFor("启用 晒衣服");
   await app.press("启用 晒衣服");
+  await app.waitFor("暂停 晒衣服");
+  expect(app.shows("id:routine-detail")).toBe(false);
+  await app.press("关闭助手面板");
+  await app.press("id:avatar");
   await app.waitFor("暂停 晒衣服");
   await app.waitFor("text:/下午 4:30 · 仅一次/");
   await app.press("查看定时任务 晒衣服");
@@ -44,7 +52,9 @@ test("Profile keeps unfinished reminders and switches scoped to the open assista
   expect(app.shows("查看定时任务 晒衣服")).toBe(false);
   await app.press("查看定时任务 每日新闻");
   await app.waitFor("显示更多");
+  expect(app.shows("原始需求")).toBe(false);
   await app.press("显示更多");
+  await app.waitFor("原始需求");
   await app.waitFor("id:routine-full-prompt");
   await app.press("收起指令");
   await app.waitFor("id:routine-full-prompt", { state: "gone" });
