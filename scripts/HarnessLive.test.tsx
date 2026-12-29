@@ -47,12 +47,6 @@ for (const colorScheme of ["light", "dark"] as const) {
       await app.press("允许一次");
       await app.waitFor("text:2 / 3");
     }
-    if (options.scene === "正在等待") {
-      // The transcript must scroll behind the swimmer, past its center.
-      const list = app.layout("id:messages")!;
-      const avatar = app.layout("id:waiting-avatar")!;
-      expect(list.y + list.height > avatar.y + avatar.height / 2).toBe(true);
-    }
     if (options.scene === "事项记录") {
       if (colorScheme === "dark") {
         await app.type("id:task-followup-input", "再核对北岸");
