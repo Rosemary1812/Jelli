@@ -198,6 +198,9 @@ def run():
             rpc('main_stop')
             assert 'error' in call.result()
             assert all(a['name'] not in ('Denied', 'Cancelled') for a in rpc('snapshot')['agents'])
+            # Cancelling an approval can return before the engine settles. An input
+            # sent while stopping belongs to that turn, not a fresh permission test.
+            until(lambda: rpc('snapshot')['main_status'] == 'idle', 'stopped', 5)
             begin('auto')
             assert rpc('snapshot')['effective_permission_mode'] == 'ask'
             rpc('main_stop')
