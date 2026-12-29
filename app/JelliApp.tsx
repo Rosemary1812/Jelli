@@ -1836,7 +1836,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
             });
             const opacity = laidOut && !reduceMotion() ? createAnimatedValue(0) : undefined;
             let entered = false;
-            return <View ref={ref => { rowRef = ref; }} style={{ overflow: "hidden", opacity }} onLayout={() => {
+            return <View ref={ref => { rowRef = ref; }} style={{ overflow: "hidden", backgroundColor: dark() ? c.paper : "#ffffff", opacity }} onLayout={() => {
               if (!opacity || entered) return;
               entered = true;
               if (reduceMotion()) opacity.set(1);
