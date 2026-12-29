@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -29,6 +30,15 @@ def snapshots(log, options):
     return frames
 
 
+def validate_size(path, frame):
+    # check-harness-images.swift already decoded this PNG. NSH reports logical points.
+    with path.open('rb') as png:
+        png.seek(16)
+        w, h = struct.unpack('>II', png.read(8))
+    if (w, h) not in [(frame['width'] * scale, frame['height'] * scale) for scale in (1, 2)]:
+        raise ValueError(f"{path}: got {w}x{h} for {frame['width']}x{frame['height']} pt")
+
+
 def capture(cli, out, spec, width, height):
     pair = artifacts(cli)
     with tempfile.TemporaryDirectory(prefix='layout-') as temp:
@@ -36,6 +46,11 @@ def capture(cli, out, spec, width, height):
         with backend(folder, pair / DAEMON) as rpc:
             prepare(folder / 'workspace', spec['scene'], rpc)
             project = project_at(folder)
+            # Native hosts use the manifest size even when open() specifies a viewport.
+            manifest = project / 'nsh.json'
+            config = json.loads(manifest.read_text())
+            config['window']['defaultSize'] = dict(width=width, height=height)
+            manifest.write_text(json.dumps(config))
             test = project / 'LayoutProbe.test.tsx'
             shutil.copyfile(ROOT / 'scripts' / test.name, test)
             options = dict(width=width, height=height, selectors=spec['selectors'],
@@ -57,16 +72,24 @@ def main(cli, args):
     parser.add_argument('--height', type=int, default=780)
     parser.add_argument('--engine', type=Path, help='Path to audit.mjs (omit for raw capture)')
     opts = parser.parse_args(args)
+    if min(opts.width, opts.height) < 1:
+        parser.error('Width and height must be positive')
+    if opts.engine and not opts.engine.is_file():
+        parser.error('Missing measurement engine')
     spec = json.loads(opts.spec.read_text())
+    if not spec['selectors']:
+        parser.error('At least one selector is required')
     parent = ROOT / '.local/layout'
     parent.mkdir(parents=True, exist_ok=True)
     out = Path(tempfile.mkdtemp(dir=parent))
     frames = capture(cli, out, spec, opts.width, opts.height)
     subprocess.run(['swift', ROOT / 'scripts/check-harness-images.swift',
                     *(out / (key + '.png') for key in frames)], check=True)
+    for theme, frame in frames.items():
+        validate_size(out / (theme + '.png'), frame)
     rules = out / 'rules.json'
     rules.write_text(json.dumps(spec['rules'], indent=2))
-    shutil.copyfile(opts.spec, out / 'spec.json')
+    (out / 'spec.json').write_text(json.dumps(spec, ensure_ascii=False, indent=2))
     code = 0
     for theme, frame in frames.items():
         path = out / (theme + '.json')
