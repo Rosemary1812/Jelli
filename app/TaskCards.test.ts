@@ -1,4 +1,5 @@
 import { expect, test } from "nsh/test";
+import progress from "./task-progress.json";
 import { language } from "./i18n";
 import { taskCards, taskDeliveryIds, taskRecordSummary } from "./task-cards";
 
@@ -44,15 +45,35 @@ test("task records translate system errors but keep replies and reviews verbatim
   const stopped = { result: "", error: "执行已停止", review: "" };
   try {
     language.set("en");
-    expect(taskRecordSummary(stopped, [])).toBe("Execution stopped");
-    expect(taskRecordSummary({ ...stopped, error: "事项已取消" }, [])).toBe("Task cancelled");
-    expect(taskRecordSummary({ ...stopped, error: "engine error" }, [])).toBe("engine error");
-    expect(taskRecordSummary({ ...stopped, result: "执行已停止" }, [])).toBe("执行已停止");
+    expect(taskRecordSummary(stopped, []).outcome).toBe("Execution stopped");
+    expect(taskRecordSummary({ ...stopped, error: "事项已取消" }, []).outcome).toBe("Task cancelled");
+    expect(taskRecordSummary({ ...stopped, error: "engine error" }, []).outcome).toBe("engine error");
+    expect(taskRecordSummary({ ...stopped, result: "执行已停止" }, []).outcome).toBe("执行已停止");
     expect(taskRecordSummary({ ...stopped, review: "核对记录\n执行已停止" },
-      [{ role: "assistant", text: "执行已停止" }])).toBe("核对记录");
+      [{ role: "assistant", text: "执行已停止" }]).review).toBe("核对记录");
     language.set("zh-CN");
-    expect(taskRecordSummary(stopped, [])).toBe("执行已停止");
+    expect(taskRecordSummary(stopped, []).outcome).toBe("执行已停止");
   } finally {
     language.set(original);
   }
+});
+
+test("surface the reason before the closing note and retain legacy history", () => {
+  const result = progress.updates.join("\n\n");
+  const task = { result, review: "需确认\n" + result, error: "" };
+  const summary = taskRecordSummary(task, []);
+  expect(summary.outcome).toBe(progress.updates.slice(-2).join("\n\n"));
+  const replies = progress.updates.map(text => ({ role: "assistant", text }));
+  expect(taskRecordSummary({ ...task, result: progress.updates.join("\n") }, replies).outcome).toBe(summary.outcome);
+  expect(summary.fullText).toBe(result);
+  expect(summary.review).toBe("需确认");
+  expect(taskRecordSummary(task, [{ role: "assistant", text: result }]).fullText).toBe("");
+});
+
+test("prefer the last complete reply and keep separate errors ahead of progress", () => {
+  const last = "Result\n\nDetails\n\nNext steps";
+  const replies = ["Waiting", last].map(text => ({ role: "assistant", text }));
+  const task = { result: "Waiting\n" + last, error: "engine error", review: "" };
+  expect(taskRecordSummary(task, replies).outcome).toBe("engine error\n\n" + last);
+  expect(taskRecordSummary({ ...task, result: "", error: "" }, replies).outcome).toBe("");
 });

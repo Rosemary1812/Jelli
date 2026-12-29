@@ -7,6 +7,29 @@ for (const colorScheme of ["light", "dark"] as const) {
       colorScheme, reducedMotion: true, localeSettings: { languages: ["zh-CN"] } });
     await app.waitFor("id:avatar");
     await app.waitFor(options.selector, { timeout: 12000 });
+    if (options.scene === "事项进度") {
+      const id = options.selector.slice("id:task-card-".length);
+      await app.press("id:avatar");
+      await app.waitFor("id:activity-task-" + id);
+      await app.press("id:activity-task-" + id);
+      await app.waitFor("id:task-panel >> text:/用户未授权/");
+      expect(app.shows("id:task-panel >> text:/我先检查/")).toBe(false);
+      const action = app.layout("id:activity-open-" + id)!;
+      expect(action.y + action.height <= 780).toBe(true);
+      await app.press("id:activity-detail-" + id);
+      await app.waitFor("id:task-outcome >> text:/配置未成功/");
+      expect(app.shows("id:task-detail >> text:/我先检查/")).toBe(false);
+      await app.press("id:task-history");
+      await app.waitFor("id:task-detail >> text:/我先检查/");
+      await app.press("id:task-detail-close");
+      await app.waitFor("id:task-detail", { state: "gone" });
+      await app.press("id:activity-open-" + id);
+      await app.waitFor("id:task-panel", { state: "gone" });
+      await app.waitFor(options.selector);
+      await app.press(options.selector);
+      await app.waitFor("id:task-outcome >> text:/配置未成功/");
+      expect(app.shows("id:task-detail >> text:/我先检查/")).toBe(false);
+    }
     if (options.scene === "事项记录") {
       await app.clear("id:composer");
       await app.type("id:composer", "主聊天草稿");

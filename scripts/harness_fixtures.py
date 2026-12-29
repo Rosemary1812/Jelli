@@ -5,11 +5,11 @@ import shlex
 import sys
 import time
 
-from harness_engine import CREATE_QUESTION, EVENT_QUESTION, EVENT_TYPE
+from harness_engine import PROGRESS, CREATE_QUESTION, EVENT_QUESTION, EVENT_TYPE
 
 
 TASKS = {"任务委派": "approval", "执行中": "running", "已完成": "completed", "事项记录": "completed",
-         "执行失败": "failed", "已停止": "cancelled"}
+         "事项进度": "review", "执行失败": "failed", "已停止": "cancelled"}
 SCENES = set(TASKS) | {"正在回复", "文件", "交互页面", "请示频道", "会话恢复", "消息重试", "创建助手"}
 QUESTION = "帮我汇总沿岸站点的水温。"
 
@@ -36,11 +36,13 @@ def _delegate(rpc, scene, helper):
     # The worker keeps the requested script. The requester must also handle
     # the automatic task report, even when the worker is blocked or fails.
     config = rpc("snapshot")["settings"]
-    config["acp_args"] = [config["acp_args"][0], "委派说明"]
+    progress = scene == "事项进度"
+    config["acp_args"] = [config["acp_args"][0], "配置说明" if progress else "委派说明"]
     rpc("settings", **config)
-    _ask(rpc, scene)
-    tid = rpc("task_start", target_id=helper, title="汇总沿岸水温记录",
-              goal="按站点计算平均水温，并返回汇总报告。")["id"]
+    goal = PROGRESS["goal"] if progress else "按站点计算平均水温，并返回汇总报告。"
+    _ask(rpc, scene, goal if progress else QUESTION)
+    tid = rpc("task_start", target_id=helper, title=PROGRESS["title"] if progress else "汇总沿岸水温记录",
+              goal=goal)["id"]
 
     def await_task(status):
         view = wait(rpc, scene, lambda s: any(t["id"] == tid and t["status"] == status

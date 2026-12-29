@@ -10,7 +10,10 @@ SUMMARY = "已整理好 **3 个站点** 的水温记录，平均值为 **18.6 °
 CREATE_QUESTION = "帮我创建一个复习助手和一个写作助手。"
 EVENT_QUESTION = "发出一条普通事件。"
 EVENT_TYPE = "harness.agent-card.notice"
+PROGRESS = json.loads((Path(__file__).resolve().parents[1] / "app/task-progress.json").read_text())
 REPLIES = {
+    "事项进度": "\n\n".join(PROGRESS["updates"]),
+    "配置说明": "已将巡检配置交给阿青。",
     "委派说明": "已将汇总工作交给阿青。",
     "请示频道": "请在请示频道确认水温汇总范围。",
     "会话": SUMMARY,
