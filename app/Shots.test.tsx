@@ -20,6 +20,15 @@ for (const scene of scenes) {
         reducedMotion: true, localeSettings: { languages: ["zh-CN"] }, storage: { "harness.scene": scene } });
       await app.waitFor("id:avatar");
       await app.waitFor(ready[scene as keyof typeof ready]);
+      if (scene === "事项记录") {
+        await app.press("id:task-card-demo-task");
+        await app.waitFor("id:task-detail");
+        const dialog = app.layout("id:task-detail")!;
+        expect(Math.abs(dialog.x * 2 + dialog.width - 1000) <= 1).toBe(true);
+        expect(Math.abs(dialog.y * 2 + dialog.height - 780) <= 1).toBe(true);
+        expect(app.shows("id:task-detail >> 水温汇总.pdf")).toBe(true);
+        expect(app.shows("id:task-detail >> 追问将发送给 阿青，继续此事项")).toBe(true);
+      }
       if (scene === "事项进度") {
         await app.press("id:avatar");
         await app.press("id:activity-task-demo-task");
@@ -32,15 +41,6 @@ for (const scene of scenes) {
         await app.waitFor("id:task-detail >> text:/我先检查/");
         await app.press("id:task-history");
         await app.waitFor("id:task-detail >> text:/我先检查/", { state: "gone" });
-      }
-      if (scene === "事项记录") {
-        await app.press("id:task-card-demo-task");
-        await app.waitFor("id:task-detail");
-        const dialog = app.layout("id:task-detail")!;
-        expect(Math.abs(dialog.x * 2 + dialog.width - 1000) <= 1).toBe(true);
-        expect(Math.abs(dialog.y * 2 + dialog.height - 780) <= 1).toBe(true);
-        expect(app.shows("id:task-detail >> 水温汇总.pdf")).toBe(true);
-        expect(app.shows("id:task-detail >> 追问将发送给 阿青，继续此事项")).toBe(true);
       }
       if (options.output) await app.window("main").screenshot(`${options.output}/${scene}-${colorScheme}.png`);
       if (scene === "会话恢复") {

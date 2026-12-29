@@ -7,6 +7,14 @@ for (const colorScheme of ["light", "dark"] as const) {
       colorScheme, reducedMotion: true, localeSettings: { languages: ["zh-CN"] } });
     await app.waitFor("id:avatar");
     await app.waitFor(options.selector, { timeout: 12000 });
+    if (options.scene === "事项记录") {
+      await app.clear("id:composer");
+      await app.type("id:composer", "主聊天草稿");
+      await app.press(options.selector);
+      await app.waitFor("id:task-detail >> 水温汇总.pdf");
+      expect(app.shows("id:task-detail >> text:/已完成.*第 1 版/")).toBe(true);
+      expect(app.shows("id:task-detail >> 追问将发送给 阿青，继续此事项")).toBe(true);
+    }
     if (options.scene === "事项进度") {
       const id = options.selector.slice("id:task-card-".length);
       await app.press("id:avatar");
@@ -29,14 +37,6 @@ for (const colorScheme of ["light", "dark"] as const) {
       await app.press(options.selector);
       await app.waitFor("id:task-outcome >> text:/配置未成功/");
       expect(app.shows("id:task-detail >> text:/我先检查/")).toBe(false);
-    }
-    if (options.scene === "事项记录") {
-      await app.clear("id:composer");
-      await app.type("id:composer", "主聊天草稿");
-      await app.press(options.selector);
-      await app.waitFor("id:task-detail >> 水温汇总.pdf");
-      expect(app.shows("id:task-detail >> text:/已完成.*第 1 版/")).toBe(true);
-      expect(app.shows("id:task-detail >> 追问将发送给 阿青，继续此事项")).toBe(true);
     }
     if (options.output) await app.window("main").screenshot(options.output + "-" + colorScheme + ".png");
     if (options.scene === "审批断线") {
