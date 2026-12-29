@@ -9,7 +9,7 @@ pub(super) struct Button {
     target: Target,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Target {
     Status,
     Recent,
@@ -30,9 +30,10 @@ impl Bridge {
             c.expires > now
                 && match &c.target {
                     Target::Turn(mid) => w.members.get(&c.aid).is_some_and(|a| {
-                        a.queue
-                            .iter()
-                            .any(|q| q.id == *mid && q.status == "sending")
+                        a.status != "stopping"
+                            && a.queue
+                                .iter()
+                                .any(|q| q.id == *mid && q.status == "sending")
                     }),
                     Target::Task {
                         id,
@@ -45,6 +46,7 @@ impl Bridge {
                             && t.revision == *revision
                             && t.turn == *turn
                             && t.status == *status
+                            && !progress::stopping(w, t)
                     }),
                     _ => true,
                 }
@@ -52,6 +54,9 @@ impl Bridge {
     }
 
     pub(crate) fn after_restart(&mut self) {
+        for panel in self.topics.values_mut().filter_map(|t| t.progress.as_mut()) {
+            panel.renew = 0;
+        }
         self.controls
             .retain(|c| matches!(c.target, Target::Recent | Target::Status));
     }
@@ -391,8 +396,11 @@ fn action(
         Target::Status => {
             // Leave the open approval in place. /status explicitly retrieves
             // missing or expired reminders.
-            b.progress(w, aid);
-            return "正在更新进度";
+            return if b.progress(w, aid) {
+                "正在更新进度"
+            } else {
+                "已是最新进度"
+            };
         }
         Target::Turn(mid) => {
             b.controls.remove(index);
@@ -462,7 +470,11 @@ fn submit(
             "/recent" => return b.recent(w, aid),
             "/status" => {
                 b.remind(aid);
-                return b.progress(w, aid);
+                if let Some(panel) = b.topics.get_mut(aid).and_then(|t| t.progress.as_mut()) {
+                    panel.renew = 0;
+                }
+                b.progress(w, aid);
+                return;
             }
             "/start" | "/help" => return b.welcome(aid),
             "" => {

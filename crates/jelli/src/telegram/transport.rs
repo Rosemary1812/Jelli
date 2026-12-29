@@ -12,7 +12,13 @@ const MIB: usize = 1024 * 1024;
 const FILE_TIMEOUT: Duration = Duration::from_secs(45);
 const TOPIC_UNAVAILABLE: &str = "Telegram 话题已关闭或不存在";
 
+const MESSAGE_UNAVAILABLE: &str = "Telegram 消息已删除或不可编辑";
+const MESSAGE_UNCHANGED: &str = "Telegram 消息内容未变化";
+
 impl ApiError {
+    pub(super) fn message_missing(&self) -> bool {
+        self.code == 400 && self.message == MESSAGE_UNAVAILABLE
+    }
     pub(super) fn topic_missing(&self) -> bool {
         self.code == 400 && self.message == TOPIC_UNAVAILABLE
     }
@@ -118,6 +124,15 @@ fn api_failure(code: u16, json: &Value) -> ApiError {
                 | "topic deleted"
         ) {
             failure.message = TOPIC_UNAVAILABLE.into();
+        } else if matches!(reason, "message is not modified" | "message not modified")
+            || reason.starts_with("message is not modified:")
+        {
+            failure.message = MESSAGE_UNCHANGED.into();
+        } else if matches!(
+            reason,
+            "message to edit not found" | "message can't be edited"
+        ) {
+            failure.message = MESSAGE_UNAVAILABLE.into();
         }
     }
     failure
@@ -192,7 +207,13 @@ impl Bot for Client {
             // The desktop connect RPC includes four sequential requests.
             request = request.timeout(Duration::from_secs(10));
         }
-        decode(request.send().map_err(|_| error(0))?)
+        match decode(request.send().map_err(|_| error(0))?) {
+            // A prior edit can succeed even if its HTTP response was lost.
+            Err(e) if method == "editMessageText" && e.message == MESSAGE_UNCHANGED => {
+                Ok(Value::Bool(true))
+            }
+            result => result,
+        }
     }
 
     fn download(&self, path: &str) -> Result<Vec<u8>, ApiError> {
@@ -373,6 +394,25 @@ mod tests {
         let (client, task) = mock(rate_limit);
         assert_eq!(client.download("photos/0.jpg").unwrap_err().retry_after, 11);
         task.join().unwrap();
+    }
+
+    #[test]
+    fn a_retried_edit_may_already_be_applied_or_have_lost_its_message() {
+        for reason in [
+            "Bad Request: message is not modified: same content",
+            "MESSAGE_NOT_MODIFIED",
+            "Bad Request: message to edit not found",
+        ] {
+            let body = json!({"ok":false,"error_code":400,"description":reason});
+            let (client, task) = mock(Reply::from_string(body.to_string()).with_status_code(400));
+            let response = client.call("editMessageText", json!({}));
+            if reason.ends_with("not found") {
+                assert!(response.unwrap_err().message_missing());
+            } else {
+                assert_eq!(response.unwrap(), json!(true));
+            }
+            task.join().unwrap();
+        }
     }
 
     #[test]

@@ -20,7 +20,10 @@ impl Bot for Fake {
         if let Some(error) = self.fail_once.lock().unwrap().take() {
             return Err(error);
         }
-        self.sent.lock().unwrap().push((method.into(), args));
+        self.sent
+            .lock()
+            .unwrap()
+            .push((method.into(), args.clone()));
         Ok(match method {
             "createForumTopic" => {
                 json!({"message_thread_id":10+self.next.fetch_add(1,Ordering::SeqCst)})
@@ -36,6 +39,9 @@ impl Bot for Fake {
                 json!(true)
             }
             "getWebhookInfo" => json!({"url":""}),
+            "sendMessage" if args["reply_markup"].to_string().contains("刷新进度") => {
+                json!({"message_id":707,"date":seconds()})
+            }
             "sendMessage" => json!({"message_id":501,"date":seconds()}),
             _ => json!(true),
         })
@@ -1122,14 +1128,22 @@ fn ask_only_pairing_requires_fresh_consent_without_replaying_old_inputs() {
         let b = db.state.telegram.as_ref().unwrap();
         assert_eq!(b.bot_id, 95);
         assert_eq!(b.offset, 8);
-        assert!(b.owner.is_none() && b.controls.is_empty() && b.topics.is_empty() && b.pending.is_empty());
+        assert!(
+            b.owner.is_none()
+                && b.controls.is_empty()
+                && b.topics.is_empty()
+                && b.pending.is_empty()
+        );
         assert_ne!(b.generation, "gen");
         assert!(db.state.members[&main].queue.is_empty());
         assert_eq!(db.state.members[&main].messages[0].status, "cancelled");
         b.generation.clone()
     };
     *app.telegram.live.lock().unwrap() = Live {
-        generation: generation.clone(), code: "renew".into(), expires: seconds()+60, ..Default::default()
+        generation: generation.clone(),
+        code: "renew".into(),
+        expires: seconds() + 60,
+        ..Default::default()
     };
     inbox::receive(&app, &generation, &bot, &msg(8, 0, "not paired")).unwrap();
     assert_eq!(app.telegram_status()["state"], "pairing");
@@ -1142,3 +1156,201 @@ fn ask_only_pairing_requires_fresh_consent_without_replaying_old_inputs() {
 
 #[path = "approval_tests.rs"]
 mod approval_tests;
+
+fn begin_progress(app: &App, main: &str, mid: &str) {
+    app.edit(|w| {
+        let a = w.member_mut(main)?;
+        a.enqueue(
+            mid.into(),
+            "测试".into(),
+            "测试".into(),
+            "user",
+            String::new(),
+            None,
+        );
+        a.delivery(mid, "sending");
+        a.status = "running".into();
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn live_progress_edits_one_message_and_retires_stop_buttons() {
+    let (_dir, app, bot, main) = fixture();
+    pair(&app, &bot);
+    let (tx, rx) = mpsc::channel();
+    app.controls.lock().unwrap().insert(main.clone(), tx);
+    begin_progress(&app, &main, "watch");
+    let first = flush(&app, &bot);
+    let refresh = stop_button(&first, "刷新进度");
+    let stop = stop_button(&first, "停止本轮");
+    receive(&app, &bot, callback(6, 0, &refresh));
+    assert!(
+        flush(&app, &bot)
+            .iter()
+            .all(|(m, _)| m == "answerCallbackQuery")
+    );
+    app.edit(|w| {
+        w.member_mut(&main)?.approvals.push(Approval {
+            id: "ask".into(),
+            status: "pending".into(),
+            method: "confirm".into(),
+            ..Default::default()
+        });
+        Ok(())
+    })
+    .unwrap();
+    let waiting = flush(&app, &bot);
+    assert!(waiting.iter().any(|(m, x)| {
+        m == "editMessageText"
+            && x["message_id"] == 707
+            && text(x, "text").contains("等待你确认")
+            && !x["reply_markup"]["inline_keyboard"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+    }));
+    let stop2 = stop_button(&waiting, "停止本轮");
+    receive(&app, &bot, callback(7, 0, &stop2));
+    let stopping = flush(&app, &bot);
+    assert!(stopping.iter().any(|(m, x)| m == "editMessageText"
+        && text(x, "text").contains("正在停止")
+        && !x.to_string().contains("停止本轮")));
+    receive(&app, &bot, callback(8, 0, &stop));
+    assert!(matches!(rx.try_recv(),Ok(runtime::Control::Stop(mid)) if mid=="watch"));
+    assert!(rx.try_recv().is_err());
+    app.edit(|w| {
+        let turn = w.members[&main].queue[0].clone();
+        w.finish(&main, &turn, "", "cancelled", "执行已停止");
+        Ok(())
+    })
+    .unwrap();
+    let end = flush(&app, &bot);
+    assert!(!end.iter().any(|(m, _)| m == "sendMessage"));
+    assert!(end.iter().any(|(m, x)| m == "editMessageText"
+        && x["message_id"] == 707
+        && text(x, "text").contains("已停止")
+        && x["reply_markup"]["inline_keyboard"] == json!([])));
+}
+
+#[test]
+fn late_progress_receipt_updates_the_right_turn_and_never_revives_old_buttons() {
+    let (_dir, app, bot, main) = fixture();
+    pair(&app, &bot);
+    begin_progress(&app, &main, "A");
+    let snapshot = || {
+        let db = app.db.lock().unwrap();
+        let t = &db.state.telegram.as_ref().unwrap().topics[&main];
+        (t.session.clone(), t.progress.clone().unwrap())
+    };
+    let (session, first) = snapshot();
+    app.edit(|w| {
+        let q = w.members[&main].queue[0].clone();
+        w.finish(&main, &q, "完成 A", "review", "");
+        Ok(())
+    })
+    .unwrap();
+    begin_progress(&app, &main, "B");
+    app.edit(|w| {
+        w.telegram.as_mut().unwrap().progress_sent(
+            &main,
+            &session,
+            0,
+            first,
+            &Ok(json!({"message_id":997})),
+        );
+        Ok(())
+    })
+    .unwrap();
+    let events = flush(&app, &bot);
+    assert!(events.iter().any(|(m, x)| m == "editMessageText"
+        && x["message_id"] == 997
+        && x["reply_markup"]["inline_keyboard"] == json!([])));
+    assert!(
+        events
+            .iter()
+            .any(|(m, x)| m == "sendMessage" && x.to_string().contains("停止本轮"))
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|(_, x)| x["message_id"] == 997 && x.to_string().contains("停止本轮"))
+    );
+    let (_, old) = snapshot();
+    app.edit(|w| {
+        w.member_mut(&main)?.begin_stop("B");
+        Ok(())
+    })
+    .unwrap();
+    app.edit(|w| {
+        w.telegram
+            .as_mut()
+            .unwrap()
+            .progress_sent(&main, &session, 0, old, &Ok(json!(true)));
+        Ok(())
+    })
+    .unwrap();
+    let events = flush(&app, &bot);
+    assert!(events.iter().any(|(m, x)| m == "editMessageText"
+        && x["message_id"] == 707
+        && text(x, "text").contains("正在停止")));
+}
+
+#[test]
+fn active_progress_survives_a_rate_limit_and_replaces_a_deleted_message_once() {
+    let (_dir, app, bot, main) = fixture();
+    pair(&app, &bot);
+    begin_progress(&app, &main, "A");
+    flush(&app, &bot);
+    app.edit(|w| {
+        w.member_mut(&main)?.begin_stop("A");
+        Ok(())
+    })
+    .unwrap();
+    for code in [429, 503, 400] {
+        *bot.fail_once.lock().unwrap() = Some(ApiError {
+            code,
+            retry_after: 1,
+            message: "Telegram 消息已删除或不可编辑".into(),
+        });
+        assert_eq!(outbox::deliver(&app, "gen", &bot).unwrap_err().code, code);
+        assert!(
+            !app.db
+                .lock()
+                .unwrap()
+                .state
+                .telegram
+                .as_ref()
+                .unwrap()
+                .topics[&main]
+                .paused
+        );
+    }
+    let events = flush(&app, &bot);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].0, "sendMessage");
+    assert!(text(&events[0].1, "text").contains("正在停止"));
+    assert!(!events[0].1.to_string().contains("停止本轮"));
+}
+
+#[test]
+fn restart_closes_a_running_progress_message_instead_of_replaying_its_keyboard() {
+    let (dir, app, bot, main) = fixture();
+    pair(&app, &bot);
+    begin_progress(&app, &main, "interrupt");
+    let stop = stop_button(&flush(&app, &bot), "停止本轮");
+    drop(app);
+    let app = open(&dir);
+    let events = flush(&app, &bot);
+    assert!(events.iter().any(|(m, x)| m == "editMessageText"
+        && x["message_id"] == 707
+        && text(x, "text").contains("本轮未完成")));
+    assert!(!format!("{events:?}").contains("停止本轮"));
+    receive(&app, &bot, callback(7, 0, &stop));
+    assert!(
+        flush(&app, &bot)
+            .iter()
+            .any(|(m, x)| m == "answerCallbackQuery" && text(x, "text").contains("过期"))
+    );
+}

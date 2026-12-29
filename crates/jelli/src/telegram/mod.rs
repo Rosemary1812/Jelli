@@ -8,6 +8,7 @@ mod approvals;
 mod inbox;
 mod media;
 mod outbox;
+mod progress;
 mod secret;
 #[cfg(test)]
 mod tests;
@@ -87,6 +88,8 @@ struct Topic {
     // to the welcome message sent immediately after re-confirmation.
     #[serde(default)]
     first_message: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    progress: Option<progress::Panel>,
 }
 
 fn accessible(member: &Member) -> bool {
@@ -147,7 +150,9 @@ fn revoke_inputs(a: &mut Member, prefix: &str) -> bool {
 // Upgrade in the workspace transaction, before any poller or delivery starts.
 // Keep the bot credential and consumed offset, not the previous owner's grant.
 pub(crate) fn recover(w: &mut Workspace) {
-    let Some(b) = &mut w.telegram else { return };
+    let Some(mut b) = w.telegram.take() else {
+        return;
+    };
     if b.owner.is_some() && !b.desktop_permissions {
         let prefix = format!("tg:{}:", b.generation);
         for member in w.members.values_mut() {
@@ -161,6 +166,11 @@ pub(crate) fn recover(w: &mut Workspace) {
         b.pending.clear();
     }
     b.after_restart();
+    if b.owner.is_some() {
+        b.sync_progress(w);
+        b.sync_cards(w);
+    }
+    w.telegram = Some(b);
 }
 
 impl Bridge {
@@ -171,6 +181,9 @@ impl Bridge {
             .map(|(a, t)| (a.as_str(), t))
     }
     fn invalidate(&mut self, aid: &str) {
+        if let Some(topic) = self.topics.get_mut(aid) {
+            topic.progress = None;
+        }
         self.cards.retain(|_, card| card.aid != aid);
         self.pending.retain(|p| p.aid != aid);
         self.controls.retain(|b| b.aid != aid);

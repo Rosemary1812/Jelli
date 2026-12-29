@@ -24,7 +24,7 @@ enum Body {
 
 // Reuse Telegram's plain text mode. Never render remote Markdown as bot
 // commands, pass through local file links, or expose download credentials.
-fn visible(text: &str) -> String {
+pub(super) fn visible(text: &str) -> String {
     text.lines()
         .map(|line| {
             if line.contains("api.telegram.org/")
@@ -170,76 +170,6 @@ impl Bridge {
         };
         self.say(aid, message)
     }
-    pub(super) fn progress(&mut self, w: &Workspace, aid: &str) {
-        let a = &w.members[aid];
-        let mut kb = vec![vec![
-            self.button(aid, "刷新进度", Target::Status),
-            self.button(aid, "最近对话", Target::Recent),
-        ]];
-        let active = a.queue.iter().find(|q| {
-            q.status == "sending"
-                && q.assignment.is_none()
-                && a.engine_for(Some(q)).1 == a.session
-                && a.exchange_sender(q).is_none()
-        });
-        let state = if self.waiting(w, aid) {
-            "等待你确认"
-        } else if a.status == "stopping" {
-            "正在停止"
-        } else if active.is_some() {
-            "正在工作"
-        } else if a
-            .queue
-            .iter()
-            .any(|q| q.status == "queued" && a.engine_for(Some(q)).1 == a.session)
-        {
-            "正在排队"
-        } else if a.status == "error" {
-            "执行异常，请在电脑上查看"
-        } else {
-            "空闲"
-        };
-        if let Some(q) = active {
-            kb.push(vec![self.button(
-                aid,
-                "停止本轮",
-                Target::Turn(q.id.clone()),
-            )]);
-        }
-        let mut lines = vec![format!("{} · {} · {state}", device(), a.settings.name)];
-        for (i, t) in w
-            .tasks
-            .iter()
-            .filter(|t| {
-                t.requester_id == aid && matches!(&*t.status, "running" | "queued" | "waiting")
-            })
-            .take(20)
-            .enumerate()
-        {
-            let state = match &*t.status {
-                "waiting" => "等待中",
-                "queued" => "排队中",
-                _ => "运行中",
-            };
-            lines.push(format!(
-                "{}. {} · {state}",
-                i + 1,
-                visible(&t.title).chars().take(100).collect::<String>()
-            ));
-            kb.push(vec![self.button(
-                aid,
-                &format!("停止任务 {}", i + 1),
-                Target::Task {
-                    id: t.id.clone(),
-                    revision: t.revision,
-                    turn: t.turn.clone(),
-                    status: t.status.clone(),
-                },
-            )]);
-        }
-        self.message(aid, &lines.join("\n"), kb)
-    }
-
     fn reconcile(&mut self, w: &Workspace) {
         let gone: Vec<_> = self
             .topics
@@ -281,18 +211,10 @@ impl Bridge {
                         paused: false,
                         retry: false,
                         first_message: None,
+                        progress: None,
                     },
                 );
                 self.welcome(aid);
-                if a.sending()
-                    || a.approvals.iter().any(|p| p.status == "pending")
-                    || w.tasks.iter().any(|t| {
-                        t.requester_id == *aid
-                            && matches!(&*t.status, "running" | "queued" | "waiting")
-                    })
-                {
-                    self.progress(w, aid)
-                }
             }
         }
     }
@@ -307,6 +229,7 @@ pub(crate) fn record(before: &Workspace, after: &mut Workspace) {
     if b.owner.is_some() {
         b.retire_actions(after);
         b.reconcile(after);
+        b.sync_progress(after);
         if before
             .telegram
             .as_ref()
@@ -344,23 +267,6 @@ fn changes(b: &mut Bridge, before: &Workspace, w: &Workspace) {
         if subscribed && executed != a.session {
             continue;
         }
-        let live = |a: &Member| {
-            a.queue
-                .iter()
-                .find(|q| {
-                    q.status == "sending"
-                        && q.assignment.is_none()
-                        && a.engine_for(Some(q)).1 == a.session
-                        && a.exchange_sender(q).is_none()
-                })
-                .map(|q| q.id.clone())
-        };
-        if subscribed
-            && let Some(mid) = live(a)
-            && old.and_then(live).as_ref() != Some(&mid)
-        {
-            b.progress(w, target);
-        }
         for (i, m) in a.messages.candidates(old.map(|o| &o.messages)) {
             let prev = old.and_then(|o| o.messages.get(i)).filter(|x| x.id == m.id);
             if prev.is_some_and(|p| p.status == m.status)
@@ -392,7 +298,19 @@ fn changes(b: &mut Bridge, before: &Workspace, w: &Workspace) {
                     }
                     _ => None,
                 };
-                if let Some(label) = status {
+                // A published progress message already receives this terminal
+                // status. Retain the standalone notice for fast turns, where
+                // Telegram never received an initial status.
+                let closed_in_place = b.topics[target].progress.is_none()
+                    && before
+                        .telegram
+                        .as_ref()
+                        .and_then(|old| old.topics.get(target))
+                        .and_then(|t| t.progress.as_ref())
+                        .is_some_and(|p| p.tracks(&m.id));
+                if let Some(label) = status
+                    && !closed_in_place
+                {
                     b.say(target, label.into())
                 }
                 continue;
@@ -460,7 +378,6 @@ fn changes(b: &mut Bridge, before: &Workspace, w: &Workspace) {
         }
         let title: String = visible(&t.title).chars().take(100).collect();
         match &*t.status {
-            "running" | "waiting" => b.progress(w, &t.requester_id),
             "completed" | "review" => b.say(&t.requester_id, format!("任务已交付 · {title}")),
             "failed" | "unknown" | "cancelled" => b.say(
                 &t.requester_id,
@@ -473,6 +390,7 @@ fn changes(b: &mut Bridge, before: &Workspace, w: &Workspace) {
 
 enum Job {
     Card(approvals::Publication),
+    Progress(String, String, i64, progress::Panel),
     Topic(String, String, Option<i64>),
     Publish(Delivery, i64),
 }
@@ -486,6 +404,17 @@ impl Bridge {
                 && let Some(thread) = t.thread
             {
                 return Some((user, Job::Publish(p.clone(), thread)));
+            }
+        }
+        for (aid, t) in &self.topics {
+            if !t.paused
+                && let Some(thread) = t.thread
+                && let Some(panel) = t.progress.as_ref().filter(|p| p.dirty)
+            {
+                return Some((
+                    user,
+                    Job::Progress(aid.clone(), t.session.clone(), thread, panel.clone()),
+                ));
             }
         }
         if let Some(view) = self.publication(w) {
@@ -507,6 +436,7 @@ impl Bridge {
 fn publish(bot: &dyn Bot, user: i64, job: &Job, root: &std::path::Path) -> Result<Value, ApiError> {
     let mut args = json!({"chat_id":user});
     match job {
+        Job::Progress(_, _, thread, panel) => panel.publish(bot, user, *thread),
         Job::Card(view) => {
             args["text"] = json!(view.text);
             args["link_preview_options"] = json!({"is_disabled":true});
@@ -582,6 +512,9 @@ pub(super) fn deliver(app: &App, generation: &str, bot: &dyn Bot) -> Result<bool
             return Ok(());
         };
         match job {
+            Job::Progress(aid, session, thread, panel) => {
+                b.progress_sent(&aid, &session, thread, panel, &response)
+            }
             Job::Card(view) => b.published(view, &response),
             Job::Topic(aid, name, existing) => {
                 let Some(t) = b
@@ -604,6 +537,7 @@ pub(super) fn deliver(app: &App, generation: &str, bot: &dyn Bot) -> Result<bool
                     t.retry = true;
                     if response.as_ref().is_err_and(ApiError::topic_missing) {
                         t.thread = None;
+                        t.progress = None;
                     }
                 } else {
                     t.thread = thread;
@@ -642,6 +576,7 @@ pub(super) fn deliver(app: &App, generation: &str, bot: &dyn Bot) -> Result<bool
                             if thread != 0 && e.topic_missing() {
                                 t.thread = None;
                                 t.first_message = None;
+                                t.progress = None;
                             }
                         }
                     }

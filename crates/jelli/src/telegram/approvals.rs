@@ -498,6 +498,7 @@ impl Bridge {
             if view.thread != 0 && result.as_ref().is_err_and(|e| e.topic_missing()) {
                 topic.thread = None;
                 topic.first_message = None;
+                topic.progress = None;
                 card.message = None;
                 card.redraw(None);
             }
