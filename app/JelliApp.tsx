@@ -1783,9 +1783,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
               </View>
             </Popover>
           </If>
-          <If when={!busy() || hasDraft()} else={<View style={{ width: 32 }} />}>
-            <Action target="send" id={p.inReply ? "reply-send" : "send"} label={t("发送消息", "Send message")} icon="↑" shortcut="send" primary disabled={availability() !== "ready"} onPress={submit} />
-          </If>
+          <Action target="send" id={p.inReply ? "reply-send" : "send"} label={t("发送消息", "Send message")} icon="↑" shortcut="send" primary disabled={availability() !== "ready"} onPress={submit} />
           <If when={busy()}>
             <Action target="stop" id={p.inReply ? "reply-stop" : "stop"} label={stopping() ? t("正在停止回复", "Stopping reply") : t("停止回复", "Stop reply")} icon="■" disabled={stopping()} onPress={() => { void act(() => Jelli.stop(agentId())); }} />
           </If>
