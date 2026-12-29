@@ -546,6 +546,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   const threadOffset = createAnimatedValue(0);
   // Keep the first row clear of the fade at the start of either scroll viewport.
   const threadFade = 24;
+  const threadDismissHeight = 20;
   const threadStyle = {
     maskImage: `linear-gradient(transparent, #ffffff24 6px, #ffffffdb 18px, white ${threadFade}px)`,
     transform: [{ translateY: threadOffset }],
@@ -1567,7 +1568,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     });
     return <If when={visible() && (visibleWait() || (diving() && !reduceMotion()))}>
       <View testID={diving() ? "waiting-dive" : "waiting-input"} style={{ height: 0, width: "100%", maxWidth: width(), alignSelf: "center", pointerEvents: "none" }}>
-        <View style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: waitInset(!!p.inReply),
+        <View style={{ position: "absolute", bottom: p.inReply ? threadDismissHeight : 0, left: 0, right: 0, height: waitInset(!!p.inReply),
           backgroundColor: c.paper, maskImage: "linear-gradient(transparent, #ffffff88 60%, white)" }} />
         <View style={{ position: "absolute", bottom: -8, left: 16,
           opacity: progress.interpolate({ inputRange: [0, .25, .75, 1], outputRange: [1, .84, .16, 0] }),
@@ -2057,7 +2058,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     <If when={reply()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="reply-panel" accessibilityLabel={t("引用回复", "Reply in thread")} closeOnEscape={!taskRecord() && !pickerActive() && !searchOpen() && !composing()} onOpen={() => replyInput?.focus()} onClose={() => mainInput?.focus()} onOpenChange={e => { if (!e.open) closeReply(); }}
       backdropStyle={{ backgroundColor: "transparent" }} style={{ position: "absolute", top: threadTop(), bottom: 0, left: chatColumn().x, width: chatColumn().width, backgroundColor: "transparent" }}>
       <View style={{ flex: 1, justifyContent: "center" }}>
-        <Button accessibilityLabel={t("关闭引用回复", "Close thread")} onPress={() => ui.press("reply", closeReply)} style={{ flex: longThread() ? 0 : 1, minHeight: 20 }} />
+        <Button accessibilityLabel={t("关闭引用回复", "Close thread")} onPress={() => ui.press("reply", closeReply)} style={{ flex: longThread() ? 0 : 1, minHeight: threadDismissHeight }} />
         <If when={longThread()} else={
           <Scroll ref={ref => { replyList = ref; }} testID="reply-messages" onScroll={e => {
             followThreadEnd = e.contentSize.height - e.size.height - e.offset.y <= 1;
@@ -2075,7 +2076,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
             {m => <ThreadRow message={m} />}
           </List>
         </If>
-        <Button accessibilityLabel={t("返回主对话", "Back to chat")} onPress={() => ui.press("reply", closeReply)} style={{ flex: longThread() ? 0 : 1, minHeight: 20 }} />
+        <Button accessibilityLabel={t("返回主对话", "Back to chat")} onPress={() => ui.press("reply", closeReply)} style={{ flex: longThread() ? 0 : 1, minHeight: threadDismissHeight }} />
       </View>
       <ReplyIndicator inReply />
       <If when={state()?.setup === "ready"}><ChatRecovery /></If>
