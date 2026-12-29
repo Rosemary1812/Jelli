@@ -58,6 +58,9 @@ pub(super) struct Bridge {
     bot_id: i64,
     username: String,
     owner: Option<i64>,
+    // An older pairing only authorized Ask-capped chat, never approvals.
+    #[serde(default)]
+    desktop_permissions: bool,
     offset: i64,
     last_update: u64,
     topics: BTreeMap<String, Topic>,
@@ -136,6 +139,24 @@ fn revoke_inputs(a: &mut Member, prefix: &str) -> bool {
         wake |= private;
     }
     wake
+}
+
+// Upgrade in the workspace transaction, before any poller or delivery starts.
+// Keep the bot credential and consumed offset, not the previous owner's grant.
+pub(crate) fn recover(w: &mut Workspace) {
+    let Some(b) = &mut w.telegram else { return };
+    if b.owner.is_some() && !b.desktop_permissions {
+        let prefix = format!("tg:{}:", b.generation);
+        for member in w.members.values_mut() {
+            revoke_inputs(member, &prefix);
+        }
+        b.owner = None;
+        b.generation = id();
+        b.topics.clear();
+        b.controls.clear();
+        b.pending.clear();
+    }
+    b.after_restart();
 }
 
 impl Bridge {

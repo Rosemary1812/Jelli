@@ -47,9 +47,7 @@ pub fn open(conn: &Connection, root: &Path) -> Result<Workspace> {
     state.member(&state.main)?;
     presentation::restore_legacy_attachments(root, &mut state);
     state.recover();
-    if let Some(bridge) = &mut state.telegram {
-        bridge.after_restart();
-    }
+    telegram::recover(&mut state);
     state.reconcile_consultations();
     state.sequence = state.sequence.wrapping_add(1);
     state.exchange_epoch = state.sequence;

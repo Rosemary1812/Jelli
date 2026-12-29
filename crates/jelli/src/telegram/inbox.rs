@@ -1,5 +1,4 @@
 use super::*;
-use model::Permission;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Button {
@@ -284,6 +283,7 @@ pub(super) fn receive(
                         && code == live.code
                     {
                         b.owner = Some(e.user);
+                        b.desktop_permissions = true;
                     }
                 } else if let Some((aid, session)) = route
                     && e.route(&b) == Some(aid.as_str())
@@ -460,25 +460,13 @@ fn submit(
     }
     // A topic always addresses the original conversation, even if this agent
     // owns exactly one background task. Never implicitly answer an approval.
-    let active = a
-        .queue
-        .iter()
-        .find(|q| {
-            q.status == "sending"
-                && q.assignment.is_none()
-                && !q.id.starts_with("routine:")
-                && a.engine_for(Some(q)).1 == a.session
-                && a.exchange_sender(q).is_none()
-                && a.effective_permission == Some(Permission::Ask)
-        })
-        .map(|q| q.id.clone());
-    a.enqueue(mid.clone(), body.clone(), body, "user", String::new(), None);
-    let q = a.queue.last_mut().unwrap();
-    q.permission_cap = Some(Permission::Ask);
-    if let Some(parent) = active {
-        q.parent = parent;
-        a.delivery(&mid, "guiding");
-    }
+    a.enqueue_chat(
+        mid.clone(),
+        body.clone(),
+        body,
+        String::new(),
+        model::SendMode::Steer,
+    );
     if let Some(content) = content {
         a.messages.by_id_mut(&mid).unwrap().content.push(content)
     }

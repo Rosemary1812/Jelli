@@ -213,7 +213,7 @@ fn topic_routes_by_identity_and_pauses_after_session_switch() {
         assert_eq!(w.members[&second].queue[0].text, "for second");
         let q = &w.members[&main].queue[0];
         assert_eq!(q.text, "for main");
-        assert_eq!(q.permission_cap, Some(model::Permission::Ask));
+        assert_eq!(q.permission_cap, None);
         w.member_mut(&second)?.start_session(String::new());
         Ok(())
     })
@@ -243,6 +243,112 @@ fn topic_routes_by_identity_and_pauses_after_session_switch() {
         app.db.lock().unwrap().state.members[&second].messages.len(),
         2
     );
+}
+
+#[test]
+fn ordinary_messages_share_desktop_admission_and_guidance_permissions() {
+    use model::Permission::{Ask, Auto, Full};
+    for mode in [Ask, Auto, Full] {
+        let (_dir, app, bot, main) = fixture();
+        app.edit(|w| {
+            w.member_mut(&main)?.permission = mode;
+            Ok(())
+        })
+        .unwrap();
+        pair(&app, &bot);
+        receive(&app, &bot, msg(6, 0, "first"));
+        receive(&app, &bot, msg(7, 0, "before admission"));
+        let turn = app
+            .edit(|w| {
+                let a = w.member_mut(&main)?;
+                let initial = a.queue[0].clone();
+                // Admission resolves the effective mode, including any task limits.
+                assert_eq!(initial.permission_cap, None);
+                assert_eq!(a.queue[1].parent, initial.id);
+                assert_eq!(a.queue[1].permission_cap, Some(mode));
+                a.status = "running".into();
+                a.effective_permission = Some(mode);
+                a.delivery(&initial.id, "sending");
+                Ok(initial)
+            })
+            .unwrap();
+        receive(&app, &bot, msg(8, 0, "while running"));
+        for text in ["before admission", "while running"] {
+            let guide = app
+                .guidance(&main, &turn, mode, true, false)
+                .unwrap()
+                .unwrap();
+            assert_eq!(guide.text, text);
+            assert_eq!(guide.permission_cap, Some(mode));
+        }
+    }
+}
+
+#[test]
+fn guidance_cannot_pick_up_full_access_after_being_sent_under_ask() {
+    use model::Permission::{Ask, Full};
+    let (_dir, app, bot, main) = fixture();
+    pair(&app, &bot);
+    receive(&app, &bot, msg(6, 0, "first"));
+    let turn = app
+        .edit(|w| {
+            let a = w.member_mut(&main)?;
+            let turn = a.queue[0].clone();
+            a.delivery(&turn.id, "sending");
+            a.status = "running".into();
+            a.effective_permission = Some(Full);
+            a.permission = Ask;
+            Ok(turn)
+        })
+        .unwrap();
+    receive(&app, &bot, msg(7, 0, "follow-up"));
+    app.edit(|w| {
+        w.member_mut(&main)?.permission = Full;
+        Ok(())
+    })
+    .unwrap();
+    assert!(
+        app.guidance(&main, &turn, Full, true, false)
+            .unwrap()
+            .is_none()
+    );
+    let db = app.db.lock().unwrap();
+    let follow_up = &db.state.members[&main].queue[1];
+    assert_eq!(follow_up.status, "deferred");
+    assert_eq!(follow_up.permission_cap, Some(Ask));
+}
+
+#[test]
+fn ordinary_telegram_text_waits_for_a_pending_approval() {
+    let (_dir, app, bot, main) = fixture();
+    pair(&app, &bot);
+    receive(&app, &bot, msg(6, 0, "first"));
+    let turn = app
+        .edit(|w| {
+            let a = w.member_mut(&main)?;
+            let turn = a.queue[0].clone();
+            a.delivery(&turn.id, "sending");
+            a.status = "running".into();
+            a.approvals.push(Approval {
+                id: "pending".into(),
+                method: "execute".into(),
+                status: "pending".into(),
+                ..Default::default()
+            });
+            Ok(turn)
+        })
+        .unwrap();
+    receive(&app, &bot, msg(7, 0, "同意"));
+    assert!(
+        app.guidance(&main, &turn, model::Permission::Full, true, false)
+            .unwrap()
+            .is_none()
+    );
+    let db = app.db.lock().unwrap();
+    let a = &db.state.members[&main];
+    assert_eq!(a.approvals[0].status, "pending");
+    assert_eq!(a.queue[1].text, "同意");
+    assert_eq!(a.queue[1].status, "guiding");
 }
 
 #[test]
@@ -355,7 +461,13 @@ fn stale_stop_cannot_cancel_later_turn_or_queue() {
     })
     .unwrap();
     let current = run("B");
-    receive(&app, &bot, msg(10, 0, "queued C"));
+    app.api(
+        "chat",
+        &json!({"agentId":main,"id":"C","text":"queued C","sendMode":"queue"}),
+        None,
+        None,
+    )
+    .unwrap();
     receive(&app, &bot, callback(11, 0, &old));
     assert!(rx.try_recv().is_err());
     receive(&app, &bot, callback(12, 0, &current));
@@ -488,6 +600,10 @@ fn captioned_image_and_archived_output_roundtrip() {
     );
     let message = app.db.lock().unwrap().state.members[&main].messages[0].clone();
     assert_eq!(model::chat_text(&message), "look here");
+    assert_eq!(
+        app.db.lock().unwrap().state.members[&main].queue[0].permission_cap,
+        None
+    );
     let data: Value = serde_json::from_str(&message.content[0].data).unwrap();
     let path = &data["files"][0]["path"];
     app.present_files(&main, &json!({"files":[{"path":path}]}))
@@ -510,6 +626,11 @@ fn captioned_image_and_archived_output_roundtrip() {
 #[test]
 fn retrying_the_same_input_retires_the_previous_stop_button() {
     let (_dir, app, bot, main) = fixture();
+    app.edit(|w| {
+        w.member_mut(&main)?.permission = model::Permission::Auto;
+        Ok(())
+    })
+    .unwrap();
     pair(&app, &bot);
     let (tx, rx) = mpsc::channel();
     app.controls.lock().unwrap().insert(main.clone(), tx);
@@ -518,6 +639,8 @@ fn retrying_the_same_input_retires_the_previous_stop_button() {
         .edit(|w| {
             let a = w.member_mut(&main)?;
             let mid = a.queue[0].id.clone();
+            // The runtime records the effective limit on first admission.
+            a.queue[0].permission_cap = Some(a.permission);
             a.delivery(&mid, "sending");
             Ok(mid)
         })
@@ -529,9 +652,16 @@ fn retrying_the_same_input_retires_the_previous_stop_button() {
         Ok(())
     })
     .unwrap();
-    app.edit(|w| w.resume_message(&main, &mid)).unwrap();
     app.edit(|w| {
-        w.member_mut(&main)?.delivery(&mid, "sending");
+        w.member_mut(&main)?.permission = model::Permission::Full;
+        w.resume_message(&main, &mid)
+    })
+    .unwrap();
+    app.edit(|w| {
+        let a = w.member_mut(&main)?;
+        assert_eq!(a.permission, model::Permission::Full);
+        assert_eq!(a.queue[0].permission_cap, Some(model::Permission::Auto));
+        a.delivery(&mid, "sending");
         Ok(())
     })
     .unwrap();
@@ -971,4 +1101,41 @@ fn disconnect_returns_private_guidance_to_the_senders_conversation() {
     assert_eq!(a.queue.len(), 1);
     assert_eq!(a.queue[0].status, "queued");
     assert_eq!(a.exchange_sender(&a.queue[0]), Some(sender.as_str()));
+}
+
+#[test]
+fn ask_only_pairing_requires_fresh_consent_without_replaying_old_inputs() {
+    let (dir, app, bot, main) = fixture();
+    pair(&app, &bot);
+    receive(&app, &bot, msg(6, 0, "old mobile"));
+    receive(&app, &bot, msg(7, 0, "/status"));
+    drop(app);
+    let conn = Connection::open(database_path(dir.path())).unwrap();
+    conn.execute(
+        "UPDATE workspace_meta SET body=json_remove(body,'$.telegram.desktop_permissions') WHERE id=1",
+        [],
+    ).unwrap();
+    drop(conn);
+    let app = open(&dir);
+    let generation = {
+        let db = app.db.lock().unwrap();
+        let b = db.state.telegram.as_ref().unwrap();
+        assert_eq!(b.bot_id, 95);
+        assert_eq!(b.offset, 8);
+        assert!(b.owner.is_none() && b.controls.is_empty() && b.topics.is_empty() && b.pending.is_empty());
+        assert_ne!(b.generation, "gen");
+        assert!(db.state.members[&main].queue.is_empty());
+        assert_eq!(db.state.members[&main].messages[0].status, "cancelled");
+        b.generation.clone()
+    };
+    *app.telegram.live.lock().unwrap() = Live {
+        generation: generation.clone(), code: "renew".into(), expires: seconds()+60, ..Default::default()
+    };
+    inbox::receive(&app, &generation, &bot, &msg(8, 0, "not paired")).unwrap();
+    assert_eq!(app.telegram_status()["state"], "pairing");
+    inbox::receive(&app, &generation, &bot, &msg(9, 0, "/start renew")).unwrap();
+    drop(app);
+    let app = open(&dir);
+    assert_eq!(app.telegram_status()["state"], "paired");
+    assert!(app.db.lock().unwrap().state.members[&main].queue.is_empty());
 }

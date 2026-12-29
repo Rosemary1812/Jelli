@@ -370,6 +370,35 @@ impl Member {
             }
         }
     }
+    /// A new turn inherits permissions at admission. Follow-ups also remember
+    /// the sender's current limit in case they have to run as a later turn.
+    pub fn enqueue_chat(
+        &mut self,
+        mid: String,
+        body: String,
+        text: String,
+        reply: String,
+        mode: SendMode,
+    ) {
+        let active = self.queue.iter()
+            .find(|q| {
+                matches!(q.status.as_str(), "sending" | "queued")
+                    && q.assignment.is_none()
+                    && !q.id.starts_with("routine:")
+                    && self.engine_for(Some(q)).1 == self.session
+            })
+            .filter(|q| self.exchange_sender(q).is_none())
+            .map(|q| q.id.clone());
+        self.enqueue(mid.clone(), body, text, "user", reply, None);
+        if let Some(parent) = active {
+            let input = self.queue.last_mut().unwrap();
+            input.permission_cap = Some(self.permission);
+            if mode == SendMode::Steer {
+                input.parent = parent;
+                self.delivery(&mid, "guiding");
+            }
+        }
+    }
     pub fn enqueue(
         &mut self,
         mid: String,
@@ -872,20 +901,7 @@ impl Workspace {
         if let Some(idx) = target {
             self.supplement(idx, mid, text, body, reply, "user", None)?;
         } else {
-            let a = self.member_mut(aid)?;
-            let active = a.queue.iter().find(|q| matches!(q.status.as_str(), "sending" | "queued") && q.assignment.is_none()
-                && !q.id.starts_with("routine:") && a.engine_for(Some(q)).1 == a.session)
-                .filter(|q| a.exchange_sender(q).is_none())
-                .map(|q| q.id.clone());
-            a.enqueue(mid.clone(), body, text, "user", reply, None);
-            if let Some(parent) = active {
-                let input = a.queue.last_mut().unwrap();
-                input.permission_cap = Some(a.permission);
-                if mode == SendMode::Steer {
-                    input.parent = parent;
-                    a.delivery(&mid, "guiding");
-                }
-            }
+            self.member_mut(aid)?.enqueue_chat(mid, body, text, reply, mode);
         }
         Ok(())
     }

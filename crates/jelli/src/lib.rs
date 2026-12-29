@@ -411,8 +411,8 @@ pub struct Endpoint {
     pub address: String,
     pub token: String,
 }
-// Older daemons can strand desktop guidance when disconnecting Telegram.
-pub const DAEMON_PROTOCOL: u64 = 26;
+// A desktop promising permission parity must not talk to an ask-only Telegram daemon.
+pub const DAEMON_PROTOCOL: u64 = 27;
 
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]

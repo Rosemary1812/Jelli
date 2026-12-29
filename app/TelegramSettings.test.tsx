@@ -54,6 +54,12 @@ for (const language of ["zh-CN", "en"]) {
     await app.press(zh ? "设置" : "Settings");
     await app.press("id:settings-tab-telegram");
     await app.waitFor("id:telegram-token");
+    const checkAccessNotice = () => {
+      expect(app.shows(zh ? "text:/沿用电脑上的权限/" : "text:/desktop permissions/")).toBe(true);
+      expect(app.shows(zh ? "text:/处理与电脑相同的审批/" : "text:/same approvals/")).toBe(true);
+      expect(app.shows(zh ? "text:/审批详情会经过 Telegram 云端/" : "text:/approval details pass through Telegram/")).toBe(true);
+    };
+    checkAccessNotice();
     expect(app.enabled("id:telegram-connect")).toBe(false);
     await app.type("id:telegram-token", "not-a-real-token");
     await app.press("id:telegram-connect");
@@ -63,6 +69,7 @@ for (const language of ["zh-CN", "en"]) {
     await app.type("id:telegram-token", "demo");
     await app.press("id:telegram-connect");
     await app.waitFor("id:telegram-code");
+    checkAccessNotice();
     await app.press("id:telegram-refresh");
     await app.waitFor("id:telegram-resume-demo-helper");
     await app.press("id:telegram-resume-demo-helper");

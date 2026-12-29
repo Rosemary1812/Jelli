@@ -103,6 +103,7 @@ export function TelegramSettings(p: { client: typeof Jelli }) {
     <If when={!available}><Note text={t("请在桌面客户端配置 Telegram。", "Set up Telegram in the desktop app.")} /></If>
     <If when={available}>
       <If when={!status() && !error()}><Note text={t("正在读取连接状态…", "Checking connection…")} /></If>
+      <Note text={t("助手沿用电脑上的权限，配对账号可直接审批。消息、图片和审批详情会经过 Telegram 云端。", "Agents keep their desktop permissions. The paired account can handle the same approvals. Messages, images and approval details pass through Telegram’s cloud.")} />
       <If when={status()?.state === "off"}>
         <View style={card()}>
           <Text style={title()}>{t("在手机上接着聊", "Continue on your phone")}</Text>
@@ -168,8 +169,7 @@ export function TelegramSettings(p: { client: typeof Jelli }) {
           </If>
         </View>
       </If>
-      <Note text={t("主助手使用默认话题，其他已连接助手自动分话题。手机可查看近期消息并接着聊。", "The main agent uses the default topic. Each other connected agent gets its own topic. Review recent messages and continue chatting on your phone.")} />
-      <Note text={t("消息和图片会经过 Telegram 云端。请保持电脑唤醒、联网，并运行水族馆后台。", "Messages and images pass through Telegram’s cloud. Keep this computer awake, online, and running the Jelli background service.")} />
+      <Note text={t("主助手使用默认话题，其他已连接助手各有一个话题。请保持电脑唤醒、联网，并运行水族馆后台。", "The main agent uses the default topic. Other connected agents get their own topics. Keep this computer awake and online with Jelli running in the background.")} />
       <If when={status() && status()?.state !== "off"}>
         <View style={{ ...row, flexWrap: "wrap" }}>
           <If when={revoke()} else={<SettingButton id="telegram-disconnect" label={t("断开连接", "Disconnect")} disabled={busy()} onPress={() => revoke.set(true)} />}>
