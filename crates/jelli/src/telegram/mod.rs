@@ -4,6 +4,7 @@ use super::*;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::thread;
 
+mod approvals;
 mod inbox;
 mod media;
 mod outbox;
@@ -65,6 +66,8 @@ pub(super) struct Bridge {
     last_update: u64,
     topics: BTreeMap<String, Topic>,
     controls: VecDeque<inbox::Button>,
+    #[serde(default)]
+    cards: BTreeMap<String, approvals::Card>,
     pending: VecDeque<outbox::Delivery>,
 }
 
@@ -154,6 +157,7 @@ pub(crate) fn recover(w: &mut Workspace) {
         b.generation = id();
         b.topics.clear();
         b.controls.clear();
+        b.cards.clear();
         b.pending.clear();
     }
     b.after_restart();
@@ -167,6 +171,7 @@ impl Bridge {
             .map(|(a, t)| (a.as_str(), t))
     }
     fn invalidate(&mut self, aid: &str) {
+        self.cards.retain(|_, card| card.aid != aid);
         self.pending.retain(|p| p.aid != aid);
         self.controls.retain(|b| b.aid != aid);
     }
@@ -320,6 +325,8 @@ impl App {
                     }
                     if !retry {
                         b.invalidate(&aid);
+                    } else {
+                        b.remind(&aid);
                     }
                     b.welcome(&aid);
                     Ok(())

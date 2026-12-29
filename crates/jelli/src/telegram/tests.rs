@@ -1139,3 +1139,6 @@ fn ask_only_pairing_requires_fresh_consent_without_replaying_old_inputs() {
     assert_eq!(app.telegram_status()["state"], "paired");
     assert!(app.db.lock().unwrap().state.members[&main].queue.is_empty());
 }
+
+#[path = "approval_tests.rs"]
+mod approval_tests;

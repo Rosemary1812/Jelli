@@ -875,6 +875,9 @@ impl Workspace {
             )?;
             return Ok(());
         }
+        if reply.starts_with("question:") {
+            return Err("该提问已处理或已失效".into());
+        }
         let target = if let Some(tid) = explicit {
             let target = self.tasks.iter().position(|t| {
                 t.id == tid && self.visible_task(t, aid)
@@ -928,7 +931,6 @@ impl Workspace {
         let member = self.member_mut(&target)?;
         for p in &mut member.approvals {
             if p.status == "pending"
-                && p.method == "task_question"
                 && p.task_id == tid
                 && p.task_revision < revision
             {
@@ -1150,7 +1152,6 @@ impl Workspace {
         if let Some(exec_member) = self.members.get_mut(&target) {
             for p in &mut exec_member.approvals {
                 if p.status == "pending"
-                    && p.method == "task_question"
                     && p.task_id == task_id_for_expire
                     && p.task_revision < new_rev
                 {

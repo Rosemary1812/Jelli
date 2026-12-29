@@ -439,7 +439,7 @@ impl Workspace {
         caller: &str,
         args: &Value,
         user: bool,
-    ) -> Result<(Option<(String, String, bool)>, Value), String> {
+    ) -> Result<(Option<(String, String, String)>, Value), String> {
         let approval_id = args
             .get("id")
             .or_else(|| args.get("approval_id"))
@@ -448,20 +448,6 @@ impl Workspace {
             .filter(|s| !s.is_empty())
             .ok_or("请提供待确认/提问 ID")?
             .to_owned();
-        let answer = args
-            .get("answer")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .unwrap_or("")
-            .to_owned();
-        let decision = args
-            .get("decision")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .unwrap_or("accept")
-            .to_lowercase();
-        let accept = !matches!(decision.as_str(), "decline" | "reject" | "deny" | "no" | "cancel");
-
         // Locate target member + approval
         let (target_member_id, approval_idx) = self
             .members
@@ -495,12 +481,29 @@ impl Workspace {
             }
         }
 
-        if approval_snap.method == "confirm" && accept && decision != "accept" {
-            return Err("无效选择".into());
-        }
-        if accept && !approval_snap.allows_once() {
-            return Err("该请求不支持单次授权".into());
-        }
+        let is_question = approval_snap.method == "task_question"
+            || approval_snap.category.eq_ignore_ascii_case("question");
+        let decision = match args["decision"].as_str().map(str::trim) {
+            Some("acceptForSession") => {
+                if approval_snap.method != "confirm"
+                    || !approval_snap.options.iter().any(|o| o == "acceptForSession")
+                {
+                    return Err("该请求不支持会话授权".into());
+                }
+                "acceptForSession"
+            }
+            Some(s) if matches!(s.to_ascii_lowercase().as_str(),
+                "decline" | "reject" | "deny" | "no" | "cancel") => "decline",
+            Some(s) if s.eq_ignore_ascii_case("accept") => {
+                if !approval_snap.allows_once() {
+                    return Err("该请求不支持单次授权".into());
+                }
+                "accept"
+            }
+            // Task answers may omit the decision. A tool permission never defaults to yes.
+            _ if is_question => "accept",
+            _ => return Err("无效选择".into()),
+        };
         let caller_name = if user {
             "用户".to_owned()
         } else {
@@ -515,18 +518,12 @@ impl Workspace {
             self.member(caller)?.identity().to_owned()
         };
 
-        let effective_answer = if !answer.is_empty() {
-            answer.clone()
-        } else if accept {
-            "accept".into()
-        } else {
-            "decline".into()
-        };
-        let matched_option = !approval_snap.options.is_empty()
-            && approval_snap.options.iter().any(|o| o == &effective_answer);
-
-        let is_question = approval_snap.method == "task_question"
-            || approval_snap.category.eq_ignore_ascii_case("question");
+        let effective_answer = args["answer"].as_str()
+            .map(str::trim)
+            .filter(|answer| is_question && !answer.is_empty())
+            .unwrap_or(decision)
+            .to_owned();
+        let matched_option = approval_snap.options.iter().any(|o| o == &effective_answer);
 
         let mut enqueue_revision = 0u32;
         if is_question && !approval_snap.task_id.is_empty() {
@@ -545,13 +542,7 @@ impl Workspace {
         {
             let m = self.member_mut(&target_member_id)?;
             let a = &mut m.approvals[approval_idx];
-            a.status = if is_question {
-                "answered".into()
-            } else if accept {
-                "accepted".into()
-            } else {
-                "declined".into()
-            };
+            a.status = if is_question { "answered" } else { decision }.to_owned();
             a.answer = effective_answer.clone();
             a.answered_by = answered_by.clone();
             m.last_active_at = now();
@@ -598,7 +589,7 @@ impl Workspace {
                 last_q.event_chain_depth = chain_depth;
             }
         } else {
-            runtime_ctrl = Some((target_member_id.clone(), approval_id.clone(), accept));
+            runtime_ctrl = Some((target_member_id.clone(), approval_id.clone(), decision.to_owned()));
         }
 
         let ans_depth = approval_snap.event_chain_depth.min(u8::MAX as u32) as u8;
@@ -607,7 +598,7 @@ impl Workspace {
             "approval_answered",
             &answered_by,
             &approval_snap.task_id,
-            json!({"approval_id": approval_id, "answered_by": answered_by}),
+            json!({"approval_id": approval_id, "answered_by": answered_by, "method": approval_snap.method}),
             &format!("approval_answered:{approval_id}"),
             ans_depth,
         );
@@ -617,7 +608,7 @@ impl Workspace {
             json!({
                 "approval_id": approval_id,
                 "task_id": approval_snap.task_id,
-                "status": if is_question { "answered" } else if accept { "accepted" } else { "declined" },
+                "status": if is_question { "answered" } else if decision == "decline" { "declined" } else { "accepted" },
                 "answer": effective_answer,
                 "answered_by": answered_by,
                 "message_id": message_id,

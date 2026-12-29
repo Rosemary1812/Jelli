@@ -16,6 +16,10 @@ enum Body {
         keyboard: Vec<Vec<Value>>,
     },
     Image(media::Output),
+    Closed {
+        message: i64,
+        text: String,
+    },
 }
 
 // Reuse Telegram's plain text mode. Never render remote Markdown as bot
@@ -49,6 +53,7 @@ fn chat_item(m: &Message) -> bool {
         && m.related_task_id.is_empty()
         && !m.id.starts_with("ui-event-")
         && !m.id.starts_with("question:")
+        && !m.reply_to.starts_with("question:")
 }
 
 impl Bridge {
@@ -62,6 +67,16 @@ impl Bridge {
             session: t.session.clone(),
             body,
         });
+    }
+
+    pub(super) fn close_card(&mut self, aid: &str, message: i64, text: &str) {
+        self.queue(
+            aid,
+            Body::Closed {
+                message,
+                text: text.to_owned(),
+            },
+        );
     }
 
     fn message(&mut self, aid: &str, value: &str, keyboard: Vec<Vec<Value>>) {
@@ -167,8 +182,8 @@ impl Bridge {
                 && a.engine_for(Some(q)).1 == a.session
                 && a.exchange_sender(q).is_none()
         });
-        let state = if a.approvals.iter().any(|p| p.status == "pending") {
-            "需要在电脑上确认"
+        let state = if self.waiting(w, aid) {
+            "等待你确认"
         } else if a.status == "stopping" {
             "正在停止"
         } else if active.is_some() {
@@ -299,6 +314,7 @@ pub(crate) fn record(before: &Workspace, after: &mut Workspace) {
         {
             changes(&mut b, before, after);
         }
+        b.sync_cards(after);
     }
     after.telegram = Some(b);
 }
@@ -327,16 +343,6 @@ fn changes(b: &mut Bridge, before: &Workspace, w: &Workspace) {
         let executed = old.filter(|o| o.sending()).unwrap_or(a).running_engine().1;
         if subscribed && executed != a.session {
             continue;
-        }
-        if a.approvals.iter().any(|p| {
-            p.status == "pending"
-                && !old.is_some_and(|o| {
-                    o.approvals
-                        .iter()
-                        .any(|q| q.id == p.id && q.status == "pending")
-                })
-        }) {
-            b.say(target, format!("需要确认，请回到 {} 处理。", device()));
         }
         let live = |a: &Member| {
             a.queue
@@ -459,8 +465,8 @@ fn changes(b: &mut Bridge, before: &Workspace, w: &Workspace) {
     }
 }
 
-#[derive(Clone)]
 enum Job {
+    Card(approvals::Publication),
     Topic(String, String, Option<i64>),
     Publish(Delivery, i64),
 }
@@ -475,6 +481,9 @@ impl Bridge {
             {
                 return Some((user, Job::Publish(p.clone(), thread)));
             }
+        }
+        if let Some(view) = self.publication(w) {
+            return Some((user, Job::Card(view)));
         }
         for (aid, t) in &self.topics {
             if t.paused || t.thread == Some(0) {
@@ -492,6 +501,21 @@ impl Bridge {
 fn publish(bot: &dyn Bot, user: i64, job: &Job, root: &std::path::Path) -> Result<Value, ApiError> {
     let mut args = json!({"chat_id":user});
     match job {
+        Job::Card(view) => {
+            args["text"] = json!(view.text);
+            args["link_preview_options"] = json!({"is_disabled":true});
+            args["reply_markup"] = json!({"inline_keyboard":view.keyboard});
+            if let Some(message) = view.message {
+                args["message_id"] = json!(message);
+                bot.call("editMessageText", args)
+            } else {
+                args["protect_content"] = json!(true);
+                if view.thread != 0 {
+                    args["message_thread_id"] = json!(view.thread)
+                }
+                bot.call("sendMessage", args)
+            }
+        }
         Job::Topic(_, name, existing) => {
             args["name"] = json!(name.chars().take(128).collect::<String>());
             if let Some(thread) = existing {
@@ -514,6 +538,10 @@ fn publish(bot: &dyn Bot, user: i64, job: &Job, root: &std::path::Path) -> Resul
                     }
                     bot.call("sendMessage", args)
                 }
+                Body::Closed { message, text } => bot.call("editMessageText", json!({
+                    "chat_id":user, "message_id":message, "text":text,
+                    "reply_markup":{"inline_keyboard":[]}, "link_preview_options":{"is_disabled":true}
+                })),
                 Body::Image(output) => output.send(bot, root, args),
             }
         }
@@ -548,6 +576,7 @@ pub(super) fn deliver(app: &App, generation: &str, bot: &dyn Bot) -> Result<bool
             return Ok(());
         };
         match job {
+            Job::Card(view) => b.published(view, &response),
             Job::Topic(aid, name, existing) => {
                 let Some(t) = b
                     .topics
@@ -586,6 +615,10 @@ pub(super) fn deliver(app: &App, generation: &str, bot: &dyn Bot) -> Result<bool
                         {
                             t.first_message = message["message_id"].as_i64().filter(|id| *id > 0);
                         }
+                        b.pending.remove(i);
+                    }
+                    Err(_) if matches!(p.body, Body::Closed { .. }) => {
+                        // A missing or already updated card must not pause chat.
                         b.pending.remove(i);
                     }
                     Err(e) if !e.topic_missing() && matches!(p.body, Body::Image(_)) => {

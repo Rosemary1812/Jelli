@@ -56,7 +56,7 @@ for (const language of ["zh-CN", "en"]) {
     await app.waitFor("id:telegram-token");
     const checkAccessNotice = () => {
       expect(app.shows(zh ? "text:/沿用电脑上的权限/" : "text:/desktop permissions/")).toBe(true);
-      expect(app.shows(zh ? "text:/处理与电脑相同的审批/" : "text:/same approvals/")).toBe(true);
+      expect(app.shows(zh ? "text:/配对账号可直接审批/" : "text:/same approvals/")).toBe(true);
       expect(app.shows(zh ? "text:/审批详情会经过 Telegram 云端/" : "text:/approval details pass through Telegram/")).toBe(true);
     };
     checkAccessNotice();

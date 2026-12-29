@@ -240,6 +240,50 @@ pub(super) fn receive(
             .and_then(|e| e.route(b))
             .map(|id| (id.to_owned(), b.topics[id].session.clone()))
     };
+    if let (Some((aid, session)), Some(e)) = (&route, &incoming)
+        && let Some(input) = approvals::Input::parse(e.msg, e.callback)
+    {
+        // Recheck the binding and consume this update in the same durable
+        // edit as the answer. The desktop can win at any time until then.
+        let consume = |w: &mut Workspace| -> Result<(), String> {
+            let b = w.telegram.as_mut().ok_or("已断开")?;
+            if b.generation != generation
+                || uid < b.next_offset()
+                || e.route(b) != Some(aid)
+                || b.topics[aid].session != *session
+                || !w
+                    .members
+                    .get(aid)
+                    .is_some_and(|a| accessible(a) && a.session == *session)
+            {
+                return Err("请求已失效".into());
+            }
+            b.offset = uid + 1;
+            b.last_update = seconds();
+            Ok(())
+        };
+        let message = match input.apply(app, aid, consume) {
+            Ok(message) => message,
+            Err(_) => {
+                let expired = "请求已处理或已失效，请发送 /status 查看进度";
+                app.edit(|w| {
+                    if consume(w).is_ok() && e.callback.is_none() {
+                        w.telegram.as_mut().unwrap().say(aid, expired.into());
+                    }
+                    Ok(())
+                })
+                .map_err(|_| local_error())?;
+                expired
+            }
+        };
+        if let Some(id) = update["callback_query"]["id"].as_str() {
+            let _ = bot.call(
+                "answerCallbackQuery",
+                json!({"callback_query_id":id,"text":message}),
+            );
+        }
+        return Ok(());
+    }
     let media = if let (Some(_), Some(e)) = (&route, &incoming)
         && e.callback.is_none()
     {
@@ -251,12 +295,12 @@ pub(super) fn receive(
         Ok(None)
     };
     let mut fx = Effects::default();
-    // Match schedule's controls -> workspace lock order. Keep the sender for
-    // this attempt pinned through commit, even if another turn reuses its id.
+    // Pin current senders through commit without nesting the dispatcher and
+    // workspace locks, even if a retry later reuses the original input id.
     let controls = incoming
         .as_ref()
         .and_then(|e| e.callback)
-        .map(|_| app.controls.lock().unwrap());
+        .map(|_| app.controls.lock().unwrap().clone());
     // Enqueue, record the consumed update and invalidate single-use actions in
     // one SQLite commit. A failed commit does not advance Telegram's offset.
     app.edit(|w| {
@@ -345,6 +389,7 @@ fn action(
             return "已请求最近对话";
         }
         Target::Status => {
+            b.remind(aid);
             b.progress(w, aid);
             return "正在更新进度";
         }
@@ -413,7 +458,10 @@ fn submit(
     if image.is_none() {
         match input {
             "/recent" => return b.recent(w, aid),
-            "/status" => return b.progress(w, aid),
+            "/status" => {
+                b.remind(aid);
+                return b.progress(w, aid);
+            }
             "/start" | "/help" => return b.welcome(aid),
             "" => {
                 if msg.get("document").is_some()
