@@ -23,6 +23,7 @@ SUITES = (
     "cli",
     "acp",
     "permission_workspace",
+    "parallel_tasks",
 )
 
 

@@ -13,7 +13,7 @@ import { t, localizeError } from "./i18n";
 import { Channel } from "./Channel";
 import { fileStillMatches, scheduleSearch, searchLimit, searchPage } from "./search-refresh";
 import { createNavigation } from "./navigation";
-import { createWindowRefresh } from "./window-refresh";
+import { createWindowRefresh, waitForRevision } from "./window-refresh";
 import { createThreadHistory, useThreadList } from "./thread-history";
 import { createDraftWriter } from "./draft-writer";
 import { createChannel } from "./channel-state";
@@ -27,7 +27,7 @@ import { createMessageMotion } from "./MessageMotion";
 import { AgentMarkdown, BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
 import { Storage, platform, Canvas, Path2D, batch, cleanup, openUrl, createAnimatedValue, Easing, lifecycle, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle, type JSX } from "nsh";
-import { pickedRanges, pickSkill, restoredDoc, skillEditor, skillText, textOffset, type Picked } from "./skill-editor";
+import { pickSkill, restoredDoc, skillDraft, skillEditor, textOffset, type Picked } from "./skill-editor";
 import { Button, Dialog, Input, Popover, RichEditor, RichEditorPlugin, type RichEditorSession, Scrollbar, Tooltip } from "nsh/base";
 import { Application, currentWindow, Tray } from "nsh/desktop";
 import type { JelliModule } from "jelli/native";
@@ -449,8 +449,12 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
         await refresh();
         if (!state() || connectionError()) delay = 1000;
       } else {
-        const revision = await Jelli.waitForChange(current.sequence);
-        if (mounted && !deferPolling()) {
+        const revision = await waitForRevision(
+          () => Jelli.waitForChange(current.sequence),
+          async () => { if (mounted && !hidden() && !deferPolling()) await refresh(); },
+        );
+        if (revision === null) delay = 1000;
+        else if (mounted && !deferPolling()) {
           if (revision !== state()?.sequence && !hidden()) await refresh();
           else void checkRoute();
         }
@@ -1647,14 +1651,22 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     });
     effect(() => { pickerKeys.capturing = !composing() && (options().length > 0 || (Boolean(reply()) === Boolean(p.inReply) && skillsLoading())); });
     const rich = signal<RichEditorSession | null>(null);
-    let richOwner = "", generation = 0;
+    let richOwner = "", richText = "", generation = 0;
+    // Publish the editor's text before edit() triggers draft synchronization.
+    function saveEditor(editor: RichEditorSession) {
+      const { text, picks } = skillDraft(editor.doc);
+      richText = text;
+      edit(text, p.inReply, current().files, picks);
+      return text;
+    }
     const owner = () => p.inReply ? reply()?.id ?? "" : agentId();
     effect(() => {
       const editor = rich();
       const saved = current(), key = owner();
-      if (editor && richOwner === key && skillText(editor.doc) === saved.text) return;
+      if (editor && richOwner === key && richText === saved.text) return;
       const doc = saved.picks?.length && restoredDoc(saved.text, saved.picks);
       richOwner = key;
+      richText = saved.text;
       generation++;
       rich.set(skillEditor(doc || saved.text, submit, c, pickerKeys));
     });
@@ -1663,7 +1675,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       slashOwner.set("");
       const editor = rich();
       if (!editor || !pickSkill(editor, slashEnd(), skill)) return;
-      edit(skillText(editor.doc), p.inReply, current().files, pickedRanges(editor.doc));
+      saveEditor(editor);
       editor.focus();
     }
     function submit() {
@@ -1722,8 +1734,9 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
                 if (!caret.empty) editor.dispatch({ steps: [], meta: { "closeHistory$": true } });
                 if (slashOwner() && slashOwner() === commandOwner(p.inReply) && (!caret.empty || textOffset(editor.doc, caret.head) !== slashEnd())) slashOwner.set(""); }}
               onChange={() => { const editor = session(); if (editor !== rich() || richOwner !== owner()) return;
-                const next = skillText(editor.doc), end = editEnd(current().text, next);
-                edit(next, p.inReply, current().files, pickedRanges(editor.doc)); cursor.set(0); slashEnd.set(end);
+                const before = richText, next = saveEditor(editor);
+                const end = editEnd(before, next);
+                cursor.set(0); slashEnd.set(end);
                 slashOwner.set(skillQuery(next, end) !== undefined ? commandOwner(p.inReply) ?? "" : ""); }}
               onCompositionChange={e => composing.set(e.composing)} onContentSizeChange={e => resize(e.contentSize.height)}
               pasteMaxSize={20 * 1024 * 1024} onPasteFiles={({ paste }) => { void attach(Boolean(p.inReply), async () => {

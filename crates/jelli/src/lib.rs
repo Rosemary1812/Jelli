@@ -447,6 +447,7 @@ pub fn compatible_daemon(snapshot: &serde_json::Value) -> bool {
         && snapshot["attention"].is_array()
         && snapshot["received_files"].is_array()
         && snapshot["routines"].is_array()
+        && snapshot["supports_dynamic_dispatch"] == true
         && ["running_session_count", "queued_session_count", "approval_session_count"]
             .iter()
             .all(|key| snapshot[*key].is_u64())
@@ -459,6 +460,7 @@ fn a_daemon_with_the_same_protocol_must_supply_session_counts() {
     snapshot["supports_writer_probe"] = true.into();
     assert!(!compatible_daemon(&snapshot));
     snapshot["running_session_count"] = 0.into();
+    snapshot["supports_dynamic_dispatch"] = true.into();
     snapshot["queued_session_count"] = 0.into();
     snapshot["approval_session_count"] = 0.into();
     assert!(!compatible_daemon(&snapshot));
