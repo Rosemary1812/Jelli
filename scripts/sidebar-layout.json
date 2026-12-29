@@ -22,34 +22,12 @@
   },
   "rules": [
     {
-      "id": "row-left",
-      "a": "channel",
-      "b": "agent",
-      "axis": "x",
-      "from": "start",
-      "to": "start",
-      "expected": 0,
-      "tolerance": 0.5,
-      "status": "candidate"
-    },
-    {
-      "id": "row-right",
-      "a": "channel",
-      "b": "agent",
-      "axis": "x",
-      "from": "end",
-      "to": "end",
-      "expected": 0,
-      "tolerance": 0.5,
-      "status": "candidate"
-    },
-    {
-      "id": "label-left",
-      "a": "label",
-      "b": "name",
-      "axis": "x",
-      "from": "start",
-      "to": "start",
+      "id": "channel-center",
+      "a": "symbol",
+      "b": "label",
+      "axis": "y",
+      "from": "center",
+      "to": "center",
       "expected": 0,
       "tolerance": 0.5,
       "status": "candidate"
