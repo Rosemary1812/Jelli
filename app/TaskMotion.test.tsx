@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 
 for (const reducedMotion of [false, true]) {
   test(`task disclosure and record can reverse immediately (reducedMotion=${reducedMotion})`, async () => {
-    const app = await open("./Harness.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion,
+    const app = await open("./Harness.tsx", { platform: "macos", width: 1000, height: 780, reducedMotion, clock: {},
       localeSettings: { languages: ["zh-CN"] }, storage: { "harness.scene": "已完成" } });
     const row = "id:activity-task-demo-task", detail = "id:activity-detail-demo-task";
     await app.waitFor("id:avatar");
