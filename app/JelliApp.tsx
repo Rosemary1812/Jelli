@@ -1105,7 +1105,28 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       }, 0);
     }
   }
-  function openProfile() { panel.set("profile"); ui.record("state", "profile"); }
+  // Keep the chat endpoint fixed as the panel takes space from the column.
+  const avatarOrigin = signal({ owner: "", x: 0, y: 0, size: 68 });
+  function chatAvatarPosition(left: number) {
+    const centered = welcome.centered();
+    const hint = centered && welcome.visible() ? (welcome.width() + 18) / 2 : 0;
+    return { owner: agentId(), x: (viewport().width + left) / 2 - hint,
+      y: welcome.top() + (centered ? 36 : 41), size: centered ? 102 : 68 };
+  }
+  function openProfile() {
+    if (!traveling()) avatarOrigin.set(chatAvatarPosition(edges().left));
+    panel.set("profile");
+    ui.record("state", "profile");
+  }
+  const traveling = () => avatarOrigin().owner === agentId() && edges().profile > 0 && edges().right < edges().profile;
+  function avatarPath() {
+    const { right, profile } = edges();
+    const t = profile ? right / profile : 0;
+    const origin = panel() === "profile" ? avatarOrigin() : chatAvatarPosition(layout().left);
+    const x = origin.x + (viewport().width - profile / 2 - origin.x) * t;
+    const y = origin.y + (76 - origin.y) * t - 32 * t * (1 - t);
+    return { left: x - 38, top: y - 38, transform: [{ scale: (origin.size * (1 - t) + 76 * t) / 76 }] };
+  }
   function closePanel() { panel.set("closed"); mainInput?.focus(); }
   function animateThread(y: number) {
     if (sourceTop === undefined) return;
@@ -1960,7 +1981,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
         <Text testID="thread-title" style={{ fontSize: 14, fontWeight: "600", color: c.text }}>{t("回复", "Replies")}</Text>
       </View></If>
       <If when={!reply() && panel() !== "profile"}>
-        <View style={{ position: "absolute", top: welcome.top(), opacity: conversationOpacity, display: welcome.centered() && slashMatches().length ? "none" : undefined,
+        <View style={{ position: "absolute", top: welcome.top(), opacity: traveling() ? 0 : conversationOpacity, display: welcome.centered() && slashMatches().length ? "none" : undefined,
           left: 0, right: 0, height: headerHeight, paddingTop: 8, pointerEvents: "box-none",
           alignItems: "center", justifyContent: "center", transform: [{ translateY: welcome.rise }, { translateX: welcome.sway }] }}>
           <If when={welcome.visible()}>
@@ -1991,7 +2012,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
         borderLeftWidth: 1, borderColor: profile.line, backgroundColor: dark() ? c.paper : "#ffffff" }}>
         <View style={{ alignItems: "center", paddingTop: 38, paddingHorizontal: 20, paddingBottom: 22 }}>
           <View style={{ ...row, gap: 4, position: "absolute", top: 14, right: 14 }}><If when={current().setup === "ready"}><SidebarIcon id="profile-edit" kind="settings" label={t("编辑助手", "Edit agent")} onPress={() => { const target = appearance(agentId()); if (target) editing.set(target); }} /></If><Action target="profile" label={t("关闭助手面板", "Close agent panel")} icon="×" shortcut="close" onPress={closePanel} /></View>
-          <Avatar photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} size={76} state={avatarActivity()} pauseIdle={pauseIdleAvatar()} />
+          <View style={{ opacity: traveling() ? 0 : 1 }}><Avatar photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} size={76} state={avatarActivity()} pauseIdle={pauseIdleAvatar()} /></View>
           <Text style={{ fontSize: 26, fontWeight: "600", color: profile.text, numberOfLines: 1, maxWidth: "100%", marginTop: 4 }}>{current().settings.name}</Text>
           <If when={current().setup === "ready"} else={<Action label={t("选择新连接", "Change connection")} onPress={() => { closePanel(); migrating.set(true); }} />}>
             <EngineSummary value={current().settings} open={() => ui.press("engine", () => engineOpen.set(true))} />
@@ -2000,6 +2021,11 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
         <ProfileContent current={current()} />
       </View></View>
     }</If>
+    <If when={traveling()}>
+      <View testID="profile-avatar-transfer" style={{ position: "absolute", pointerEvents: "none", ...avatarPath() }}>
+        <Avatar photo={agentPhoto(agentId())} mascot={agentMascot(agentId())} tint={agentTint(agentId())} size={76} state={avatarActivity()} pauseIdle={pauseIdleAvatar()} />
+      </View>
+    </If>
     <If when={layout().resizeLeft}><Divider side="left" /></If>
     <If when={layout().resizeRight}><Divider side="right" /></If>
     </View>

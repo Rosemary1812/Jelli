@@ -35,7 +35,7 @@ export function createSidePanels(width: () => number, isOpen: () => boolean, ros
     const finish = () => present({ left: next.left, right: next.right, profile: next.right, reveal: 1 });
     if (!animate || immediate || (from.left === next.left && from.right === next.right)) return finish();
 
-    const start = performance.now(), duration = from.right === next.right ? 200 : 230;
+    const start = performance.now(), duration = from.right === next.right ? 200 : 280;
     const profile = next.right || from.profile;
     let frame: number;
     function step() {
