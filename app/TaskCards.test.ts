@@ -67,7 +67,7 @@ test("surface the reason before the closing note and retain legacy history", () 
   expect(taskRecordSummary({ ...task, result: progress.updates.join("\n") }, replies).outcome).toBe(summary.outcome);
   expect(summary.fullText).toBe(result);
   expect(summary.review).toBe("需确认");
-  expect(taskRecordSummary(task, [{ role: "assistant", text: result }]).fullText).toBe("");
+  expect(taskRecordSummary(task, [{ role: "assistant", text: result }]).fullText).toBe(result);
 });
 
 test("prefer the last complete reply and keep separate errors ahead of progress", () => {

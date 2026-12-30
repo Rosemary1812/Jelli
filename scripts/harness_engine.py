@@ -13,7 +13,7 @@ EVENT_TYPE = "harness.agent-card.notice"
 PROGRESS = json.loads((Path(__file__).resolve().parents[1] / "app/task-progress.json").read_text())
 REPLIES = {
     "事项进度": "\n\n".join(PROGRESS["updates"]),
-    "配置说明": "已将巡检配置交给阿青。",
+    "配置说明": "已将报告导出交给阿青。",
     "委派说明": "已将汇总工作交给阿青。",
     "请示频道": "请在请示频道确认水温汇总范围。",
     "会话": SUMMARY,

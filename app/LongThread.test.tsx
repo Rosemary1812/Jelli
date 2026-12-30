@@ -56,3 +56,19 @@ test("search reveals a task card or message older than the loaded page", async (
     expect(app.shows("id:task-panel")).toBe(false);
   }
 }, 60000);
+
+test("activity opens the task beside its older chat card and returns to the newest messages", async () => {
+  const app = await open("./App.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, width: 1000, height: 780, reducedMotion: true });
+  await app.waitFor("id:message-followup-199");
+  expect(app.shows("id:task-card-task-6")).toBe(false);
+  await app.press("id:avatar");
+  await app.waitFor("id:activity-task-task-6");
+  await app.press("id:activity-task-task-6");
+  await app.waitFor("id:task-detail >> 整理项目进展 7");
+  await app.waitFor("id:messages >> id:task-card-task-6");
+  expect(app.shows("id:task-detail >> 未找到原聊天记录。")).toBe(false);
+  await app.press("id:task-detail-close");
+  await app.waitFor("id:activity-task-task-6");
+  await app.press("关闭助手面板");
+  await app.waitFor("id:message-followup-199");
+}, 60000);

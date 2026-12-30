@@ -38,7 +38,7 @@ function conversation(scene: string, task: Task | undefined, pending: boolean, h
   if (task) {
     answer.relatedTaskId = task.id;
     answer.relatedAgentId = helper;
-    answer.text = scene === "事项进度" ? `已将巡检配置交给${helperName}。` : `已将汇总工作交给${helperName}。`;
+    answer.text = scene === "事项进度" ? `已将报告导出交给${helperName}。` : `已将汇总工作交给${helperName}。`;
   }
   if (scene === "文件") {
     answer.content.push({ id: "demo-files", kind: "files", version: 1, agentId: main, session: "demo",

@@ -41,12 +41,10 @@ export function taskRecordSummary(
   // Never promote a reply from a previous revision when the current one is empty.
   const excerpt = last && last.includes("\n") && result.endsWith("\n" + last)
     ? last : taskExcerpt(result);
-  const inHistory = replies.some(m => m.text === result) ||
-    (replies.length > 0 && result === replies.map(m => m.text).join("\n"));
   return {
     outcome: [error && error !== result ? localizeError(error) : "", excerpt].filter(Boolean).join("\n\n"),
     review: assessment === quoted ? "" : assessment,
-    fullText: excerpt !== result && !inHistory ? result : "",
+    fullText: excerpt !== result ? result : "",
   };
 }
 

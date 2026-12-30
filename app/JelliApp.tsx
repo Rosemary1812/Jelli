@@ -524,6 +524,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   });
   const pickerActive = () => skillsLoading() || slashMatches().length > 0;
   effect(() => {
+    if (taskRecord() && !composing()) return keymap.bind(bindings.close, closeTaskDetail, { when: "always" });
     if (pickerActive() || workspaceBlocked() || (!searchOpen() && !exchange() && !reply() && panel() === "closed")) return;
     return keymap.bind(bindings.close, () => {
       if (searchOpen()) closeSearch();
@@ -565,12 +566,10 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   const taskDetail = signal<Awaited<ReturnType<typeof Jelli.taskDetail>> | null>(null);
   const taskDetailError = signal(""), taskDetailDraft = signal("");
   const taskDetailBusy = signal(false);
-  const taskRecordFrame = computed(() => {
-    const { width, height } = viewport();
-    const w = Math.min(620, width - 32), h = Math.min(690, height - 64);
-    return { left: (width - w) / 2, top: (height - h) / 2, width: w, height: h };
-  });
-  const historyOpen = signal(false);
+  const requestOpen = signal(false), resultOpen = signal(false), linkError = signal("");
+  const taskDrafts = new Map<string, string>();
+  type TaskOrigin = { owner: string; profile: boolean; anchor?: { id: string; offset: number } };
+  let taskOrigin: TaskOrigin | undefined;
   const taskSummary = computed(() => {
     const detail = taskDetail();
     return detail ? taskRecordSummary(detail.task, detail.messages) : null;
@@ -597,12 +596,77 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     });
     return () => { current = false; };
   });
-  function closeTaskDetail() {
-    historyOpen.set(false); taskRecord.set(null); taskDetail.set(null); taskDetailError.set("");
+  function clearTaskDetail() {
+    const record = taskRecord();
+    if (record) {
+      if (taskDetailDraft()) taskDrafts.set(record.id, taskDetailDraft());
+      else taskDrafts.delete(record.id);
+    }
+    requestOpen.set(false); resultOpen.set(false); linkError.set("");
+    taskRecord.set(null); taskDetail.set(null); taskDetailError.set("");
     taskDetailDraft.set(""); taskDetailBusy.set(false);
+    taskOrigin = undefined;
   }
-  function openTaskDetail(id: string) {
-    if (!sending()) taskRecord.set({ owner: agentId(), id });
+  function closeTaskDetail() {
+    const origin = taskOrigin;
+    const ticket = ++navigation;
+    clearTaskDetail();
+    highlightedMessage.set("");
+    if (!origin) return;
+    const { owner, anchor } = origin;
+    const restore = () => {
+      panel.set(origin.profile ? "profile" : "closed");
+      setTimeout(() => {
+        if (!mounted || ticket !== navigation || !list) return;
+        if (!anchor) list.scrollToEnd({ animated: false });
+        else {
+          const index = grouped().indexOf(anchor.id);
+          if (index >= 0) list.scrollToIndex({ index, viewOffset: -anchor.offset, animated: false });
+        }
+      }, 0);
+    };
+    if (owner === agentId() && (!anchor || grouped().indexOf(anchor.id) >= 0)) return restore();
+    // The original reading position may be outside the page loaded for this task.
+    const current = () => mounted && navigation === ticket && !sending() && !taskRecord();
+    void visitDestination(() => readPage(owner, null, false, anchor?.id), revision, current, page => {
+      if (page.selectedAgentId !== owner) return false;
+      if (owner !== agentId()) switchConversation(page);
+      else { updateRoster(page); state.set(page); }
+      restore();
+      return true;
+    }).catch(error => { if (current()) notice.set(localizeError(String(error))); });
+  }
+  async function openTaskDetail(id: string, message?: string) {
+    if (sending() || taskDetailBusy() || taskRecord()?.id === id) return;
+    const owner = agentId(), ticket = ++navigation;
+    const origin = taskOrigin ?? { owner, profile: panel() === "profile", anchor: positions.get(owner) };
+    const current = () => mounted && ticket === navigation && owner === agentId() && !sending() && panel() === "profile";
+    const show = (target?: string) => {
+      clearTaskDetail();
+      taskOrigin = origin;
+      panel.set("closed"); reply.set(null); exchange.set(null);
+      taskDetailDraft.set(taskDrafts.get(id) ?? "");
+      taskRecord.set({ owner: agentId(), id });
+      highlightedMessage.set("");
+      if (target) {
+        const active = taskRecord();
+        void revealMessage(agentId(), target).then(found => {
+          if (!found && active === taskRecord()) linkError.set(t("未找到原聊天记录。", "Original chat unavailable."));
+        });
+      } else linkError.set(t("未找到原聊天记录。", "Original chat unavailable."));
+    };
+    if (message) return show(message);
+    try {
+      const opened = await visitDestination(() => readTaskPage(owner, id, current), revision, current, ({ page, target }) => {
+        if (!page.messages.some(m => m.id === target)) return false;
+        openAgent(page.selectedAgentId, page);
+        show(target);
+        return true;
+      });
+      if (!opened && current()) show();
+    } catch (error) {
+      if (current()) { show(); linkError.set(localizeError(String(error))); }
+    }
   }
   async function followUpTask() {
     const record = taskRecord(), draft = taskDetailDraft();
@@ -611,6 +675,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     try {
       await Jelli.continueTask(record.owner, record.id, draft.trim());
       if (record === taskRecord() && draft === taskDetailDraft()) taskDetailDraft.set("");
+      if (taskDrafts.get(record.id) === draft) taskDrafts.delete(record.id);
       await refresh();
     } catch (error) {
       if (record === taskRecord()) taskDetailError.set(localizeError(String(error)));
@@ -759,7 +824,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     polling = undefined;
     arrivals.clear();
     batch(() => {
-      closeTaskDetail();
+      clearTaskDetail();
       channel.active.set(false); exchange.set(null); engineOpen.set(false); migrating.set(false);
       updateRoster(next);
       acknowledge(id);
@@ -1121,7 +1186,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     sourceTop = origin?.pagePosition.y;
     followThreadEnd = true;
     threadOffset.set(0);
-    panel.set("closed"); replyDraft.set(Jelli.draft(root.id)); reply.set(root);
+    clearTaskDetail(); panel.set("closed"); replyDraft.set(Jelli.draft(root.id)); reply.set(root);
   }
   function edit(text: string, inReply = false, files = unpackDraft(inReply ? replyDraft() : draft()).files, picks?: Picked[]) {
     const value = packDraft(text, files, picks);
@@ -1458,7 +1523,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
           disabled={retryDisabled()} retry={() => { void retryMessage(p.message()); }} />
       </If>;
     }
-    return <View testID={`message-${p.message().id}`} onLayout={motion.start} style={{ ...motion.style, pointerEvents: p.thread ? "box-none" : "auto", width: "100%", maxWidth: width(), alignSelf: "center", backgroundColor: highlightedMessage() === p.message().id ? c.card : "transparent", paddingHorizontal: narrowTable() ? 8 : 20, paddingVertical: 7, alignItems: user() ? "flex-end" : "flex-start" }}>
+    return <View testID={`message-${p.message().id}`} onLayout={motion.start} style={{ ...motion.style, pointerEvents: p.thread ? "box-none" : "auto", width: "100%", maxWidth: width(), alignSelf: "center", backgroundColor: !taskRecord() && highlightedMessage() === p.message().id ? c.card : "transparent", paddingHorizontal: narrowTable() ? 8 : 20, paddingVertical: 7, alignItems: user() ? "flex-end" : "flex-start" }}>
       <If when={source()}><View style={{ alignSelf: source()?.role === "user" ? "flex-end" : "flex-start", maxWidth: "88%" }}>
         <Button ref={ref => { anchor = ref; }} testID={`quote-${p.message().id}`} accessibilityLabel={t("查看引用对话", "View thread")} onPress={() => ui.press("reply", () => { void quote(p.message(), anchor); })}
           style={{ borderWidth: 1, borderColor: c.line, borderRadius: 15, paddingHorizontal: 12, paddingVertical: 5 }} focusVisibleStyle={{ borderColor: c.accent }}>
@@ -1511,10 +1576,11 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       </Button>}</If>}>{current =>
         <View style={{ alignSelf: "flex-start", alignItems: "flex-start", maxWidth: "100%", marginTop: p.message().text ? 12 : 0, gap: 6 }}>
           <Button testID={`task-card-${current().task.id}`} accessibilityLabel={t(`查看事项 · ${current().task.title}`, `View task · ${current().task.title}`)}
-            onPress={() => { openTaskDetail(current().task.id); }}
+            onPress={() => { void openTaskDetail(current().task.id, p.message().id); }}
             hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderColor: c.accent }}
             style={{ ...row, maxWidth: "100%", gap: 7, paddingHorizontal: 14, minHeight: 40, paddingVertical: 8,
-              borderRadius: 20, borderWidth: 1, borderColor: c.line, backgroundColor: c.card }}>
+              borderRadius: 20, borderWidth: 1, borderColor: taskRecord()?.id === current().task.id ? (dark() ? "#456482" : "#cce6f8") : c.line,
+              backgroundColor: taskRecord()?.id === current().task.id ? (dark() ? "#21364a" : "#edf6fc") : c.card }}>
             <Text style={{ maxWidth: "30%", fontSize: appSettings.fontSize(), color: c.text, fontWeight: "500", numberOfLines: 1 }}>{identity(current().task.assigneeId).name}</Text>
             <Text style={{ fontSize: appSettings.fontSize(), color: c.muted }}>·</Text>
             <View style={{ flexShrink: 1, minWidth: 0 }}>
@@ -1798,26 +1864,92 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       </View>
     </View>;
   }
+  const narrowTask = () => viewport().width < 640;
+  function TaskFollowUp() {
+    return <If when={taskDetail()}>{detail =>
+      <View style={{ paddingHorizontal: 22, paddingBottom: 18, gap: 7 }}>
+        <If when={!["unknown", "stopping"].includes(detail().task.status)}>
+          <Text style={{ color: c.muted, fontSize: 12, paddingHorizontal: 8, numberOfLines: 1 }}>{t("追问", "Ask ")}{identity(detail().task.assigneeId).name} · {detail().task.title}</Text>
+          <View style={{ ...row, padding: 5, paddingLeft: 16, borderRadius: 22, borderWidth: 1, borderColor: c.line, backgroundColor: c.card }}>
+            <Input testID="task-followup-input" accessibilityLabel={t("追问内容", "Follow-up message")} value={taskDetailDraft()} onChange={e => taskDetailDraft.set(e.value)}
+              placeholder={t("补充要求或追问…", "Ask a follow-up…")} onSubmit={() => { void followUpTask(); }}
+              style={{ flex: 1, minHeight: 32, fontSize: 14, color: c.text }} />
+            <Action primary id="task-followup-send" label={t(`发送给 ${identity(detail().task.assigneeId).name}`, `Send to ${identity(detail().task.assigneeId).name}`)} icon="↑"
+              disabled={!taskDetailDraft().trim() || taskDetailBusy()} onPress={() => { void followUpTask(); }} />
+          </View>
+        </If>
+        <If when={detail().task.status === "unknown"}><Text style={{ color: c.muted, fontSize: 12 }}>{t("请先核查此事项的执行结果，再继续。", "Review this task's result before continuing.")}</Text></If>
+        <If when={taskDetailError()}><Text style={{ color: c.muted, fontSize: 12 }}>{taskDetailError()}</Text></If>
+      </View>
+    }</If>;
+  }
+
+  function TaskSidebar() {
+    const heading = () => ({ fontSize: 14, lineHeight: 20, fontWeight: "600" as const, color: profile.text });
+    const body = () => ({ fontSize: 14, lineHeight: 20, color: dark() ? c.muted : "#606165" });
+    const section = () => ({ borderTopWidth: 1, borderColor: profile.line, paddingTop: 24, gap: 12 });
+    const from = taskOrigin?.owner ?? agentId();
+    return <View testID="task-detail" accessibilityLabel={t("事项记录", "Task record")}
+      style={{ width: narrowTask() ? viewport().width : Math.min(340, viewport().width - 360),
+        ...(narrowTask() ? { position: "absolute", top: 0, right: 0, bottom: 0 } : {}),
+        backgroundColor: dark() ? c.sidebar : "#fbfbfb", borderLeftWidth: 1, borderColor: profile.line }}>
+      <View style={{ ...row, paddingLeft: narrowTask() ? 78 : 4, height: 36 }}>
+        <Action id="task-detail-close" label={t("返回", "Back")} icon="‹" shortcut="close" onPress={closeTaskDetail} />
+      </View>
+      <Scroll testID="task-detail-record" style={{ flex: 1 }} contentStyle={{ paddingHorizontal: 16, paddingTop: 18, paddingBottom: 28, gap: 28 }}>
+        <If when={taskDetail()} else={<Text style={body()}>{taskDetailError() || t("正在读取事项记录…", "Loading task record…")}</Text>}>{detail => {
+          const task = () => detail().task;
+          const files = () => detail().messages.filter(m => m.content.some(content => content.kind === "files"));
+          return <>
+            <View style={{ gap: 7 }}>
+              <Text style={heading()}>{task().title}</Text>
+              <View testID="task-outcome">
+                <AgentMarkdown text={[taskStatus(task().status), taskSummary()?.outcome].filter(Boolean).join(" · ")} size={14} lineHeight={20} color={body().color} />
+              </View>
+              <If when={taskSummary()?.review}><AgentMarkdown text={taskSummary()?.review ?? ""} size={14} lineHeight={20} color={body().color} /></If>
+              <If when={taskSummary()?.fullText}>
+                <Button testID="task-full-result" onPress={() => resultOpen.set(!resultOpen())} style={{ alignSelf: "flex-start", paddingVertical: 4 }}>
+                  <Text style={{ fontSize: 13, color: c.muted }}>{resultOpen() ? t("收起全文", "Show less") : t("查看全文", "Show full result")}</Text>
+                </Button>
+                <If when={resultOpen()}><AgentMarkdown text={taskSummary()?.fullText ?? ""} size={14} lineHeight={20} /></If>
+              </If>
+              <If when={linkError()}><Text style={body()}>{linkError()}</Text></If>
+            </View>
+            <If when={files().length}>
+              <View style={section()}>
+                <Text style={heading()}>{task().revision > 1 ? t("全部版本的附件", "Attachments from all revisions") : t("附件", "Attachments")}</Text>
+                <Each of={files()} key={m => m.id}>{record =>
+                  <Each of={record().content.filter(content => content.kind === "files")}>{content => <Media taskAttachment client={Jelli} content={content()} />}</Each>
+                }</Each>
+              </View>
+            </If>
+            <View style={section()}>
+              <Button testID="task-request" onPress={() => requestOpen.set(!requestOpen())}
+                accessibilityLabel={requestOpen() ? t("收起委派要求", "Hide assignment") : t("展开委派要求", "Show assignment")}
+                hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
+                style={{ ...row, minHeight: 28, borderRadius: 6 }}>
+                <Text style={{ ...heading(), flex: 1 }}>{t("委派要求", "Assignment")}</Text>
+                <Text style={{ color: c.muted, fontSize: 17 }}>{requestOpen() ? "⌄" : "›"}</Text>
+              </Button>
+              <If when={requestOpen()}><Text style={body()}>{task().goal}</Text></If>
+            </View>
+            <If when={task().assigneeId === from && canStopTask(task().status)}>
+              <Action label={t("停止事项", "Stop task")} onPress={() => { void act(() => Jelli.stopTask(from, task().id)); }} />
+            </If>
+          </>;
+        }}</If>
+      </Scroll>
+      <If when={narrowTask()}><TaskFollowUp /></If>
+    </View>;
+  }
+
   function ProfileContent(p: { current: State }) {
     const tab = signal<"routines" | "library">("routines");
     const query = signal("");
-    const expanded = signal<string[]>([]), selected = signal(""), sessionError = signal("");
+    const expanded = signal<string[]>([]);
     const tabs = () => [{ id: "routines", label: t("活动", "Activity") }, { id: "library", label: t("资料库", "Library") }] as const;
     const ownTasks = computed(() => tasks().filter(task => task.title.trim() && (task.assigneeId === agentId() || task.requesterId === agentId())));
     // A task is the daemon's background-session record; don't duplicate it as another list row.
-    async function locateTask(taskId: string) {
-      const ticket = ++navigation, owner = agentId();
-      const current = () => mounted && ticket === navigation && panel() === "profile" && owner === agentId() && !sending();
-      sessionError.set("");
-      try {
-        const opened = await visitDestination(() => readTaskPage(owner, taskId, current), revision, current, ({ page, target }) => {
-          if (!page.messages.some(m => m.id === target)) return false;
-          openAgent(page.selectedAgentId, page);
-          return revealMessage(page.selectedAgentId, target);
-        });
-        if (!opened && current()) sessionError.set(t("没有可定位的聊天记录，仍可在此查看事项详情。", "No linked chat record is available. Task details are still shown here."));
-      } catch (error) { if (current()) sessionError.set(localizeError(String(error))); }
-    }
     const ended = (task: State["tasks"][number]) => ["completed", "cancelled", "failed"].includes(task.status);
     const attention = (task: State["tasks"][number]) => ["approval", "review", "unknown"].includes(task.status) ||
       (state()?.attention ?? []).some(item => item.taskId === task.id && item.kind === "approval");
@@ -1832,9 +1964,9 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
             const needs = () => attention(item()), done = () => ended(item());
             const color = () => needs() ? "#efac00" : done() ? profile.muted : c.line;
             return <View>
-              <Button testID={`activity-task-${item().id}`} accessibilityLabel={item().title} onPress={() => { selected.set(selected() === item().id ? "" : item().id); sessionError.set(""); }}
+              <Button testID={`activity-task-${item().id}`} accessibilityLabel={item().title} disabled={sending()} onPress={() => { void openTaskDetail(item().id); }}
                 hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
-                style={{ ...row, gap: 12, paddingHorizontal: 8, paddingVertical: 10, borderRadius: 12, backgroundColor: selected() === item().id ? c.bubble : "transparent", alignItems: "flex-start" }}>
+                style={{ ...row, gap: 12, paddingHorizontal: 8, paddingVertical: 10, borderRadius: 12, alignItems: "flex-start" }}>
                 <Canvas style={{ width: 15, height: 15, marginTop: 3 }} draw={ctx => {
                   ctx.strokeStyle = color(); ctx.fillStyle = color(); ctx.lineWidth = 1.25;
                   ctx.beginPath(); ctx.arc(7.5, 7.5, 6.25, 0, Math.PI * 2);
@@ -1845,22 +1977,9 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
                 }} />
                 <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
                   <Text style={{ fontSize: 15, fontWeight: "500", lineHeight: 20, color: profile.text, numberOfLines: 1 }}>{item().title}</Text>
-                  <Text style={{ fontSize: 13, lineHeight: 18, color: profile.muted, numberOfLines: 1 }}>{[needs() ? t("需要关注", "Needs attention") : taskStatus(item().status), item().requesterId === agentId() ? t("发起的会话", "Started session") : t("接收的会话", "Assigned session"), agentName(item().assigneeId), selected() === item().id ? "" : localizeError(item().error) || item().result || item().goal].filter(Boolean).join(" · ")}</Text>
+                  <Text style={{ fontSize: 13, lineHeight: 18, color: profile.muted, numberOfLines: 1 }}>{[needs() ? t("需要关注", "Needs attention") : taskStatus(item().status), localizeError(item().error) || taskExcerpt(item().result) || item().goal].filter(Boolean).join(" · ")}</Text>
                 </View>
               </Button>
-              <If when={selected() === item().id}>
-                <View style={{ gap: 10, paddingLeft: 35, paddingRight: 8, paddingVertical: 10 }}>
-                  <Text style={{ fontSize: 14, lineHeight: 20, color: profile.text, numberOfLines: 7 }}>{localizeError(item().error) || taskExcerpt(item().result) || item().goal}</Text>
-                  <View style={{ ...row, flexWrap: "wrap" }}>
-                    <Action primary id={`activity-detail-${item().id}`} label={t("查看事项记录", "View record")} disabled={sending()} onPress={() => { openTaskDetail(item().id); }} />
-                    <Action outlined id={`activity-open-${item().id}`} label={t("定位聊天记录", "Locate in chat")} disabled={sending()} onPress={() => { void locateTask(item().id); }} />
-                  </View>
-                  <If when={sessionError()}><Text style={{ fontSize: 12, color: profile.muted }}>{sessionError()}</Text></If>
-                  <If when={item().assigneeId === agentId() && canStopTask(item().status)}>
-                    <Action label={t("停止事项", "Stop task")} onPress={() => { void act(() => Jelli.stopTask(agentId(), item().id)); }} />
-                  </If>
-                </View>
-              </If>
             </View>;
           }}</Each>
           <If when={items().length > 8}>
@@ -1901,7 +2020,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     <If when={state()} else={<View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12 }}><Text style={{ color: c.muted }}>{localizeError(startupError() || connectionError()) || t("正在打开 Jelli…", "Opening Jelli…")}</Text><If when={startupError()}><Action label={t("重试启动", "Try again")} primary onPress={() => { void start(); }} /></If></View>}>
     <If when={state()?.setup === "new" || (state()?.setup === "migration" && migrating())} else={<>
     <View style={{ flex: 1, flexDirection: "row" }}>
-    <If when={layout().left > 0}><View testID="agent-roster" style={{ width: layout().left, paddingTop: compact() ? titleBarHeight : 0, paddingHorizontal: compact() ? 9 : 10, paddingBottom: 14, borderRightWidth: 1, borderColor: c.line, backgroundColor: rosterBackground() }}>
+    <If when={!taskRecord() && layout().left > 0}><View testID="agent-roster" style={{ width: layout().left, paddingTop: compact() ? titleBarHeight : 0, paddingHorizontal: compact() ? 9 : 10, paddingBottom: 14, borderRightWidth: 1, borderColor: c.line, backgroundColor: rosterBackground() }}>
       <View style={{ height: compact() ? undefined : titleBarHeight, flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "flex-end", gap: compact() ? 5 : 10, marginBottom: 18 }}>
         <SidebarIcon kind="collapse" label={compact() ? t("展开侧栏", "Expand sidebar") : t("收起侧栏", "Collapse sidebar")} onPress={toggleRosterSize} />
         <SidebarIcon kind="search" label={t("搜索工作区", "Search workspace")} onPress={() => { openSearch(); }} />
@@ -1952,17 +2071,22 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       disabled={Boolean(connectionError()) || Boolean(deciding())}
       decide={(id, choice) => ui.press("approval", () => { void decide(id, choice); })} />
     <If when={!reply() && state()?.setup === "ready"}><ChatRecovery /></If>
-    <If when={state()?.setup === "ready"}><Composer /></If>
+    <If when={taskRecord()} else={<If when={state()?.setup === "ready"}><Composer /></If>}>
+      <If when={!narrowTask()}><TaskFollowUp /></If>
+    </If>
     </View>
     <If when={reply()}><View style={{ position: "absolute", top: transcriptTop() - underlap(), bottom: 0, right: 0, left: 0, pointerEvents: "none",
       backdropFilter: "blur(12px)", maskImage: "linear-gradient(transparent, white 24px)" }} /></If>
     <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, pointerEvents: "box-none" }}>
       <View style={{ position: "absolute", top: 0, height: headerHeight, left: 0, right: 0, pointerEvents: "none",
         backgroundColor: c.paper, maskImage: "linear-gradient(white, #ffffff88 40%, transparent)" }} />
+      <If when={taskRecord()}><View style={{ position: "absolute", top: 0, left: 0, right: 0, height: titleBarHeight, justifyContent: "center", alignItems: "center", pointerEvents: "none" }}>
+        <Text style={{ fontSize: 14, fontWeight: "600", color: c.text, maxWidth: "70%", numberOfLines: 1 }}>{taskDetail()?.task.title}</Text>
+      </View></If>
       <If when={reply()}><View style={{ position: "absolute", top: 0, left: 0, right: 0, alignItems: "center", height: titleBarHeight, justifyContent: "center", pointerEvents: "none" }}>
         <Text testID="thread-title" style={{ fontSize: 14, fontWeight: "600", color: c.text }}>{t("回复", "Replies")}</Text>
       </View></If>
-      <If when={!reply() && panel() !== "profile"}>
+      <If when={!taskRecord() && !reply() && panel() !== "profile"}>
         <View style={{ position: "absolute", top: welcome.top(), display: welcome.centered() && slashMatches().length ? "none" : undefined,
           left: 0, right: 0, height: headerHeight, paddingTop: 8, pointerEvents: "box-none",
           alignItems: "center", justifyContent: "center", transform: [{ translateY: welcome.rise }, { translateX: welcome.sway }] }}>
@@ -1978,7 +2102,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
           </View>
         </View>
       </If>
-      <If when={!reply() && viewport().width < 640}><View style={{ position: "absolute", left: 8, top: 46 }}>
+      <If when={!taskRecord() && !reply() && viewport().width < 640}><View style={{ position: "absolute", left: 8, top: 46 }}>
         <Action label={t("切换 Agent", "Agents")} onPress={() => rosterOpen.set(!rosterOpen())} />
       </View></If>
     </View>
@@ -1987,6 +2111,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       identity={identity} close={closeExchange} open={id => { if (id === agentId()) closeExchange(); else if (appearance(id)) openAgent(id); }} />}</If>
     </View>
     </If>
+    <If when={taskRecord()}><TaskSidebar /></If>
     <If when={panel() === "profile" ? state() : null}>{current =>
       <View testID="task-panel" style={{ width: layout().right, ...(layout().fullProfile ? { position: "absolute", top: 0, right: 0, bottom: 0 } : {}),
         borderLeftWidth: 1, borderColor: profile.line, backgroundColor: dark() ? c.paper : "#ffffff" }}>
@@ -2001,7 +2126,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
         <ProfileContent current={current()} />
       </View>
     }</If>
-    <If when={layout().resizeLeft}><Divider side="left" /></If>
+    <If when={!taskRecord() && layout().resizeLeft}><Divider side="left" /></If>
     <If when={layout().resizeRight}><Divider side="right" /></If>
     </View>
     <If when={appSettings.section()}><GlobalSettings press={ui.press} defaultAgentPermission={state()?.defaultAgentPermission ?? "ask"} setDefaultAgentPermission={async mode => {
@@ -2011,76 +2136,6 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       await Jelli.channelSetEnabled(enabled);
       await readSnapshot();
     }} client={Jelli} developer={developer} settings={appSettings} viewport={viewport()} /></If>
-    <If when={taskRecord()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="task-detail" accessibilityLabel={t("事项记录", "Task record")}
-      onOpenChange={e => { if (!e.open) closeTaskDetail(); }} backdropStyle={{ backgroundColor: "#00000040" }}
-      style={{ position: "absolute", ...taskRecordFrame(), borderRadius: 20, backgroundColor: c.paper, padding: 20, gap: 14, boxShadow: "0 18px 52px rgba(0,0,0,0.18)" }}>
-      <View style={{ ...row, justifyContent: "space-between", gap: 12 }}>
-        <Text style={{ fontSize: 18, fontWeight: "600", color: c.text, flex: 1, numberOfLines: 2 }}>{taskDetail()?.task.title || t("事项记录", "Task record")}</Text>
-        <Action id="task-detail-close" label={t("返回聊天", "Back to chat")} icon="×" onPress={closeTaskDetail} />
-      </View>
-      <If when={taskDetail()} else={<Text style={{ color: c.muted, fontSize: 14 }}>{taskDetailError() || t("正在读取事项记录…", "Loading task record…")}</Text>}>{detail =>
-        <>
-          <View style={{ gap: 5, borderBottomWidth: 1, borderColor: c.line, paddingBottom: 12 }}>
-            <Text style={{ color: c.muted, fontSize: 13 }}>{t("发起", "From")} {identity(detail().task.requesterId).name}  ·  {t("执行", "To")} {identity(detail().task.assigneeId).name}</Text>
-            <Text style={{ color: c.muted, fontSize: 13 }}>{taskStatus(detail().task.status)}  ·  {t(`第 ${detail().task.revision} 版`, `Revision ${detail().task.revision}`)}  ·  {detail().task.id.slice(0, 8)}</Text>
-          </View>
-          <Scroll testID="task-detail-record" style={{ flex: 1 }} contentStyle={{ gap: 14, paddingBottom: 12 }}>
-            <If when={taskSummary()?.outcome}><View testID="task-outcome" style={{ gap: 6 }}>
-              <Text style={{ fontSize: 14, fontWeight: "600", color: c.text }}>{t("执行结果", "Result")}</Text>
-              <AgentMarkdown text={taskSummary()?.outcome ?? ""} size={15} lineHeight={22} />
-            </View></If>
-            <If when={taskSummary()?.review}><View style={{ gap: 4 }}>
-              <Text style={{ fontSize: 12, color: c.muted }}>{t("检查意见", "Review")}</Text>
-              <AgentMarkdown text={taskSummary()?.review ?? ""} size={14} lineHeight={20} />
-            </View></If>
-            <If when={!historyOpen()}>
-              <If when={detail().task.revision > 1 && detail().messages.some(m => m.content.some(content => content.kind !== "ui"))}>
-                <Text style={{ fontSize: 12, color: c.muted }}>{t("全部版本的附件", "Attachments from all revisions")}</Text>
-              </If>
-              <Each of={detail().messages.filter(m => m.content.some(content => content.kind !== "ui"))} key={m => m.id}>{record =>
-                <Each of={record().content.filter(content => content.kind !== "ui")}>{content => <Media outgoing={record().role === "user"} client={Jelli} content={content()} />}</Each>
-              }</Each>
-            </If>
-            <View style={{ gap: 4 }}><Text style={{ fontSize: 12, color: c.muted }}>{t("要求", "Request")}</Text>
-              <Text style={{ fontSize: 14, color: c.text }}>{detail().task.goal}</Text></View>
-            <Button testID="task-history" onPress={() => historyOpen.set(!historyOpen())}
-              accessibilityLabel={historyOpen() ? t("收起过程记录", "Hide history") : t("展开过程记录", "Show history")}
-              hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
-              style={{ ...row, paddingVertical: 9, paddingHorizontal: 8, borderRadius: 8, backgroundColor: c.sidebar }}>
-              <Text style={{ color: c.text, fontSize: 13, fontWeight: "500", flex: 1 }}>{t("过程记录", "History")}</Text>
-              <Text style={{ color: c.muted, fontSize: 14 }}>{historyOpen() ? "⌃" : "⌄"}</Text>
-            </Button>
-            <If when={historyOpen()}>
-              <If when={taskSummary()?.fullText}><AgentMarkdown text={taskSummary()?.fullText ?? ""} size={14} lineHeight={20} /></If>
-              <If when={detail().task.trace}><View style={{ gap: 4 }}><Text style={{ fontSize: 12, color: c.muted }}>{t("此前记录", "Previous revisions")}</Text><Text style={{ fontSize: 14, color: c.text }}>{detail().task.trace.trim().replace(/^第 (\d+) 版要求（(\w+)）：/gm,
-                (_, version, state) => t(`第 ${version} 版（${taskStatus(state)}）`, `Revision ${version} (${taskStatus(state)}) · `))}</Text></View></If>
-              <If when={!detail().messages.some(m => m.text || m.content?.length)}><Text style={{ fontSize: 13, color: c.muted }}>{t("暂无可读取的执行记录，旧事项可能未保存独立会话。", "No execution history is available; older tasks may not have saved a separate session.")}</Text></If>
-              <Each of={detail().messages.filter(m => m.text || m.content.some(content => content.kind !== "ui"))} key={m => m.id}>{record =>
-                <View testID={`task-record-${record().id}`} style={{ gap: 5, alignItems: record().role === "user" ? "flex-end" : "flex-start" }}>
-                  <Text style={{ fontSize: 12, color: c.muted }}>{record().role === "user" ? t("你", "You") : record().role === "agent" ? identity(detail().task.requesterId).name : identity(detail().task.assigneeId).name}</Text>
-                  <If when={record().text}><View style={{ ...bubbleStyle(record().role === "user"), maxWidth: "100%" }}><BubbleBody user={record().role === "user"} text={record().text} streaming={record().status === "streaming"} size={appSettings.fontSize()} /></View></If>
-                  <Each of={record().content.filter(content => content.kind !== "ui")}>{content => <Media outgoing={record().role === "user"} client={Jelli} content={content()} />}</Each>
-                </View>
-              }</Each>
-            </If>
-          </Scroll>
-          <If when={taskDetailError()}><Text style={{ color: c.muted, fontSize: 12 }}>{taskDetailError()}</Text></If>
-          <If when={!["unknown", "stopping"].includes(detail().task.status)}>
-            <View style={{ gap: 6 }}>
-              <Text style={{ color: c.muted, fontSize: 12 }}>{t(`追问将发送给 ${identity(detail().task.assigneeId).name}，继续此事项`, `Follow-up goes to ${identity(detail().task.assigneeId).name} in this task`)}</Text>
-              <View style={{ ...row, padding: 5, paddingLeft: 14, borderRadius: 21, backgroundColor: c.bubble }}>
-                <Input testID="task-followup-input" accessibilityLabel={t("追问内容", "Follow-up message")} value={taskDetailDraft()} onChange={e => taskDetailDraft.set(e.value)}
-                  placeholder={t("补充要求或追问…", "Ask a follow-up…")} onSubmit={() => { void followUpTask(); }}
-                  style={{ flex: 1, minHeight: 32, fontSize: 14, color: c.text }} />
-                <Action primary id="task-followup-send" label={t(`发送给 ${identity(detail().task.assigneeId).name}`, `Send to ${identity(detail().task.assigneeId).name}`)} icon="↑"
-                  disabled={!taskDetailDraft().trim() || taskDetailBusy()} onPress={() => { void followUpTask(); }} />
-              </View>
-            </View>
-          </If>
-          <If when={detail().task.status === "unknown"}><Text style={{ color: c.muted, fontSize: 12 }}>{t("请先核查此事项的执行结果，再继续。", "Review this task's result before continuing.")}</Text></If>
-        </>
-      }</If>
-    </Dialog></If>
     <If when={reply()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="reply-panel" accessibilityLabel={t("引用回复", "Reply in thread")} closeOnEscape={!taskRecord() && !pickerActive() && !searchOpen() && !composing()} onOpen={() => replyInput?.focus()} onClose={() => mainInput?.focus()} onOpenChange={e => { if (!e.open) closeReply(); }}
       backdropStyle={{ backgroundColor: "transparent" }} style={{ position: "absolute", top: threadTop(), bottom: 0, left: chatColumn().x, width: chatColumn().width, backgroundColor: "transparent" }}>
       <View style={{ flex: 1, justifyContent: "center" }}>

@@ -29,27 +29,30 @@ for (const scene of scenes) {
       }
       if (scene === "事项记录") {
         await app.press("id:task-card-demo-task");
-        await app.waitFor("id:task-detail");
-        const dialog = app.layout("id:task-detail")!;
-        expect(Math.abs(dialog.x * 2 + dialog.width - 1000) <= 1).toBe(true);
-        expect(Math.abs(dialog.y * 2 + dialog.height - 780) <= 1).toBe(true);
-        expect(app.shows("id:task-detail >> 水温汇总.pdf")).toBe(true);
-        expect(app.shows("id:task-detail >> 追问将发送给 阿青，继续此事项")).toBe(true);
+        await app.waitFor("id:task-detail >> 水温汇总.pdf");
+        await app.waitFor("id:task-followup-input");
+        const pane = app.layout("id:task-detail")!;
+        const input = app.layout("id:task-followup-input")!;
+        expect(pane.x > 500 && pane.x + pane.width <= 1001).toBe(true);
+        expect(input.x + input.width <= pane.x).toBe(true);
+        expect(app.shows("id:task-detail >> text:/阿青/")).toBe(false);
       }
       if (scene === "事项进度") {
         await app.press("id:avatar");
         await app.press("id:activity-task-demo-task");
-        await app.waitFor("id:task-panel >> text:/用户未授权/");
-        expect(app.shows("id:task-panel >> text:/我先检查/")).toBe(false);
-        await app.press("id:activity-detail-demo-task");
-        await app.waitFor("id:task-outcome >> text:/配置未成功/");
+        await app.waitFor("id:task-detail >> text:/用户未授权/");
+        await app.waitFor("id:messages >> id:task-card-demo-task");
         expect(app.shows("id:task-detail >> text:/我先检查/")).toBe(false);
-        await app.press("id:task-history");
-        await app.waitFor("id:task-detail >> text:/我先检查/");
-        await app.press("id:task-history");
-        await app.waitFor("id:task-detail >> text:/我先检查/", { state: "gone" });
+        expect(app.shows("id:task-detail >> 附件")).toBe(false);
+        expect(app.shows("id:task-history")).toBe(false);
       }
       if (options.output) await app.window("main").screenshot(`${options.output}/${scene}-${colorScheme}.png`);
+      if (scene === "事项进度") {
+        await app.press("id:task-full-result");
+        await app.waitFor("id:task-detail >> text:/我先检查/");
+        await app.press("id:task-full-result");
+        await app.waitFor("id:task-detail >> text:/我先检查/", { state: "gone" });
+      }
       if (scene === "会话恢复") {
         await app.press("id:cancel-writer-wait");
         await app.waitUntil(() => !app.shows("id:cancel-writer-wait"));
@@ -76,8 +79,12 @@ for (const scene of scenes) {
         expect(app.shows("text:2 / 3")).toBe(true);
       }
       if (scene === "事项记录") {
-        await app.press("id:task-history");
-        await app.waitFor("id:task-record-assignment >> 水温汇总.pdf");
+        const goal = "id:task-detail >> text:/按站点计算平均水温/";
+        expect(app.shows(goal)).toBe(false);
+        await app.press("id:task-request");
+        await app.waitFor(goal);
+        await app.press("id:task-request");
+        await app.waitFor(goal, { state: "gone" });
         await app.press("id:task-detail-close");
         await app.waitFor("id:task-detail", { state: "gone" });
         expect(app.shows("id:task-card-demo-task")).toBe(true);

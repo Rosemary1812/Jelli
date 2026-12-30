@@ -49,7 +49,7 @@ function MediaAction(p: { label: string; icon: "play" | "pause" | "open" | "fold
   </Button>;
 }
 
-function FileCard(p: { client: typeof Jelli; file: MediaFile; width: number; grouped: boolean; outgoing?: boolean; compact?: boolean; zoom: () => void }) {
+function FileCard(p: { taskAttachment?: boolean; client: typeof Jelli; file: MediaFile; width: number; grouped: boolean; outgoing?: boolean; compact?: boolean; zoom: () => void }) {
   const error = signal(""), imageState = signal<"loading" | "ready" | "failed">("loading"), ratio = signal(1.6);
   const imageWidth = () => p.compact ? 76 : Math.min(p.width, 360, ratio() * (p.grouped ? 180 : 240));
   const imageHeight = () => p.compact ? 76 : imageWidth() / ratio();
@@ -64,6 +64,23 @@ function FileCard(p: { client: typeof Jelli; file: MediaFile; width: number; gro
       { label: t("打开文件", "Open file"), onSelect: () => { void open(false); } },
       { label: revealLabel(), onSelect: () => { void open(true); } },
     ], e.pagePosition).catch(reason => error.set(String(reason)));
+  }
+  if (p.taskAttachment && p.file.kind === "file") {
+    return <View onContextMenu={showMenu} style={{ width: "100%", gap: 4 }}>
+      <Button testID={`media-${p.file.id}`} accessibilityLabel={t(`打开 ${p.file.name}`, `Open ${p.file.name}`)}
+        onPress={() => { void open(false); }} hoverStyle={{ backgroundColor: well() }} focusVisibleStyle={{ borderColor: c.accent }}
+        style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 10, paddingVertical: 7, gap: 10, borderWidth: 1, borderColor: line(), borderRadius: 9 }}>
+        <View style={{ width: 23, height: 29, borderWidth: 1, borderColor: line(), borderRadius: 4, backgroundColor: paper(), justifyContent: "center" }}>
+          <Text style={{ color: extension() === "PDF" ? "#de6052" : muted(), textAlign: "center", fontSize: 9, fontWeight: "600", numberOfLines: 1 }}>{extension().slice(0, 3)}</Text>
+        </View>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text style={{ color: ink(), fontSize: 14, fontWeight: "500", numberOfLines: 1 }}>{p.file.name}</Text>
+          <Text style={{ color: muted(), fontSize: 12 }}>{fileSize(p.file.size)}</Text>
+        </View>
+        <Text style={{ color: muted(), fontSize: 14 }}>↗</Text>
+      </Button>
+      <If when={error()}><Text style={{ color: "#b45147", fontSize: 12 }}>{localizeError(error())}</Text></If>
+    </View>;
   }
   if (p.compact || p.file.kind === "image" || p.file.kind === "file") {
     return <View onContextMenu={showMenu} style={{ maxWidth: "100%", gap: 4, alignItems: p.outgoing ? "flex-end" : "flex-start" }}>
@@ -198,7 +215,7 @@ function GalleryImage(p: { file: MediaFile; scale: number; failed: boolean; fail
   </View>;
 }
 
-export function Files(p: { client: typeof Jelli; files: MediaFile[]; outgoing?: boolean; caption?: boolean; compact?: boolean; onRemove?: (path: string) => void }) {
+export function Files(p: { taskAttachment?: boolean; client: typeof Jelli; files: MediaFile[]; outgoing?: boolean; caption?: boolean; compact?: boolean; onRemove?: (path: string) => void }) {
   const selected = signal<MediaFile | null>(null), scale = signal(1), width = signal(280), zoomError = signal(false);
   const images = () => p.files.filter(f => f.kind === "image");
   const columns = () => images().length > 1 && width() >= 330 ? 2 : 1;
@@ -213,7 +230,7 @@ export function Files(p: { client: typeof Jelli; files: MediaFile[]; outgoing?: 
     <View style={p.compact ? { flexDirection: "row", alignItems: "center", gap: 8 } : { width: "100%", gap: 10, flexDirection: wrap() ? "row" : "column", flexWrap: wrap() ? "wrap" : "nowrap",
       alignItems: p.outgoing && !wrap() ? "flex-end" : "flex-start", justifyContent: p.outgoing && wrap() ? "flex-end" : "flex-start" }}>
       <Each of={p.files} key={file => file.id}>{file => {
-        const card = <FileCard outgoing={p.outgoing} compact={p.compact} client={p.client} file={file()} width={cardWidth(file())} grouped={columns() > 1}
+        const card = <FileCard taskAttachment={p.taskAttachment} outgoing={p.outgoing} compact={p.compact} client={p.client} file={file()} width={cardWidth(file())} grouped={columns() > 1}
           zoom={() => { selected.set(file()); scale.set(1); zoomError.set(false); }} />;
         if (!p.onRemove) return card;
         const fade = createAnimatedValue(reduceMotion() ? 1 : 0);
@@ -260,12 +277,12 @@ export function Files(p: { client: typeof Jelli; files: MediaFile[]; outgoing?: 
     </Dialog>}</If>
   </View>;
 }
-export function Media(p: { client: typeof Jelli; content: Presentation; outgoing?: boolean; caption?: boolean }) {
+export function Media(p: { taskAttachment?: boolean; client: typeof Jelli; content: Presentation; outgoing?: boolean; caption?: boolean }) {
   // The PR link is already in the message body.
   if (p.content.kind === "pull_request" && p.content.version === 1 && p.caption) return null;
   if (p.content.kind !== "files") return <Text style={{ color: ink() }}>{t("此版本暂不支持该展示内容", "This version cannot display this content")}</Text>;
   if (p.content.version !== 1) return <Text style={{ color: ink() }}>{t("请更新客户端以查看此展示", "Update Jelli to view this content")}</Text>;
-  try { return <Files outgoing={p.outgoing} caption={p.caption} client={p.client} files={parseFiles(p.content.data)} />; }
+  try { return <Files taskAttachment={p.taskAttachment} outgoing={p.outgoing} caption={p.caption} client={p.client} files={parseFiles(p.content.data)} />; }
   catch { return <Text style={{ color: "#b45147" }}>{t("展示记录损坏，文字历史仍可查看", "Content damaged. Text history is still available.")}</Text>; }
 }
 export function createAttachmentPreview(text: () => string, load: (value: string) => Promise<string>) {

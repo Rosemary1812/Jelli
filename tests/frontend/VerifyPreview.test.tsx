@@ -97,6 +97,10 @@ test("a running task shows a new file without reopening or losing its draft", as
   await app.waitFor("id:task-followup-input");
   await app.type("id:task-followup-input", "待发草稿");
   await app.waitFor("id:task-detail >> 水温汇总.pdf");
-  expect(app.shows("id:task-detail >> text:/正在处理.*第 1 版/")).toBe(true);
+  expect(app.shows("id:task-outcome >> text:/正在处理/")).toBe(true);
+  expect(app.value("id:task-followup-input")).toBe("待发草稿");
+  await app.press("id:task-detail-close");
+  await app.press("id:task-card-demo-task");
+  await app.waitFor("id:task-followup-input");
   expect(app.value("id:task-followup-input")).toBe("待发草稿");
 });
