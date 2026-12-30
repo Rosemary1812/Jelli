@@ -38,8 +38,8 @@ function EngineForm(p: { client: typeof Jelli; engine?: LocalEngine; cancel: () 
     <SettingField label={t("默认模型（可选）", "Default model (optional)")} value={model()} change={model.set} />
     <If when={error()}><Note error text={localizeError(error())} /></If>
     <View style={{ ...row, justifyContent: "flex-end" }}>
-      <SettingButton label={t("取消编辑", "Cancel")} disabled={saving()} onPress={p.cancel} />
-      <SettingButton label={t("保存连接", "Save connection")} disabled={saving()} selected onPress={() => { void save(); }} />
+      <SettingButton feedback label={t("取消编辑", "Cancel")} disabled={saving()} onPress={p.cancel} />
+      <SettingButton feedback label={t("保存连接", "Save connection")} disabled={saving()} selected onPress={() => { void save(); }} />
     </View>
   </Scroll>;
 }
@@ -214,18 +214,18 @@ export function LocalEngines(p: { client: typeof Jelli; close: () => void }) {
           <Text style={{ fontSize: 12, color: c.muted }}>{metadata()[p.item.id]?.account && p.item.enabled && !result() ? t("账户", "Account") : t("连接状态", "Connection status")}</Text>
           <Note text={status(p.item, true)} error={warning(p.item)} />
         </View>
-        <SettingSwitch id={"engine-toggle-" + p.item.id} label={t(`启用 ${p.item.name}`, `Enable ${p.item.name}`)}
+        <SettingSwitch feedback id={"engine-toggle-" + p.item.id} label={t(`启用 ${p.item.name}`, `Enable ${p.item.name}`)}
           checked={p.item.enabled} disabled={busy() || result() === "running"} change={value => { void toggle(p.item, value); }} />
         <If when={p.item.enabled && p.item.detected}>
-          <SettingButton id="engine-test" label={result() === "failed" ? t("重试", "Retry") : t("测试连接", "Test connection")}
+          <SettingButton feedback id="engine-test" label={result() === "failed" ? t("重试", "Retry") : t("测试连接", "Test connection")}
             selected disabled={busy() || result() === "running"} onPress={() => { void diagnose(p.item); }} />
         </If>
       </View>
       <If when={p.item.kernel === "codex"}><Note text={t("默认使用本机 Codex 登录。", "Uses your local Codex sign-in by default.")} /></If>
       <View style={{ ...row, justifyContent: "space-between" }}>
-        <SettingButton label={t("启动配置", "Launch settings")} text={(expanded() ? "⌄  " : "›  ") + t("启动配置", "Launch settings")}
+        <SettingButton feedback label={t("启动配置", "Launch settings")} text={(expanded() ? "⌄  " : "›  ") + t("启动配置", "Launch settings")}
           onPress={() => expanded.set(!expanded())} />
-        <If when={p.item.kernel === "custom"}><SettingButton label={t("编辑连接", "Edit connection")} disabled={busy()}
+        <If when={p.item.kernel === "custom"}><SettingButton feedback label={t("编辑连接", "Edit connection")} disabled={busy()}
           onPress={() => page.set({ kind: "edit", engine: p.item })} /></If>
       </View>
       <If when={expanded()}>
@@ -254,7 +254,7 @@ export function LocalEngines(p: { client: typeof Jelli; close: () => void }) {
           }} />
         </Button>
       </If>
-      <SettingButton label={t("关闭应用设置", "Close settings")} text="×" closesPanel onPress={p.close} />
+      <SettingButton feedback label={t("关闭应用设置", "Close settings")} text="×" closesPanel onPress={p.close} />
     </View>
     <If when={error()}><Note text={localizeError(error())} error /></If>
     <If when={page().kind === "list"}>

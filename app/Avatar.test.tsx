@@ -117,3 +117,61 @@ test("photo poses stay still at rest and one-shot gestures settle", () => {
   expect(photoPose("failed", 120).x < 0).toBe(true);
   expect(Math.abs(photoPose("failed", 5000).x)).toBe(0);
 });
+
+test("a fast send reacts once, then a completed reply lands in two diminishing hops", () => {
+  const frame = createAvatarMotion("idle");
+  frame("sending", 0, true);
+  expect(frame("sending", 90, true).jump < 0).toBe(true);
+  frame("queued", 100, true);
+  frame("thinking", 150, true);
+  const peak = frame("thinking", 300, true);
+  expect(peak.jump).toBe(1);
+  expect(peak.eyeHeight > 1).toBe(true);
+  frame("responding", 650, true);
+  frame("idle", 1000, true);
+  expect(frame("idle", 1300, true).jump).toBe(1);
+  expect(frame("idle", 1710, true).jump).toBe(.6);
+  expect(frame("idle", 2000, true).jump).toBe(0);
+});
+
+test("the eyes lead the body, glance both ways and double blink", () => {
+  const frame = createAvatarMotion("idle");
+  const lead = frame("idle", 790, true);
+  expect(lead.gazeX > 4 && lead.angle < 2).toBe(true);
+  expect(frame("idle", 980, true).angle > 4).toBe(true);
+  expect(frame("idle", 4100, true).gazeX < -4).toBe(true);
+  expect(frame("idle", 6230, true).eyeHeight < .2).toBe(true);
+  expect(frame("idle", 6360, true).eyeHeight).toBe(1);
+  expect(frame("idle", 6490, true).eyeHeight < .2).toBe(true);
+});
+
+test("work turns once through interruptions and never replays after a pause", () => {
+  const frame = createAvatarMotion("idle");
+  frame("working", 0, true);
+  const back = frame("working", 480, true);
+  expect(back.turn).toBe(Math.PI);
+  expect(back.boost).toBe(1);
+  expect(frame("waiting", 480, true)).toEqual(back);
+  expect(frame("waiting", 750, true).turn > Math.PI).toBe(true);
+  const front = frame("waiting", 1000, true);
+  expect(front.turn).toBe(0);
+  expect(front.lean).toBe(1);
+  frame("working", 1100, true);
+  expect(frame("working", 1400, true).turn > 0).toBe(true);
+  expect(frame("working", 1400, false).turn).toBe(0);
+  expect(frame("working", 1500, true).turn).toBe(0);
+});
+
+test("the roster completes a short reply or half turn before sleeping", async () => {
+  const app = await open("./AvatarPreview.tsx", { platform: "macos", width: 800, height: 600, reducedMotion: false, clock: {} });
+  for (const state of ["responding", "working"]) {
+    expect(app.shows("id:preview-roster-idle-still")).toBe(true);
+    await app.press("id:select-" + state);
+    await app.clock!.runFor(state === "responding" ? 10 : 480);
+    await app.press("id:select-idle");
+    await app.clock!.runFor(320);
+    expect(app.shows("id:preview-roster-idle-animated")).toBe(true);
+    await app.clock!.runFor(900);
+    expect(app.shows("id:preview-roster-idle-still")).toBe(true);
+  }
+});

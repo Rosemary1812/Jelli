@@ -1,6 +1,8 @@
 import { Canvas, computed, effect, Image, linkedSignal, reduceMotion, signal, View } from "nsh";
 import { currentWindow } from "nsh/desktop";
 import { avatarBodyPath, avatarEye, subscribeAvatarClock } from "./Avatar";
+import { createAvatarMotion } from "./avatar-art";
+import { marineEyes } from "./marine-face";
 import { t } from "./i18n";
 import { marinePaint } from "./marine-paint";
 import { mascots, type Mascot } from "./sea-mascots";
@@ -28,6 +30,7 @@ const opacity = [0, .95, 1, 1, .7, 0];
 
 export function WaitingAvatar(p: { mascot: Mascot; tint?: string; photo?: string; name?: string }) {
   const window = currentWindow();
+  const motion = createAvatarMotion("thinking");
   const live = computed(() => !reduceMotion() && (window.state()?.visible ?? true) && !window.state()?.minimized);
   const elapsed = linkedSignal(() => { live(); return 0; });
   effect(() => {
@@ -55,12 +58,13 @@ export function WaitingAvatar(p: { mascot: Mascot; tint?: string; photo?: string
         cx.rotate(tilt * wave * Math.PI / 180);
         cx.translate(-53, -55);
         cx.fillStyle = marinePaint(tint);
-        cx.fill(avatarBodyPath(p.mascot, ms, live(), strokePeriod));
+        cx.fill(avatarBodyPath(p.mascot, ms, live(), strokePeriod).path);
         cx.fillStyle = "#292337";
-        for (const [ex, ey] of art.eyes) {
+        const pose = motion("thinking", ms, live(), p.mascot);
+        for (const e of marineEyes(p.mascot, 0, pose.gazeX, pose.gazeY)) {
           cx.save();
-          cx.translate(ex + 2, ey - 1);
-          cx.scale(art.eyeWidth, 16 / 2.7);
+          cx.translate(e.x, e.y);
+          cx.scale(e.width, e.height * pose.eyeHeight);
           cx.fill(avatarEye);
           cx.restore();
         }
