@@ -1826,17 +1826,16 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
             const needs = () => attention(item()), done = () => ended(item());
             const color = () => needs() ? "#efac00" : done() ? profile.muted : c.line;
             let rowRef: ViewRef | undefined;
-            let position = index(), open = selected() === item().id;
+            let position = index();
             effect(() => {
-              const next = index(), expanded = selected() === item().id;
-              if ((next !== position || expanded !== open) && !reduceMotion())
+              const next = index();
+              if (next !== position && !reduceMotion())
                 rowRef?.animateLayout({ type: "easeOut", duration: 210 });
               position = next;
-              open = expanded;
             });
             const opacity = laidOut && !reduceMotion() ? createAnimatedValue(0) : undefined;
             let entered = false;
-            return <View ref={ref => { rowRef = ref; }} style={{ overflow: "hidden", backgroundColor: dark() ? c.paper : "#ffffff", opacity }} onLayout={() => {
+            return <View ref={ref => { rowRef = ref; }} style={{ backgroundColor: dark() ? c.paper : "#ffffff", opacity }} onLayout={() => {
               if (!opacity || entered) return;
               entered = true;
               if (reduceMotion()) opacity.set(1);
