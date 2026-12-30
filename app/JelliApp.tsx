@@ -1989,13 +1989,29 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       const key = p.done ? "completed" : "ongoing";
       const items = () => ownTasks().filter(task => ended(task) === p.done);
       const more = () => expanded().includes(key);
+      let laidOut = false;
       return <If when={items().length}>
-        <View testID={`activity-${key}`} style={{ gap: 4 }}>
+        <View testID={`activity-${key}`} onLayout={() => { laidOut = true; }} style={{ gap: 4 }}>
           <Text style={{ fontSize: 14, fontWeight: "500", color: profile.muted, paddingHorizontal: 4, paddingVertical: 6 }}>{p.done ? t("已完成", "Completed") : t("进行中", "In progress")}</Text>
-          <Each of={more() ? items() : items().slice(0, 8)} key={item => item.id}>{item => {
+          <Each of={more() ? items() : items().slice(0, 8)} key={item => item.id}>{(item, index) => {
             const needs = () => attention(item()), done = () => ended(item());
             const color = () => needs() ? "#efac00" : done() ? profile.muted : c.line;
-            return <View>
+            let rowRef: ViewRef | undefined;
+            let position = index();
+            effect(() => {
+              const next = index();
+              if (next !== position && !reduceMotion())
+                rowRef?.animateLayout({ type: "easeOut", duration: 210 });
+              position = next;
+            });
+            const opacity = laidOut && !reduceMotion() ? createAnimatedValue(0) : undefined;
+            let entered = false;
+            return <View ref={ref => { rowRef = ref; }} style={{ backgroundColor: dark() ? c.paper : "#ffffff", opacity }} onLayout={() => {
+              if (!opacity || entered) return;
+              entered = true;
+              if (reduceMotion()) opacity.set(1);
+              else opacity.timing(1, { duration: 150, easing: Easing.out(Easing.cubic) });
+            }}>
               <Button testID={`activity-task-${item().id}`} accessibilityLabel={item().title} disabled={sending()} onPress={() => { void openTaskDetail(item().id); }}
                 hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
                 style={{ ...row, gap: 12, paddingHorizontal: 8, paddingVertical: 10, borderRadius: 12, alignItems: "flex-start" }}>
