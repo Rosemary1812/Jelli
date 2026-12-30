@@ -13,7 +13,12 @@ async function stopTask(app: Awaited<ReturnType<typeof openChat>>, title: string
   await app.waitFor(item);
   expect(app.shows(composer)).toBe(false);
   await app.press(item);
-  await app.press("id:activity-ongoing >> label:停止事项");
+  const stop = "id:task-detail >> label:停止事项";
+  await app.waitFor(stop);
+  await app.press(stop);
+  await app.waitFor("id:task-outcome >> text:/已停止/");
+  await app.press("id:task-detail-close");
+  await app.waitFor("id:activity-completed >> label:" + title);
   await app.waitFor(item, { state: "gone" });
   await app.press("关闭助手面板");
   await app.waitFor("关闭助手面板", { state: "gone" });
