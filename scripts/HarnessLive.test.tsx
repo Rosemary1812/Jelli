@@ -7,6 +7,12 @@ for (const colorScheme of ["light", "dark"] as const) {
       colorScheme, reducedMotion: true, localeSettings: { languages: ["zh-CN"] } });
     await app.waitFor("id:avatar");
     await app.waitFor(options.selector, { timeout: 12000 });
+    if (options.scene === "正在等待") {
+      // The transcript must scroll behind the swimmer, past its center.
+      const list = app.layout("id:messages")!;
+      const avatar = app.layout("id:waiting-avatar")!;
+      expect(list.y + list.height > avatar.y + avatar.height / 2).toBe(true);
+    }
     if (options.scene === "定时任务") {
       await app.press("id:avatar");
       await app.waitFor("暂停 每日新闻");
