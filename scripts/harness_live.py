@@ -100,6 +100,7 @@ def selector(scene, state):
                   "执行失败": "执行失败", "已停止": "已停止"}
         return f'id:task-card-{state["tasks"][0]["id"]} >> {labels[scene]}'
     return {
+        "定时任务": "id:avatar",
         "单个审批": "允许一次", "三个审批": "text:1 / 3", "超长命令": "text:/站点-48/",
         "审批断线": "id:reconnect", "会话": "text:/18.6/", "正在思考": "id:stop",
         "正在回复": "text:/已整理好/", "正在等待": "id:waiting-avatar", "文件": "水温汇总.pdf",
