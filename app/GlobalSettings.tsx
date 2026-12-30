@@ -138,8 +138,8 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
     if (s.section() === next) return;
     s.section.set(next);
     if (reduceMotion()) return contentOpacity.set(1);
-    contentOpacity.set(0.28);
-    contentOpacity.timing(1, { duration: 165, easing: Easing.out(Easing.cubic) });
+    contentOpacity.set(0.7);
+    contentOpacity.timing(1, { duration: 140, easing: Easing.out(Easing.cubic) });
   }
   const savingPermission = signal(false);
   async function choosePermission(mode: string) {
