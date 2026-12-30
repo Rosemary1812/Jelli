@@ -239,10 +239,11 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     if (!chat || connectionError() || chat.selectedAgentId !== agentId()) return;
     return waitingInput(chat, pendingSend());
   });
+  const diveDuration = 150;
   const diving = signal<{ id: string; replyTo: string } | null>(null);
   effect(() => {
     if (!diving()) return;
-    const timer = setTimeout(() => diving.set(null), 350);
+    const timer = setTimeout(() => diving.set(null), diveDuration);
     return () => clearTimeout(timer);
   });
   const viewport = signal({ width: 1000, height: 780 }), composing = signal(false), avatarFocused = signal(false);
@@ -1235,8 +1236,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     if (state()?.setup !== "ready") return ui.record("blocked", "setup");
     navigation++;
     const request = { id: Jelli.newId(), agent: agentId(), replyTo: inReply ? key : "" };
-    diving.set(null);
-    pendingSend.set(request);
+    batch(() => { diving.set(null); pendingSend.set(request); });
     sending.set(true); notice.set("");
     const complete = drafts.beginSend(key);
     try {
@@ -1567,9 +1567,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       <If when={user() && p.message().status === "paused"}><PausedResend message={p.message} /></If>
       <If when={user() && showStatus()}><FailureControls /></If>
       <View ref={ref => { if (!source()) anchor = ref; }} style={{ ...bubbleStyle(user()), ...(narrowTable() ? { maxWidth: "100%", paddingHorizontal: 10 } : {}) }}>
-        <View style={{ opacity: motion.textOpacity }}>
-          <BubbleBody user={user()} text={p.message().text} streaming={p.message().status === "streaming"} size={appSettings.fontSize()} />
-        </View>
+        <BubbleBody user={user()} text={p.message().text} streaming={p.message().status === "streaming"} size={appSettings.fontSize()} />
       </View>
       <If when={!user() && showStatus()}><MessageStatus message={p.message} /></If>
       <If when={!p.thread && !user()}><Button testID={`reply-${p.message().id}`} accessibilityLabel={t("引用回复", "Reply in thread")} onPress={() => ui.press("reply", () => { void quote(p.message(), anchor); })}
@@ -1657,10 +1655,15 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   }
   function ReplyIndicator(p: { inReply?: boolean }) {
     const visible = () => p.inReply ? reply()?.id === (visibleWait() ?? diving())?.replyTo : !reply();
-    const progress = createAnimatedValue(0);
+    // One value drives both directions so a fast reply can reverse entry in place.
+    const progress = createAnimatedValue(1);
+    const showing = computed(() => visible() && !!visibleWait() && !diving());
     effect(() => {
-      if (diving() && !reduceMotion()) progress.timing(1, { duration: 300, easing: Easing.linear });
-      else progress.set(0);
+      const waiting = showing();
+      if (reduceMotion() || (!waiting && !diving())) progress.set(waiting ? 0 : 1);
+      else progress.timing(waiting ? 0 : 1, {
+        duration: waiting ? 140 : diveDuration, easing: Easing.out(Easing.cubic),
+      });
     });
     return <If when={visible() && (visibleWait() || (diving() && !reduceMotion()))}>
       <View testID={diving() ? "waiting-dive" : "waiting-input"} style={{ height: 0, width: "100%", maxWidth: width(), alignSelf: "center", pointerEvents: "none" }}>
@@ -1668,8 +1671,8 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
           backgroundColor: c.paper, maskImage: "linear-gradient(transparent, #ffffff88 60%, white)" }} />
         <View style={{ position: "absolute", bottom: -8, left: 16,
           opacity: progress.interpolate({ inputRange: [0, .25, .75, 1], outputRange: [1, .84, .16, 0] }),
-          transform: [{ translateY: progress.interpolate({ inputRange: [0, .5, 1], outputRange: [0, 3.5, 14] }) },
-            { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [1, .76] }) }] }}>
+          transform: [{ translateY: progress.interpolate({ inputRange: [0, .5, 1], outputRange: [0, 3, 8] }) },
+            { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [1, .92] }) }] }}>
           <WaitingAvatar mascot={agentMascot(agentId())} tint={agentTint(agentId())} photo={agentPhoto(agentId())} name={agentName(agentId())} />
         </View>
       </View>
