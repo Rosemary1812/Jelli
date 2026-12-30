@@ -162,6 +162,21 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
   const compact = () => width() < 660;
   const group = () => ({ backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.line });
   const heading = () => ({ fontSize: 14, fontWeight: "600" as const, color: c.text });
+  function ErrorToast() {
+    const progress = createAnimatedValue(reduceMotion() ? 1 : 0);
+    if (!reduceMotion()) progress.timing(1, { duration: 130, easing: Easing.out(Easing.cubic) });
+    return <View testID="settings-error-toast" style={{
+      opacity: progress, transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [-6, 0] }) }],
+      position: "absolute", top: s.section() === "engines" ? 12 : 54, width: Math.min(320, width() - (compact() ? 40 : 248)),
+      left: (width() - (compact() ? 0 : 208) - Math.min(320, width() - (compact() ? 40 : 248))) / 2,
+      ...row, gap: 12, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12,
+      backgroundColor: dark() ? "#373437" : "#ffffff", borderWidth: 1, borderColor: c.line,
+      boxShadow: "0 4px 18px rgba(0,0,0,0.16)" }}>
+      <Text style={{ flexShrink: 1, fontSize: 13, color: c.text }}>{localizeError(s.error())}</Text>
+      <If when={s.canRetry()}><SettingButton id="settings-error-retry" label={t("重试", "Retry")} onPress={s.retry} /></If>
+      <SettingButton id="settings-error-dismiss" label={t("关闭提示", "Dismiss")} text="×" onPress={s.clearError} />
+    </View>;
+  }
   return <Dialog testID="app-settings" accessibilityLabel={t("设置", "Settings")} onOpenChange={e => { if (!e.open) s.close(); }}
     backdropStyle={{ backgroundColor: "#00000030" }}
     style={{ position: "absolute", top: (p.viewport.height - height()) / 2, left: (p.viewport.width - width()) / 2,
@@ -237,15 +252,7 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
         <If when={s.section() === "about"}><About width={width() - (compact() ? 20 : 272)} height={height()} /></If>
         <If when={s.section() === "shortcuts"}><ShortcutList /></If>
       </View>
-    <If when={s.error()}><View testID="settings-error-toast" style={{ position: "absolute", top: s.section() === "engines" ? 12 : 54, width: Math.min(320, width() - (compact() ? 40 : 248)),
-      left: (width() - (compact() ? 0 : 208) - Math.min(320, width() - (compact() ? 40 : 248))) / 2,
-      ...row, gap: 12, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12,
-      backgroundColor: dark() ? "#373437" : "#ffffff", borderWidth: 1, borderColor: c.line,
-      boxShadow: "0 4px 18px rgba(0,0,0,0.16)" }}>
-      <Text style={{ flexShrink: 1, fontSize: 13, color: c.text }}>{localizeError(s.error())}</Text>
-      <If when={s.canRetry()}><SettingButton id="settings-error-retry" label={t("重试", "Retry")} onPress={s.retry} /></If>
-      <SettingButton id="settings-error-dismiss" label={t("关闭提示", "Dismiss")} text="×" onPress={s.clearError} />
-    </View></If>
+      <If when={s.error()}><ErrorToast /></If>
     </View>
   </Dialog>;
 }

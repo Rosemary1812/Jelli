@@ -774,12 +774,15 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     } else conversationOpacity.set(1);
     ui.applied("agent");
   }
+  const searchOffset = createAnimatedValue(0);
   function openSearch() {
     ++navigation;
     ++searchNavigation;
     if (workspaceBlocked()) return ui.record("blocked", "search");
     prepareSearch(searchQuery());
+    searchOffset.set(reduceMotion() ? 0 : -8);
     searchOpen.set(true);
+    if (!reduceMotion()) searchOffset.timing(0, { duration: 140, easing: Easing.out(Easing.cubic) });
     ui.applied("search");
   }
   const searchFrame = computed(() => {
@@ -2134,7 +2137,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     <If when={change()}>{value => <AgentConfirmation change={value()} viewport={viewport()} close={() => change.set(null)}
       apply={() => applyChange(value())} inspect={() => { const id = value().target.id; change.set(null); openAgent(id); }} />}</If>
     <If when={searchOpen()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="agent-search" accessibilityLabel={t("搜索工作区", "Search workspace")} closeOnEscape={!composing()} onOpenChange={e => { if (!e.open) closeSearch(); }}
-      backdropStyle={{ backgroundColor: "#0000002b" }} style={{ position: "absolute", ...searchFrame(), padding: 9, borderRadius: 24, backgroundColor: c.card, boxShadow: "0 12px 44px rgba(0,0,0,0.14)" }}>
+      backdropStyle={{ backgroundColor: "#0000002b" }} style={{ position: "absolute", ...searchFrame(), transform: [{ translateY: searchOffset }], padding: 9, borderRadius: 24, backgroundColor: c.card, boxShadow: "0 12px 44px rgba(0,0,0,0.14)" }}>
       <View style={{ ...row, height: 48, paddingHorizontal: 11, gap: 11 }}>
         <Canvas style={{ width: 21, height: 21 }} draw={cx => {
           cx.strokeStyle = c.muted;
