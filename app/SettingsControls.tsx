@@ -1,8 +1,14 @@
-import { Text, View } from "nsh";
+import { reduceMotion, Text, View, type ViewStyle } from "nsh";
 import { t } from "./i18n";
 import { Button, Input, Select, Switch } from "nsh/base";
 import { ActionTip, keys } from "./Shortcuts";
 import { c, dark, row } from "./palette";
+
+export function settingsTransition(property: string, duration = 95): ViewStyle {
+  return reduceMotion() ? {} : {
+    transitionProperty: property, transitionDuration: duration, transitionTimingFunction: "ease-out",
+  };
+}
 
 export function SettingChoice(p: {
   id: string; label: string; value: string; disabled: boolean; first?: boolean;
@@ -13,7 +19,9 @@ export function SettingChoice(p: {
     <Text style={{ flex: 1, fontSize: 14, fontWeight: "500", color: c.text }}>{p.label}</Text>
     <Select testID={p.id} accessibilityLabel={p.label} items={p.items} value={p.value} disabled={p.disabled}
       onChange={e => { if (e.value !== null && e.value !== p.value) p.change(e.value); }}
-      popupStyle={{ width: 158, padding: 4, backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: 9 }}
+      popupStartingStyle={reduceMotion() ? undefined : { transform: [{ translateY: -4 }] }}
+      popupEndingStyle={reduceMotion() ? undefined : { transform: [{ translateY: -4 }] }}
+      popupStyle={{ ...settingsTransition("transform", 130), width: 158, padding: 4, backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: 9 }}
       itemStyle={{ paddingHorizontal: 10, paddingVertical: 7, color: c.text, fontSize: 13 }}
       trigger={<View style={{ ...row, width: 148, height: 32, paddingHorizontal: 10, borderRadius: 7,
         borderWidth: 1, borderColor: dark() ? "#575757" : "#d4d4d8", opacity: p.disabled ? 0.55 : 1 }}>
@@ -23,10 +31,11 @@ export function SettingChoice(p: {
   </View>;
 }
 
-export function SettingButton(p: { label: string; onPress: () => void; selected?: boolean; disabled?: boolean; text?: string; id?: string; closesPanel?: boolean }) {
+export function SettingButton(p: { feedback?: boolean; label: string; onPress: () => void; selected?: boolean; disabled?: boolean; text?: string; id?: string; closesPanel?: boolean }) {
   return <Button testID={p.id} accessibilityLabel={p.label} disabled={p.disabled} onPress={p.onPress}
     tooltip={p.closesPanel ? <ActionTip label={p.label} shortcut={keys.close} onEscape={p.onPress} /> : undefined}
-    style={{ borderRadius: 7, paddingHorizontal: 10, paddingVertical: 7, backgroundColor: p.selected ? c.bubble : "transparent", opacity: p.disabled ? 0.55 : 1 }}
+    activeStyle={p.feedback && !p.disabled ? { backgroundColor: c.selected } : undefined}
+    style={{ ...(p.feedback ? settingsTransition("background-color") : {}), borderRadius: 7, paddingHorizontal: 10, paddingVertical: 7, backgroundColor: p.selected ? c.bubble : "transparent", opacity: p.disabled ? 0.55 : 1 }}
     hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderColor: c.accent, borderWidth: 1 }}>
     <Text style={{ fontSize: 13, fontWeight: p.selected ? "600" : "400", color: p.selected ? c.text : c.accent }}>{p.text ?? p.label}</Text>
   </Button>;
@@ -44,10 +53,12 @@ export function Note(p: { text: string; error?: boolean }) {
   return <View selectable><Text style={{ fontSize: 13, lineHeight: 19, color: p.error ? "#bc5749" : c.muted }}>{p.text}</Text></View>;
 }
 
-export function SettingSwitch(p: { id: string; label: string; checked: boolean; disabled: boolean; change: (checked: boolean) => void }) {
+export function SettingSwitch(p: { feedback?: boolean; id: string; label: string; checked: boolean; disabled: boolean; change: (checked: boolean) => void }) {
   return <Switch testID={p.id} accessibilityLabel={p.label}
     checked={p.checked} disabled={p.disabled} onChange={e => p.change(e.checked)}
     hitSlop={5} style={{ padding: 2, borderRadius: 12 }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
-    trackStyle={{ width: 32, height: 20, borderRadius: 10, backgroundColor: p.checked ? "#187ff8" : dark() ? "#63666d" : "#dedede" }}
-    thumbStyle={{ position: "absolute", top: 2, left: p.checked ? 14 : 2, width: 16, height: 16, borderRadius: 8, backgroundColor: "#ffffff", boxShadow: "0 0.5px 1.6px rgba(0,0,0,0.12)" }} />;
+    trackStyle={{ ...(p.feedback ? settingsTransition("background-color") : {}), width: 32, height: 20, borderRadius: 10, backgroundColor: p.checked ? "#187ff8" : dark() ? "#63666d" : "#dedede" }}
+    thumbStyle={{ position: "absolute", top: 2, left: 2,
+      ...(p.feedback ? { ...settingsTransition("transform"), transform: [{ translateX: p.checked ? 12 : 0 }] } : { left: p.checked ? 14 : 2 }),
+      width: 16, height: 16, borderRadius: 8, backgroundColor: "#ffffff", boxShadow: "0 0.5px 1.6px rgba(0,0,0,0.12)" }} />;
 }
