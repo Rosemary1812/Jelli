@@ -3,11 +3,11 @@ import { permissionChoices } from "./permissions";
 import { language, localizeError, t, type Language } from "./i18n";
 import type { Jelli } from "jelli/native";
 import { DeveloperSettings, type createDeveloperTools } from "./DeveloperTools";
-import { Canvas, Path2D, Scroll, setColorScheme, signal, Storage, Text, View } from "nsh";
+import { Canvas, createAnimatedValue, Easing, Path2D, reduceMotion, Scroll, setColorScheme, signal, Storage, Text, View } from "nsh";
 import { Button, Dialog } from "nsh/base";
 import { About } from "./About";
 import { c, dark, row } from "./palette";
-import { Note, SettingButton, SettingChoice, SettingSwitch } from "./SettingsControls";
+import { Note, SettingButton, SettingChoice, SettingSwitch, settingsTransition } from "./SettingsControls";
 import { Keycaps, keys } from "./Shortcuts";
 import { LocalEngines } from "./LocalEngines";
 
@@ -133,6 +133,14 @@ export function createGlobalSettings(simulated = false, storage: Pick<typeof Sto
 
 export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: string; setDefaultAgentPermission: (mode: string) => Promise<void>; channelEnabled: boolean; setChannelEnabled: (enabled: boolean) => Promise<void>; client: typeof Jelli; developer: ReturnType<typeof createDeveloperTools>; settings: ReturnType<typeof createGlobalSettings>; viewport: { width: number; height: number } }) {
   const s = p.settings;
+  const contentOpacity = createAnimatedValue(1);
+  function selectSection(next: Section) {
+    if (s.section() === next) return;
+    s.section.set(next);
+    if (reduceMotion()) return contentOpacity.set(1);
+    contentOpacity.set(0.7);
+    contentOpacity.timing(1, { duration: 140, easing: Easing.out(Easing.cubic) });
+  }
   const savingPermission = signal(false);
   async function choosePermission(mode: string) {
     if (savingPermission() || mode === p.defaultAgentPermission) return;
@@ -154,6 +162,21 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
   const compact = () => width() < 660;
   const group = () => ({ backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.line });
   const heading = () => ({ fontSize: 14, fontWeight: "600" as const, color: c.text });
+  function ErrorToast() {
+    const progress = createAnimatedValue(reduceMotion() ? 1 : 0);
+    if (!reduceMotion()) progress.timing(1, { duration: 130, easing: Easing.out(Easing.cubic) });
+    return <View testID="settings-error-toast" style={{
+      opacity: progress, transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [-6, 0] }) }],
+      position: "absolute", top: s.section() === "engines" ? 12 : 54, width: Math.min(320, width() - (compact() ? 40 : 248)),
+      left: (width() - (compact() ? 0 : 208) - Math.min(320, width() - (compact() ? 40 : 248))) / 2,
+      ...row, gap: 12, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12,
+      backgroundColor: dark() ? "#373437" : "#ffffff", borderWidth: 1, borderColor: c.line,
+      boxShadow: "0 4px 18px rgba(0,0,0,0.16)" }}>
+      <Text style={{ flexShrink: 1, fontSize: 13, color: c.text }}>{localizeError(s.error())}</Text>
+      <If when={s.canRetry()}><SettingButton id="settings-error-retry" label={t("重试", "Retry")} onPress={s.retry} /></If>
+      <SettingButton id="settings-error-dismiss" label={t("关闭提示", "Dismiss")} text="×" onPress={s.clearError} />
+    </View>;
+  }
   return <Dialog testID="app-settings" accessibilityLabel={t("设置", "Settings")} onOpenChange={e => { if (!e.open) s.close(); }}
     backdropStyle={{ backgroundColor: "#00000030" }}
     style={{ position: "absolute", top: (p.viewport.height - height()) / 2, left: (p.viewport.width - width()) / 2,
@@ -163,8 +186,9 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
       <If when={!compact()}><Text style={{ padding: 10, marginBottom: 14, fontSize: 14, fontWeight: "600", color: c.muted }}>{t("设置", "Settings")}</Text></If>
       <View style={{ flexDirection: compact() ? "row" : "column", flexWrap: compact() ? "wrap" : "nowrap", gap: 3 }}>
         <Each of={[...sections]}>{item => <Button accessibilityLabel={item().label()} testID={`settings-tab-${item().id}`}
-          onPress={() => p.press("settings", () => s.section.set(item().id))} hoverStyle={{ backgroundColor: s.section() === item().id ? c.lift : c.bubble }}
-          style={{ ...row, paddingHorizontal: compact() ? 8 : 11, paddingVertical: 7, borderRadius: 8,
+          onPress={() => p.press("settings", () => selectSection(item().id))} hoverStyle={{ backgroundColor: s.section() === item().id ? c.lift : c.bubble }}
+          activeStyle={{ backgroundColor: c.selected }}
+          style={{ ...settingsTransition("background-color"), ...row, paddingHorizontal: compact() ? 8 : 11, paddingVertical: 7, borderRadius: 8,
             backgroundColor: s.section() === item().id ? c.lift : "transparent" }}>
           <If when={!compact()}><Canvas style={{ width: 20, height: 20 }} draw={ctx => {
             ctx.strokeStyle = s.section() === item().id ? c.text : c.muted;
@@ -179,9 +203,9 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
       <If when={s.section() !== "engines"}><View style={{ ...row, height: 50, paddingHorizontal: compact() ? 10 : 20, borderBottomWidth: 1, borderColor: c.line }}>
         <Text style={{ color: c.muted, fontSize: 15 }}>{t("设置", "Settings")}   /</Text>
         <Text style={{ flex: 1, fontSize: 16, fontWeight: "600", color: c.text }}>{sections.find(item => item.id === s.section())?.label()}</Text>
-        <SettingButton label={t("关闭应用设置", "Close settings")} text="×" closesPanel onPress={() => p.press("settings", s.close)} />
+        <SettingButton feedback label={t("关闭应用设置", "Close settings")} text="×" closesPanel onPress={() => p.press("settings", s.close)} />
       </View></If>
-      <View style={{ flex: 1, gap: 10, paddingHorizontal: compact() ? 10 : 32, paddingVertical: 16 }}>
+      <View style={{ opacity: contentOpacity, flex: 1, gap: 10, paddingHorizontal: compact() ? 10 : 32, paddingVertical: 16 }}>
         <If when={s.section() === "engines"}><LocalEngines close={() => p.press("settings", s.close)} client={p.client} /></If>
         <If when={s.section() === "general"}><Scroll style={{ flex: 1 }} contentStyle={{ gap: 10 }}>
           <Text style={heading()}>{t("界面", "Interface")}</Text>
@@ -219,7 +243,7 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
                 <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>{t("请示频道", "Requests")}</Text>
                 <Note text={t("在侧栏集中查看和回复多个 Agent 的请示。关闭后保留频道记录。", "Review and reply to agent requests in the sidebar. Turning this off keeps the history.")} />
               </View>
-              <SettingSwitch id="channel-switch" label={p.channelEnabled ? t("关闭请示频道", "Disable requests") : t("开启请示频道", "Enable requests")}
+              <SettingSwitch feedback id="channel-switch" label={p.channelEnabled ? t("关闭请示频道", "Disable requests") : t("开启请示频道", "Enable requests")}
                 checked={p.channelEnabled} disabled={savingChannel()} change={enabled => p.press("channel", () => { void toggleChannel(enabled); })} />
             </View>
             <DeveloperSettings tools={p.developer} close={s.close} />
@@ -228,15 +252,7 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
         <If when={s.section() === "about"}><About width={width() - (compact() ? 20 : 272)} height={height()} /></If>
         <If when={s.section() === "shortcuts"}><ShortcutList /></If>
       </View>
-    <If when={s.error()}><View testID="settings-error-toast" style={{ position: "absolute", top: s.section() === "engines" ? 12 : 54, width: Math.min(320, width() - (compact() ? 40 : 248)),
-      left: (width() - (compact() ? 0 : 208) - Math.min(320, width() - (compact() ? 40 : 248))) / 2,
-      ...row, gap: 12, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12,
-      backgroundColor: dark() ? "#373437" : "#ffffff", borderWidth: 1, borderColor: c.line,
-      boxShadow: "0 4px 18px rgba(0,0,0,0.16)" }}>
-      <Text style={{ flexShrink: 1, fontSize: 13, color: c.text }}>{localizeError(s.error())}</Text>
-      <If when={s.canRetry()}><SettingButton id="settings-error-retry" label={t("重试", "Retry")} onPress={s.retry} /></If>
-      <SettingButton id="settings-error-dismiss" label={t("关闭提示", "Dismiss")} text="×" onPress={s.clearError} />
-    </View></If>
+      <If when={s.error()}><ErrorToast /></If>
     </View>
   </Dialog>;
 }
