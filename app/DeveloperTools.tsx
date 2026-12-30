@@ -89,19 +89,19 @@ export function DeveloperSettings(p: { tools: ReturnType<typeof createDeveloperT
         <Note text={t("开启后，后台在内存中记录最近 500 条事件，不采集消息正文和工具参数。", "Keep the latest 500 events in memory without message text or tool arguments.")} />
         <Note text={t("关闭窗口仍会记录，关闭开发者模式会清空运行监视。", "Recording continues after you close the window. Turning off developer mode clears the monitor.")} />
       </View>
-      <SettingSwitch id="debug-switch" label={d.enabled() ? t("关闭开发者模式", "Disable developer mode") : t("开启开发者模式", "Enable developer mode")}
+      <SettingSwitch feedback id="debug-switch" label={d.enabled() ? t("关闭开发者模式", "Disable developer mode") : t("开启开发者模式", "Enable developer mode")}
         checked={d.enabled()} disabled={d.busy()} change={d.toggle} />
     </View>
     <If when={!!d.openLog}>
       <View style={{ ...row, gap: 12 }}>
         <View style={{ flex: 1 }}><Note text={t("本机响应记录默认开启，重启后仍保留。可在响应诊断中关闭并清空。", "Local response logging is on by default and survives restarts. Disable and erase it in Responsiveness.")} /></View>
-        <SettingButton label={t("响应诊断", "Responsiveness")} onPress={() => { p.close(); d.openLog?.(); }} />
+        <SettingButton feedback label={t("响应诊断", "Responsiveness")} onPress={() => { p.close(); d.openLog?.(); }} />
       </View>
     </If>
     <If when={d.error()}><Note text={d.error()} error /></If>
     <If when={d.enabled()}>
       <View style={row}>
-        <SettingButton label={t("打开开发者工具", "Open developer tools")} onPress={() => { p.close(); d.open(); }} />
+        <SettingButton feedback label={t("打开开发者工具", "Open developer tools")} onPress={() => { p.close(); d.open(); }} />
       </View>
     </If>
   </View>;
