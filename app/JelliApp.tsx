@@ -22,7 +22,7 @@ import { Exchange, ExchangeLink, type ExchangeTarget } from "./Exchange";
 import { writerWait } from "./writer-wait";
 import { sessionProblem } from "./session-problem";
 import { reconnectId, sameNotice, sessionRecoveryKey } from "./notice-identity";
-import { createMessageArrivals } from "./message-arrivals";
+import { appendedTail, createMessageArrivals } from "./message-arrivals";
 import { createMessageMotion } from "./MessageMotion";
 import { AgentMarkdown, BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
@@ -44,7 +44,7 @@ import { GlobalSettings, createGlobalSettings } from "./GlobalSettings";
 import { AgentSetup } from "./AgentSetup";
 import { c, dark, profile, row } from "./palette";
 import { WaitingAvatar } from "./WaitingAvatar";
-import { firstReply, waitingInput, type PendingSend } from "./reply-wait";
+import { firstReply, sharesWaitRow, waitingInput, type PendingSend } from "./reply-wait";
 import { Avatar } from "./Avatar";
 import { AgentEngineEditor, engineSummary } from "./AgentEngineEditor";
 import { taskCards, taskDeliveryIds, taskExcerpt, taskRecordSummary } from "./task-cards";
@@ -301,6 +301,8 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   }, value => persist("roster.read.v1.", value));
   // Only reuse snapshots at the current workspace revision (including permissions).
   const recent = new Map<string, State>();
+  const appending = signal(false);
+  let draggingMessages = false;
   const positions = new Map<string, { id: string; offset: number }>();
   function updateRoster(next: State) {
     const key = next.rosterId || next.mainAgentId;
@@ -411,7 +413,16 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
           if (answer) {
             diving.set({ id: answer.id, replyTo: answer.replyTo });
           }
+          const before = messages();
           state.set(next);
+          if (!older && previous?.selectedAgentId === next.selectedAgentId && !reply() && !reduceMotion()
+              && list && !draggingMessages && !positions.has(agentId()) && appendedTail(before, messages())) {
+            // NSH's automatic anchor snaps small appends before scrollToEnd runs.
+            // Give the native, retargetable scroll sole ownership of this layout.
+            appending.set(true);
+            list.scrollToEnd({ animated: true });
+            requestAnimationFrame(() => appending.set(false));
+          }
         });
         ui.applied("snapshot");
       }
@@ -1146,8 +1157,10 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     return (
       <List testID="messages" ref={ref => {
         list = ref;
+        draggingMessages = false;
         if (anchor && index >= 0) ref.scrollToIndex({ index, viewOffset: -anchor.offset, animated: false });
       }} onLoadMoreAtStart={() => { void loadOlder(); }} each={messages()} keyExtractor={m => m.id} estimatedItemSize={replyHeight()} initialScrollAtEnd={index < 0}
+      onScrollDragStart={() => { draggingMessages = true; }} onScrollDragEnd={() => { draggingMessages = false; }}
       onScroll={e => {
         if (owner !== agentId() || !list) return;
         const token = ++measurement;
@@ -1160,7 +1173,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
           if (at && token === measurement && list === ref && rows[at.index])
             positions.set(owner, { id: rows[at.index].id, offset: at.offset });
         });
-      }} maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 60 }} style={{ flex: 1, opacity: conversationOpacity, marginTop: -underlap() }} contentStyle={{ paddingTop: underlap() + 10, paddingBottom: 12 + waitInset(false) }}>{item =>
+      }} maintainVisibleContentPosition={appending() ? undefined : { autoscrollToBottomThreshold: 60, animated: !reduceMotion() }} style={{ flex: 1, opacity: conversationOpacity, marginTop: -underlap() }} contentStyle={{ paddingTop: underlap() + 10, paddingBottom: 12 + waitInset(false) }}>{item =>
         <If when={peerOf(item(), agentId())} else={<MessageRow message={item} />}>
           <ExchangeLink message={item} me={agentId()} count={grouped().counts.get(item().id) ?? 1} identity={identity} open={target => exchange.set(target)} />
         </If>
@@ -1541,7 +1554,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     const kind = user()
       ? (welcome.departure()?.id === p.message().id ? "first" : "send")
       : (diving()?.id === p.message().id ? "dive" : "reply");
-    const motion = createMessageMotion(kind, arriving);
+    const motion = createMessageMotion(kind, arriving, !!p.thread);
     const retryPending = () => retrying()?.agent === agentId() && retrying()?.id === p.message().id;
     const replyCount = () => t(`${count()} 条回复`, count() === 1 ? "1 reply" : `${count()} replies`);
     const retryOriginal = () => p.message().status === "not_sent" || (retryPending() && ["queued", "sending"].includes(p.message().status));
@@ -1650,11 +1663,16 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     const input = waiting();
     if (!input || (!reply() && (welcome.centered() || welcome.departure()))) return;
     if (reply() && reply()?.id !== input.replyTo) return;
+    // A pending RPC has no row yet. Reserve space only with its committed row.
+    if (!reply() && input === pendingSend()) return;
     return input;
   });
   // Keep the viewport fixed. Only the scrollable tail clears the swimmer at rest.
   function waitInset(inReply: boolean) {
-    return visibleWait() && !diving() && Boolean(reply()) === inReply ? Math.max(54, replyHeight()) : 0;
+    const input = visibleWait();
+    if (!input || diving() || Boolean(reply()) !== inReply) return 0;
+    if (!inReply && sharesWaitRow(input, messages().at(-1), Math.min(width(), chatColumn().width))) return 0;
+    return Math.max(54, replyHeight());
   }
   function ReplyIndicator(p: { inReply?: boolean }) {
     const visible = () => p.inReply ? reply()?.id === (visibleWait() ?? diving())?.replyTo : !reply();
@@ -1665,14 +1683,14 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       const waiting = showing();
       if (reduceMotion() || (!waiting && !diving())) progress.set(waiting ? 0 : 1);
       else progress.timing(waiting ? 0 : 1, {
-        duration: waiting ? 140 : diveDuration, easing: Easing.out(Easing.cubic),
+        delay: waiting && !p.inReply ? 120 : 0, duration: waiting ? 140 : diveDuration, easing: Easing.out(Easing.cubic),
       });
     });
     return <If when={visible() && (visibleWait() || (diving() && !reduceMotion()))}>
       <View testID={diving() ? "waiting-dive" : "waiting-input"} style={{ height: 0, width: "100%", maxWidth: width(), alignSelf: "center", pointerEvents: "none" }}>
         <View style={{ position: "absolute", bottom: p.inReply ? threadDismissHeight : 0, left: 0, right: 0, height: waitInset(!!p.inReply),
           backgroundColor: c.paper, maskImage: "linear-gradient(transparent, #ffffff88 60%, white)" }} />
-        <View style={{ position: "absolute", bottom: -8, left: 16,
+        <View style={{ position: "absolute", bottom: p.inReply ? -8 : 8, left: 16,
           opacity: progress.interpolate({ inputRange: [0, .25, .75, 1], outputRange: [1, .84, .16, 0] }),
           transform: [{ translateY: progress.interpolate({ inputRange: [0, .5, 1], outputRange: [0, 3, 8] }) },
             { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [1, .92] }) }] }}>

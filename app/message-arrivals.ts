@@ -32,3 +32,11 @@ export function createMessageArrivals(now = () => Date.now()) {
     },
   };
 }
+
+// Only an append at the visible tail should take over the list's bottom anchor.
+// Removing a row, prepending history or updating streaming text isn't an arrival.
+export function appendedTail(before: readonly Row[], after: readonly Row[]) {
+  const tail = after.at(-1);
+  return !!tail && !!before.length && hasBody(tail) && tail.id !== before.at(-1)?.id
+    && !before.some(row => row.id === tail.id);
+}
