@@ -1,0 +1,58 @@
+{
+  "scene": "请示频道",
+  "ready": [
+    "id:channel-entry",
+    "id:agent-阿青 >> text:/需要汇总/"
+  ],
+  "selectors": {
+    "sidebar": "id:agent-roster",
+    "channel": "id:channel-entry",
+    "symbol": "id:channel-entry >> text:#",
+    "label": "id:channel-entry >> text:请示频道",
+    "agent": "id:agent-阿青",
+    "name": "id:agent-阿青 >> text:阿青",
+    "preview": "id:agent-阿青 >> text:/需要汇总/",
+    "search": "搜索工作区",
+    "create": "新建 Agent",
+    "collapse": "收起侧栏",
+    "settings": "设置",
+    "github": "打开 GitHub 仓库",
+    "composer": "id:composer",
+    "pending": "id:channel-entry >> text:1"
+  },
+  "rules": [
+    {
+      "id": "channel-center",
+      "a": "symbol",
+      "b": "label",
+      "axis": "y",
+      "from": "center",
+      "to": "center",
+      "expected": 0,
+      "tolerance": 0.5,
+      "status": "candidate"
+    },
+    {
+      "id": "preview-left",
+      "a": "name",
+      "b": "preview",
+      "axis": "x",
+      "from": "start",
+      "to": "start",
+      "expected": 0,
+      "tolerance": 0.5,
+      "status": "candidate"
+    },
+    {
+      "id": "toolbar",
+      "a": "search",
+      "b": "create",
+      "axis": "y",
+      "from": "center",
+      "to": "center",
+      "expected": 0,
+      "tolerance": 0.5,
+      "status": "candidate"
+    }
+  ]
+}

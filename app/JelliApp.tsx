@@ -1681,40 +1681,65 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       </View>
     </If>;
   }
-  function RunningTasks() {
+  function RunningTasks(p: { animateResize: () => void }) {
     const count = computed(() => runningTasks().length);
     const position = signal(0);
     effect(() => {
       // Give the first task a full interval after changing assistants or task counts.
       agentId();
       const total = count();
-      position.set(0);
+      if (total) position.set(0);
       if (total < 2 || hidden()) return;
       const timer = setInterval(() => position.set((position() + 1) % total), 4000);
       cleanup(() => clearInterval(timer));
     });
-    return <View testID="running-tasks" style={{ ...row, paddingHorizontal: 12, paddingBottom: 4 }}>
-      <Each of={runningTasks().slice(position(), position() + 1)} key={task => task.id}>{task =>
-        <View testID={`task-row-${task().id}`} style={{ ...row, flex: 1, minWidth: 0, minHeight: 28, gap: 6 }}>
+    // Keep the last row only through its exit, never across assistants.
+    const active = computed(() => count() ? runningTasks() : null);
+    const shown = signal<State["tasks"]>([]);
+    const opacity = createAnimatedValue(1);
+    let owner = "";
+    effect(() => {
+      const id = agentId(), tasks = active();
+      if (tasks || owner !== id || reduceMotion() || hidden() || connectionError()) {
+        owner = id;
+        opacity.set(1);
+        shown.set(tasks ?? []);
+        return;
+      }
+      if (!shown().length) return;
+      opacity.timing(0, { duration: 100, easing: Easing.out(Easing.cubic) }).then(({ finished }) => {
+        if (finished && !runningTasks().length) shown.set([]);
+      });
+    });
+    const visible = computed(() => shown().length > 0);
+    effect(() => { visible(); p.animateResize(); });
+    return <If when={visible()}><View testID="running-tasks" style={{ ...row, opacity, paddingHorizontal: 12, paddingBottom: 4 }}>
+      <Each of={shown().slice(position(), position() + 1)} key={task => task.id}>{task => {
+        const fade = createAnimatedValue(reduceMotion() ? 1 : 0);
+        if (!reduceMotion()) fade.timing(1, { duration: 160, easing: Easing.out(Easing.cubic) });
+        return <View testID={`task-row-${task().id}`} style={{ ...row, opacity: fade, flex: 1, minWidth: 0, minHeight: 28, gap: 6 }}>
           <View style={{ width: 6, height: 6, borderRadius: 3,
             backgroundColor: task().status === "running" ? dark() ? "#62c8ae" : "#22866e" : c.muted }} />
           <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 13, color: c.muted, numberOfLines: 1 }}>{task().title}</Text>
           <Text style={{ fontSize: 12, color: c.muted, flexShrink: 0 }}>{task().status === "running" ? "…" : taskStatus(task().status)}</Text>
-        </View>
-      }</Each>
-      <If when={count() > 1}>
-        <Text style={{ fontSize: 12, color: c.muted, flexShrink: 0, paddingHorizontal: 8 }}>{`${position() + 1} / ${count()}`}</Text>
+        </View>;
+      }}</Each>
+      <If when={shown().length > 1}>
+        <Text style={{ fontSize: 12, color: c.muted, flexShrink: 0, paddingHorizontal: 8 }}>{`${position() + 1} / ${shown().length}`}</Text>
       </If>
-    </View>;
+    </View></If>;
   }
 
   function Composer(p: { inReply?: boolean }) {
     let composer: ViewRef | undefined;
+    function animateResize() {
+      if (!reduceMotion()) composer?.animateLayout({ type: "bezier", bezier: [0.2, 0, 0, 1], duration: 180 });
+    }
     const height = signal(22);
     function resize(contentHeight: number) {
       const next = Math.max(22, Math.min(132, contentHeight));
-      if (next < height() && !current().text && !reduceMotion())
-        composer?.animateLayout({ type: "bezier", bezier: [0.2, 0, 0, 1], duration: 180 });
+      if (next === height()) return;
+      animateResize();
       height.set(next);
     }
     const menuFor = signal("");
@@ -1797,8 +1822,8 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       onLayout={e => { if (!p.inReply) welcome.footer.set(e.bounds.size.height); }}
       style={{ marginBottom: p.inReply ? 0 : welcome.gap(), transform: p.inReply ? undefined : [{ translateY: welcome.descent }],
         width: "100%", maxWidth: width(), alignSelf: "center", paddingHorizontal: 20, paddingBottom: 18, paddingTop: 8 }}>
-      <If when={state()?.setup === "ready" && panel() !== "profile" && Boolean(p.inReply) === Boolean(reply()) && runningTasks().length > 0}>
-        <RunningTasks />
+      <If when={state()?.setup === "ready" && panel() !== "profile" && Boolean(p.inReply) === Boolean(reply())}>
+        <RunningTasks animateResize={animateResize} />
       </If>
       <If when={options().length > 0}><View testID="slash-menu" style={{ marginTop: overWelcome() ? -menuHeight() - 16 : 0, padding: 5, marginBottom: 4, borderWidth: 1, borderColor: c.line, borderRadius: 14, backgroundColor: c.card }}>
         <Scroll ref={ref => { skillScroll = ref; }} style={{ height: menuHeight() }}>

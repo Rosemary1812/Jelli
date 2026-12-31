@@ -327,8 +327,8 @@ export function AttachmentPreview(p: { client: typeof Jelli; text: string; befor
   effect(() => {
     const height = stripHeight(), count = files().length;
     if (height === previousHeight && count === previous) return;
-    if (height !== previousHeight && !reduceMotion())
-      container?.animateLayout({ type: "bezier", bezier: [0.2, 0, 0, 1], duration: 170 });
+    if (!reduceMotion())
+      container?.animateLayout({ type: "bezier", bezier: [0.2, 0, 0, 1], duration: 180 });
     if (height > previousHeight) afterExpand = p.beforeExpand();
     else if (height < previousHeight) afterExpand = undefined;
     previousHeight = height;

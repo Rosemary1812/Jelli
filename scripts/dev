@@ -4,6 +4,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 source scripts/toolchain.sh
 case "${1:-}" in
+  measure) shift; exec python3 scripts/layout_probe.py "$cli" "$@" ;;
   harness|shots) exec python3 scripts/harness.py "$cli" "$@" ;;
 esac
 export JELLI_HOME="${JELLI_HOME:-${PERSONAL_HOME:-$root/.local/workspace-data}}"
@@ -29,5 +30,5 @@ case "$action" in
       exec "$root/scripts/nsh-isolated" "$cli" run app/App.tsx --target macos "$@"
     fi
     exec "$cli" run app/App.tsx --target macos "$@" ;;
-  *) echo 'Usage: scripts/dev {harness|shots|run|backend|use-codex-login|rpc|check|test|ui-test|avatar-test|document-test|acp-test|recovery-test|recovery-ui-test}' >&2; exit 2 ;;
+  *) echo 'Usage: scripts/dev {harness|shots|measure|run|backend|use-codex-login|rpc|check|test|ui-test|avatar-test|document-test|acp-test|recovery-test|recovery-ui-test}' >&2; exit 2 ;;
 esac
