@@ -33,7 +33,7 @@ import { Application, currentWindow, Tray } from "nsh/desktop";
 import type { JelliModule } from "jelli/native";
 import { parseFiles } from "./media-data";
 import { ResendButton } from "./MessageRetry";
-import { AttachmentPreview, Media } from "./Media";
+import { AttachmentPreview, Files, Media } from "./Media";
 import { gear16, markGithub16 } from "./vendor/octicons/paths";
 import avatar from "./assets/avatar.svg";
 import { IdentityEditor } from "./IdentityEditor";
@@ -1530,13 +1530,6 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     const stackedCreation = () => chatColumn().width < 250;
     const createdAgent = () => creationLink(p.message(), state()?.agents ?? []);
     const cardStatus = () => taskStatus(card()?.approvals.length ? "approval" : card()?.task.status ?? "");
-    const previewingFile = signal(false), previewError = signal("");
-    async function previewFile(path: string) {
-      if (previewingFile()) return;
-      previewError.set(""); previewingFile.set(true);
-      try { await Jelli.previewMedia(path); } catch (e) { previewError.set(String(e)); }
-      finally { previewingFile.set(false); }
-    }
     const arriving = (Boolean(p.thread) || !p.message().replyTo) && arrivals.take(p.message().id);
     const kind = user()
       ? (welcome.departure()?.id === p.message().id ? "first" : "send")
@@ -1604,7 +1597,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
         </View>
         <If when={!stackedCreation()}><Text style={{ color: c.text, fontSize: 19 }}>↗</Text></If>
       </Button>}</If>}>{current =>
-        <View style={{ alignSelf: "flex-start", alignItems: "flex-start", maxWidth: "100%", marginTop: p.message().text ? 12 : 0, gap: 6 }}>
+        <View style={{ alignSelf: "flex-start", alignItems: "flex-start", width: "100%", marginTop: p.message().text ? 12 : 0, gap: 6 }}>
           <Button testID={`task-card-${current().task.id}`} accessibilityLabel={t(`查看事项 · ${current().task.title}`, `View task · ${current().task.title}`)}
             onPress={() => { void openTaskDetail(current().task.id, p.message().id); }}
             hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderColor: c.accent }}
@@ -1618,8 +1611,9 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
             </View>
             <Text style={{ fontSize: 13, color: c.muted, numberOfLines: 1 }}>{cardStatus()}</Text>
           </Button>
-          <Each of={current().files} key={f => f.path}>{f => <Action label={t(`预览 ${f().name}`, `Preview ${f().name}`)} disabled={previewingFile()} onPress={() => { void previewFile(f().path); }} />}</Each>
-          <If when={previewError()}><Text style={{ color: c.muted, fontSize: 12 }}>{localizeError(previewError())}</Text></If>
+          <If when={current().files.length > 0}>
+            <Files taskAttachment client={Jelli} files={current().files} />
+          </If>
         </View>
       }</If>
       <If when={!p.thread && count() > 0}><View style={{ ...row, gap: 6, marginTop: 5, paddingHorizontal: 4 }}>
