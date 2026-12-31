@@ -567,7 +567,8 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   const taskDetail = signal<Awaited<ReturnType<typeof Jelli.taskDetail>> | null>(null);
   const taskDetailError = signal(""), taskDetailDraft = signal("");
   const taskDetailBusy = signal(false);
-  const requestOpen = signal(false), resultOpen = signal(false), linkError = signal("");
+  const requestOpen = signal(false), historyOpen = signal(false);
+  const resultOpen = signal(false), linkError = signal("");
   const taskDrafts = new Map<string, string>();
   type TaskOrigin = { owner: string; profile: boolean; anchor?: { id: string; offset: number } };
   let taskOrigin: TaskOrigin | undefined;
@@ -603,7 +604,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       if (taskDetailDraft()) taskDrafts.set(record.id, taskDetailDraft());
       else taskDrafts.delete(record.id);
     }
-    requestOpen.set(false); resultOpen.set(false); linkError.set("");
+    requestOpen.set(false); historyOpen.set(false); resultOpen.set(false); linkError.set("");
     taskRecord.set(null); taskDetail.set(null); taskDetailError.set("");
     taskDetailDraft.set(""); taskDetailBusy.set(false);
     taskOrigin = undefined;
@@ -1931,6 +1932,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       <Scroll testID="task-detail-record" style={{ flex: 1 }} contentStyle={{ paddingHorizontal: 16, paddingTop: 18, paddingBottom: 28, gap: 28 }}>
         <If when={taskDetail()} else={<Text style={body()}>{taskDetailError() || t("正在读取事项记录…", "Loading task record…")}</Text>}>{detail => {
           const task = () => detail().task;
+          const history = () => detail().messages.filter(m => m.text.trim());
           const files = () => detail().messages.filter(m => m.content.some(content => content.kind === "files"));
           return <>
             <View style={{ gap: 7 }}>
@@ -1965,6 +1967,34 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
               </Button>
               <If when={requestOpen()}><Text style={body()}>{task().goal}</Text></If>
             </View>
+            <If when={task().trace || history().length}>
+              <View style={section()}>
+                <Button testID="task-history" onPress={() => historyOpen.set(!historyOpen())}
+                  accessibilityLabel={historyOpen() ? t("收起历史记录", "Hide history") : t("展开历史记录", "Show history")}
+                  hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
+                  style={{ ...row, minHeight: 28, borderRadius: 6 }}>
+                  <Text style={{ ...heading(), flex: 1 }}>{t("历史记录", "History")}</Text>
+                  <Text style={{ color: c.muted, fontSize: 17 }}>{historyOpen() ? "⌄" : "›"}</Text>
+                </Button>
+                <If when={historyOpen()}>
+                  <View testID="task-history-content" style={{ gap: 16 }}>
+                    <If when={task().trace}>
+                      <Text style={body()}>{task().trace.trim().replace(/^第 (\d+) 版要求（(\w+)）：/gm,
+                        (_, version, state) => t(`第 ${version} 版（${taskStatus(state)}）`, `Revision ${version} (${taskStatus(state)}) · `))}</Text>
+                    </If>
+                    <Each of={history()} key={m => m.id}>{record =>
+                      <View style={{ gap: 4 }}>
+                        <Text style={{ fontSize: 12, color: c.muted }}>{record().role === "user" ? t("你", "You")
+                          : identity(record().role === "agent" ? task().requesterId : task().assigneeId).name}</Text>
+                        <If when={record().role === "user"} else={<AgentMarkdown text={record().text} streaming={record().status === "streaming"} size={14} lineHeight={20} />}>
+                          <View selectable><Text style={{ ...body(), color: c.text }}>{record().text}</Text></View>
+                        </If>
+                      </View>
+                    }</Each>
+                  </View>
+                </If>
+              </View>
+            </If>
             <If when={task().assigneeId === from && canStopTask(task().status)}>
               <Action label={t("停止事项", "Stop task")} onPress={() => { void act(() => Jelli.stopTask(from, task().id)); }} />
             </If>

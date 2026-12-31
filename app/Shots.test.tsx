@@ -44,7 +44,7 @@ for (const scene of scenes) {
         await app.waitFor("id:messages >> id:task-card-demo-task");
         expect(app.shows("id:task-detail >> text:/我先检查/")).toBe(false);
         expect(app.shows("id:task-detail >> 附件")).toBe(false);
-        expect(app.shows("id:task-history")).toBe(false);
+        expect(app.shows("id:task-history-content")).toBe(false);
       }
       if (options.output) await app.window("main").screenshot(`${options.output}/${scene}-${colorScheme}.png`);
       if (scene === "事项进度") {
@@ -85,6 +85,12 @@ for (const scene of scenes) {
         await app.waitFor(goal);
         await app.press("id:task-request");
         await app.waitFor(goal, { state: "gone" });
+        await app.press("id:task-history");
+        await app.waitFor("id:task-history-content >> text:/18.6/");
+        await app.press("id:task-detail-close");
+        await app.press("id:task-card-demo-task");
+        await app.waitFor("id:task-history");
+        expect(app.shows("id:task-history-content")).toBe(false);
         await app.press("id:task-detail-close");
         await app.waitFor("id:task-detail", { state: "gone" });
         expect(app.shows("id:task-card-demo-task")).toBe(true);

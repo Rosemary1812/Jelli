@@ -84,6 +84,12 @@ for (const colorScheme of ["light", "dark"] as const) {
         await app.waitFor("id:task-detail >> text:/收到，已记录你的要求/", { timeout: 8000 });
         await app.waitFor("id:task-detail >> 全部版本的附件");
         await app.waitFor("id:task-detail >> 水温汇总.pdf");
+        expect(app.shows("id:task-history-content")).toBe(false);
+        await app.press("id:task-history");
+        await app.waitFor("id:task-history-content >> text:/按站点计算平均水温/");
+        await app.waitFor("id:task-history-content >> text:/18.6/");
+        await app.press("id:task-history");
+        await app.waitFor("id:task-history-content", { state: "gone" });
       }
       await app.press("id:task-detail-close");
       await app.waitFor("id:task-detail", { state: "gone" });
