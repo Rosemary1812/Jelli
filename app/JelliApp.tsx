@@ -566,7 +566,9 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   const cards = computed(() => taskCards(indexed()));
   const taskDetail = signal<Awaited<ReturnType<typeof Jelli.taskDetail>> | null>(null);
   const taskDetailError = signal(""), taskDetailDraft = signal("");
-  const taskDetailBusy = signal(false);
+  // A send can outlive the sidebar that started it.
+  const pendingFollowUps = signal<string[]>([]);
+  const taskDetailBusy = computed(() => pendingFollowUps().includes(taskRecord()?.id ?? ""));
   const requestOpen = signal(false), historyOpen = signal(false);
   const resultOpen = signal(false), linkError = signal("");
   const taskDrafts = new Map<string, string>();
@@ -606,7 +608,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     }
     requestOpen.set(false); historyOpen.set(false); resultOpen.set(false); linkError.set("");
     taskRecord.set(null); taskDetail.set(null); taskDetailError.set("");
-    taskDetailDraft.set(""); taskDetailBusy.set(false);
+    taskDetailDraft.set("");
     taskOrigin = undefined;
   }
   function closeTaskDetail() {
@@ -673,16 +675,16 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   async function followUpTask() {
     const record = taskRecord(), draft = taskDetailDraft();
     if (!record || record.owner !== agentId() || taskDetail()?.task.id !== record.id || !draft.trim() || taskDetailBusy()) return;
-    taskDetailBusy.set(true); taskDetailError.set("");
+    pendingFollowUps.set([...pendingFollowUps(), record.id]); taskDetailError.set("");
     try {
       await Jelli.continueTask(record.owner, record.id, draft.trim());
-      if (record === taskRecord() && draft === taskDetailDraft()) taskDetailDraft.set("");
+      if (record.id === taskRecord()?.id && draft === taskDetailDraft()) taskDetailDraft.set("");
       if (taskDrafts.get(record.id) === draft) taskDrafts.delete(record.id);
       await refresh();
     } catch (error) {
-      if (record === taskRecord()) taskDetailError.set(localizeError(String(error)));
+      if (record.id === taskRecord()?.id) taskDetailError.set(localizeError(String(error)));
     } finally {
-      if (record === taskRecord()) taskDetailBusy.set(false);
+      pendingFollowUps.set(pendingFollowUps().filter(id => id !== record.id));
     }
   }
   const localMessages = computed(() => state()?.messages ?? []);
