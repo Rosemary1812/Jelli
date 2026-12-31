@@ -12,7 +12,7 @@ import { c, row } from "./palette";
 import type { Mascot } from "./sea-mascots";
 
 type Props = {
-  press: TracePress;
+  press: TracePress; openLocalLink?: (target: string) => Promise<void>;
   channel: ReturnType<typeof createChannel>; width: number; fontSize: number; narrow: boolean;
   toggleRoster: () => void; name: (id: string) => string | undefined; mascot: (id: string) => Mascot; photo?: (id: string) => string | undefined;
   tint: (id: string) => string; participants: string[]; composition: (active: boolean) => void;
@@ -46,7 +46,7 @@ export function Channel(p: Props) {
         <If when={!mine()}><Text style={{ fontSize: 12, color: c.muted, paddingLeft: 8 }}>{name(m().agent_id)}</Text></If>
         <If when={source()}>{original => <Text style={{ color: c.muted, fontSize: 13, numberOfLines: 2, paddingHorizontal: 10 }}>↳ {original().text}</Text>}</If>
         <View style={{ ...row, justifyContent: mine() ? "flex-end" : "flex-start", width: "100%", gap: 4 }}>
-          <View style={bubbleStyle(mine())}><BubbleBody user={mine()} text={m().text} streaming={false} size={p.fontSize} /></View>
+          <View style={bubbleStyle(mine())}><BubbleBody openLocalLink={p.openLocalLink} user={mine()} text={m().text} streaming={false} size={p.fontSize} /></View>
           <If when={!mine()}><Button testID={`channel-reply-${m().id}`} accessibilityLabel={t("引用频道消息", "Quote channel message")} onPress={() => p.press("channel", () => quote(m()))}
             style={{ opacity: hover() ? 1 : 0, padding: 6, borderRadius: 14 }} hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ opacity: 1, backgroundColor: c.bubble }}>
             <Text style={{ fontSize: 16, color: c.muted }}>↩</Text>

@@ -1570,7 +1570,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       <If when={user() && p.message().status === "paused"}><PausedResend message={p.message} /></If>
       <If when={user() && showStatus()}><FailureControls /></If>
       <View ref={ref => { if (!source()) anchor = ref; }} style={{ ...bubbleStyle(user()), ...(narrowTable() ? { maxWidth: "100%", paddingHorizontal: 10 } : {}) }}>
-        <BubbleBody user={user()} text={p.message().text} streaming={p.message().status === "streaming"} size={appSettings.fontSize()} />
+        <BubbleBody openLocalLink={Jelli.openLocalLink} user={user()} text={p.message().text} streaming={p.message().status === "streaming"} size={appSettings.fontSize()} />
       </View>
       <If when={!user() && showStatus()}><MessageStatus message={p.message} /></If>
       <If when={!p.thread && !user()}><Button testID={`reply-${p.message().id}`} accessibilityLabel={t("引用回复", "Reply in thread")} onPress={() => ui.press("reply", () => { void quote(p.message(), anchor); })}
@@ -1965,14 +1965,14 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
             <View style={{ gap: 7 }}>
               <Text style={heading()}>{task().title}</Text>
               <View testID="task-outcome">
-                <AgentMarkdown text={[taskStatus(task().status), taskSummary()?.outcome].filter(Boolean).join(" · ")} size={14} lineHeight={20} color={body().color} />
+                <AgentMarkdown openLocalLink={Jelli.openLocalLink} text={[taskStatus(task().status), taskSummary()?.outcome].filter(Boolean).join(" · ")} size={14} lineHeight={20} color={body().color} />
               </View>
-              <If when={taskSummary()?.review}><AgentMarkdown text={taskSummary()?.review ?? ""} size={14} lineHeight={20} color={body().color} /></If>
+              <If when={taskSummary()?.review}><AgentMarkdown openLocalLink={Jelli.openLocalLink} text={taskSummary()?.review ?? ""} size={14} lineHeight={20} color={body().color} /></If>
               <If when={taskSummary()?.fullText}>
                 <Button testID="task-full-result" onPress={() => resultOpen.set(!resultOpen())} style={{ alignSelf: "flex-start", paddingVertical: 4 }}>
                   <Text style={{ fontSize: 13, color: c.muted }}>{resultOpen() ? t("收起全文", "Show less") : t("查看全文", "Show full result")}</Text>
                 </Button>
-                <If when={resultOpen()}><AgentMarkdown text={taskSummary()?.fullText ?? ""} size={14} lineHeight={20} /></If>
+                <If when={resultOpen()}><AgentMarkdown openLocalLink={Jelli.openLocalLink} text={taskSummary()?.fullText ?? ""} size={14} lineHeight={20} /></If>
               </If>
               <If when={linkError()}><Text style={body()}>{linkError()}</Text></If>
             </View>
@@ -2013,7 +2013,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
                       <View style={{ gap: 4 }}>
                         <Text style={{ fontSize: 12, color: c.muted }}>{record().role === "user" ? t("你", "You")
                           : identity(record().role === "agent" ? task().requesterId : task().assigneeId).name}</Text>
-                        <If when={record().role === "user"} else={<AgentMarkdown text={record().text} streaming={record().status === "streaming"} size={14} lineHeight={20} />}>
+                        <If when={record().role === "user"} else={<AgentMarkdown openLocalLink={Jelli.openLocalLink} text={record().text} streaming={record().status === "streaming"} size={14} lineHeight={20} />}>
                           <View selectable><Text style={{ ...body(), color: c.text }}>{record().text}</Text></View>
                         </If>
                       </View>
@@ -2158,7 +2158,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
         <SidebarIcon kind="github" label={t("打开 GitHub 仓库", "Open GitHub repository")} onPress={() => { void openUrl("https://github.com/Rosemary1812/Jelli").then(result => { if (!result.opened) { appSettings.fail(t("无法打开 GitHub，请检查默认浏览器", "Could not open GitHub. Check your default browser.")); appSettings.open(); } }).catch(() => { appSettings.fail(t("无法打开 GitHub，请检查默认浏览器", "Could not open GitHub. Check your default browser.")); appSettings.open(); }); }} />
       </View>
     </View></View></If>
-    <If when={!channel.active()} else={<Channel press={ui.press} channel={channel} width={width()} fontSize={appSettings.fontSize()} narrow={viewport().width < 640}
+    <If when={!channel.active()} else={<Channel openLocalLink={Jelli.openLocalLink} press={ui.press} channel={channel} width={width()} fontSize={appSettings.fontSize()} narrow={viewport().width < 640}
       name={agentName} photo={agentPhoto} mascot={agentMascot} tint={agentTint} participants={roster().map(a => a.id)}
       toggleRoster={() => rosterOpen.set(!rosterOpen())} composition={value => composing.set(value)} />}>
     <View onLayout={e => chatColumn.set({ x: e.bounds.origin.x, width: e.bounds.size.width })} style={{ flex: 1 }}>
