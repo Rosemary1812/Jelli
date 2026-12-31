@@ -124,7 +124,29 @@ impl App {
         self.changes.notify_all();
         Ok(result)
     }
+    // Adapter events and tool RPCs arrive on different threads. Wait on the
+    // request worker for this turn's permission_mode, never the configured mode.
+    fn workspace_permission(&self, aid: &str, token: &str, timeout: Duration) -> Result<model::Permission, String> {
+        let (db, _) = self.changes.wait_timeout_while(self.db.lock().unwrap(), timeout, |db| {
+            db.state.member(aid).is_ok_and(|a|
+                a.status == "running" && a.sending() && a.effective_permission.is_none())
+        }).unwrap();
+        let member = db.state.member(aid)?;
+        if member.status != "running" || !member.sending() {
+            return Err("回合已结束".into());
+        }
+        let mode = member.effective_permission.ok_or("内核尚未确认本回合权限，请稍后重试")?;
+        drop(db);
+        // The same member may have started a new turn while we were waiting.
+        if self.tokens.lock().unwrap().get(token).map(String::as_str) != Some(aid) {
+            return Err("回合已结束".into());
+        }
+        Ok(mode)
+    }
     fn approve_workspace(&self, aid: &str, token: &str, method: &str, args: &Value) -> Result<Option<model::Permission>, String> {
+        if self.workspace_permission(aid, token, Duration::from_secs(5))? == model::Permission::Full {
+            return Ok(None);
+        }
         let mut approved_creation_mode = None;
         let key = id();
         let waiter = approval::WorkspaceWaiter::new(token);
@@ -341,7 +363,14 @@ impl App {
                 }
                 Ok(json!(true))
             }),
+            // Counts alone do not distinguish the older scheduler with fixed caps.
+            "snapshot" if args["probe"] == true && args["desktop"] != true => {
+                let mut probe = self.read_snapshot(&aid, args)?;
+                probe["supports_dynamic_dispatch"] = json!(true);
+                Ok(probe)
+            }
             "snapshot" => self.read_snapshot(&aid, args),
+            "task_detail" => Ok(json!(self.db.lock().unwrap().state.task_detail(&aid, &required(args, "id")?)?)),
             "thread_page" => self.read_thread(&aid, args),
             "present_ui" => self.present_ui(&aid, args),
             "ui_submit" => self.ui_submit(&aid, args),
@@ -989,8 +1018,16 @@ impl App {
                     None => false,
                     Some(v) => v.as_bool().ok_or("无效的恢复方式")?,
                 };
+                // A delayed poll must never recover a different failure or start a new session.
+                let expected = args["expected_writer"].as_str().unwrap_or_default();
+                let automatic = !expected.is_empty();
                 if fork && fresh { return Err("不能同时创建分支和新会话".into()); }
                 let check = |a: &model::Member| {
+                    if automatic && (fresh || fork || a.settings.kernel != "codex"
+                        || a.error != expected || !expected.ends_with(" already has an active writer"))
+                    {
+                        return Err("会话占用状态已变化，请刷新后重试".into());
+                    }
                     if a.session != session || a.status != "error" || a.sending() || !a.owner_id.is_empty() {
                         return Err("会话状态已变化，请刷新后重试".to_string());
                     }
@@ -1003,7 +1040,7 @@ impl App {
                     check(a)?;
                     // A second click while the RPC is in flight must not mint
                     // another native fork before the first one is committed.
-                    let guard = if a.settings.kernel == "codex" && dir.is_dir() {
+                    let guard = if dir.is_dir() {
                         let file = OpenOptions::new().create(true).append(true)
                             .open(dir.join("recovery.lock")).map_err(|e| e.to_string())?;
                         file.try_lock_exclusive().map_err(|_| "会话正在恢复，请稍后重试")?;
@@ -1014,8 +1051,9 @@ impl App {
                 // Never hold the workspace lock during a provider handshake.
                 let forked = if fresh { None } else {
                     self.require_engine_enabled(&settings)?;
-                    connection::reconnect(&settings, &dir, &session, permission, &error, fork)
+                    connection::reconnect(&settings, &dir, &session, permission, &error, fork, automatic)
                         .inspect_err(|reason| {
+                            if automatic { return; }
                             let db = self.db.lock().unwrap();
                             if let Ok(a) = db.state.member(&aid) && a.session == session {
                                 let _ = lifecycle::failed_recovery(&db.conn, a, fork, reason);
@@ -1062,6 +1100,7 @@ impl App {
                         }
                     }
                     a.recovery = Some(crate::lifecycle::Recovery {
+                        automatic,
                         fork: forked.as_ref().map(|f| (f.source_thread.clone(), f.thread.clone())), fresh,
                     });
                     a.status = "idle".into();
@@ -1135,24 +1174,6 @@ impl App {
                 for id in ids {
                     self.api("main_stop", &json!({"agentId":id}), None, None)?;
                 }
-                Ok(json!(true))
-            }
-            "daemon_exit" => {
-                if self.installs.busy() {
-                    return Err("正在安装本机引擎".into());
-                }
-                if self.db.lock().unwrap().state.members.values().any(|a| {
-                    a.queue
-                        .iter()
-                        .any(|q| matches!(q.status.as_str(), "sending" | "queued"))
-                }) {
-                    return Err("还有待处理回合".into());
-                }
-                engine::shutdown_peers();
-                std::thread::spawn(|| {
-                    std::thread::sleep(Duration::from_millis(250));
-                    std::process::exit(0)
-                });
                 Ok(json!(true))
             }
             _ => Err("未知操作".into()),
@@ -1265,7 +1286,7 @@ fn ensure_daemon() -> Result<(), Box<dyn std::error::Error>> {
     use std::time::Instant;
 
     let root = data_dir();
-    platform::private_dir(&root)?;
+    platform::workspace_dir(&root)?;
     // Multiple windows can launch together. Only this check and replacement are serialized.
     let startup = OpenOptions::new()
         .create(true)
@@ -1367,7 +1388,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     match std::env::args().nth(1).as_deref() {
         Some("codex-access") => return login::access(),
-        Some("use-codex-login") => return login::configure(&data_dir(), true),
+        Some("use-codex-login") => {
+            #[cfg(windows)]
+            platform::workspace_dir(&data_dir())?;
+            return login::configure(&data_dir(), true);
+        }
         _ => {}
     }
     if std::env::args().nth(1).as_deref() == Some("ensure") {
@@ -1387,7 +1412,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let root = data_dir();
-    platform::private_dir(&root)?;
+    platform::workspace_dir(&root)?;
     fs::create_dir_all(root.join("workspace"))?;
     let lock = OpenOptions::new()
         .write(true)
@@ -1426,9 +1451,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ep.write_all(&serde_json::to_vec(&endpoint)?)?;
     ep.persist(root.join("endpoint.json"))?;
     let runner = app.clone();
-    std::thread::spawn(move || runtime::schedule(runner, jobs));
+    std::thread::Builder::new().spawn(move || runtime::schedule(runner, jobs))?;
+    routines::start(app.clone())?;
     app.wake_pending();
-    routines::start(app.clone());
 
     telegram::restore(&app);
     serve_rpc(server, app, endpoint);
@@ -1444,62 +1469,109 @@ fn needs_desktop_worker(method: &str) -> bool {
 }
 
 fn serve_rpc(server: Server, app: App, endpoint: Endpoint) {
-    for mut req in server.incoming_requests() {
-        let started = std::time::Instant::now();
-        let respond = move |req, result| respond_timed(req, result, started.elapsed());
-        let auth = req
-            .headers()
-            .iter()
-            .find(|h| h.field.equiv("Authorization"))
-            .and_then(|h| h.value.as_str().strip_prefix("Bearer "))
-            .unwrap_or("").to_owned();
-        let engine = app.tokens.lock().unwrap().get(&auth).cloned();
-        let body = if auth != endpoint.token && engine.is_none() {
-            Err("连接认证失败".into())
-        } else {
-            read_rpc(&mut req)
-        };
-        let request = match body {
-            Ok(v) => v,
-            Err(e) => {
-                respond(req, Err(e));
-                continue;
-            }
-        };
-        let method = text(&request, "method");
-        if let Some(aid) = &engine
-            && (if aid == channel::COORDINATOR {
-                method == "channel_commit" && request["args"]["actions"].as_array().is_some_and(|a|
-                    a.iter().any(|item| matches!(item["kind"].as_str(), Some("stop" | "start"))))
-            } else { matches!(method.as_str(), "agent_create" | "agent_delete" | "agent_update_profile" | "event_rule_create" | "event_rule_update" | "event_emit" | "task_start" | "task_continue" | "task_stop" | "task_review" | "memory_update" | "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel") })
-            && app.db.lock().unwrap().state.member(aid).ok().and_then(|a| a.effective_permission) != Some(model::Permission::Full)
-        {
-            let token = auth;
-            let aid = aid.clone();
-            let app = app.clone();
-            std::thread::spawn(move || {
-                let args = &request["args"];
-                let result = app.approve_workspace(&aid, &token, &method, args)
-                    .and_then(|approved_creation_mode| app.api(&method, args, Some(&aid), approved_creation_mode));
-                respond(req, result);
-            });
-        } else if method == "snapshot_wait" && engine.is_none() {
-            // Never block the incoming request loop while the desktop waits.
-            let app = app.clone();
-            std::thread::spawn(move || respond(req, app.wait_for_change(&request["args"])));
-        } else if matches!(method.as_str(),"routine_create"|"routine_set_enabled"|"routine_edit"|"routine_cancel"|"status") {
-            let app=app.clone();
-            std::thread::spawn(move || {
-                let result=app.api(&method,&request["args"],engine.as_deref(),None);
-                respond(req,result);
-            });
-        } else if engine.is_none() && needs_desktop_worker(&method) {
-            let app = app.clone();
-            std::thread::spawn(move || respond(req, app.api(&method, &request["args"], None, None)));
-        } else {
-            respond(req, app.api(&method, &request["args"], engine.as_deref(), None));
-        }
+    for req in server.incoming_requests() {
+        handle_rpc(&app, &endpoint, req, spawn_rpc);
     }
+}
+
+type RpcJob = Box<dyn FnOnce() + Send>;
+
+fn spawn_rpc(job: RpcJob) -> std::io::Result<()> {
+    std::thread::Builder::new().spawn(job).map(|_| ())
+}
+
+fn handle_rpc(
+    app: &App,
+    endpoint: &Endpoint,
+    mut req: tiny_http::Request,
+    spawn: impl FnOnce(RpcJob) -> std::io::Result<()>,
+) {
+    let started = std::time::Instant::now();
+    let respond = move |req, result| respond_timed(req, result, started.elapsed());
+    let auth = req
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("Authorization"))
+        .and_then(|h| h.value.as_str().strip_prefix("Bearer "))
+        .unwrap_or("").to_owned();
+    let engine = app.tokens.lock().unwrap().get(&auth).cloned();
+    let body = if auth != endpoint.token && engine.is_none() {
+        Err("连接认证失败".into())
+    } else {
+        read_rpc(&mut req)
+    };
+    let request = match body {
+        Ok(v) => v,
+        Err(e) => {
+            respond(req, Err(e));
+            return;
+        }
+    };
+    let method = text(&request, "method");
+    if engine.is_none() && method == "daemon_exit" {
+        if app.installs.busy() {
+            return respond(req, Err("正在安装本机引擎".into()));
+        }
+        // Keep admission closed between checking for work and flushing the
+        // response. Returning to the listener could acknowledge a lost turn.
+        let db = app.db.lock().unwrap();
+        if db.state.members.values().any(|a| {
+            a.queue.iter().any(|q| matches!(q.status.as_str(), "sending" | "queued"))
+        }) {
+            return respond(req, Err("还有待处理回合".into()));
+        }
+        engine::shutdown_peers();
+        respond(req, Ok(json!(true)));
+        std::process::exit(0);
+    }
+    let sensitive = engine.as_deref().filter(|&aid| {
+        if aid == channel::COORDINATOR {
+            method == "channel_commit" && request["args"]["actions"].as_array().is_some_and(|a|
+                a.iter().any(|item| matches!(item["kind"].as_str(), Some("stop" | "start"))))
+        } else {
+            matches!(method.as_str(),
+                "agent_create" | "agent_delete" | "agent_update_profile" | "event_rule_create" |
+                "event_rule_update" | "event_emit" | "task_start" | "task_continue" | "task_stop" |
+                "task_review" | "memory_update" | "routine_create" | "routine_set_enabled" |
+                "routine_edit" | "routine_cancel")
+        }
+    }).map(str::to_owned);
+    let wait = method == "snapshot_wait" && engine.is_none();
+    let routine = matches!(method.as_str(), "routine_create" | "routine_set_enabled" | "routine_edit" | "routine_cancel" | "status");
+    let probe = engine.is_none() && needs_desktop_worker(&method);
+    if sensitive.is_none() && !wait && !routine && !probe {
+        // Desktop snapshots, stops and approval decisions need no handler thread.
+        return respond(req, app.api(&method, &request["args"], engine.as_deref(), None));
+    }
+
+    // Retain the HTTP request until spawn succeeds. Dropping it in a rejected
+    // closure would send tiny_http's generic 500 instead of a usable RPC error.
+    let app = app.clone();
+    let (send, receive) = mpsc::channel();
+    let worker = spawn(Box::new(move || {
+        let Ok(req) = receive.recv() else { return };
+        let args = &request["args"];
+        let result = if let Some(aid) = &sensitive {
+            app.approve_workspace(aid, &auth, &method, args)
+                .and_then(|mode| app.api(&method, args, Some(aid), mode))
+        } else if wait {
+            app.wait_for_change(args)
+        } else {
+            app.api(&method, args, engine.as_deref(), None)
+        };
+        respond(req, result);
+    }));
+    let req = match worker {
+        Ok(()) => match send.send(req) {
+            Ok(()) => return,
+            Err(error) => error.0,
+        },
+        Err(error) => {
+            eprintln!("无法启动后台请求线程：{error}");
+            req
+        }
+    };
+    respond(req, Err("后台资源不足，请稍后重试".into()));
 }
 
 fn read_rpc(req: &mut tiny_http::Request) -> Result<Value, String> {

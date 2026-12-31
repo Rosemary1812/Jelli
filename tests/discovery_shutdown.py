@@ -57,6 +57,14 @@ def test_shutdown():
             pids = [ready, loading]
             assert all(map(alive, pids)) and not pending.done()
             assert rpc('daemon_exit')
+            # A window may submit a turn just after another window requests
+            # shutdown. An exiting process must not acknowledge that turn.
+            try:
+                rpc('chat', id='late-request', text='late')
+            except ValueError:
+                pass
+            else:
+                raise AssertionError('The daemon accepted work after confirming shutdown')
             until(lambda: not any(map(alive, pids)), f'discovery peers {pids} to exit', 2)
             try:
                 pending.result(timeout=3)

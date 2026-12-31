@@ -17,6 +17,8 @@ def check(run):
         subprocess.run([ROOT / "scripts/nsh-isolated", nsh, "test", "app/ParallelTasks.test.tsx", "--target", "macos", "--filter", case],
                        env=run.env, cwd=ROOT, check=True, timeout=NATIVE_BUILD_AND_TEST_TIMEOUT)
 
+    # Exercise a configured limit here. The daemon defaults to unlimited.
+    run.env["JELLI_MAX_BACKGROUND_TASKS"] = "3"
     run.start()
     run.connect("custom")
     run.rpc("agent_create", name="阿青", duty="核验")
@@ -26,7 +28,7 @@ def check(run):
     run.wait(lambda s: s["running_session_count"] == 2, "both tasks running")
     third = run.task("third")
     run.wait(lambda s: s["running_session_count"] == 3, "three tasks running")
-    native("show two titles")
+    native("rotate one title")
     # Capacity can still queue a task; sharing a directory alone cannot.
     fourth = run.task("fourth")
     run.wait(lambda s: s["running_session_count"] == 3 and

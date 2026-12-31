@@ -283,6 +283,9 @@ impl App {
 }
 
 #[cfg(test)]
+pub(crate) use tests::test_app;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -318,6 +321,10 @@ mod tests {
         )
         .unwrap();
         let state = open(&conn, root).unwrap();
+        test_app(root, conn, state)
+    }
+
+    pub(crate) fn test_app(root: &Path, conn: Connection, state: Workspace) -> App {
         App {
             telegram: Default::default(),
             changes: Default::default(),

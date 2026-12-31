@@ -13,6 +13,7 @@ function Preview() {
     <Text style={{ fontSize: 18, color: "#262529" }}>状态动画预览（测试界面）</Text>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 24 }}>
       <Avatar size={160} state={state()} static={still()} id="preview-avatar" />
+      <Avatar size={48} pauseIdle state={state()} static={still()} id="preview-roster" mascot="ray" />
       <Avatar size={160} state={state()} static={still()} id="preview-custom" photo={icon.url} />
     </View>
     <Text style={{ fontSize: 15 }}>{avatarLabels[state()]}</Text>

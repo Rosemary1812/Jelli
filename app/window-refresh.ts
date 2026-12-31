@@ -17,3 +17,14 @@ export function createWindowRefresh(isHidden: () => boolean) {
     beginRead,
   };
 }
+
+// A rejected long poll can mean only the wait worker was unavailable.
+// Let a direct snapshot determine connectivity before disabling user controls.
+export async function waitForRevision(wait: () => Promise<number>, refresh: () => Promise<void>) {
+  try {
+    return await wait();
+  } catch {
+    await refresh();
+    return null;
+  }
+}

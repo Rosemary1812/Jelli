@@ -1,7 +1,7 @@
 import { ActionTip } from "./Shortcuts";
 import { t, localizeError } from "./i18n";
 import { c } from "./palette";
-import { platform, AudioPlayer, Canvas, createAnimatedValue, reduceMotion, Scroll, type ScrollRef, type ViewRef, cleanup, computed, effect, linkedSignal, colorScheme, Image, signal, Text, Video, View, type ContextMenuEvent } from "nsh";
+import { platform, AudioPlayer, Canvas, createAnimatedValue, Easing, reduceMotion, Scroll, type ScrollRef, type ViewRef, cleanup, computed, effect, linkedSignal, colorScheme, Image, signal, Text, Video, View, type ContextMenuEvent } from "nsh";
 import { Menu } from "nsh/desktop";
 import { Button, Dialog, Tooltip } from "nsh/base";
 import type { Jelli } from "jelli/native";
@@ -181,6 +181,12 @@ function GalleryButton(p: { label: string; icon: string; press: () => void; disa
 function GalleryImage(p: { file: MediaFile; scale: number; failed: boolean; fail: () => void; close: () => void }) {
   const viewport = signal({ width: 0, height: 0 });
   const ratio = linkedSignal(() => { p.file.path; return 0; });
+  const reveal = createAnimatedValue(1);
+  effect(() => {
+    p.file.id;
+    reveal.set(reduceMotion() ? 1 : 0);
+    if (!reduceMotion()) reveal.timing(1, { duration: 160, easing: Easing.out(Easing.cubic) });
+  });
   return <View testID="gallery-stage" focusable={false}
     onLayout={({ bounds }) => viewport.set(bounds.size)}
     onPress={({ position }) => {
@@ -193,7 +199,9 @@ function GalleryImage(p: { file: MediaFile; scale: number; failed: boolean; fail
     <If when={!p.failed} else={<Text style={{ color: "#ffffff" }}>{t("图片无法读取", "Cannot read image")}</Text>}>
       <Image accessibilityLabel={p.file.name} src={p.file.path} onError={p.fail}
         onLoad={({ size }) => { if (size.width > 0 && size.height > 0) ratio.set(size.width / size.height); }}
-        style={{ pointerEvents: "none", width: "100%", height: "100%", objectFit: "contain", transform: [{ scale: p.scale }] }} />
+        style={{ pointerEvents: "none", width: "100%", height: "100%", objectFit: "contain",
+          opacity: reveal.interpolate({ inputRange: [0, 1], outputRange: [.65, 1] }),
+          transform: [{ scale: p.scale }, { scale: reveal.interpolate({ inputRange: [0, 1], outputRange: [.965, 1] }) }] }} />
     </If>
   </View>;
 }
@@ -302,8 +310,8 @@ export function AttachmentPreview(p: { client: typeof Jelli; text: string; befor
   effect(() => {
     const height = stripHeight(), count = files().length;
     if (height === previousHeight && count === previous) return;
-    if (height !== previousHeight && !reduceMotion())
-      container?.animateLayout({ type: "bezier", bezier: [0.2, 0, 0, 1], duration: 170 });
+    if (!reduceMotion())
+      container?.animateLayout({ type: "bezier", bezier: [0.2, 0, 0, 1], duration: 180 });
     if (height > previousHeight) afterExpand = p.beforeExpand();
     else if (height < previousHeight) afterExpand = undefined;
     previousHeight = height;

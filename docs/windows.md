@@ -28,9 +28,9 @@ The first build compiles NSH 0.10.1 and the Windows host. Select Codex, connect 
 Captured offscreen with a dedicated test workspace and a signed-in Codex CLI.
 截图来自隔离的 Windows 离屏宿主。对话使用测试内容，回复来自已登录的 Codex CLI。
 
-Development data defaults to `.local/workspace-data` in the checkout. A portable build defaults to `%LOCALAPPDATA%\Jelli`. Set `$env:JELLI_HOME` to a **dedicated directory** to override. The daemon restricts access to the current user. Never point it at a project or an entire profile. Back up an existing workspace with all clients and the daemon stopped before upgrading.
+Development data defaults to `.local/workspace-data` in the checkout. A portable build defaults to `%LOCALAPPDATA%\Jelli`. For `JELLI_HOME` or `cli --workspace`, use an empty **dedicated data directory** or an existing Jelli workspace. The daemon restricts a new directory to the current user and refuses to change permissions on a nonempty directory with a different access policy. Keep the project directory separate. Back up an existing workspace with all clients and the daemon stopped before upgrading.
 
-开发版默认在仓库的 `.local/workspace-data` 保存数据，便携版默认使用 `%LOCALAPPDATA%\Jelli`。自定义 `JELLI_HOME` 必须使用专用目录，后台会将该目录限制为当前用户访问。不要指向项目或个人主目录。升级前先关闭客户端，退出后台，备份整个旧工作区。
+开发版默认在仓库的 `.local/workspace-data` 保存数据，便携版默认使用 `%LOCALAPPDATA%\Jelli`。通过 `JELLI_HOME` 或 `cli --workspace` 指定数据目录时，请使用专用空目录或已有的 Jelli 工作区，项目文件另放。后台会将新目录的访问权限限制为当前用户。如果非空目录的权限不符合要求，后台会拒绝启动并保留原权限。升级前先关闭客户端，退出后台，备份整个旧工作区。
 
 Closing the window leaves the daemon running. After all turns finish, use `python scripts/windows.py stop` for development or `.\jelli-daemon.exe rpc daemon_exit` next to a portable executable. Use the same `JELLI_HOME` as at launch.
 
@@ -47,13 +47,13 @@ Closing the window leaves the daemon running. After all turns finish, use `pytho
 | `python -X utf8 tests/engine_live.py codex` | Real chat, restart, recall, interruption and follow-up · 真实对话、重启恢复、停止和继续 |
 | `python scripts/windows.py package` | Test the packaged daemon and create the unsigned portable archive, `build/windows/Jelli-Windows.zip` · 未签名便携版 |
 
-The two live checks require a signed-in CLI, send test prompts and use account quota. They are excluded from CI. Extract the complete portable directory before opening `Jelli.exe`. Keep `jelli-daemon.exe`, `nsh` and `resources` beside it.
+The two live checks require a signed-in CLI, send test prompts and use account quota. They are excluded from CI. The unsigned portable build requires the Microsoft Visual C++ x64 runtime (`VCRUNTIME140.dll` and `VCRUNTIME140_1.dll`). Windows may show an unknown publisher warning. Extract the complete portable directory before opening `Jelli.exe`. Keep `jelli-daemon.exe`, `nsh` and `resources` beside it.
 
-两项真实对话测试需要已登录的 CLI，会发送测试消息并消耗账户额度，CI 不执行。便携版须完整解压，再打开 `Jelli.exe`，保留同级的后台程序、`nsh` 和 `resources`。
+两项真实对话测试需要已登录的 CLI，会发送测试消息并消耗账户额度，CI 不执行。未签名的便携版依赖 Microsoft Visual C++ x64 运行库（`VCRUNTIME140.dll` 和 `VCRUNTIME140_1.dll`），Windows 可能提示发布者未知。请完整解压，再打开 `Jelli.exe`，保留同级的后台程序、`nsh` 和 `resources`。
 
 ## Compatibility · 兼容范围
 
 - Discovery checks absolute PATH entries in order, then the user npm and local bin folders. It recognizes `.exe`, `.cmd` and `.bat`. Set `JELLI_CODEX` to an absolute executable path for an explicit selection. Desktop launches inherit a simple Windows loopback proxy when no proxy environment variables are present. For PAC, per-protocol proxies or CLI-only testing, set the proxy environment explicitly and exclude localhost.
 - 搜索按 PATH 顺序进行，随后检查用户 npm 和本地 bin 目录。支持 `.exe`、`.cmd` 和 `.bat`，可用 `JELLI_CODEX` 指定绝对路径。未设置代理环境变量时，桌面端兼容 Windows 的单一本地回环代理。使用自动代理脚本、分协议代理或单独测试 CLI 时，可显式设置代理环境变量并排除本机回环地址。
-- Images use the existing gallery. Common documents open with the default viewer. Other types are revealed in Explorer. Reminder results remain in chat without macOS system notifications. Interactive GenUI falls back to the chat summary until equivalent web isolation is available.
-- 图片沿用内置预览，常用文档用默认应用打开，其余类型在资源管理器中定位。提醒结果仍写入聊天，暂不推送系统通知。交互式 GenUI 暂用聊天摘要，避免在缺少等效隔离时运行页面脚本。
+- Images use the existing gallery. Common documents open with the default viewer. Other types are revealed in Explorer. Reminder results remain in chat without macOS system notifications. For interactive GenUI, read the text in chat. The Windows client does not run embedded page scripts until equivalent web isolation is available.
+- 图片沿用内置预览，常用文档用默认应用打开，其余类型在资源管理器中定位。提醒结果仍写入聊天，暂不推送系统通知。遇到交互式 GenUI 时，请查看聊天中的文字内容。Windows 版暂不运行内嵌页面脚本，待具备等效的隔离机制后再支持页面交互。

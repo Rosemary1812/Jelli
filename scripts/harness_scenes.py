@@ -7,7 +7,7 @@ from harness_fixtures import QUESTION, wait
 
 
 APPROVALS = {"单个审批", "三个审批", "超长命令", "审批断线", "跨会话审批"}
-CHAT = {"会话", "正在等待", "正在思考", "Telegram"}
+CHAT = {"会话", "定时任务", "正在等待", "正在思考", "Telegram"}
 
 
 def prepare(home, scene, rpc):
@@ -22,6 +22,10 @@ def prepare(home, scene, rpc):
     settings = dict(initial["settings"], kernel="custom", acp_name="示例引擎",
                     acp_command=sys.executable,
                     acp_args=[str(Path(__file__).resolve().with_name("harness_engine.py")), scene])
+    if scene == "事项记录":
+        report = home / "水温汇总.pdf"
+        report.write_bytes(harness_fixtures._report())
+        settings["acp_args"].append(str(report))
     proof = rpc("connect_agent", **settings)
     rpc("complete_setup", **dict(settings, name="小满", connection=proof))
     helper = rpc("create_assistant", name="阿青", mascot="ray", tint="#36b5ffff")
@@ -29,8 +33,16 @@ def prepare(home, scene, rpc):
         if rpc("telegram_status")["state"] != "off":
             raise RuntimeError("新工作区不应有 Telegram 连接")
         return
+    if scene == "定时任务":
+        rpc("routine_create", frequency="weekly", weekdays=[1, 2, 3, 4, 5], time="09:00",
+            title="每日新闻", mode="standalone", original_request="工作日早上九点，独立整理 AI 新闻给我。",
+            prompt="查阅官方公告，整理过去 24 小时的 AI 新闻。每条附来源链接和发布时间，合并重复报道。没有更新时请说明。")
+        return
     if scene in harness_fixtures.SCENES:
         harness_fixtures.prepare(home, scene, rpc, helper)
+        if scene == "会话恢复":
+            state = rpc("snapshot")
+            assert state["settings"]["kernel"] == "codex" and state["error"].startswith("thread ")
         return
 
     if scene == "正在等待":

@@ -4,7 +4,7 @@ import type { Agent, Message, JelliModule, Snapshot, Task } from "jelli/native";
 import descriptions from "./scene-descriptions.json";
 
 const taskStates: Record<string, string> = {
-  任务委派: "approval", 执行中: "running", 已完成: "completed", 执行失败: "failed", 已停止: "cancelled",
+  任务委派: "approval", 执行中: "running", 已完成: "completed", 事项记录: "completed", 执行失败: "failed", 已停止: "cancelled",
 };
 export const scenes = Object.keys(descriptions);
 
@@ -93,7 +93,9 @@ export function createSimulation(scene: string, names = { main: "小满", helper
   const chats: Record<string, Message[]> = {
     [main]: conversation(scene, task, count > 0, names.helper),
     [helper]: multiple ? [message("ask", "assistant", "需要你确认后才能读取站点目录。")]
-      : task ? [{ ...message("assignment", "assistant", task.result || task.error || task.goal), relatedTaskId: task.id }] : [],
+      : task ? [{ ...message("assignment", "assistant", task.result || task.error || task.goal), relatedTaskId: task.id,
+          content: scene === "事项记录" ? [{ id: "demo-task-file", kind: "files", version: 1, agentId: helper, session: "demo",
+            data: JSON.stringify({ files: [{ id: "report", name: "水温汇总.pdf", size: 1860000, kind: "file", path: "/demo/report.pdf" }] }) }] : [] }] : [],
     ...(scene === "创建助手" ? { "demo-study": [], "demo-writing": [] } : {}),
   };
   const drafts = new Map<string, string>();
@@ -112,7 +114,7 @@ export function createSimulation(scene: string, names = { main: "小满", helper
   let sequence = 1, serial = 0, offline = false;
   const newId = () => "demo-" + (++serial);
   let session = scene === "会话恢复" ? "demo-locked" : "";
-  const problem = (id: string) => id === main && session === "demo-locked" ? "Session already has an active writer" : "";
+  const problem = (id: string) => id === main && session === "demo-locked" ? "thread demo-locked already has an active writer" : "";
   let channelEnabled = scene === "请示频道";
   const entries: ChannelMessage[] = channelEnabled ? [{
     id: "scope", role: "assistant", agent_id: helper, text: "需要汇总哪些站点的水温？",
@@ -139,7 +141,14 @@ export function createSimulation(scene: string, names = { main: "小满", helper
       approvals: approvals.filter(a => a.agent === selected.id).map(({ agent, ...request }) => request),
       attention: approvals.map(a => ({ kind: "approval", agentId: a.agent, id: a.id, taskId: a.taskId,
         title: multiple ? "读取观测文件" : scene === "超长命令" ? "读取全部站点记录" : "读取" + a.detail.slice(4) })),
-      tasks: task ? [task] : [], memories: [], routines: [], receivedFiles: [], activity: "", error: problem(selected.id), piSession: selected.id === main ? session : "",
+      tasks: task ? [task] : [], memories: [], routines: scene === "定时任务" && selected.id === main ? [{
+        id: "demo-news", version: 1, agentId: main, agentName: selected.name, title: "每日新闻",
+        frequency: "weekly", weekdays: [1, 2, 3, 4, 5], time: "09:00", timezone: "Asia/Shanghai",
+        nextAt: "2035-09-03T09:00:00+08:00", enabled: true, state: "active", mode: "standalone",
+        originalRequest: "工作日早上九点，独立整理 AI 新闻给我。",
+        prompt: "查阅官方公告，整理过去 24 小时的 AI 新闻。每条附来源链接和发布时间，合并重复报道。没有更新时请说明。",
+        legacyAction: "", sourceId: "", targetId: "", lastResult: "", notification: "", history: [],
+      }] : [], receivedFiles: [], activity: "", error: problem(selected.id), piSession: selected.id === main ? session : "",
       runningSessionCount: Number(task?.status === "running"), approvalSessionCount: new Set(approvals.map(a => a.agent)).size,
       queuedSessionCount: Number(messages.some(m => m.status === "queued")),
       settings: { kernel: selected.kernel, duty: selected.duty, name: selected.name, workspace: "", acpCommand: "",
@@ -195,6 +204,10 @@ export function createSimulation(scene: string, names = { main: "小满", helper
       if (scene === "审批断线" && sequence === 1) { offline = true; sequence++; }
       return result;
     },
+    async taskDetail(id, taskId) {
+      if (!task || task.id !== taskId || ![task.requesterId, task.assigneeId].includes(id)) throw new Error("事项不存在或无权查看");
+      return { task, messages: chats[helper].filter(m => m.relatedTaskId === taskId) };
+    },
     desktopSnapshot: unsupported, threadPage: unsupported, waitForChange: unsupported,
     async notificationRoute() { return ""; },
     draft: key => drafts.get(key) ?? "",
@@ -220,8 +233,9 @@ export function createSimulation(scene: string, names = { main: "小满", helper
       approvals = [];
       sequence++;
     },
-    async continueTask(_, id, goal) {
-      if (!task || task.id !== id || approvals.length) return unsupported();
+    async continueTask(owner, id, goal) {
+      if (!task || task.id !== id || ![task.requesterId, task.assigneeId].includes(owner) || approvals.length || !goal.trim()) return unsupported();
+      chats[helper].push({ ...message(newId(), "user", goal, "queued"), relatedTaskId: id });
       task = { ...task, goal, revision: task.revision + 1, status: "running", result: "", error: "" };
       sequence++;
     },

@@ -118,9 +118,9 @@ fn validate_open(method: &str, opts: &Value, result: &Value) -> Result<String> {
 impl Peer {
     // Only the pre-delivery resume handshake may be replayed. In particular, a
     // missing turn/start response does not prove that the prompt was unsent.
-    pub(super) fn codex_open(&mut self, method: &str, opts: Value) -> Result<String> {
+    pub(super) fn codex_open(&mut self, method: &str, opts: Value, retry: bool) -> Result<String> {
         let source = field(&opts, "threadId");
-        let mut delays = [150, 450, 900].into_iter();
+        let mut delays = [150, 450, 900].into_iter().take(if retry { 3 } else { 0 });
         loop {
             let packet = self.response(json!({"id":"thread","method":method,"params":opts}))?;
             let Some(error) = packet.get("error") else {
@@ -210,7 +210,7 @@ impl Turn {
             opts["dynamicTools"] = tools;
             "thread/start"
         };
-        let thread = peer.codex_open(method, opts)?;
+        let thread = peer.codex_open(method, opts, true)?;
         permission(&self.mode, "");
         // A rejected turn/start may leave the original override in the rollout.
         // Clear the reset only once the new turn has been accepted.
