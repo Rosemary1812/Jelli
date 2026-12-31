@@ -5,6 +5,7 @@ import type descriptions from "./scene-descriptions.json";
 
 // Wait for the scene itself, not just the surrounding window or loading screen.
 const ready: Record<keyof typeof descriptions, string> = {
+  定时任务: "id:avatar",
   单个审批: "id:approval-card-approval-1", 三个审批: "text:1 / 3", 超长命令: "text:/站点-48/", 审批断线: "id:reconnect",
   会话: "id:message-answer", 创建助手: "id:created-agent-created-writing", 正在思考: "id:stop", 正在回复: "text:/已整理好/", 正在等待: "id:waiting-avatar",
   任务委派: "id:task-card-demo-task >> 需要你确认", 执行中: "id:task-card-demo-task >> 正在处理", 已完成: "id:task-card-demo-task >> 已完成", 事项记录: "id:task-card-demo-task >> 已完成",
@@ -20,6 +21,12 @@ for (const scene of scenes) {
         reducedMotion: true, localeSettings: { languages: ["zh-CN"] }, storage: { "harness.scene": scene } });
       await app.waitFor("id:avatar");
       await app.waitFor(ready[scene as keyof typeof ready]);
+      if (scene === "定时任务") {
+        await app.press("id:avatar");
+        await app.waitFor("暂停 每日新闻");
+        await app.press("查看定时任务 每日新闻");
+        await app.waitFor("id:routine-detail >> 任务指令");
+      }
       if (scene === "事项记录") {
         await app.press("id:task-card-demo-task");
         await app.waitFor("id:task-detail");
