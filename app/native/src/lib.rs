@@ -459,15 +459,16 @@ impl Jelli {
     pub async fn open_local_link(target: String) -> Result<(), String> {
         require_desktop()?;
         blocking(move || {
-            let path = local_link::resolve(&target)?;
-            #[cfg(windows)]
-            { windows::open(&path, false) }
-            #[cfg(not(windows))]
-            {
-                let status = std::process::Command::new("/usr/bin/open").arg(&path).status().map_err(|e| e.to_string())?;
-                if !status.success() { return Err("无法打开文件，请检查默认应用".into()); }
-                Ok(())
-            }
+            local_link::open_with(&target, |path| {
+                #[cfg(windows)]
+                { windows::open(path, false) }
+                #[cfg(not(windows))]
+                {
+                    let status = std::process::Command::new("/usr/bin/open").arg(path).status().map_err(|e| e.to_string())?;
+                    if !status.success() { return Err("无法打开文件，请检查默认应用".into()); }
+                    Ok(())
+                }
+            })
         }).await.map_err(|e| e.to_string())?
     }
     /// Open a stored file or reveal it in the system file manager.

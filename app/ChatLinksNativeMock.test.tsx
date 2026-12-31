@@ -11,6 +11,8 @@ test("open web links from agent replies and report failures", async () => {
   expect(app.openedUrls()).toEqual(["https://example.com/path?q=1#part", "http://example.org/plain"]);
   await app.press("Local");
   expect(openedFiles).toEqual(["file:///tmp/jelli-missing-2dd61bf2-%E4%B8%AD%E6%96%87%20report.md"]);
+  await app.press("Absolute");
+  expect(openedFiles[1]).toEqual("/tmp/中文 资料/index.md");
   failFile = true;
   await app.press("Local");
   await app.waitFor("无法打开本地文件，请检查文件是否存在及默认应用");

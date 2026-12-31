@@ -78,6 +78,14 @@ pub fn resolve(target: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+pub fn open_with(
+    target: &str,
+    opener: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let path = resolve(target)?;
+    opener(&path)
+}
+
 #[cfg(target_os = "macos")]
 fn local_volume(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
@@ -122,6 +130,34 @@ fn local_volume(_: &Path) -> bool {
 mod tests {
     use super::*;
     #[test]
+    fn absolute_markdown_path_reaches_opener_and_propagates_failure() {
+        let dir = std::env::temp_dir().join(format!("jelli-boundary-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("中文 资料.md");
+        std::fs::write(&file, "example").unwrap();
+        let mut calls = Vec::new();
+        open_with(file.to_str().unwrap(), |path| {
+            calls.push(path.to_owned());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(calls, [file.canonicalize().unwrap()]);
+        assert_eq!(
+            open_with(file.to_str().unwrap(), |_| Err("open failed".into())),
+            Err("open failed".into())
+        );
+        let mut called = false;
+        assert!(
+            open_with(dir.join("missing.md").to_str().unwrap(), |_| {
+                called = true;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert!(!called);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn accepts_only_existing_local_documents() {
         let dir = std::env::temp_dir().join(format!("jelli-link-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&dir).unwrap();
@@ -138,6 +174,11 @@ mod tests {
                 dir.display()
             );
             assert_eq!(resolve(&encoded).unwrap(), file.canonicalize().unwrap());
+            let raw_encoded = format!(
+                "{}/%E4%B8%AD%E6%96%87%20%E7%A9%BA%E6%A0%BC.md",
+                dir.display()
+            );
+            assert_eq!(resolve(&raw_encoded).unwrap(), file.canonicalize().unwrap());
         }
         for invalid in [
             "file://remote/share/a.md",
