@@ -69,30 +69,34 @@ export function taskCards(state: Source | null) {
     if (message.exchangeFrom || !message.relatedTaskId || message.role === "user" || anchors.has(message.relatedTaskId)) continue;
     anchors.set(message.relatedTaskId, message.id);
   }
-  const byTask = new Map<string, Card>();
+  const byTask = new Map<string, { card: Card; paths: Set<string> }>();
   for (const task of state.tasks) {
     const anchor = anchors.get(task.id);
     if (!anchor) continue;
     const card: Card = { task, approvals: [], files: [] };
-    byTask.set(task.id, card);
+    byTask.set(task.id, { card, paths: new Set() });
     byMessage.set(anchor, card);
   }
   for (const item of state.attention) {
-    if (item.kind === "approval") byTask.get(item.taskId)?.approvals.push(item);
+    if (item.kind === "approval") byTask.get(item.taskId)?.card.approvals.push(item);
   }
-  function collect(message: Message, owner: string) {
-    const card = byTask.get(message.relatedTaskId);
-    if (!card || message.exchangeFrom || message.role === "user") return;
+  // Message content already renders inline. Only add deliveries missing from that chat.
+  function collect(message: Message, owner: string, inChat: boolean) {
+    const entry = byTask.get(message.relatedTaskId);
+    if (!entry || message.exchangeFrom || message.role === "user") return;
+    const { card, paths } = entry;
     for (const group of message.content ?? []) {
       if (group.kind !== "files" || group.version !== 1 || (group.agentId && group.agentId !== owner)) continue;
       for (const file of readFileGroup(group.data).files) {
-        if (!card.files.some(f => f.path === file.path)) card.files.push(file);
+        if (paths.has(file.path)) continue;
+        paths.add(file.path);
+        if (!inChat) card.files.push(file);
       }
     }
   }
-  for (const message of state.messages) collect(message, state.selectedAgentId);
-  for (const delivery of state.receivedFiles ?? []) collect(delivery, delivery.relatedAgentId ?? "");
-  for (const card of byTask.values()) {
+  for (const message of state.messages) collect(message, state.selectedAgentId, true);
+  for (const delivery of state.receivedFiles ?? []) collect(delivery, delivery.relatedAgentId ?? "", false);
+  for (const { card } of byTask.values()) {
     card.files.sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path));
   }
   return byMessage;

@@ -110,9 +110,9 @@ function RoutineRow(p: { client: typeof Jelli; viewport: Size; routine: () => Ro
   const label = () => ({ fontSize: 13, color: muted() });
   const value = () => ({ fontSize: 15, lineHeight: 22, color: c.text });
   return <View>
-    <View style={{ ...row, gap: 6, minHeight: 48 }}>
+    <View hoverStyle={{ backgroundColor: c.bubble }} style={{ ...row, gap: 6, minHeight: 48, borderRadius: 10 }}>
       <Button testID={`schedule-${r().id}`} accessibilityLabel={t("查看定时任务 ", "View schedule ") + r().title} onPress={select}
-        hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
+        focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
         style={{ ...row, gap: 8, flex: 1, minHeight: 48, borderRadius: 10, paddingHorizontal: 6 }}>
         <Canvas style={{ width: 20, height: 20 }} draw={ctx => {
           ctx.strokeStyle = dark() ? muted() : "#949494"; ctx.lineWidth = 1.25; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke(clock);
