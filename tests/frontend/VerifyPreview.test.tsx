@@ -121,3 +121,29 @@ test("reopening a task while sending clears the submitted draft on success", asy
   await app.waitFor("id:task-history-content >> text:/再核对北岸/");
   expect(app.value(input)).toBe("");
 });
+
+test("completed task deliveries share one gallery in the original chat and open documents separately", async () => {
+  const app = await open("./TaskGalleryHarness.tsx", { platform: "macos", reducedMotion: true,
+    width: 1000, height: 780, localeSettings: { languages: ["zh-CN"] } });
+  const card = "id:task-card-demo-task";
+  await app.waitFor(card);
+  await app.waitFor("GIF");
+  expect(app.count("预览 chart.png")).toBe(1);
+  expect(app.count("预览 trend.gif")).toBe(1);
+  expect(app.count("打开 水温汇总.pdf")).toBe(1);
+  const y = app.layout(card)!.y;
+  await app.press("预览 chart.png");
+  await app.waitFor("label:chart.png");
+  await app.press("下一张");
+  await app.waitFor("label:trend.gif");
+  await app.press("id:gallery-content", { position: { x: 5, y: 5 } });
+  await app.waitFor("id:media-gallery", { state: "gone" });
+  expect(app.layout(card)!.y).toBe(y);
+  await app.press("预览 trend.gif");
+  await app.waitFor("label:trend.gif");
+  await app.press("下一张");
+  await app.waitFor("label:chart.png");
+  await app.press("关闭图库");
+  await app.press("打开 水温汇总.pdf");
+  await app.waitFor('["/demo/report.pdf",false]');
+});
