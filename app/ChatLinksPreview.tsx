@@ -3,7 +3,7 @@ import { AgentMarkdown, BubbleBody } from "./ChatBubble";
 
 function Preview() {
   return <View>
-    <BubbleBody user={false} streaming={false} size={15} text={"[Source](https://example.com/path?q=1#part)\n\nhttp://example.org/plain\n\n[Local](file:///tmp/report.pdf)"} />
+    <BubbleBody user={false} streaming={false} size={15} text={"[Source](https://example.com/path?q=1#part)\n\nhttp://example.org/plain\n\n[Local](file:///tmp/%E4%B8%AD%E6%96%87%20report.md)\n\n[Forbidden](javascript:alert)"} />
     <AgentMarkdown size={14} text="[Task result](https://example.com/task)" />
   </View>;
 }

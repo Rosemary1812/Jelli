@@ -1,3 +1,4 @@
+import { Jelli } from "jelli/native";
 import { t } from "./i18n";
 import { openUrl, signal, Text, View, type ViewStyle } from "nsh";
 import { TextView } from "nsh/base";
@@ -20,8 +21,14 @@ export function AgentMarkdown(p: { text: string; streaming?: boolean; size: numb
   async function follow(url: string) {
     const text = p.text;
     error.set(null);
+    if ((url.startsWith("/") && !url.startsWith("//")) || /^[a-z]:[\\/]/i.test(url) || /^file:\/\//i.test(url)) {
+      try { await Jelli.openLocalLink(url); return; } catch {
+        error.set({ text, message: t("无法打开本地文件，请检查文件是否存在及默认应用", "Couldn’t open the local file. Check that it exists and has a default app.") });
+        return;
+      }
+    }
     if (!/^https?:\/\//i.test(url)) {
-      error.set({ text, message: t("仅支持打开 HTTP 和 HTTPS 网页链接", "Only HTTP and HTTPS web links are supported") });
+      error.set({ text, message: t("仅支持打开网页链接和本地文件", "Only web links and local files are supported") });
       return;
     }
     try {
