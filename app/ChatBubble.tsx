@@ -15,7 +15,7 @@ export function BubbleBody(p: { user: boolean; text: string; streaming: boolean;
   </If>;
 }
 
-export function AgentMarkdown(p: { text: string; streaming?: boolean; size: number; lineHeight?: number }) {
+export function AgentMarkdown(p: { text: string; streaming?: boolean; size: number; lineHeight?: number; color?: string }) {
   const error = signal<{ text: string; message: string } | null>(null);
   async function follow(url: string) {
     const text = p.text;
@@ -33,7 +33,7 @@ export function AgentMarkdown(p: { text: string; streaming?: boolean; size: numb
   }
   return <>
     <TextView markdown={p.text} options={{ streaming: p.streaming ?? false }} selectable onLinkPress={({ url }) => { void follow(url); }}
-      styles={{ root: { color: c.text, fontSize: p.size, lineHeight: p.lineHeight } }} />
+      styles={{ root: { color: p.color ?? c.text, fontSize: p.size, lineHeight: p.lineHeight } }} />
     <If when={error()?.text === p.text}><Text style={{ color: c.muted, fontSize: 12 }}>{error()?.message}</Text></If>
   </>;
 }

@@ -97,6 +97,27 @@ test("a running task shows a new file without reopening or losing its draft", as
   await app.waitFor("id:task-followup-input");
   await app.type("id:task-followup-input", "待发草稿");
   await app.waitFor("id:task-detail >> 水温汇总.pdf");
-  expect(app.shows("id:task-detail >> text:/正在处理.*第 1 版/")).toBe(true);
+  expect(app.shows("id:task-outcome >> text:/正在处理/")).toBe(true);
   expect(app.value("id:task-followup-input")).toBe("待发草稿");
+  await app.press("id:task-detail-close");
+  await app.press("id:task-card-demo-task");
+  await app.waitFor("id:task-followup-input");
+  expect(app.value("id:task-followup-input")).toBe("待发草稿");
+});
+
+test("reopening a task while sending clears the submitted draft on success", async () => {
+  const app = await open("./TaskFollowUpHarness.tsx", { platform: "macos", width: 1000, reducedMotion: true });
+  const card = "id:task-card-demo-task", input = "id:task-followup-input";
+  await app.waitFor(card);
+  await app.press(card);
+  await app.waitFor(input);
+  await app.type(input, "再核对北岸");
+  await app.press("id:task-followup-send");
+  await app.press("id:task-detail-close");
+  await app.waitFor("id:task-detail", { state: "gone" });
+  await app.press(card);
+  await app.waitFor("id:task-history");
+  await app.press("id:task-history");
+  await app.waitFor("id:task-history-content >> text:/再核对北岸/");
+  expect(app.value(input)).toBe("");
 });

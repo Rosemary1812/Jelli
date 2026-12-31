@@ -24,8 +24,29 @@ for (const colorScheme of ["light", "dark"] as const) {
       await app.type("id:composer", "主聊天草稿");
       await app.press(options.selector);
       await app.waitFor("id:task-detail >> 水温汇总.pdf");
-      expect(app.shows("id:task-detail >> text:/已完成.*第 1 版/")).toBe(true);
-      expect(app.shows("id:task-detail >> 追问将发送给 阿青，继续此事项")).toBe(true);
+      await app.waitFor("id:task-detail >> text:/18.6/");
+      await app.waitFor("id:task-followup-input");
+      const pane = app.layout("id:task-detail")!;
+      const input = app.layout("id:task-followup-input")!;
+      expect(pane.x > 500 && input.x + input.width <= pane.x).toBe(true);
+      expect(app.shows("id:task-detail >> text:/阿青/")).toBe(false);
+    }
+    if (options.scene === "事项进度") {
+      const activity = "id:activity-task-" + options.selector.slice("id:task-card-".length);
+      await app.press("id:avatar");
+      await app.waitFor(activity);
+      await app.press(activity);
+      await app.waitFor("id:task-detail >> text:/用户未授权/");
+      await app.waitFor("id:messages >> " + options.selector);
+      expect(app.shows("id:task-detail >> text:/我先检查/")).toBe(false);
+      expect(app.shows("id:task-detail >> 附件")).toBe(false);
+      await app.press("id:task-detail-close");
+      await app.waitFor("id:task-detail", { state: "gone" });
+      await app.waitFor(activity);
+      await app.press("关闭助手面板");
+      await app.waitFor("id:task-panel", { state: "gone" });
+      await app.press(options.selector);
+      await app.waitFor("id:task-detail >> text:/配置未成功/");
     }
     if (options.output) await app.window("main").screenshot(options.output + "-" + colorScheme + ".png");
     if (options.scene === "审批断线") {
@@ -54,11 +75,21 @@ for (const colorScheme of ["light", "dark"] as const) {
       await app.waitFor("text:2 / 3");
     }
     if (options.scene === "事项记录") {
+      await app.press("id:task-request");
+      await app.waitFor("id:task-detail >> text:/按站点计算平均水温/");
+      await app.press("id:task-request");
       if (colorScheme === "dark") {
         await app.type("id:task-followup-input", "再核对北岸");
         await app.press("id:task-followup-send");
-        await app.waitFor("id:task-detail >> text:/第 2 版/");
-        await app.waitFor("id:task-detail-record >> text:/收到，已记录你的要求/", { timeout: 8000 });
+        await app.waitFor("id:task-detail >> text:/收到，已记录你的要求/", { timeout: 8000 });
+        await app.waitFor("id:task-detail >> 全部版本的附件");
+        await app.waitFor("id:task-detail >> 水温汇总.pdf");
+        expect(app.shows("id:task-history-content")).toBe(false);
+        await app.press("id:task-history");
+        await app.waitFor("id:task-history-content >> text:/按站点计算平均水温/");
+        await app.waitFor("id:task-history-content >> text:/18.6/");
+        await app.press("id:task-history");
+        await app.waitFor("id:task-history-content", { state: "gone" });
       }
       await app.press("id:task-detail-close");
       await app.waitFor("id:task-detail", { state: "gone" });

@@ -15,17 +15,37 @@ type Card = {
   files: MediaFile[];
 };
 
-// A review can quote the exact reply already present in both result and history.
+type TaskResult = Pick<Snapshot["tasks"][number], "result" | "error" | "review">;
+
+// Older records only have concatenated text. Keep two paragraphs together:
+// a closing acknowledgement often follows the actual outcome.
+export function taskExcerpt(result: string) {
+  // Keep short replies intact even if the cause precedes a pair of closing notes.
+  if (result.length <= 140) return result;
+  const lines = result.trim().split(/\n+/);
+  if (lines.length < 3 || /^ {0,3}(?:```|~~~)/m.test(result)) return result;
+  const tail = lines.slice(-2).join("\n\n");
+  return /^ {0,3}(?:[-*+] |\d+[.)] |\||>)/m.test(tail) ? result : tail;
+}
+
 export function taskRecordSummary(
-  task: Pick<Snapshot["tasks"][number], "result" | "error" | "review">,
+  task: TaskResult,
   messages: Pick<Snapshot["messages"][number], "role" | "text">[],
 ) {
-  const result = task.result || task.error;
-  const inHistory = messages.some(m => m.role === "assistant" && m.text === result);
-  const review = result && task.review.endsWith("\n" + result)
-    ? task.review.slice(0, -result.length).trimEnd() : task.review;
-  const summary = task.result || localizeError(task.error);
-  return [inHistory ? "" : summary, review === result ? "" : review].filter(Boolean).join("\n\n");
+  const { result, error, review } = task;
+  const quoted = result || error;
+  const assessment = quoted && review.endsWith("\n" + quoted)
+    ? review.slice(0, -quoted.length).trimEnd() : review;
+  const replies = messages.filter(m => m.role === "assistant" && m.text);
+  const last = replies[replies.length - 1]?.text;
+  // Never promote a reply from a previous revision when the current one is empty.
+  const excerpt = last && last.includes("\n") && result.endsWith("\n" + last)
+    ? last : taskExcerpt(result);
+  return {
+    outcome: [error && error !== result ? localizeError(error) : "", excerpt].filter(Boolean).join("\n\n"),
+    review: assessment === quoted ? "" : assessment,
+    fullText: excerpt !== result ? result : "",
+  };
 }
 
 // A delivery has the same immutable message ID in the requester's library
