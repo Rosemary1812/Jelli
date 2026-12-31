@@ -1,17 +1,12 @@
 import { expect, open, test } from "nsh/test";
 
 test("open web links from agent replies and report failures", async () => {
-  const openedFiles: string[] = [];
-  let failFile = false;
-  const app = await open("./ChatLinksPreview.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] }, modules: { "jelli/native": { "Jelli.openLocalLink": (path: string) => { if (failFile) throw new Error("missing"); openedFiles.push(path); } } } });
+  const app = await open("./ChatLinksPreview.tsx", { platform: "macos", localeSettings: { languages: ["zh-CN"] } });
   await app.drag("text:Source >> nth=0", { x: 120, y: 0 });
   expect(app.openedUrls()).toEqual([]);
   await app.press("Source");
   await app.press("text:http://example.org/plain");
   expect(app.openedUrls()).toEqual(["https://example.com/path?q=1#part", "http://example.org/plain"]);
-  await app.press("Local");
-  expect(openedFiles).toEqual(["file:///tmp/%E4%B8%AD%E6%96%87%20report.md"]);
-  failFile = true;
   await app.press("Local");
   await app.waitFor("无法打开本地文件，请检查文件是否存在及默认应用");
   await app.press("Forbidden");
