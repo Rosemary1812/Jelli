@@ -2065,8 +2065,8 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
             }}>
               <Button testID={`activity-task-${item().id}`} accessibilityLabel={item().title} disabled={sending()} onPress={() => { void openTaskDetail(item().id); }}
                 hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 1, borderColor: c.accent }}
-                style={{ ...row, gap: 12, paddingHorizontal: 8, paddingVertical: 10, borderRadius: 12, alignItems: "flex-start" }}>
-                <Canvas style={{ width: 15, height: 15, marginTop: 3 }} draw={ctx => {
+                style={{ ...row, gap: 12, paddingHorizontal: 8, paddingVertical: 10, borderRadius: 12 }}>
+                <Canvas style={{ width: 15, height: 15 }} draw={ctx => {
                   ctx.strokeStyle = color(); ctx.fillStyle = color(); ctx.lineWidth = 1.25;
                   ctx.beginPath(); ctx.arc(7.5, 7.5, 6.25, 0, Math.PI * 2);
                   if (needs() || done()) {
