@@ -174,16 +174,22 @@ impl Member {
     }
 
     pub fn set_appearance(&mut self, args: &Value) -> Result<(), String> {
-        let mascot = required(args, "mascot")?;
-        let tint = required(args, "tint")?;
-        if !matches!(mascot.as_str(), "octopus" | "moon" | "bell" | "ribbon" | "ray" | "star")
-            || tint.len() != 9 || !tint.starts_with('#')
-            || !tint[1..].bytes().all(|b| b.is_ascii_hexdigit())
+        self.patch_appearance(Some(required(args, "mascot")?), Some(required(args, "tint")?))
+    }
+
+    pub fn patch_appearance(&mut self, mascot: Option<String>, tint: Option<String>) -> Result<(), String> {
+        if mascot.as_deref().is_some_and(|m| !matches!(m, "octopus" | "moon" | "bell" | "ribbon" | "ray" | "star"))
+            || tint.as_deref().is_some_and(|t| t.len() != 9 || !t.starts_with('#')
+                || !t[1..].bytes().all(|b| b.is_ascii_hexdigit()))
         {
             return Err("无效的助手形象或颜色".into());
         }
-        self.mascot = mascot;
-        self.tint = tint;
+        if let Some(mascot) = mascot {
+            self.mascot = mascot;
+        }
+        if let Some(tint) = tint {
+            self.tint = tint;
+        }
         Ok(())
     }
 

@@ -991,6 +991,7 @@ dependencies = [
  "clap",
  "dunce",
  "fs2",
+ "image",
  "jiff",
  "libc",
  "nsh-core",

@@ -59,6 +59,60 @@ def custom(settings):
             'acp_command': sys.executable, 'acp_args': [str(ROOT / 'tests/acp.py'), 'fixture']}
 
 
+def test_profile_avatars():
+    with tempfile.TemporaryDirectory() as folder:
+        home = Path(folder) / 'data'
+        workspace = Path(folder) / 'project'
+        workspace.mkdir()
+        sources = [ROOT / 'app/gallery-fixtures' / name for name in ('portrait.png', 'wide.png')]
+        sources.append(ROOT / 'app/assets/icon.png')
+        method = 'agent_update_profile'
+
+        def avatars():
+            return {a['id']: a['avatar_id'] for a in rpc('snapshot')['agents']}
+
+        with running(home) as rpc:
+            cfg = dict(custom(rpc('snapshot')['settings']), workspace=str(workspace))
+            proof = rpc('connect_agent', **cfg)
+            rpc('complete_setup', **dict(cfg, name='Main', connection=proof))
+            agents = [rpc('agent_create', name=name)['id'] for name in ('Owl', 'Butterfly', 'Rocket')]
+            saved = {}
+            for aid, source in zip(agents, sources):
+                file = workspace / source.name
+                file.write_bytes(source.read_bytes())
+                result = rpc(method, agent_id=aid, avatar_path=file.name)
+                file.unlink()
+                saved[aid] = result['avatar_id']
+            assert len(set(saved.values())) == 3
+            expected = avatars()
+            assert all(expected[aid] == avatar for aid, avatar in saved.items())
+
+        with running(home) as rpc:
+            assert avatars() == expected
+            images = home / 'avatars'
+            assert len({p.read_bytes() for p in images.glob('*.png')}) == 3
+            aid = agents[0]
+            rpc(method, agent_id=aid, name='Night owl', duty='Watch')
+            file.write_bytes(b'not a png')
+            for args in (dict(avatar_path=file.name), dict(avatar_attachment_id='missing'),
+                         dict(avatar_reset=True, avatar_path=file.name)):
+                rejected(rpc, method, agent_id=aid, **args)
+            file.write_bytes(sources[-1].read_bytes())
+            outside = Path(folder) / 'outside.png'
+            outside.write_bytes(file.read_bytes())
+            rejected(rpc, method, agent_id=aid, avatar_path='../outside.png')
+            if os.name != 'nt':
+                (workspace / 'link').symlink_to(outside)
+                rejected(rpc, method, agent_id=aid, avatar_path='link')
+            rejected(rpc, method, agent_id=aid, avatar_path=str(file), name='Rocket')
+            assert avatars() == expected and len(list(images.glob('*.png'))) == 3
+            new = rpc(method, agent_id=aid, avatar_path=str(file))['avatar_id']
+            assert new and new != saved[aid] and not (images / (saved[aid] + '.png')).exists()
+            assert rpc(method, agent_id=aid, avatar_reset=True, avatar='star')['mascot'] == 'star'
+            expected[aid] = ''
+            assert avatars() == expected and not (images / (new + '.png')).exists()
+
+
 def test_setup():
     with tempfile.TemporaryDirectory() as folder:
         home = Path(folder)
@@ -407,6 +461,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--previous-daemon', type=Path, help='also exercise hot upgrade from the previous release')
     options = parser.parse_args()
+    test_profile_avatars()
     test_manual_creation()
     test_creation_models()
     test_multiple_connections()

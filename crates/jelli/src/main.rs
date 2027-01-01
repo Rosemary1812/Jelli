@@ -575,11 +575,7 @@ impl App {
                 db.state.agent_message_status(args)
             }
             "message_edit" => self.edit(|w| w.edit_message(&aid, args)),
-            "agent_update_profile" => {
-                let root = self.root.clone();
-                let is_user = engine.is_none();
-                self.edit(|w| w.update_agent_profile(&root, &aid, args, is_user))
-            }
+            "agent_update_profile" => self.edit_profile(&aid, args),
             "task_ask" => self.edit(|w| w.task_ask(&aid, args)),
             "approval_answer" => {
                 let is_user = engine.is_none();

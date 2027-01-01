@@ -1,3 +1,4 @@
+pub mod avatar;
 #[cfg(feature = "native")]
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
