@@ -1,4 +1,5 @@
 mod diagnostics;
+mod local_link;
 #[cfg(windows)]
 mod windows;
 #[cfg(any(test, target_os = "macos"))]
@@ -453,6 +454,22 @@ impl Jelli {
     pub async fn attachment_preview(text: String) -> Result<String, String> {
         blocking(move || request("attachment_preview", json!({"text":text})).map(|v| v.to_string()))
             .await.map_err(|e| e.to_string())?
+    }
+    /// Open an existing local document using its system association.
+    pub async fn open_local_link(target: String) -> Result<(), String> {
+        require_desktop()?;
+        blocking(move || {
+            local_link::open_with(&target, |path| {
+                #[cfg(windows)]
+                { windows::open(path, false) }
+                #[cfg(not(windows))]
+                {
+                    let status = std::process::Command::new("/usr/bin/open").arg(path).status().map_err(|e| e.to_string())?;
+                    if !status.success() { return Err("无法打开文件，请检查默认应用".into()); }
+                    Ok(())
+                }
+            })
+        }).await.map_err(|e| e.to_string())?
     }
     /// Open a stored file or reveal it in the system file manager.
     pub async fn open_media(path: String, reveal: bool) -> Result<(), String> {

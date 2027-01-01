@@ -1013,6 +1013,7 @@ dependencies = [
  "dunce",
  "image",
  "jelli",
+ "libc",
  "nsh-core",
  "nsh-platform-macos",
  "objc2",

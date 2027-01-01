@@ -290,6 +290,6 @@ export function createSimulation(scene: string, names = { main: "小满", helper
     saveSettings: unsupported, removeMemory: unsupported,
     avatarPath: () => "", pickAvatar: unsupported, cropAvatar: unsupported, discardAvatar: unsupported,
     chooseWorkspace: unsupported, chooseExecutable: unsupported, attachFiles: unsupported, attachPastedFiles: unsupported,
-    openMedia: unsupported, previewMedia: unsupported,
+    openMedia: unsupported, openLocalLink: unsupported, previewMedia: unsupported,
   };
 }

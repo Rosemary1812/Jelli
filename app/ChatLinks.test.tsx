@@ -8,7 +8,9 @@ test("open web links from agent replies and report failures", async () => {
   await app.press("text:http://example.org/plain");
   expect(app.openedUrls()).toEqual(["https://example.com/path?q=1#part", "http://example.org/plain"]);
   await app.press("Local");
-  await app.waitFor("仅支持打开 HTTP 和 HTTPS 网页链接");
+  await app.waitFor("无法打开本地文件，请检查文件是否存在及默认应用");
+  await app.press("Forbidden");
+  await app.waitFor("仅支持打开网页链接和本地文件");
   await app.press("Task result");
   expect(app.openedUrls()).toEqual(["https://example.com/path?q=1#part", "http://example.org/plain", "https://example.com/task"]);
   await app.failOpenUrls("https://example.com/*");
