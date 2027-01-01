@@ -84,3 +84,14 @@ test("keep short failures intact and surface the outcome after a progress headin
   const result = "## 进度\n" + progress.updates.join("\n\n");
   expect(taskRecordSummary({ ...task, result }, []).outcome).toBe(progress.updates.slice(-2).join("\n\n"));
 });
+
+test("inline task files stay on their message without a second card copy", () => {
+  const photo = { ...file, id: "photo", name: "chart.png", kind: "image", path: "/stored/chart.png" };
+  const group = delivery.content[0];
+  const cards = taskCards({
+    selectedAgentId: "worker", tasks: [{ ...task, status: "completed" }], attention: [],
+    messages: [message, { ...delivery, id: "inline" }],
+    receivedFiles: [{ ...delivery, content: [{ ...group, data: JSON.stringify({ files: [file, photo] }) }] }],
+  });
+  expect(cards.get("link")?.files).toEqual([photo]);
+});
