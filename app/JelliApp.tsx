@@ -1156,7 +1156,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     const index = anchor ? grouped().indexOf(anchor.id) : -1;
     let measurement = 0;
     return (
-      <List testID="messages" ref={ref => {
+      <List testID="messages" footer={() => <View style={{ height: taskInset(false) }} />} ref={ref => {
         list = ref;
         draggingMessages = false;
         readingHistory.set(index >= 0);
@@ -1706,6 +1706,20 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       </View>
     </If>;
   }
+  // The task strip sits outside the scroll viewport. Fade only the transcript,
+  // leaving its final message clear at rest and never stacking two fades.
+  function taskInset(inReply: boolean) {
+    return runningTasks().length && Boolean(reply()) === inReply && panel() !== "profile" &&
+      !taskRecord() && !waitInset(inReply) ? 48 : 0;
+  }
+  function TaskFade(p: { inReply?: boolean }) {
+    return <If when={taskInset(!!p.inReply)}>
+      <View style={{ height: 0, width: "100%", maxWidth: width(), alignSelf: "center", pointerEvents: "none" }}>
+        <View style={{ position: "absolute", bottom: p.inReply ? threadDismissHeight : 0, left: 0, right: 0,
+          height: taskInset(!!p.inReply), backgroundColor: c.paper, maskImage: "linear-gradient(transparent, #ffffff88 60%, white)" }} />
+      </View>
+    </If>;
+  }
   function RunningTasks(p: { animateResize: () => void }) {
     const count = computed(() => runningTasks().length);
     const position = signal(0);
@@ -2198,6 +2212,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     <If when={messages().length > 0} else={<View style={{ flex: 1 }} />}>
       <Each of={[agentId()]} key={id => id}>{id => <Conversation owner={id()} />}</Each>
     </If>
+    <TaskFade />
     <ReplyIndicator />
     <ApprovalQueue queue={approvals()} width={Math.max(0, Math.min(width(), chatColumn().width) - 40)} task={tasks().find(task => task.id === approvals().first?.taskId)?.title}
       disabled={Boolean(connectionError()) || Boolean(deciding())}
@@ -2284,7 +2299,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
             followThreadEnd = e.contentSize.height - e.size.height - e.offset.y <= 1;
           }} onLayout={e => animateThread(e.bounds.origin.y)} style={{ flexShrink: 1, ...threadStyle }}>
             <ThreadInset />
-            <View style={{ paddingBottom: waitInset(true) }} onLayout={() => { if (followThreadEnd) replyList?.scrollToEnd({ animated: false }); }}>
+            <View style={{ paddingBottom: waitInset(true) + taskInset(true) }} onLayout={() => { if (followThreadEnd) replyList?.scrollToEnd({ animated: false }); }}>
               <Each of={threadRows()} key={m => m.id}>{m => <ThreadRow message={m} />}</Each>
             </View>
           </Scroll>
@@ -2292,12 +2307,13 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
           <List ref={ref => { replyList = ref; }} testID="reply-messages" onLoadMoreAtStart={() => { void earlier.older(); }} each={threadRows()} keyExtractor={m => m.id}
             onScroll={e => { followThreadEnd = e.contentSize.height - e.size.height - e.offset.y <= 1; }}
             initialScrollAtEnd estimatedItemSize={replyHeight()} maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 1 }}
-            onLayout={e => animateThread(e.bounds.origin.y)} style={{ flex: 1, ...threadStyle }} header={ThreadInset} contentStyle={{ paddingBottom: waitInset(true) }}>
+            onLayout={e => animateThread(e.bounds.origin.y)} style={{ flex: 1, ...threadStyle }} header={ThreadInset} contentStyle={{ paddingBottom: waitInset(true) + taskInset(true) }}>
             {m => <ThreadRow message={m} />}
           </List>
         </If>
         <Button accessibilityLabel={t("返回主对话", "Back to chat")} onPress={() => ui.press("reply", closeReply)} style={{ flex: longThread() ? 0 : 1, minHeight: threadDismissHeight }} />
       </View>
+      <TaskFade inReply />
       <ReplyIndicator inReply />
       <If when={state()?.setup === "ready"}><ChatRecovery /></If>
       <If when={state()?.setup === "ready"}><Composer inReply /></If>
