@@ -1,3 +1,4 @@
+import { parsePage } from "./saved-page";
 import { t } from "./i18n";
 import type { Jelli } from "jelli/native";
 import { readFileGroup, type MediaFile } from "./media-data";
@@ -27,10 +28,23 @@ function itemKey(item: LibraryItem) {
 }
 
 export function agentFiles(state: Pick<LibraryState, "messages" | "selectedAgentId" | "receivedFiles">) {
+  type Entry = { content: Message["content"][number]; page: NonNullable<ReturnType<typeof parsePage>>; time?: number };
+  const pages = new Map<string, Entry>();
   const entries: LibraryItem[] = [];
   let damaged = 0;
   function collect(message: Message, owner: string, direction: Direction) {
     for (const content of message.content ?? []) {
+      if (content.kind === "ui") {
+        if (direction !== "交付" || content.agentId !== state.selectedAgentId || owner !== state.selectedAgentId) continue;
+        const page = content.version === 1 && content.id && parsePage(content.data);
+        if (!page) { damaged++; continue; }
+        const previous = pages.get(content.id)?.page;
+        if (!previous || page.revision > previous.revision ||
+          (page.revision === previous.revision && page.submitted && !previous.submitted)) {
+          pages.set(content.id, { content, page, time: timestamp(message.at) });
+        }
+        continue;
+      }
       if ((content.kind !== "files" && content.kind !== "pull_request") || (content.agentId && content.agentId !== owner)) continue;
       if (content.version !== 1) { damaged++; continue; }
       if (content.kind === "pull_request") {
@@ -62,7 +76,7 @@ export function agentFiles(state: Pick<LibraryState, "messages" | "selectedAgent
     seen.add(key);
     return true;
   });
-  return { files, damaged };
+  return { files, damaged, pages: [...pages.values()].sort((a, b) => (b.time ?? 0) - (a.time ?? 0)) };
 }
 
 export function fileType(file: MediaFile) {

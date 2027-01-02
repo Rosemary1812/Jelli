@@ -8,6 +8,7 @@ mod desktop_policy;
 mod interaction_macos;
 use diagnostics::request;
 mod drafts;
+mod html_export;
 use drafts::DRAFTS;
 use nsh_core::prelude::*;
 use jelli::{EngineModel, LocalEngine, Settings, Snapshot, UsageRow};
@@ -260,6 +261,12 @@ impl Jelli {
     /// Queue user input with a stable id and optional quote identity.
     pub async fn send(agent_id: String, id: String, text: String, reply_to: String, send_mode: String) -> Result<(), String> {
         call("chat", json!({"agentId":agent_id,"id":id,"text":text,"replyTo":reply_to,"sendMode":send_mode})).await
+    }
+    /// Save an offline page in Downloads and return its absolute path.
+    pub async fn export_html(html: String) -> Result<String, String> {
+        blocking(move || html_export::save(&html))
+            .await
+            .map_err(|e| e.to_string())?
     }
     /// Submit one explicitly confirmed GenUI action to its owning session.
     pub async fn submit_ui(agent_id: String, ui_id: String, revision: u32, event_id: String, action: String, data: String) -> Result<(), String> {

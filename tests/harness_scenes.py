@@ -18,6 +18,17 @@ def check(scene, daemon):
         state = rpc("snapshot")
         assert state["setup"] == "ready"
         assert {a["name"] for a in state["agents"]} >= {"小满", "阿青"}
+        if scene == "页面资料库":
+            def pages(snapshot):
+                return [json.loads(c["data"]) for m in snapshot["messages"]
+                        for c in m["content"] if c["kind"] == "ui"]
+            current = pages(state)
+            assert len(current) == 1 and current[0]["revision"] == 2
+            helper = next(a["id"] for a in state["agents"] if a["name"] == "阿青")
+            assert not pages(rpc("snapshot", agentId=helper))
+            rpc("ui_submit", ui_id="demo-page", revision=2, event_id="saved", action="confirm", data={"count": 3})
+            rpc.restart(lambda: None)
+            assert pages(rpc("snapshot")) == [dict(current[0], submitted_id="saved", state={"count": 3})]
         if scene == "三个审批":
             assert len([a for a in state["attention"] if a["kind"] == "approval"]) == 3
         if scene == "跨会话审批":

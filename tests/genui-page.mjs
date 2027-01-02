@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { genuiPage, parsePageEvent } from '../app/genui-page.ts';
+import { genuiPage, offlinePage, parsePageEvent } from '../app/genui-page.ts';
 assert.equal(parsePageEvent('{"token":"other","action":"save","data":{}}', 'secret'), null);
 assert.equal(parsePageEvent('{"token":"secret","action":"../shell","data":{}}', 'secret'), null);
 assert.equal(parsePageEvent('{', 'secret'), null);
@@ -31,4 +31,22 @@ new Function('document', 'window', 'RTCPeerConnection', outer)(
 );
 assert.equal(refusedFrame.srcdoc, undefined);
 assert.equal(typeof refusal.error, 'string');
-console.log('GenUI envelope and HTML embedding checks passed');
+
+const state = { text: '</script><script>oops()</script>' };
+const offline = offlinePage('<p>Local</p>', state);
+assert.match(offline, /无法提交到原会话/);
+assert.ok(!offline.includes('window.nsh'));
+assert.ok(!offline.includes('postMessage'));
+assert.equal((offline.match(/<script>/g) ?? []).length, 1);
+for (const tag of ['<meta http-equiv=', '<iframe ']) {
+  assert.equal(offline.split(tag)[1].split('>')[0], html.split(tag)[1].split('>')[0]);
+}
+const localFrame = {};
+new Function('document', offline.match(/<script>([\s\S]*)<\/script>/)[1])({getElementById:()=>localFrame});
+const local = {};
+new Function('window', localFrame.srcdoc.match(/<script>([\s\S]*)<\/script>/)[1])(local);
+assert.deepEqual(local.jelli.state, state);
+assert.equal(local.tidepool, local.jelli);
+assert.equal(local.jelli.submit('save', {}), undefined);
+assert.ok(localFrame.srcdoc.endsWith('<p>Local</p>'));
+console.log('GenUI envelope and offline HTML checks passed');

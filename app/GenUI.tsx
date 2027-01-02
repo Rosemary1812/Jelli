@@ -1,3 +1,4 @@
+import { parsePage } from "./saved-page";
 import { t, localizeError } from "./i18n";
 import { c } from "./palette";
 import { cleanup, colorScheme, effect, platform, Scroll, signal, Text, View } from "nsh";
@@ -7,18 +8,6 @@ import { GenUIWebView } from "./GenUIWebView";
 import { genuiPage, parsePageEvent, type Submission } from "./genui-page";
 
 type Presentation = Awaited<ReturnType<typeof Jelli.snapshot>>["messages"][number]["content"][number];
-type Page = { title: string; html: string; state: unknown; revision: number; submitted: boolean };
-function parsePage(raw: string): Page | null {
-  try {
-    const v: unknown = JSON.parse(raw);
-    if (!v || typeof v !== "object" || !("title" in v) || typeof v.title !== "string"
-      || !("html" in v) || typeof v.html !== "string" || !("state" in v)
-      || !("revision" in v) || typeof v.revision !== "number" || !Number.isInteger(v.revision)
-      || !("submitted_id" in v) || !(v.submitted_id === null || typeof v.submitted_id === "string")) return null;
-    return { title: v.title, html: v.html, state: v.state, revision: v.revision, submitted: v.submitted_id !== null };
-  } catch { return null; }
-}
-
 const ink = () => colorScheme() === "dark" ? "#eeeeee" : "#262529";
 const muted = () => colorScheme() === "dark" ? "#b5afb9" : "#68616c";
 const paper = () => colorScheme() === "dark" ? "#242428" : "#ffffff";
@@ -45,7 +34,7 @@ export function GenUI(p: { client: typeof Jelli; content: () => Presentation }) 
   </View>;
 }
 
-function PagePanel(p: { client: typeof Jelli; content: () => Presentation }) {
+export function PagePanel(p: { client: typeof Jelli; content: () => Presentation }) {
   const content = p.content();
   const page = parsePage(content.data);
   if (!page) return <Text>{t("页面记录无法读取", "Cannot read saved page")}</Text>;

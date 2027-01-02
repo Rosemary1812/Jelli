@@ -7,6 +7,22 @@ for (const colorScheme of ["light", "dark"] as const) {
       colorScheme, reducedMotion: true, localeSettings: { languages: ["zh-CN"] } });
     await app.waitFor("id:avatar");
     await app.waitFor(options.selector, { timeout: 12000 });
+    if (options.scene === "页面资料库") {
+      await app.press("id:avatar");
+      await app.waitFor("id:profile-library");
+      await app.press("id:profile-library");
+      await app.waitFor("id:agent-library >> 水温汇总.pdf");
+      await app.type("id:library-search", "三站点");
+      await app.waitFor("id:agent-library >> 沿岸观测 · 三站点水温（修订版）");
+      expect(app.shows("id:agent-library >> 水温汇总.pdf")).toBe(false);
+      await app.press("id:library-page-demo-page");
+      await app.waitFor("id:agent-library >> id:ui-web-demo-page");
+      await app.press("id:library-export-demo-page");
+      await app.waitFor("text:/已保存至/");
+      await app.press("id:library-page-demo-page");
+      await app.clear("id:library-search");
+      await app.waitFor("id:agent-library >> 水温汇总.pdf");
+    }
     if (options.scene === "正在等待") {
       // The transcript must scroll behind the swimmer, past its center.
       const list = app.layout("id:messages")!;

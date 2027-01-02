@@ -19,6 +19,7 @@ REPLIES = {
     "会话": SUMMARY,
     "文件": SUMMARY,
     "交互页面": SUMMARY,
+    "页面资料库": SUMMARY,
     "已完成": SUMMARY,
     "事项记录": SUMMARY,
     "消息重试": SUMMARY,

@@ -36,6 +36,12 @@ def prepare(home, scene, rpc):
         return
     if scene in harness_fixtures.SCENES:
         harness_fixtures.prepare(home, scene, rpc, helper)
+        if scene == "页面资料库":
+            report = home / "水温汇总.pdf"
+            report.write_bytes(harness_fixtures._report())
+            rpc("present_files", files=[{"path": str(report)}])
+            rpc("present_ui", ui_id="demo-page", title="沿岸观测 · 三站点水温（修订版）",
+                html="<h3>水温记录</h3><p>平均水温 18.6 °C</p><button onclick=\"window.jelli.submit('confirm',{})\">确认数据</button>")
         if scene == "会话恢复":
             state = rpc("snapshot")
             assert state["settings"]["kernel"] == "codex" and state["error"].startswith("thread ")
