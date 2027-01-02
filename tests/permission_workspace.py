@@ -74,6 +74,19 @@ def run():
             rpc('set_default_agent_permission', mode='auto')
             assert rpc('snapshot', agentId=manual)['permission_mode'] == 'full'
             assert rpc('snapshot')['permission_mode'] == 'ask'
+            image = home / 'portrait.png'
+            image.write_bytes((ROOT / 'app/gallery-fixtures/portrait.png').read_bytes())
+            call = pool.submit(engine, 'agent_update_profile', agent_id=manual, avatar_path=image.name)
+            approval = until(pending, 'avatar approval', 4)
+            assert approval['method'] == 'workspace/agent_update_profile'
+            rpc('approval', id=approval['id'], decision='accept')
+            avatar = call.result()['result']['avatar_id']
+            assert avatar
+            call = pool.submit(engine, 'agent_update_profile', agent_id=manual, avatar_reset=True)
+            approval = until(pending, 'avatar reset approval', 4)
+            rpc('approval', id=approval['id'], decision='decline')
+            assert '未授权' in call.result()['error']
+            assert next(a['avatar_id'] for a in rpc('snapshot')['agents'] if a['id'] == manual) == avatar
             document = engine('memory_read')['result']
             memory_file = home / 'agents' / rpc('snapshot')['main_agent_id'] / 'MEMORY.md'
             original = memory_file.read_bytes()

@@ -293,6 +293,32 @@ impl Workspace {
         }))
     }
 
+    pub(super) fn profile_image_source(&self, root: &Path, caller: &str, args: &Value) -> Result<PathBuf, String> {
+        let workspace = PathBuf::from(&self.member(caller)?.running_engine().0.workspace);
+        let path = if args.get("avatar_attachment_id").is_some() {
+            let id = required(args, "avatar_attachment_id")?;
+            self.collect_attachments(None, None, None)
+                .into_iter().rev().find(|a| a.id == id)
+                .ok_or_else(|| format!("未找到聊天附件：{id}"))?.path
+                .canonicalize().map_err(|e| format!("无法访问头像附件：{e}"))?
+        } else {
+            let file = required(args, "avatar_path")?;
+            if workspace.as_os_str().is_empty() {
+                return Err("调用方未设置工作区，请使用聊天附件".into());
+            }
+            let workspace = workspace.canonicalize().map_err(|e| format!("无法访问工作区：{e}"))?;
+            let path = workspace.join(file).canonicalize().map_err(|e| format!("无法访问头像文件：{e}"))?;
+            if !path.starts_with(&workspace) {
+                return Err("无权使用工作区外的文件，请使用当前工作区内的图片或聊天附件".into());
+            }
+            path
+        };
+        if is_internal_state_file(root, &path, Some(&workspace)) || !path.is_file() {
+            return Err("不能使用内部状态文件或非常规文件作为头像".into());
+        }
+        Ok(path)
+    }
+
     pub fn attachment_read(&self, root: &Path, args: &Value) -> Result<Value, String> {
         let attachment_id = required(args, "attachment_id")?;
         let include_image = args

@@ -1,7 +1,7 @@
 use super::*;
 
 impl App {
-    fn avatar_path(&self, id: &str) -> Option<PathBuf> {
+    pub(super) fn avatar_path(&self, id: &str) -> Option<PathBuf> {
         let dir = self.root.join("avatars");
         if Uuid::parse_str(id).ok()?.to_string() != id || dir.is_symlink() {
             return None;
