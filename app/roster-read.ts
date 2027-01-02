@@ -29,23 +29,39 @@ export function updateReadState(previous: ReadState, agents: Summary[], visible:
 // Only explicit edits and restoring a workspace replace the baseline.
 // Focus and incoming messages advance it without writing back into an effect.
 export function createReadTracker(
-  current: () => { agents: Summary[]; visible: string } | undefined,
+  current: () => { agents: Summary[]; visible: string; selected: string } | undefined,
   persist: (value: ReadState) => void,
 ) {
   type Source = { value: ReadState | null; manual: boolean };
   const source = signal<Source>({ value: null, manual: false });
-  const snapshot = computed<{ source: Source; value: ReadState | null }>(last => {
+  type Visit = { selected: string; after?: string };
+  const snapshot = computed<{ source: Source; value: ReadState | null; visit?: Visit }>(last => {
     const input = source();
     const previous = last?.source === input ? last.value : input.value;
     const view = previous && current();
     const value = view && previous ? updateReadState(previous, view.agents, view.visible) : previous;
-    return last?.source === input && last.value === value ? last : { source: input, value };
+    // Remember the previous cursor for this visit only, before updating the sidebar.
+    let visit = last?.visit;
+    if (!view || !previous) visit = undefined;
+    else if (visit?.selected !== view.selected || (last?.source !== input && !input.manual)) {
+      const selected = view.selected;
+      const target = view.agents.find(a => a.id === selected);
+      const after = previous[selected];
+      visit = target && after !== manualUnread && rosterMarker(target, previous, false) === "unread"
+        ? { selected, after } : { selected };
+    }
+    return last?.source === input && last.value === value && last.visit === visit ? last : { source: input, value, visit };
+  });
+  const saved = computed<{ value: ReadState | null; source: Source }>(last => {
+    const { value, source } = snapshot();
+    return last?.value === value && last.source === source ? last : { value, source };
   });
   effect(() => {
-    const { value, source } = snapshot();
+    const { value, source } = saved();
     if (value && (source.manual || value !== source.value)) persist(value);
   });
   return {
+    unreadAfter: () => snapshot().visit?.after,
     read: () => snapshot().value,
     mark: (value: ReadState) => source.set({ value, manual: true }),
     restore: (value: ReadState | null) => source.set({ value, manual: false }),
@@ -82,4 +98,22 @@ export function sidebarAgents<T extends { id: string }>(agents: T[], main: strin
     }
   }
   return [...ordered, ...remaining.values()];
+}
+
+type IncomingRow = {
+  id: string; role: string; status: string; text: string; content?: unknown[];
+  exchangeFrom?: string; exchangeTo?: string;
+};
+
+export function firstUnread(rows: IncomingRow[], after: string | undefined, hasOlder: boolean) {
+  if (after === undefined || (!after && hasOlder)) return;
+  let reached = !after;
+  for (const row of rows) {
+    if (!reached) {
+      reached = row.id === after;
+      continue;
+    }
+    if (row.role === "assistant" && (row.status === "sent" || row.status === "completed") &&
+        !row.exchangeFrom && !row.exchangeTo && (row.text.trim() || row.content?.length)) return row.id;
+  }
 }

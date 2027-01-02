@@ -17,6 +17,7 @@ REPLIES = {
     "委派说明": "已将汇总工作交给阿青。",
     "请示频道": "请在请示频道确认水温汇总范围。",
     "会话": SUMMARY,
+    "未读消息": SUMMARY,
     "文件": SUMMARY,
     "交互页面": SUMMARY,
     "已完成": SUMMARY,
@@ -149,6 +150,12 @@ def serve(scene):
                         "toolCall": {"toolCallId": request, "title": "cat " + filename, "kind": "read"},
                         "options": [{"kind": kind, "optionId": kind, "name": label}
                                     for kind, label in (("allow_once", "允许一次"), ("reject_once", "拒绝"))]})
+                continue
+            if scene == "未读消息" and not active:
+                prompt = params["prompt"][-1]["text"]
+                chunk(session, "北岸水温为 18.2 °C。" if "北岸" in prompt else "南岸水温为 19.0 °C。")
+                send(id=key, result={"stopReason": "end_turn"})
+                turn = None
                 continue
             chunk(session, REPLIES.get(active, "收到，已记录你的要求。"))
             result = {"stopReason": "end_turn"}
