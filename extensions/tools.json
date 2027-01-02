@@ -849,6 +849,18 @@
           "type": "string",
           "description": "mascot 的别名"
         },
+        "avatar_path": {
+          "type": "string",
+          "description": "当前调用方工作区内的图片路径（相对或绝对）。PNG、JPEG 或 WebP，最多 20 MB，居中裁成正方形。与 avatar_attachment_id、avatar_reset 互斥"
+        },
+        "avatar_attachment_id": {
+          "type": "string",
+          "description": "聊天图片的附件 ID（从 attachment_list 获取），格式和裁剪规则同 avatar_path"
+        },
+        "avatar_reset": {
+          "type": "boolean",
+          "description": "传 true 移除自定义图片，恢复内置形象，可同时指定 mascot。省略图片相关字段保留当前图片"
+        },
         "tint": {
           "type": "string",
           "description": "新的主题色"

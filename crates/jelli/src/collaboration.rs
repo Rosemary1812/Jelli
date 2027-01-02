@@ -15,6 +15,42 @@ fn is_sensitive_approval(a: &Approval) -> bool {
     !a.category.eq_ignore_ascii_case("question")
 }
 
+impl App {
+    pub(super) fn edit_profile(&self, caller: &str, args: &Value) -> Result<Value, String> {
+        let reset = match args.get("avatar_reset") {
+            None => false,
+            Some(value) => value.as_bool().ok_or("avatar_reset 必须是布尔值")?,
+        };
+        let file = args.get("avatar_path").is_some();
+        let attachment = args.get("avatar_attachment_id").is_some();
+        if (file && attachment) || (reset && (file || attachment)) {
+            return Err("请只指定一种头像操作：avatar_path、avatar_attachment_id 或 avatar_reset".into());
+        }
+        if !file && !attachment {
+            return self.edit(|w| w.update_agent_profile(&self.root, caller, args, reset.then_some("")));
+        }
+
+        // Decode and resize outside the database lock. The source is never retained.
+        let source = self.db.lock().unwrap().state.profile_image_source(&self.root, caller, args)?;
+        let image = jelli::avatar::decode(&source)?;
+        let (width, height) = (image.width(), image.height());
+        let side = width.min(height);
+        let photo = jelli::avatar::crop(image, (width - side) / 2, (height - side) / 2, side)?;
+        let id = Uuid::new_v4().to_string();
+        let path = self.avatar_path(&id).ok_or("头像目录不可用")?;
+        let dir = self.root.join("avatars");
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+        photo.write_to(&mut temp, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+        temp.persist_noclobber(&path).map_err(|e| e.to_string())?;
+        let result = self.edit(|w| w.update_agent_profile(&self.root, caller, args, Some(&id)));
+        if result.is_err() {
+            let _ = fs::remove_file(path);
+        }
+        result
+    }
+}
+
 impl Workspace {
     /// Edit the caller's own latest completed assistant reply (or an explicit message_id owned by caller),
     /// preserving the prior text in `edit_history` and stamping `edited_at`.
@@ -123,10 +159,8 @@ impl Workspace {
         root: &Path,
         caller: &str,
         args: &Value,
-        user: bool,
+        avatar_id: Option<&str>,
     ) -> Result<Value, String> {
-        let _ = (caller, user);
-
         let target_raw = args
             .get("agent_id")
             .or_else(|| args.get("target_id"))
@@ -174,8 +208,12 @@ impl Workspace {
             .map(str::trim)
             .map(str::to_owned);
 
-        let mascot_val = args.get("mascot").or_else(|| args.get("avatar"));
-        let tint_val = args.get("tint").or_else(|| args.get("color"));
+        let field = |key: &str, alias: &str| {
+            [key, alias].into_iter().find(|k| args.get(*k).is_some())
+                .map(|k| required(args, k)).transpose()
+        };
+        let mascot = field("mascot", "avatar")?;
+        let tint = field("tint", "color")?;
 
         let mut updated_fields: Vec<&str> = Vec::new();
         {
@@ -191,18 +229,17 @@ impl Workspace {
                 member.settings.duty = d.clone();
                 updated_fields.push("duty");
             }
-            if mascot_val.is_some() || tint_val.is_some() {
-                let mut appearance = serde_json::Map::new();
-                if let Some(m) = mascot_val {
-                    appearance.insert("mascot".into(), m.clone());
-                    updated_fields.push("mascot");
-                }
-                if let Some(t) = tint_val {
-                    appearance.insert("tint".into(), t.clone());
-                    updated_fields.push("tint");
-                }
-                member.set_appearance(&Value::Object(appearance))?;
+            if let Some(id) = avatar_id {
+                id.clone_into(&mut member.avatar_id);
+                updated_fields.push("avatar_id");
             }
+            if mascot.is_some() {
+                updated_fields.push("mascot");
+            }
+            if tint.is_some() {
+                updated_fields.push("tint");
+            }
+            member.patch_appearance(mascot, tint)?;
         }
         if bio.is_some() {
             updated_fields.push("bio");
@@ -227,6 +264,7 @@ impl Workspace {
         Ok(json!({
             "agent_id": target_id,
             "name": member_snapshot.settings.name,
+            "avatar_id": member_snapshot.avatar_id,
             "mascot": member_snapshot.mascot,
             "tint": member_snapshot.tint,
             "duty": eff_duty,
@@ -711,7 +749,7 @@ mod tests {
                     "bio": "专注高并发与数据一致性",
                     "preferences": "回复先给结论再给细节",
                 }),
-                false,
+                None,
             )
             .unwrap();
         assert_eq!(updated["name"], "墨鱼");

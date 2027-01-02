@@ -96,6 +96,8 @@ def spy():
                 listed_json = json.loads(listed["content"][0]["text"])
                 att_id = listed_json["attachments"][0]["id"]
                 read_raw = call_mcp("attachment_read", {"attachment_id": att_id})
+                profile = call_mcp("agent_update_profile", {"agent_id": dst, "avatar_attachment_id": att_id})
+                tools["avatar"] = json.loads(profile["content"][0]["text"])["avatar_id"]
                 fwd = call_mcp(
                     "agent_message",
                     {"target_id": dst, "attachments": [att_id]},
@@ -207,7 +209,7 @@ def test():
             att_dir = home / "attachments"
             att_dir.mkdir(parents=True, exist_ok=True)
             img = att_dir / "0-error-screenshot.png"
-            img.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+            img.write_bytes((ROOT / "app/gallery-fixtures/portrait.png").read_bytes())
             chat_wait(
                 mush_id,
                 f"请看这张报错截图\n请让执行助手读取这些附件：\n- `{img}`\nACT:REPLY:看到了截图",
@@ -235,6 +237,9 @@ def test():
 
             # Verify Reviewer's chat history preserves the actual file attachment Presentation
             rev_snap = rpc("snapshot", agentId=rev_id)
+            avatar = next(a["avatar_id"] for a in rev_snap["agents"] if a["id"] == rev_id)
+            assert avatar and avatar == star_rec["tools"]["avatar"]
+            assert (home / "avatars" / (avatar + ".png")).is_file()
             fwd_msg = [m for m in rev_snap["messages"] if m["role"] == "agent"][-1]
             assert len(fwd_msg["content"]) == 1
             assert fwd_msg["content"][0]["kind"] == "files"
