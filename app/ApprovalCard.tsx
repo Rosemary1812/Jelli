@@ -56,7 +56,7 @@ export function ApprovalQueue(p: {
           </View>
           <If when={p.task}><Text style={{ fontSize: 12, color: c.muted, numberOfLines: 1 }}>{p.task}</Text></If>
           <If when={command()?.environment}><Text style={{ fontSize: 12, color: c.muted }}>{t("执行环境", "Environment")} · {command()?.environment}</Text></If>
-          <Scroll style={{ maxHeight: 116 }} contentStyle={{ gap: 4 }}>
+          <Scroll style={{ maxHeight: 116 }} contentStyle={{ paddingRight: 12, gap: 4 }}>
             <If when={command()?.host}><Text style={{ fontSize: 14, color: c.text }}>{command()?.host}</Text></If>
             <Text style={{ fontSize: command() ? 15 : 13, lineHeight: 20, color: c.text, fontFamily: command() ? "Menlo" : undefined }}>{command()?.command ?? request().detail}</Text>
             <If when={command()?.context}><Text style={{ fontSize: 12, lineHeight: 17, color: c.muted }}>{command()?.context}</Text></If>

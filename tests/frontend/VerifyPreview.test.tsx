@@ -147,3 +147,24 @@ test("completed task deliveries share one gallery in the original chat and open 
   await app.press("打开 水温汇总.pdf");
   await app.waitFor('["/demo/report.pdf",false]');
 });
+
+test("compact roster keeps agents above tools and moves the separator with pins", async () => {
+  const app = await open("./Harness.tsx", { platform: "macos", width: 1000, height: 320, reducedMotion: true,
+    localeSettings: { languages: ["zh-CN"] }, storage: { "harness.scene": "请示频道" } });
+  await app.waitFor("id:agent-阿青");
+  await app.press("收起侧栏");
+  const frame = (id: string) => app.layout(id)!;
+  const roster = frame("id:agent-roster-scroll");
+  expect(frame("id:agent-小满").y).toBe(roster.y);
+  expect(frame("id:roster-separator").y < frame("id:agent-阿青").y).toBe(true);
+  for (const label of ["展开侧栏", "新建 Agent", "搜索工作区", "id:channel-entry", "设置", "打开 GitHub 仓库"]) {
+    const tool = frame(label);
+    expect(tool.y >= roster.y + roster.height && tool.y + tool.height <= 320).toBe(true);
+  }
+  await app.scroll("id:agent-roster-scroll", 300);
+  await app.rightClick("id:agent-阿青");
+  await app.press("置顶");
+  expect(app.shows("id:roster-separator")).toBe(false);
+  await app.press("id:channel-entry");
+  await app.waitFor("id:channel-messages");
+});

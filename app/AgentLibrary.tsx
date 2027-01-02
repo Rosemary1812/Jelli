@@ -51,7 +51,7 @@ export function AgentLibrary(p: { client: typeof Jelli; state: LibraryState; que
         value={p.query} onChange={e => p.onQuery(e.value)} style={{ flex: 1, minWidth: 0, height: 34, fontSize: 14, color: profile.text, placeholderColor: profile.muted }} />
     </View>
     <If when={error()}><Text testID="library-error" style={{ color: dark() ? "#efaaa0" : "#a34c40", fontSize: 12 }}>{localizeError(error())}</Text></If>
-    <Scroll testID="library-files" style={{ flex: 1 }} contentStyle={{ gap: 4, paddingBottom: 12 }}>
+    <Scroll testID="library-files" style={{ flex: 1, marginRight: -12 }} contentStyle={{ paddingRight: 12, gap: 4, paddingBottom: 12 }}>
       <Text style={{ fontSize: 14, color: profile.muted, paddingHorizontal: 4, paddingBottom: 8 }}>{t("文件", "Files")}</Text>
       <Each of={expanded() || p.query.trim() ? filtered() : filtered().slice(0, 8)} key={key}>{item => {
         const value = () => item();

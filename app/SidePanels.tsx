@@ -89,9 +89,9 @@ export function createSidePanels(width: () => number, isOpen: () => boolean, ros
     });
     return <View testID={p.side + "-divider"} {...pan.panHandlers}
       onMouseEnter={() => hover.set(true)} onMouseLeave={() => hover.set(false)}
-      style={{ position: "absolute", top: 0, bottom: 0, width: 8, ...(left ? { left: edges().left - 4 } : { right: edges().right - 4 }),
+      style={{ position: "absolute", top: 0, bottom: 0, width: 8, ...(left ? { left: edges().left - 1 } : { right: edges().right - 4 }),
         cursor: "col-resize", alignItems: "center" }}>
-      <View style={{ width: 2, flex: 1, pointerEvents: "none", backgroundColor: dragging() || hover() ? c.accent + "4d" : "transparent" }} />
+      <View style={{ width: 2, alignSelf: left ? "flex-start" : "center", flex: 1, pointerEvents: "none", backgroundColor: dragging() || hover() ? c.accent + "4d" : "transparent" }} />
     </View>;
   }
   return { layout, edges, compact, toggleRosterSize, Divider };

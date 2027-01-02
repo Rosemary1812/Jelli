@@ -196,8 +196,8 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
       <Text style={{ fontSize: 12, color: color.muted }}>{t("模型", "Model")}</Text>
     </View>
     <View style={{ flex: 1, flexDirection: "row", gap: 8 }}>
-      <Scroll style={{ width: "47%" }}><Each of={choices()} key={engine => engine.id}>{engineRow}</Each></Scroll>
-      <Scroll testID="engine-model" style={{ flex: 1, minWidth: 0 }}>
+      <Scroll style={{ width: "47%" }} contentStyle={{ paddingRight: 12 }}><Each of={choices()} key={engine => engine.id}>{engineRow}</Each></Scroll>
+      <Scroll testID="engine-model" style={{ flex: 1, minWidth: 0, marginRight: -pad() }} contentStyle={{ paddingRight: pad() }}>
         <EngineOption id="engine-model-default" label={t("默认模型", "Default model")} selected={currentKey() === "default"} disabled={saving()} press={() => chooseModel("default")} />
         <If when={modelUnavailable()}><Text style={{ fontSize: 13, color: color.error }}>{t(`${modelId(draft())} 已不可用，请重新选择模型。`, `${modelId(draft())} is unavailable. Choose another model.`)}</Text></If>
         <Each of={models()} key={modelKey}>{(m, index) =>
@@ -208,7 +208,7 @@ export function AgentEngineEditor(p: { client: typeof Jelli; agentId: string; va
           <Command id="engine-retry" label={t("重新验证", "Check again")} link disabled={saving()} press={() => { void probe(); }} /></If>
       </Scroll>
     </View>
-    <If when={error() || scanError()}><Scroll style={{ maxHeight: 54 }}><Text style={{ fontSize: 13, color: color.error }}>{localizeError(error() || scanError())}</Text></Scroll></If>
+    <If when={error() || scanError()}><Scroll style={{ maxHeight: 54, marginRight: -pad() }} contentStyle={{ paddingRight: pad() }}><Text style={{ fontSize: 13, color: color.error }}>{localizeError(error() || scanError())}</Text></Scroll></If>
     <If when={currentModel()?.efforts.length}>
       <View style={{ borderTopWidth: 1, borderColor: color.line, paddingTop: 4 }}>
         <EffortSlider efforts={currentModel()?.efforts ?? []} value={draft().thinkingEffort} disabled={saving()} change={v => patch({ thinkingEffort: v })} />

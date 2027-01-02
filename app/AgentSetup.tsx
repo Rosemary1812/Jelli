@@ -214,7 +214,7 @@ export function AgentSetup(p: { client: typeof Jelli; agentId: string; initial: 
               <Control id="toggle-all" label={all() ? t("取消全选", "Deselect all") : t("全选", "Select all")} press={toggleAll} />
             </View></If>
           </View>
-          <If when={available().length > 0}><Scroll testID="detected-grid" style={{ height: gridHeight() }}>{grid(visible)}</Scroll></If>
+          <If when={available().length > 0}><Scroll testID="detected-grid" style={{ height: gridHeight(), marginRight: -padding() }} contentStyle={{ paddingRight: padding() }}>{grid(visible)}</Scroll></If>
           <If when={!found().length && !scanning()}>
             <Note text={t("可以先安装 Codex，在终端运行 codex login 登录，然后重新检测。", "Install Codex, run codex login in Terminal, then scan again.")} />
             <Control label={t("查看 Codex 安装说明 ↗", "Codex installation guide ↗")} press={() => { void openUrl("https://developers.openai.com/codex/cli/").catch(e => error.set(message(e))); }} />
@@ -225,7 +225,7 @@ export function AgentSetup(p: { client: typeof Jelli; agentId: string; initial: 
           </View>
           <If when={expanded() && others().length && !scanning()}>
             <Note text={t("未自动检测到 · 可手动选择已安装的程序", "Not detected · Select installed programs manually")} />
-            <Scroll style={{ height: Math.min(200, Math.ceil(others().length / columns()) * 70 - 10) }}>{grid(others)}</Scroll>
+            <Scroll style={{ height: Math.min(200, Math.ceil(others().length / columns()) * 70 - 10), marginRight: -padding() }} contentStyle={{ paddingRight: padding() }}>{grid(others)}</Scroll>
           </If>
           <If when={selected().includes("codex") || selected().includes("pi")}>
             <If when={expanded() || !others().length || advanced()}>

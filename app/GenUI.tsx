@@ -75,7 +75,7 @@ function PagePanel(p: { client: typeof Jelli; content: () => Presentation }) {
     <If when={pending() && !sent()}><View style={{ gap: 8, padding: 10, borderWidth: 1, borderColor: border(), borderRadius: 8 }}>
       <Text style={{ fontSize: 12, color: muted() }}>{t(`确认操作 · ${pending()?.action}`, `Confirm action · ${pending()?.action}`)}</Text>
       <Text style={{ fontSize: 12, color: muted() }}>{t("以下数据已固定。要修改，请先返回调整，再提交。", "To change these values, go back, edit and submit again.")}</Text>
-      <Scroll style={{ maxHeight: 120 }}><View selectable><Text style={{ fontSize: 12, color: muted() }}>{JSON.stringify(pending()?.data, null, 2)}</Text></View></Scroll>
+      <Scroll style={{ maxHeight: 120, marginRight: -10 }} contentStyle={{ paddingRight: 12 }}><View selectable><Text style={{ fontSize: 12, color: muted() }}>{JSON.stringify(pending()?.data, null, 2)}</Text></View></Scroll>
       <Button testID={`ui-confirm-${p.content().id}`} disabled={sending()} onPress={() => { void submit(); }} style={{ padding: 10, borderRadius: 10, backgroundColor: c.accent }}>
         <Text style={{ color: c.onAccent, fontSize: 14 }}>{sending() ? t("正在发送…", "Sending…") : t("确认发送给原 Agent", "Send to original agent")}</Text>
       </Button>
