@@ -48,6 +48,18 @@ for (const colorScheme of ["light", "dark"] as const) {
       await app.press(options.selector);
       await app.waitFor("id:task-detail >> text:/配置未成功/");
     }
+    if (options.scene === "任务来源") {
+      const labels = (options.replies as string[]).map(id => "id:task-source-" + id);
+      expect(labels.map(id => app.shows(id))).toEqual([true, false, true, false, true]);
+      for (const [index, title] of [[2, "检查附件"], [4, "汇总水温"]] as const) {
+        await app.press(labels[index]);
+        await app.waitFor("id:task-followup-input");
+        await app.waitFor("text:追问阿青 · " + title);
+        await app.press("id:task-detail-close");
+        await app.waitFor("id:task-detail", { state: "gone" });
+        await app.waitFor(options.selector);
+      }
+    }
     if (options.output) await app.window("main").screenshot(options.output + "-" + colorScheme + ".png");
     if (options.scene === "审批断线") {
       await app.waitFor("id:reconnect", { state: "gone", timeout: 12000 });

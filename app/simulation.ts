@@ -5,7 +5,7 @@ import progress from "./task-progress.json";
 import descriptions from "./scene-descriptions.json";
 
 const taskStates: Record<string, string> = {
-  任务委派: "approval", 执行中: "running", 已完成: "completed", 事项记录: "completed", 事项进度: "review", 执行失败: "failed", 已停止: "cancelled",
+  任务来源: "completed", 任务委派: "approval", 执行中: "running", 已完成: "completed", 事项记录: "completed", 事项进度: "review", 执行失败: "failed", 已停止: "cancelled",
 };
 export const scenes = Object.keys(descriptions);
 
@@ -40,6 +40,10 @@ function conversation(scene: string, task: Task | undefined, pending: boolean, h
     answer.relatedAgentId = helper;
     answer.text = scene === "事项进度" ? `已将报告导出交给${helperName}。` : `已将汇总工作交给${helperName}。`;
   }
+  if (task && scene === "任务来源") return [
+    question, answer, { ...message("report", "agent", ""), relatedTaskId: task.id },
+    message("reply:report", "assistant", summary), message("reply:part:two:report", "assistant", "北岸记录已核对。"),
+  ];
   if (scene === "文件") {
     answer.content.push({ id: "demo-files", kind: "files", version: 1, agentId: main, session: "demo",
       data: JSON.stringify({ files: [

@@ -91,6 +91,8 @@ def project_at(folder):
 
 def selector(scene, state):
     from harness_fixtures import TASKS, creation_cards
+    if scene == "任务来源":
+        return "id:task-source-" + state["messages"][-1]["id"]
     if scene == "创建助手":
         return 'id:created-agent-' + creation_cards(state)["study"]
     if scene in ("事项记录", "事项进度"):
@@ -196,6 +198,8 @@ def run(cli, action, selected, headless, temp):
                 options = dict(scene=scene, selector=selector(scene, state),
                                creation=creation_cards(state) if scene == "创建助手" else None,
                                output='' if headless else str(Path(temp) / scene))
+                if scene == "任务来源":
+                    options["replies"] = [m["id"] for m in state["messages"] if m["role"] == "assistant"]
                 (project / 'live-options.json').write_text(json.dumps(options))
                 command = [ROOT / 'scripts/nsh-isolated', cli, 'test', test, '--target', 'macos']
             drive(command, env, project, scene, action == 'harness')

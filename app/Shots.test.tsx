@@ -5,6 +5,7 @@ import type descriptions from "./scene-descriptions.json";
 
 // Wait for the scene itself, not just the surrounding window or loading screen.
 const ready: Record<keyof typeof descriptions, string> = {
+  任务来源: "id:task-source-reply:report",
   定时任务: "id:avatar",
   单个审批: "id:approval-card-approval-1", 三个审批: "text:1 / 3", 超长命令: "text:/站点-48/", 审批断线: "id:reconnect",
   会话: "id:message-answer", 创建助手: "id:created-agent-created-writing", 正在思考: "id:stop", 正在回复: "text:/已整理好/", 正在等待: "id:waiting-avatar",

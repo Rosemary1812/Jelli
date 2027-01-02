@@ -21,6 +21,7 @@ REPLIES = {
     "交互页面": SUMMARY,
     "已完成": SUMMARY,
     "事项记录": SUMMARY,
+    "任务来源": SUMMARY,
     "消息重试": SUMMARY,
 }
 FILES = ["观测记录.csv", "站点目录.csv", "历史水温.csv"]
@@ -110,6 +111,11 @@ def serve(scene):
             first = False
             if scene == "请示频道" and channel:
                 coordinate(channel)
+                send(id=turn, result={"stopReason": "end_turn"})
+                turn = None
+                continue
+            if scene == "来源回传":
+                chunk(session, sys.argv[2])
                 send(id=turn, result={"stopReason": "end_turn"})
                 turn = None
                 continue
