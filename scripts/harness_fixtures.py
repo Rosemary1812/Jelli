@@ -10,7 +10,7 @@ from harness_engine import PROGRESS, CREATE_QUESTION, EVENT_QUESTION, EVENT_TYPE
 
 TASKS = {"任务委派": "approval", "执行中": "running", "已完成": "completed", "事项记录": "completed",
          "事项进度": "review", "执行失败": "failed", "已停止": "cancelled"}
-SCENES = set(TASKS) | {"正在回复", "文件", "交互页面", "请示频道", "会话恢复", "消息重试", "创建助手"}
+SCENES = set(TASKS) | {"任务来源", "正在回复", "文件", "交互页面", "请示频道", "会话恢复", "消息重试", "创建助手"}
 QUESTION = "帮我汇总沿岸站点的水温。"
 
 
@@ -171,6 +171,26 @@ def _creation(rpc, scene, helper_id):
 
 
 def prepare(home, scene, rpc, helper_id):
+    if scene == "任务来源":
+        tasks = {}
+        config = rpc("snapshot")["settings"]
+        replies = [
+            ("汇总水温", "三个站点的平均水温为 18.6 °C。"),
+            ("汇总水温", "北岸的两条记录已核对。"),
+            ("检查附件", "表格和报告都能打开。"),
+            ("检查附件", "附件中的站点名称也一致。"),
+            ("汇总水温", "复核完成，平均水温不变。"),
+        ]
+        for count, (title, reply) in enumerate(replies, 1):
+            config["acp_args"] = [config["acp_args"][0], "来源回传", reply]
+            rpc("settings", **config)
+            if title in tasks:
+                rpc("task_continue", id=tasks[title], goal="再核对一次。")
+            else:
+                tasks[title] = rpc("task_start", target_id=helper_id, title=title, goal=title)["id"]
+            wait(rpc, scene, lambda s: s["main_status"] == "idle" and
+                 sum(m["role"] == "assistant" for m in s["messages"]) == count)
+        return
     if scene in TASKS:
         _delegate(rpc, scene, helper_id)
     elif scene == "创建助手":
