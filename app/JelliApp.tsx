@@ -1712,11 +1712,15 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     return runningTasks().length && Boolean(reply()) === inReply && panel() !== "profile" &&
       !taskRecord() && !waitInset(inReply) ? 48 : 0;
   }
+  const composerPadding = 20, taskPadding = 12;
+  const taskWidth = signal(0);
   function TaskFade(p: { inReply?: boolean }) {
-    return <If when={taskInset(!!p.inReply)}>
+    return <If when={taskInset(!!p.inReply) && taskWidth()}>
       <View style={{ height: 0, width: "100%", maxWidth: width(), alignSelf: "center", pointerEvents: "none" }}>
-        <View style={{ position: "absolute", bottom: p.inReply ? threadDismissHeight : 0, left: 0, right: 0,
-          height: taskInset(!!p.inReply), backgroundColor: c.paper, maskImage: "linear-gradient(transparent, #ffffff88 60%, white)" }} />
+        <View style={{ position: "absolute", bottom: p.inReply ? threadDismissHeight : 0, left: composerPadding,
+          width: taskWidth() + 2 * taskPadding, height: taskInset(!!p.inReply),
+          backgroundImage: `linear-gradient(90deg, transparent, ${c.paper} ${taskPadding}px, ${c.paper} ${taskPadding + taskWidth()}px, transparent)`,
+          maskImage: "linear-gradient(transparent, #ffffff88 60%, white)" }} />
       </View>
     </If>;
   }
@@ -1752,7 +1756,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     });
     const visible = computed(() => shown().length > 0);
     effect(() => { visible(); p.animateResize(); });
-    return <If when={visible()}><View testID="running-tasks" style={{ ...row, opacity, paddingHorizontal: 12, paddingBottom: 4 }}>
+    return <If when={visible()}><View testID="running-tasks" style={{ ...row, opacity, paddingHorizontal: taskPadding, paddingBottom: 4 }}>
       <Each of={shown().slice(position(), position() + 1)} key={task => task.id}>{task => {
         const fade = createAnimatedValue(reduceMotion() ? 1 : 0);
         if (!reduceMotion()) fade.timing(1, { duration: 160, easing: Easing.out(Easing.cubic) });
@@ -1760,7 +1764,9 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
           <View style={{ width: 6, height: 6, borderRadius: 3,
             backgroundColor: task().status === "running" ? dark() ? "#62c8ae" : "#22866e" : c.muted }} />
           <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 13, color: c.muted, numberOfLines: 1 }}>{task().title}</Text>
-          <Text style={{ fontSize: 12, color: c.muted, flexShrink: 0 }}>{task().status === "running" ? "…" : taskStatus(task().status)}</Text>
+          {/* The trailing status follows the title even when the row truncates it. */}
+          <Text onLayout={({ bounds }) => taskWidth.set(bounds.origin.x + bounds.size.width)}
+            style={{ fontSize: 12, color: c.muted, flexShrink: 0 }}>{task().status === "running" ? "…" : taskStatus(task().status)}</Text>
         </View>;
       }}</Each>
       <If when={shown().length > 1}>
@@ -1859,7 +1865,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     return <View ref={ref => { composer = ref; }}
       onLayout={e => { if (!p.inReply) welcome.footer.set(e.bounds.size.height); }}
       style={{ marginBottom: p.inReply ? 0 : welcome.gap(), transform: p.inReply ? undefined : [{ translateY: welcome.descent }],
-        width: "100%", maxWidth: width(), alignSelf: "center", paddingHorizontal: 20, paddingBottom: 18, paddingTop: 8 }}>
+        width: "100%", maxWidth: width(), alignSelf: "center", paddingHorizontal: composerPadding, paddingBottom: 18, paddingTop: 8 }}>
       <If when={state()?.setup === "ready" && panel() !== "profile" && Boolean(p.inReply) === Boolean(reply())}>
         <RunningTasks animateResize={animateResize} />
       </If>
