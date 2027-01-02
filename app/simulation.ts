@@ -40,16 +40,16 @@ function conversation(scene: string, task: Task | undefined, pending: boolean, h
     answer.relatedAgentId = helper;
     answer.text = scene === "事项进度" ? `已将报告导出交给${helperName}。` : `已将汇总工作交给${helperName}。`;
   }
-  if (scene === "文件") {
+  if (scene === "文件" || scene === "页面资料库") {
     answer.content.push({ id: "demo-files", kind: "files", version: 1, agentId: main, session: "demo",
       data: JSON.stringify({ files: [
         { id: "report", name: "水温汇总.pdf", size: 1860000, kind: "file", path: "/demo/report.pdf" },
         { id: "table", name: "沿岸观测记录—三站点历史数据对照与异常备注（最终修订版）.csv", size: 38042, kind: "file", path: "/demo/table.csv" },
       ] }) });
   }
-  if (scene === "交互页面") {
+  if (scene === "交互页面" || scene === "页面资料库") {
     answer.content.push({ id: "demo-page", kind: "ui", version: 1, agentId: main, session: "demo",
-      data: JSON.stringify({ title: "沿岸观测 · 三站点水温", revision: 1, submitted_id: null, state: {},
+      data: JSON.stringify({ title: scene === "页面资料库" ? "沿岸观测 · 三站点水温（修订版）" : "沿岸观测 · 三站点水温", revision: scene === "页面资料库" ? 2 : 1, submitted_id: null, state: {},
         html: '<h3>水温记录</h3><p>北岸　18.4 °C</p><p>东湾　19.2 °C</p><p>南港　18.2 °C</p><button onclick="window.jelli.submit(\'confirm\',{})">确认数据</button>' }) });
   }
   return [question, answer];
@@ -235,6 +235,7 @@ export function createSimulation(scene: string, names = { main: "小满", helper
       task = { ...task, goal, revision: task.revision + 1, status: "running", result: "", error: "" };
       sequence++;
     },
+    exportHtml: unsupported,
     async submitUi(id, uiId, revision, eventId) {
       const page = chats[id].flatMap(m => m.content).find(p => p.kind === "ui" && p.id === uiId);
       if (!page) return unsupported();

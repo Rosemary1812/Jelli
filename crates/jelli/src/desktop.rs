@@ -63,7 +63,7 @@ fn context(member: &Member, start: usize) -> Vec<Message> {
             let delivery = m
                 .content
                 .iter()
-                .any(|c| matches!(c.kind.as_str(), "files" | "pull_request"));
+                .any(|c| matches!(c.kind.as_str(), "files" | "pull_request" | "ui"));
             if !private && !quoted && !delivery && m.related_task_id.is_empty() {
                 return None;
             }
@@ -79,7 +79,7 @@ fn context(member: &Member, start: usize) -> Vec<Message> {
                     content: m
                         .content
                         .iter()
-                        .filter(|c| matches!(c.kind.as_str(), "files" | "pull_request"))
+                        .filter(|c| matches!(c.kind.as_str(), "files" | "pull_request" | "ui"))
                         .cloned()
                         .collect(),
                     ..Default::default()
@@ -284,6 +284,34 @@ impl App {
 mod performance_tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn library_keeps_pages_outside_the_loaded_transcript() {
+        let mut state = Workspace::new(std::path::Path::new("/tmp"));
+        let aid = state.main.clone();
+        let member = state.member_mut(&aid).unwrap();
+        member.messages.push(Message {
+            role: "assistant".into(),
+            content: vec![Presentation {
+                kind: "ui".into(),
+                agent_id: aid.clone(),
+                data: "saved page".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        for _ in 0..PAGE_SIZE {
+            member.messages.push(Message {
+                role: "assistant".into(),
+                text: "later".into(),
+                ..Default::default()
+            });
+        }
+        let member = state.member(&aid).unwrap();
+        let start = page_start(&state, member, member.messages.len());
+        assert_eq!(start, 1);
+        assert_eq!(context(member, start)[0].content[0].data, "saved page");
+    }
 
     #[test]
     fn append_reuses_context_and_fetches_only_new_quoted_roots() {

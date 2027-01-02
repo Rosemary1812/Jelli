@@ -1,5 +1,7 @@
+import { PagePanel } from "./GenUI";
+import { offlinePage } from "./genui-page";
 import { t, localizeError } from "./i18n";
-import { Canvas, Path2D, computed, openUrl, Scroll, signal, Text, View } from "nsh";
+import { Canvas, Path2D, computed, platform, openUrl, Scroll, signal, Text, View } from "nsh";
 import { Button, Input, Tooltip } from "nsh/base";
 import type { Jelli } from "jelli/native";
 import { agentFiles, fileType, type LibraryItem, type LibraryState } from "./library-data";
@@ -8,6 +10,7 @@ import { dark, profile } from "./palette";
 
 const well = () => dark() ? "#ffffff16" : "#1c1c1c0f";
 const paths = {
+  page: "M2 3h16v14H2Z M2 7h16 M6 11h8 M6 14h4",
   search: "M14 8a6 6 0 1 1-12 0a6 6 0 1 1 12 0 M12.5 12.5l5.5 5.5",
   file: "M4 2h8l5 5v11H4Z M12 2v5h5",
   archive: "M2 5h6l2 2h8v11H2Z M2 9h16",
@@ -28,6 +31,9 @@ function detail(item: LibraryItem) { return "pr" in item ? item.pr.repo + " #" +
 export function AgentLibrary(p: { client: typeof Jelli; state: LibraryState; query: string; onQuery: (value: string) => void }) {
   const error = signal(""), previewing = signal(""), expanded = signal(false);
   const library = computed(() => agentFiles(p.state));
+  const opened = signal("");
+  const pages = computed(() => library().pages.filter(({ page }) =>
+    page.title.toLocaleLowerCase().includes(p.query.trim().toLocaleLowerCase())));
   const filtered = computed(() => {
     const needle = p.query.trim().toLocaleLowerCase();
     return library().files.filter(item =>
@@ -52,7 +58,55 @@ export function AgentLibrary(p: { client: typeof Jelli; state: LibraryState; que
     </View>
     <If when={error()}><Text testID="library-error" style={{ color: dark() ? "#efaaa0" : "#a34c40", fontSize: 12 }}>{localizeError(error())}</Text></If>
     <Scroll testID="library-files" style={{ flex: 1 }} contentStyle={{ gap: 4, paddingBottom: 12 }}>
-      <Text style={{ fontSize: 14, color: profile.muted, paddingHorizontal: 4, paddingBottom: 8 }}>{t("文件", "Files")}</Text>
+      <If when={pages().length}>
+        <Text style={{ fontSize: 14, color: profile.muted, paddingHorizontal: 4, paddingBottom: 8 }}>{t("交互页面", "Interactive pages")}</Text>
+      </If>
+      <Each of={pages()} key={entry => JSON.stringify([entry.content.agentId, entry.content.id, entry.page.revision])}>{entry => {
+        const id = entry().content.id;
+        const ownerKey = JSON.stringify([entry().content.agentId, id]);
+        const active = () => opened() === ownerKey;
+        const saving = signal(false), result = signal("");
+        async function save() {
+          if (saving()) return;
+          saving.set(true);
+          result.set("");
+          try {
+            const { html, state } = entry().page;
+            const path = await p.client.exportHtml(offlinePage(html, state));
+            result.set(t("已保存至下载文件夹 · ", "Saved to Downloads · ") + path.split(/[\\/]/).pop());
+          } catch (e) { result.set(localizeError(String(e))); }
+          finally { saving.set(false); }
+        }
+        return <View style={{ gap: 6, paddingBottom: 6 }}>
+          <Button testID={`library-page-${id}`} accessibilityLabel={entry().page.title}
+            onPress={() => opened.set(active() ? "" : ownerKey)} hoverStyle={{ backgroundColor: well() }}
+            focusVisibleStyle={{ backgroundColor: well() }}
+            style={{ flexDirection: "row", gap: 12, alignItems: "center", padding: 6, borderRadius: 10, backgroundColor: active() ? well() : "transparent" }}>
+            <Icon name="page" />
+            <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
+              <Text style={{ color: profile.text, fontSize: 15, numberOfLines: 1 }}>{entry().page.title}</Text>
+              <Text style={{ color: profile.muted, fontSize: 13 }}>{entry().page.submitted ? t("已提交", "Submitted") : dayLabel(entry().time) }</Text>
+            </View>
+            <Text style={{ color: profile.muted }}>{active() ? "⌃" : "⌄"}</Text>
+          </Button>
+          <If when={active()}>
+            <View style={{ gap: 8, paddingHorizontal: 6 }}>
+              <Button testID={`library-export-${id}`} disabled={saving()} onPress={() => void save()}
+                style={{ paddingVertical: 8, alignItems: "center", borderRadius: 8, backgroundColor: well() }}>
+                <Text style={{ color: profile.text, fontSize: 14 }}>{t("导出 HTML", "Export HTML")}</Text>
+              </Button>
+              <Text style={{ color: profile.muted, fontSize: 12 }}>{t("离线副本包含已保存的数据，可在本地交互，无法提交给 Agent 或同步更改。", "The offline copy includes saved data. Local interactions work, but cannot submit to the agent or sync changes.")}</Text>
+              <If when={result()}><Text testID="library-export-result" style={{ color: profile.text, fontSize: 12 }}>{result()}</Text></If>
+              <If when={platform.os === "macos"} else={<Text style={{ color: profile.muted }}>{t("此平台暂不支持打开交互页面", "Interactive pages are unavailable on this platform")}</Text>}>
+                <PagePanel client={p.client} content={() => entry().content} />
+              </If>
+            </View>
+          </If>
+        </View>;
+      }}</Each>
+      <If when={filtered().length}>
+        <Text style={{ fontSize: 14, color: profile.muted, paddingHorizontal: 4, paddingBottom: 8 }}>{t("文件", "Files")}</Text>
+      </If>
       <Each of={expanded() || p.query.trim() ? filtered() : filtered().slice(0, 8)} key={key}>{item => {
         const value = () => item();
         const label = () => title(value()) + " · " + detail(value());
@@ -74,7 +128,7 @@ export function AgentLibrary(p: { client: typeof Jelli; state: LibraryState; que
           <Text style={{ color: profile.muted, fontSize: 14 }}>{expanded() ? t("收起", "Show less") : t("⌄  查看更多", "⌄  Show more")}</Text>
         </Button>
       </If>
-      <If when={!filtered().length}><Text style={{ color: profile.muted, fontSize: 13, paddingVertical: 12 }}>{p.query.trim() ? t("没有匹配的结果", "No matches") : t("暂无交付内容", "No deliveries yet")}</Text></If>
+      <If when={!filtered().length && !pages().length}><Text style={{ color: profile.muted, fontSize: 13, paddingVertical: 12 }}>{p.query.trim() ? t("没有匹配的结果", "No matches") : t("暂无交付内容", "No deliveries yet")}</Text></If>
       <If when={library().damaged}><Text style={{ color: profile.muted, fontSize: 12 }}>{t("部分记录无法读取", "Some records could not be read")}</Text></If>
     </Scroll>
   </View>;

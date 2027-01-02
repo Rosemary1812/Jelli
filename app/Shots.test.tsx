@@ -5,7 +5,7 @@ import type descriptions from "./scene-descriptions.json";
 
 // Wait for the scene itself, not just the surrounding window or loading screen.
 const ready: Record<keyof typeof descriptions, string> = {
-  定时任务: "id:avatar",
+  页面资料库: "id:ui-open-demo-page", 定时任务: "id:avatar",
   单个审批: "id:approval-card-approval-1", 三个审批: "text:1 / 3", 超长命令: "text:/站点-48/", 审批断线: "id:reconnect",
   会话: "id:message-answer", 创建助手: "id:created-agent-created-writing", 正在思考: "id:stop", 正在回复: "text:/已整理好/", 正在等待: "id:waiting-avatar",
   任务委派: "id:task-card-demo-task >> 需要你确认", 执行中: "id:task-card-demo-task >> 正在处理", 已完成: "id:task-card-demo-task >> 已完成", 事项进度: "id:task-card-demo-task", 事项记录: "id:task-card-demo-task >> 已完成",
@@ -21,6 +21,14 @@ for (const scene of scenes) {
         reducedMotion: true, localeSettings: { languages: ["zh-CN"] }, storage: { "harness.scene": scene } });
       await app.waitFor("id:avatar");
       await app.waitFor(ready[scene as keyof typeof ready]);
+      if (scene === "页面资料库") {
+        await app.press("id:avatar");
+        await app.waitFor("id:profile-library");
+        await app.press("id:profile-library");
+        await app.waitFor("id:library-page-demo-page");
+        await app.type("id:library-search", "三站点");
+        await app.waitFor("id:agent-library >> 沿岸观测 · 三站点水温（修订版）");
+      }
       if (scene === "定时任务") {
         await app.press("id:avatar");
         await app.waitFor("暂停 每日新闻");

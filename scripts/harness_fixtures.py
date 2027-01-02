@@ -10,7 +10,7 @@ from harness_engine import PROGRESS, CREATE_QUESTION, EVENT_QUESTION, EVENT_TYPE
 
 TASKS = {"任务委派": "approval", "执行中": "running", "已完成": "completed", "事项记录": "completed",
          "事项进度": "review", "执行失败": "failed", "已停止": "cancelled"}
-SCENES = set(TASKS) | {"正在回复", "文件", "交互页面", "请示频道", "会话恢复", "消息重试", "创建助手"}
+SCENES = set(TASKS) | {"正在回复", "文件", "交互页面", "页面资料库", "请示频道", "会话恢复", "消息重试", "创建助手"}
 QUESTION = "帮我汇总沿岸站点的水温。"
 
 
@@ -206,7 +206,7 @@ def prepare(home, scene, rpc, helper_id):
         table.write_text("站点,平均水温 (°C)\n北岸,18.4\n东湾,19.2\n南港,18.2\n")
         rpc("present_files", files=[{"path": str(p)} for p in (report, table)])
         wait(rpc, scene, lambda s: any(c["kind"] == "files" for m in s["messages"] for c in m["content"]))
-    elif scene == "交互页面":
+    elif scene in ("交互页面", "页面资料库"):
         _ask(rpc, scene)
         rpc("present_ui", ui_id="demo-page", title="沿岸观测 · 三站点水温",
             html='<h3>水温记录</h3><p>北岸　18.4 °C</p><p>东湾　19.2 °C</p><p>南港　18.2 °C</p>'

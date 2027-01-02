@@ -61,3 +61,24 @@ test("PR links must point directly to a numbered GitHub pull request", () => {
     "https://github.com/org/repo/issues/1", "https://github.com/org/repo/pull/1/files",
   ]) expect(readPullRequest(JSON.stringify({ url, title: "Example" }))).toBe(null);
 });
+
+test("library pages belong to the selected agent and keep the latest saved revision", () => {
+  const page = (revision: number, submitted = false) => ({
+    id: "same", agentId: "owner", session: "s", kind: "ui", version: 1,
+    data: JSON.stringify({ title: "Water " + revision, html: "<p>Water</p>", revision,
+      state: { count: revision }, submitted_id: submitted ? "event" : null }),
+  });
+  const pr = { ...page(1), kind: "pull_request", data: JSON.stringify({ title: "Fix", url: "https://github.com/org/repo/pull/7" }) };
+  const message: LibraryState["messages"][number] = {
+    id: "1", role: "assistant", at: "100", status: "sent", relatedAgentId: "", relatedTaskId: "", statusDetail: "", replyTo: "", text: "", editedAt: "", editHistory: [], exchangeFrom: "", exchangeTo: "", agentProse: false, agentCreated: false,
+    content: [page(2), page(2, true), page(1), { ...page(3), agentId: "other" }, { ...page(4), version: 2 },
+      { ...page(5), data: "{" }, { ...page(6), data: "{}" }, pr],
+  };
+  const source = agentFiles({ selectedAgentId: "owner", messages: [message, { ...message, role: "user", content: [page(7)] }],
+    receivedFiles: [{ ...message, relatedAgentId: "other", content: [page(8)] }] });
+  expect(source.damaged).toBe(3);
+  expect(source.files.length).toBe(1);
+  expect(source.pages.map(entry => entry.content)).toEqual([page(2, true)]);
+  expect(source.pages[0].page.submitted).toBe(true);
+  expect(source.pages[0].page.state).toEqual({ count: 2 });
+});
