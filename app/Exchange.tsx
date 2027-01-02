@@ -76,7 +76,7 @@ export function Exchange(p: {
         <View style={{ flex: 1, alignItems: "flex-start", gap: 5 }}>
           <Text style={{ fontSize: 12, color: c.muted, marginLeft: 12, numberOfLines: 1, maxWidth: "90%" }}>{sender().name}</Text>
           <If when={m().text}><View testID={`private-${m().id}`} style={{ ...bubbleStyle(false), maxWidth: "78%", paddingHorizontal: 12, paddingVertical: 7, borderRadius: 20 }}>
-            <BubbleBody user={false} text={m().text} streaming={m().status === "streaming"} size={p.size} />
+            <BubbleBody openLocalLink={p.client.openLocalLink} user={false} text={m().text} streaming={m().status === "streaming"} size={p.size} />
           </View></If>
           <Each of={m().content.filter(group => group.kind === "files")}>{file => <Media client={p.client} content={file()} />}</Each>
         </View>

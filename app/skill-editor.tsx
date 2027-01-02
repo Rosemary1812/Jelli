@@ -1,13 +1,23 @@
-import { Text, View } from "nsh";
+import { Canvas, Path2D, Text, View } from "nsh";
 import { Document, Paragraph, HardBreak, History, RichEditorPlugin, createRichEditor, defineExtension, setTextSelection, type RichNodeJSON, type RichEditorSession } from "nsh/base";
+import { dark, row } from "./palette";
 import type { AgentSkill } from "./slash-commands";
 
+export const skillCube = new Path2D("M7 1.3 12.2 4.1v5.8L7 12.7 1.8 9.9V4.1Z M1.8 4.1 7 7l5.2-2.9 M7 7v5.7");
+
 // No Markdown shortcuts or HTML schema: chat text must remain literal.
-export function skillEditor(text: string | RichNodeJSON, submit: () => void, colors: { selected: string; text: string; accent: string }, pickerKeys: RichEditorPlugin) {
+export function skillEditor(text: string | RichNodeJSON, submit: () => void, colors: { text: string }, pickerKeys: RichEditorPlugin) {
   const skill = defineExtension({ name: "skill", node: { group: "inline", inline: true, atom: true, renderText: "{reference}",
     attrs: { name: { default: "" }, reference: { default: "" } } }, addNodeView: () => props =>
-    <View style={{ paddingHorizontal: 5, borderRadius: 5, backgroundColor: colors.selected, borderWidth: 1,
-      borderColor: props.selected ? colors.accent : "transparent" }}><Text style={{ fontWeight: "600", fontSize: 14, color: colors.text }}>{String(props.node.attrs.name)}</Text></View> });
+    <View hoverStyle={props.selected ? undefined : { backgroundColor: dark() ? "#404040" : "#eeeeee" }}
+      style={{ ...row, gap: 4, paddingHorizontal: 2, borderRadius: 6, borderWidth: 1,
+        backgroundColor: props.selected ? (dark() ? "#304765" : "#dbeafe") : "transparent",
+        borderColor: props.selected ? "#93bbef" : "transparent" }}>
+      <Canvas style={{ width: 14, height: 14 }} draw={ctx => {
+        ctx.strokeStyle = colors.text; ctx.lineWidth = 1.25; ctx.lineJoin = "round"; ctx.stroke(skillCube);
+      }} />
+      <Text style={{ maxWidth: 180, numberOfLines: 1, fontWeight: "500", fontSize: 14, color: colors.text }}>{String(props.node.attrs.name)}</Text>
+    </View> });
   const keys = new RichEditorPlugin("composerKeys").captureKeys(["Enter"], submit);
   keys.capturing = true;
   const paste = new RichEditorPlugin("plainPaste").handlePaste((_slice, clipboard) => {
