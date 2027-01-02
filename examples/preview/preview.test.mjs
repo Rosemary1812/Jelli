@@ -243,11 +243,12 @@ test("workspace, settings and onboarding", async (t) => {
   await id(task, "task-detail").waitFor();
   assert.equal(await id(task, "task-panel").count(), 0);
   assert.equal(await id(task, "task-followup-input").count(), 1);
-  assert.equal((await task.getByText(/追问将发送给/).textContent()).includes("鳐鱼"), true);
+  await task.getByText("追问鳐鱼 · 汇总沿岸水温记录", { exact: true }).waitFor();
   assert.equal(await card.getByText("已完成").count(), 1);
   await id(task, "task-followup-input").fill("再核对北岸");
   await press(id(task, "task-followup-send"));
-  await id(task, "task-detail-record").getByText("再核对北岸", { exact: true }).last().waitFor();
+  await press(id(task, "task-history"));
+  await id(task, "task-history-content").getByText("再核对北岸", { exact: true }).last().waitFor();
   await press(id(task, "task-detail-close"));
   await id(task, "task-detail").waitFor({ state: "detached" });
   assert.equal(await id(task, "composer").textContent(), "原聊天草稿");
@@ -255,9 +256,12 @@ test("workspace, settings and onboarding", async (t) => {
   await press(id(task, "profile-library"));
   await id(task, "agent-library").waitFor();
   await press(card);
-  assert.equal(await id(task, "agent-library").isVisible(), true);
   await id(task, "task-detail").waitFor();
+  assert.equal(await id(task, "agent-library").count(), 0);
   await press(id(task, "task-detail-close"));
+  await id(task, "profile-activity").waitFor();
+  await press(id(task, "profile-library"));
+  await id(task, "agent-library").waitFor();
   await scene(13);
   await press(approval.getByRole("button", { name: "允许一次" }));
   await approval.getByText("已批准本次读取。").waitFor();
@@ -421,14 +425,15 @@ test("activity and file tabs preserve their existing actions", async (t) => {
   await id(profile, "activity-task-sidebar-running").getByText(/正在处理/).waitFor();
   await id(profile, "activity-completed").waitFor();
   assert.equal(await id(profile, "activity-task-sidebar-other").count(), 0);
-  await id(profile, "activity-task-sidebar-running").getByText(/发起的会话/).waitFor();
+  await id(profile, "activity-task-sidebar-running").getByText("整理技术阅读笔记", { exact: true }).waitFor();
   assert.equal(await id(profile, "activity-task-sidebar-running").count(), 1);
   assert.equal(await id(profile, "routines-section").evaluate(el =>
     Boolean(el.compareDocumentPosition(el.closest('[data-id="profile-activity"]').querySelector('[data-id="activity-ongoing"]')) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
   assert.equal(await id(profile, "activity-ongoing").evaluate(el =>
     Boolean(el.compareDocumentPosition(el.closest('[data-id="profile-activity"]').querySelector('[data-id="activity-completed"]')) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
   await id(profile, "activity-task-sidebar-running").click();
-  await id(profile, "activity-detail-sidebar-running").click();
+  await id(id(profile, "messages"), "task-card-sidebar-running").waitFor();
+  await id(profile, "task-request").click();
   await id(profile, "task-detail").getByText("从已有资料提取关键结论").waitFor();
   await id(profile, "task-followup-input").fill("补充书目");
   await profile.keyboard.press("Meta+k");
@@ -436,7 +441,7 @@ test("activity and file tabs preserve their existing actions", async (t) => {
   await profile.keyboard.press("Escape");
   await id(profile, "task-detail").waitFor({ state: "detached" });
   assert.equal(await id(profile, "profile-activity").isVisible(), true);
-  await id(profile, "activity-open-sidebar-running").click();
+  await profile.getByRole("button", { name: "关闭助手面板" }).click();
   await id(profile, "task-panel").waitFor({ state: "hidden" });
   await id(profile, "agent-钟形水母").click();
   await id(profile, "avatar").click();
@@ -444,9 +449,12 @@ test("activity and file tabs preserve their existing actions", async (t) => {
   assert.equal(await id(profile, "activity-task-sidebar-running").count(), 0);
   await id(task, "avatar").click();
   await id(task, "activity-task-demo-task").waitFor();
+  await id(task, "activity-task-demo-task").getByText("已整理好 **3 个站点** 的水温记录，平均值为 **18.6 °C**。").waitFor();
   await id(task, "activity-task-demo-task").hover();
   await id(task, "activity-task-demo-task").click();
-  await id(task, "activity-completed").getByText("已整理好 **3 个站点** 的水温记录，平均值为 **18.6 °C**。", { exact: true }).waitFor();
+  await id(task, "task-outcome").getByText(/18[.]6/).waitFor();
+  await id(task, "task-detail-close").click();
+  await id(task, "activity-completed").waitFor();
   assert.equal(await id(task, "profile-custom").count(), 0);
   await id(task, "profile-edit").click();
   await task.getByText("自定义助手", { exact: true }).waitFor();
