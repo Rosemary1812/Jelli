@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import type { DesktopState } from "./desktop-state";
-import { firstReply, waitingInput } from "./reply-wait";
+import { firstReply, sharesWaitRow, waitingInput } from "./reply-wait";
 
 const request = { id: "B", agent: "main", replyTo: "" };
 const input = { id: "B", role: "user", text: "Hello", status: "sending", replyTo: "" };
@@ -60,4 +60,12 @@ test("an earlier turn's image cannot dismiss the next wait, including IDs with a
     expect(firstReply(done, input)?.id).toBe(own.id);
     expect(waitingInput(done, null)).toBe(undefined);
   }
+});
+
+test("only the trailing text bubble with enough horizontal space can share the waiting row", () => {
+  expect(sharesWaitRow(input, input, 640)).toBe(true);
+  expect(sharesWaitRow(input, input, 480)).toBe(false);
+  expect(sharesWaitRow(input, answer, 640)).toBe(false);
+  expect(sharesWaitRow(input, { ...input, content: [{}] }, 640)).toBe(false);
+  expect(sharesWaitRow(input, undefined, 640)).toBe(false);
 });

@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { createMessageArrivals } from "./message-arrivals";
+import { appendedTail, createMessageArrivals } from "./message-arrivals";
 
 const live = { older: false, reducedMotion: false };
 const row = (id: string, text = "Hello", replyTo = "") => ({ id, text, replyTo });
@@ -48,4 +48,15 @@ test("initial load, agent switch, history, reduced motion and closed threads nev
   arrivals.update(page(), page(row("open", "Yes", "x"), row("closed", "No", "y")), { ...live, replyTo: "x" });
   expect(arrivals.take("open")).toBe(true);
   expect(arrivals.take("closed")).toBe(false);
+});
+
+test("only a visible tail append requests one native scroll", () => {
+  const old = row("old"), a = row("a"), b = row("b");
+  expect(appendedTail([], [old])).toBe(false);
+  expect(appendedTail([old], [old, a, b])).toBe(true);
+  expect(appendedTail([old], [old, row("a", "")])).toBe(false);
+  expect(appendedTail([old, a], [old, row("a", "more")])).toBe(false);
+  expect(appendedTail([old, a], [old])).toBe(false);
+  expect(appendedTail([a], [old, a])).toBe(false);
+  expect(appendedTail([a], [a, { ...row("photo", ""), content: [{}] }])).toBe(true);
 });

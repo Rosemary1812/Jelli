@@ -1,10 +1,11 @@
 import type { Message as ChannelMessage } from "./channel-state";
 import type { Agent, Message, JelliModule, Snapshot, Task } from "jelli/native";
 
+import progress from "./task-progress.json";
 import descriptions from "./scene-descriptions.json";
 
 const taskStates: Record<string, string> = {
-  任务委派: "approval", 执行中: "running", 已完成: "completed", 事项记录: "completed", 执行失败: "failed", 已停止: "cancelled",
+  任务委派: "approval", 执行中: "running", 已完成: "completed", 事项记录: "completed", 事项进度: "review", 执行失败: "failed", 已停止: "cancelled",
 };
 export const scenes = Object.keys(descriptions);
 
@@ -18,7 +19,7 @@ function message(id: string, role: string, text: string, status = "completed"): 
 }
 
 function conversation(scene: string, task: Task | undefined, pending: boolean, helperName: string): Message[] {
-  const question = message("question", "user", "帮我汇总沿岸站点的水温。", scene === "正在等待" ? "queued" : "sent");
+  const question = message("question", "user", scene === "事项进度" ? progress.goal : "帮我汇总沿岸站点的水温。", scene === "正在等待" ? "queued" : "sent");
   if (scene === "创建助手") return [
     message("create-request", "user", "帮我创建一个复习助手和一个写作助手。"),
     { ...message("created-study", "agent", "", "sent"), agentCreated: true, relatedAgentId: "demo-study" },
@@ -37,7 +38,7 @@ function conversation(scene: string, task: Task | undefined, pending: boolean, h
   if (task) {
     answer.relatedTaskId = task.id;
     answer.relatedAgentId = helper;
-    answer.text = `已将汇总工作交给${helperName}。`;
+    answer.text = scene === "事项进度" ? `已将报告导出交给${helperName}。` : `已将汇总工作交给${helperName}。`;
   }
   if (scene === "文件") {
     answer.content.push({ id: "demo-files", kind: "files", version: 1, agentId: main, session: "demo",
@@ -78,6 +79,11 @@ export function createSimulation(scene: string, names = { main: "小满", helper
     cwd: "", session: "demo", turn: "", result: status === "completed" ? summary : "",
     trace: "", review: "", error: status === "failed" ? "文件不存在，无法读取。" : "",
   } : undefined;
+  if (task && scene === "事项进度") {
+    task.title = progress.title;
+    task.goal = progress.goal;
+    task.result = progress.updates.join("\n\n");
+  }
   const multiple = scene === "跨会话审批";
   const count = multiple ? 2 : scene === "三个审批" ? 3 : ["单个审批", "超长命令", "审批断线", "任务委派"].includes(scene) ? 1 : 0;
   const owner = task ? helper : main;
@@ -310,6 +316,6 @@ export function createSimulation(scene: string, names = { main: "小满", helper
     saveSettings: unsupported, removeMemory: unsupported,
     avatarPath: () => "", pickAvatar: unsupported, cropAvatar: unsupported, discardAvatar: unsupported,
     chooseWorkspace: unsupported, chooseExecutable: unsupported, attachFiles: unsupported, attachPastedFiles: unsupported,
-    openMedia: unsupported, previewMedia: unsupported,
+    openMedia: unsupported, openLocalLink: unsupported, previewMedia: unsupported,
   };
 }

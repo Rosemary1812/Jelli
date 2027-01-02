@@ -71,3 +71,21 @@ cd examples/preview
 npm ci
 npm run build
 ```
+
+## Measure a layout / 离屏布局测量
+
+复用上面的 macOS 工具链和隔离后台。默认用「请示频道」示例数据，分别采集中文浅色、深色的同一状态。仅测量时无需 Node 或外部 Skill。
+
+```sh
+./scripts/dev measure
+./scripts/dev measure --width 640 --height 780 --engine "$DESIGN_AUDIT/scripts/audit.mjs"
+python3 tests/test_layout_probe.py
+```
+
+Set `DESIGN_AUDIT` to the design-audit skill directory for optional Node checks. The final line names a fresh `.local/layout/` directory. Each theme has a viewport PNG and a JSON snapshot in logical points, with the origin at top left. The engine adds a report and SVG per theme. The capture rejects moving boxes, missing roles and incorrect 1×/2× dimensions. Boxes do not measure glyph baselines or occlusion.
+
+新增场景时复制 [sidebar-layout.json](../scripts/sidebar-layout.json)，传入 `--spec <文件>`。使用已有测试壳的 scene、等待条件 ready 和唯一的角色选择器 selectors。限定在场景稳定的初始状态，动态 ID 或需要交互的状态应先补充定位或操作步骤。采集到的每个角色都是必需的，缺失属于采集失败。用真实屏幕截图核对标尺位置。
+
+先说明哪些元素需要一起阅读，再选约束。频道的 # 和标题构成入口，助手的头像、名称和预览构成会话。两类标题的横向起点可以不同，默认只检查各自内部的关系。仅凭坐标差不能判断是否需要改版。
+
+规则沿 axis 计算 b 的 to 锚点减去 a 的 from 锚点，start、center、end 分别代表起点、中点和终点。默认规则均为 candidate，偏差只供评估。项目确认设计目标后才改为 approved，超出 tolerance 时引擎返回 1。省略引擎只采集，不代表规则通过。校准时在隔离副本里将频道图标右侧间距增加 4，比较图标末端到标题起点的读数，恢复后再测另一个窗口宽度。不要改写基准来消除失败。

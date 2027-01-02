@@ -48,3 +48,9 @@ export function firstReply(chat: Chat, input: Input) {
   const answer = answerAfter(chat, index);
   if (answer && !["failed", "interrupted", "cancelled"].includes(answer.status)) return answer;
 }
+
+// The user bubble occupies at most 88% of the row inside its 20pt margins.
+// Leave the swimmer (left 16, width 63) and a gap outside that footprint.
+export function sharesWaitRow(input: Input, last: { id: string; content?: readonly unknown[] | null } | undefined, width: number) {
+  return last?.id === input.id && !last.content?.length && 20 + (width - 40) * .12 >= 16 + 63 + 8;
+}

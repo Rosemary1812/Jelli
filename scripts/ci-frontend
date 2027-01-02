@@ -6,6 +6,7 @@ source scripts/toolchain.sh
 unit=$(mktemp -d)
 trap 'rm -rf "$unit"' EXIT
 rsync -a --exclude='/.nsh' --exclude='/target' --exclude='/native' app/ "$unit/"
+jq -n --arg directory "$PWD/tests/frontend/media" '{directory: $directory}' > "$unit/task-media.json"
 for fixture in tests/frontend/*.ts*; do
   dest="$unit/${fixture##*/}"
   if [[ -e "$dest" || -L "$dest" ]]; then
