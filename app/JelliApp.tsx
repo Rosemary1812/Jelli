@@ -717,15 +717,15 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   });
   const grouped = computed(() => groupExchanges(timeline().page.filter(visibleMessage), agentId()));
   const messages = () => grouped().rows;
-  const sources = computed(() => {
-    const snapshot = indexed();
-    return taskSources(messages(), snapshot?.messages ?? [], snapshot?.tasks ?? [], cards());
-  });
   const threadMessages = computed(() => {
     const prior = state()?.history?.context ?? [];
     return prior.length ? [...prior.filter(visibleMessage), ...messages()] : messages();
   });
   const byId = computed(() => new Map(threadMessages().filter(m => !peerOf(m, agentId())).map(m => [m.id, m])));
+  const sources = computed(() => {
+    const snapshot = indexed();
+    return taskSources(messages(), snapshot?.messages ?? [], snapshot?.tasks ?? [], cards());
+  });
   // Consecutive replies to one message share the same inline excerpt.
   const excerpts = computed(() => {
     const timeline = messages(), roots = byId();

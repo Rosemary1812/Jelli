@@ -49,7 +49,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await app.waitFor("id:task-detail >> text:/配置未成功/");
     }
     if (options.scene === "任务来源") {
-      const labels = options.replies.map(id => "id:task-source-" + id);
+      const labels = (options.replies as string[]).map(id => "id:task-source-" + id);
       expect(labels.map(id => app.shows(id))).toEqual([true, false, true, false, true]);
       for (const [index, title] of [[2, "检查附件"], [4, "汇总水温"]] as const) {
         await app.press(labels[index]);

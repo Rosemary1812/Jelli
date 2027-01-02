@@ -196,9 +196,10 @@ def run(cli, action, selected, headless, temp):
                 shutil.copyfile(ROOT / 'scripts' / test.name, test)
                 state = rpc('snapshot')
                 options = dict(scene=scene, selector=selector(scene, state),
-                               replies=[m["id"] for m in state["messages"] if m["role"] == "assistant"] if scene == "任务来源" else [],
                                creation=creation_cards(state) if scene == "创建助手" else None,
                                output='' if headless else str(Path(temp) / scene))
+                if scene == "任务来源":
+                    options["replies"] = [m["id"] for m in state["messages"] if m["role"] == "assistant"]
                 (project / 'live-options.json').write_text(json.dumps(options))
                 command = [ROOT / 'scripts/nsh-isolated', cli, 'test', test, '--target', 'macos']
             drive(command, env, project, scene, action == 'harness')
