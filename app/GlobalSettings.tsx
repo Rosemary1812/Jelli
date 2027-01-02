@@ -160,6 +160,7 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
   const width = () => Math.min(880, p.viewport.width - 24);
   const height = () => Math.min(640, p.viewport.height - 28);
   const compact = () => width() < 660;
+  const inset = () => compact() ? 12 : 32;
   const group = () => ({ backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.line });
   const heading = () => ({ fontSize: 14, fontWeight: "600" as const, color: c.text });
   function ErrorToast() {
@@ -205,9 +206,9 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
         <Text style={{ flex: 1, fontSize: 16, fontWeight: "600", color: c.text }}>{sections.find(item => item.id === s.section())?.label()}</Text>
         <SettingButton feedback label={t("关闭应用设置", "Close settings")} text="×" closesPanel onPress={() => p.press("settings", s.close)} />
       </View></If>
-      <View style={{ opacity: contentOpacity, flex: 1, gap: 10, paddingHorizontal: compact() ? 10 : 32, paddingVertical: 16 }}>
-        <If when={s.section() === "engines"}><LocalEngines close={() => p.press("settings", s.close)} client={p.client} /></If>
-        <If when={s.section() === "general"}><Scroll style={{ flex: 1 }} contentStyle={{ gap: 10 }}>
+      <View style={{ opacity: contentOpacity, flex: 1, gap: 10, paddingVertical: 16 }}>
+        <If when={s.section() === "engines"}><LocalEngines inset={inset()} close={() => p.press("settings", s.close)} client={p.client} /></If>
+        <If when={s.section() === "general"}><Scroll style={{ flex: 1 }} contentStyle={{ paddingHorizontal: inset(), gap: 10 }}>
           <Text style={heading()}>{t("界面", "Interface")}</Text>
           <View style={group()}>
             <SettingChoice first id="language" label={t("界面语言", "Language")} value={s.knownLanguage() ? language() : ""} disabled={s.changingLanguage()}
@@ -237,7 +238,7 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
           </View>
         </Scroll></If>
         <If when={s.section() === "experiments"}>
-          <Scroll style={{ flex: 1 }} contentStyle={{ gap: 10 }}>
+          <Scroll style={{ flex: 1 }} contentStyle={{ paddingHorizontal: inset(), gap: 10 }}>
             <View style={{ ...row, gap: 18, paddingVertical: 8 }}>
               <View style={{ flex: 1, gap: 6 }}>
                 <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>{t("请示频道", "Requests")}</Text>
@@ -249,8 +250,8 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
             <DeveloperSettings tools={p.developer} close={s.close} />
           </Scroll>
         </If>
-        <If when={s.section() === "about"}><About width={width() - (compact() ? 20 : 272)} height={height()} /></If>
-        <If when={s.section() === "shortcuts"}><ShortcutList /></If>
+        <If when={s.section() === "about"}><About inset={inset()} width={width() - (compact() ? 24 : 272)} height={height()} /></If>
+        <If when={s.section() === "shortcuts"}><ShortcutList inset={inset()} /></If>
       </View>
       <If when={s.error()}><ErrorToast /></If>
     </View>
@@ -278,8 +279,8 @@ const shortcutGroups: { title: () => string; shortcuts: Shortcut[] }[] = [
   },
 ];
 
-function ShortcutList() {
-  return <Scroll style={{ flex: 1 }} contentStyle={{ paddingTop: 3, gap: 20 }}>
+function ShortcutList(p: { inset: number }) {
+  return <Scroll style={{ flex: 1 }} contentStyle={{ paddingHorizontal: p.inset, paddingTop: 3, gap: 20 }}>
     <Each of={shortcutGroups}>{group => <View>
       <Text style={{ fontSize: 13, fontWeight: "500", color: c.muted, marginBottom: 6 }}>{group().title()}</Text>
       <Each of={group().shortcuts}>{item => <View style={{ ...row, minHeight: 44 }}>

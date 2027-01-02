@@ -146,7 +146,7 @@ function RoutineRow(p: { client: typeof Jelli; viewport: Size; routine: () => Ro
             }} />
           </Button>
         </View>
-        <Scroll style={{ flex: 1 }} contentStyle={{ gap: 14 }}>
+        <Scroll style={{ flex: 1, marginRight: -16 }} contentStyle={{ paddingRight: 16, gap: 14 }}>
           <View style={{ gap: 5 }}>
             <Text style={label()}>{t("执行计划", "Runs")}</Text>
             <Text style={value()}>{once() ? t("仅一次", "Once") : repeatDays(r()) + " " + displayTime(r().time)}</Text>

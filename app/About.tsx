@@ -69,7 +69,7 @@ function Ripples(p: { width: number }) {
   </View>;
 }
 
-export function About(p: { width: number; height: number }) {
+export function About(p: { inset?: number; width: number; height: number }) {
   const error = signal("");
   async function visit(url: string) {
     error.set("");
@@ -79,7 +79,7 @@ export function About(p: { width: number; height: number }) {
     error.set("Could not open this link. Check your default browser.");
   }
   const button = { ...row, paddingHorizontal: 8, height: 32, borderRadius: 7 };
-  return <Scroll style={{ flex: 1 }} contentStyle={{ alignItems: "center", paddingTop: Math.max(0, Math.min(24, p.height - 600)), paddingBottom: 12 }}>
+  return <Scroll style={{ flex: 1 }} contentStyle={{ paddingHorizontal: p.inset, alignItems: "center", paddingTop: Math.max(0, Math.min(24, p.height - 600)), paddingBottom: 12 }}>
     <Ripples width={Math.min(400, p.width)} />
     <View role="image" accessibilityLabel="Jelli · 水母" style={{ marginTop: 5 }}>
       <Canvas style={{ width: 103, height: 51 }} draw={ctx => {

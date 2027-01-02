@@ -13,7 +13,7 @@ type Diagnosis = { kind: "running" } | { kind: "success" } | { kind: "failed"; r
 type Metadata = Awaited<ReturnType<typeof Jelli.engineMetadata>>;
 type Page = { kind: "list" } | { kind: "edit"; engine?: LocalEngine };
 
-function EngineForm(p: { client: typeof Jelli; engine?: LocalEngine; cancel: () => void; saved: (id: string) => void }) {
+function EngineForm(p: { inset: number; client: typeof Jelli; engine?: LocalEngine; cancel: () => void; saved: (id: string) => void }) {
   const name = signal(p.engine?.name ?? ""), command = signal(p.engine?.command ?? "");
   const args = signal(JSON.stringify(p.engine?.args ?? [])), model = signal(p.engine?.model ?? "");
   const error = signal(""), saving = signal(false);
@@ -31,7 +31,7 @@ function EngineForm(p: { client: typeof Jelli; engine?: LocalEngine; cancel: () 
     catch (e) { error.set(String(e)); }
     finally { saving.set(false); }
   }
-  return <Scroll style={{ flex: 1 }} contentStyle={{ gap: 11 }}>
+  return <Scroll style={{ flex: 1 }} contentStyle={{ paddingHorizontal: p.inset, gap: 11 }}>
     <SettingField label={t("连接名称", "Connection name")} value={name()} change={name.set} />
     <SettingField label={t("可执行文件", "Executable")} value={command()} change={command.set} placeholder={t("命令或绝对路径", "Command or absolute path")} />
     <SettingField label={t("启动参数（JSON 数组）", "Arguments (JSON array)")} value={args()} change={args.set} placeholder='["--acp"]' />
@@ -44,7 +44,7 @@ function EngineForm(p: { client: typeof Jelli; engine?: LocalEngine; cancel: () 
   </Scroll>;
 }
 
-export function LocalEngines(p: { client: typeof Jelli; close: () => void }) {
+export function LocalEngines(p: { inset: number; client: typeof Jelli; close: () => void }) {
   const engines = signal<LocalEngine[]>([]), page = signal<Page>({ kind: "list" });
   const openId = signal(""), error = signal("");
   const scanning = signal(false), changing = signal(""), metadata = signal<Record<string, Metadata>>({});
@@ -243,7 +243,7 @@ export function LocalEngines(p: { client: typeof Jelli; close: () => void }) {
   void scan();
   void installs.refresh(true);
   return <View style={{ flex: 1, gap: 8 }}>
-    <View style={{ ...row, height: 54 }}>
+    <View style={{ ...row, paddingHorizontal: p.inset, height: 54 }}>
       <Text style={{ flex: 1, color: c.text, fontSize: 22, fontWeight: "600" }}>{t("本机引擎", "Local engines")}</Text>
       <If when={page().kind === "list"}>
         <Button accessibilityLabel={t("重新扫描", "Rescan")} disabled={busy()} onPress={refresh}
@@ -256,9 +256,9 @@ export function LocalEngines(p: { client: typeof Jelli; close: () => void }) {
       </If>
       <SettingButton feedback label={t("关闭应用设置", "Close settings")} text="×" closesPanel onPress={p.close} />
     </View>
-    <If when={error()}><Note text={localizeError(error())} error /></If>
+    <If when={error()}><View style={{ paddingHorizontal: p.inset }}><Note text={localizeError(error())} error /></View></If>
     <If when={page().kind === "list"}>
-      <Scroll testID="local-engine-list" style={{ flex: 1 }}>
+      <Scroll testID="local-engine-list" style={{ flex: 1 }} contentStyle={{ paddingHorizontal: p.inset }}>
         <Text style={{ fontSize: 13, color: c.muted, fontWeight: "600", paddingVertical: 12 }}>{t("已安装", "Installed")}</Text>
         <Each of={visible()} key={engine => engine.id}>{engine => <EngineRow item={engine()} />}</Each>
         <If when={!scanning() && !error() && !visible().length}><Note text={t("未发现已安装的引擎。", "No installed engines found.")} /></If>
@@ -272,12 +272,12 @@ export function LocalEngines(p: { client: typeof Jelli; close: () => void }) {
         </If>
       </Scroll>
       <Button testID="engine-custom" accessibilityLabel={t("添加自定义 ACP 引擎", "Add custom ACP engine")} disabled={busy()}
-        onPress={() => page.set({ kind: "edit" })} style={{ paddingVertical: 10, alignSelf: "flex-start", borderRadius: 7 }}
+        onPress={() => page.set({ kind: "edit" })} style={{ marginLeft: p.inset, paddingVertical: 10, alignSelf: "flex-start", borderRadius: 7 }}
         hoverStyle={{ backgroundColor: c.sidebar }}>
         <Text style={{ color: c.muted, fontSize: 13 }}>{t("＋  自定义引擎", "＋  Custom engine")}</Text>
       </Button>
     </If>
-    <If when={page().kind === "edit"}><EngineForm client={p.client} engine={edited()} cancel={list}
+    <If when={page().kind === "edit"}><EngineForm inset={p.inset} client={p.client} engine={edited()} cancel={list}
       saved={id => { list(); void scan(id); }} /></If>
   </View>;
 }

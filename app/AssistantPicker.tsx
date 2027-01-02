@@ -120,7 +120,7 @@ export function AssistantPicker(p: {
         </Button>
       </View>
       <View style={{ ...row, flex: 1, alignItems: "stretch" }}>
-        <Scroll style={{ width: "45%" }}>
+        <Scroll style={{ width: "45%" }} contentStyle={{ paddingRight: 12 }}>
           <EngineOption id="create-main" brand={p.kernel} label={mainDisabled() ? initial.name + t(" · 已停用", " · Disabled") : (chosen().engine ? initial.name : chosen().name)} disabled={mainDisabled()}
             selected={!chosen().engine} press={() => switchTo()} />
           <If when={!chosen().engine && p.kernel === "pi" && showPiAuth()}>
@@ -137,7 +137,7 @@ export function AssistantPicker(p: {
           </Each>
           <If when={scanFailed()}><Text style={{ fontSize: 12, color: muted() }}>{t("其他内核读取失败", "Could not load other engines")}</Text></If>
         </Scroll>
-        <Scroll style={{ flex: 1 }}>
+        <Scroll style={{ flex: 1 }} contentStyle={{ paddingRight: 12 }}>
           <EngineOption id="create-default" disabled={disabled()} label={t("默认模型", "Default model")} selected={!chosen().model} press={() => choose()} />
           <If when={loading()}><Text style={{ fontSize: 12, color: muted() }}>{t("正在读取模型…", "Loading models…")}</Text></If>
           <If when={problem()}>

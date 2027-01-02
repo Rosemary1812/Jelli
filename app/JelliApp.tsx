@@ -183,18 +183,20 @@ function EngineSummary(p: { value: Settings; open: () => void }) {
     </Button>
   </View>;
 }
-const thumb = { borderRadius: 3, backgroundColor: "#bcbcbc" };
-const lightScrollbar = {
-  motion: { idle: 700, exit: 300 }, minThumbLength: 32,
-  vertical: {
-    style: { position: "absolute", top: 0, bottom: 0, right: 0, width: 12, padding: 2, alignItems: "flex-end" },
-    thumbStyle: { ...thumb, width: 6 },
-  },
-  horizontal: {
-    style: { position: "absolute", left: 0, right: 0, bottom: 0, height: 12, padding: 2, flexDirection: "row", alignItems: "flex-end" },
-    thumbStyle: { ...thumb, height: 6 },
-  },
-} as const;
+function scrollbarTheme(backgroundColor: string) {
+  const thumb = { borderRadius: 3, backgroundColor };
+  return {
+    motion: { idle: 700, exit: 300 }, minThumbLength: 32,
+    vertical: {
+      style: { position: "absolute", top: 0, bottom: 0, right: 0, width: 12, padding: 1, alignItems: "flex-end" },
+      thumbStyle: { ...thumb, width: 5 },
+    },
+    horizontal: {
+      style: { position: "absolute", left: 0, right: 0, bottom: 0, height: 12, padding: 1, flexDirection: "row", alignItems: "flex-end" },
+      thumbStyle: { ...thumb, height: 5 },
+    },
+  } as const;
+}
 
 export function App({ client: Jelli, simulated = false }: { client: JelliModule; simulated?: boolean }) {
   const ui = createInteraction(!simulated && typeof Jelli.traceInteraction === "function"
@@ -221,7 +223,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   }
   const mainAgentId = signal("");
   const appSettings = createGlobalSettings(simulated);
-  effect(() => Scrollbar.setTheme(dark() ? null : lightScrollbar));
+  effect(() => Scrollbar.setTheme(scrollbarTheme(dark() ? "#69696e" : "#e0e0e0")));
   const engineOpen = signal(false);
   const searchOpen = signal(false), searchQuery = signal("");
   const taskRecord = signal<{ owner: string; id: string } | null>(null);
@@ -1016,6 +1018,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   }
   const rosterBackground = () => dark() ? c.sidebar : compact() ? "#f5f5f5" : "#f7f7f7";
   const rosterFade = 24;
+  const shortRail = () => compact() && viewport().height < 380;
   function SidebarIcon(p: { kind: "add" | "search" | "collapse" | "settings" | "github"; label: string; onPress: () => void; id?: string }) {
     const paths = { add: "M5 11h12M11 5v12", search: "M14.5 9.5a5 5 0 1 1-10 0a5 5 0 0 1 10 0M13 13L17 17", collapse: "M5 6h12v10H5ZM8 6v10", settings: gear16, github: markGithub16 };
     const path = new Path2D(paths[p.kind]);
@@ -1025,7 +1028,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     return <Button testID={p.id} accessibilityLabel={p.label} onPress={() => ui.press(p.kind, p.onPress)}
       tooltip={<ActionTip label={p.label} placement={compact() ? "right" : footer ? "top" : "bottom"}
         shortcut={p.kind === "add" ? keys.create : p.kind === "search" ? keys.search : undefined} />}
-      hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }} style={{ width: compact() ? 38 : 36, height: compact() && !footer ? 38 : 36, borderRadius: compact() ? 10 : 18, alignItems: "center", justifyContent: "center",
+      hoverStyle={{ backgroundColor: c.bubble }} focusVisibleStyle={{ borderWidth: 2, borderColor: c.accent }} style={{ width: compact() ? 38 : 36, height: shortRail() ? 28 : compact() && !footer ? 38 : 36, borderRadius: compact() ? 10 : 18, alignItems: "center", justifyContent: "center",
         backgroundColor: round() ? c.card : "transparent", borderWidth: round() && !dark() ? 0.5 : 0, borderColor: "#eaeaea" }}>
       <Canvas style={{ width: size, height: size }} draw={cx => {
         if (footer) {
@@ -1092,6 +1095,30 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     await refresh();
     if (value.kind === "delete" && !appearance(id)) forgetAgent(id);
   }
+  function RosterTools() {
+    return <>
+      <SidebarIcon kind="collapse" label={compact() ? t("展开侧栏", "Expand sidebar") : t("收起侧栏", "Collapse sidebar")} onPress={toggleRosterSize} />
+      <If when={!compact()}><SearchTool /></If>
+      <If when={state()?.setup === "ready"}><SidebarIcon kind="add" label={t("新建 Agent", "New agent")} onPress={startCreating} /></If>
+      <If when={compact()}><SearchTool /></If>
+    </>;
+  }
+  function SearchTool() {
+    return <SidebarIcon kind="search" label={t("搜索工作区", "Search workspace")} onPress={() => { openSearch(); }} />;
+  }
+  function ChannelEntry() {
+    return <If when={state()?.setup === "ready" && state()?.channelEnabled}>
+      <Button testID="channel-entry" accessibilityLabel={t("请示频道", "Requests")} disabled={sending()} onPress={() => ui.press("channel", () => {
+        navigation++; panel.set("closed"); exchange.set(null); reply.set(null); rosterOpen.set(false); void channel.open();
+      })} hoverStyle={{ backgroundColor: channel.active() ? c.rosterSelected : c.rosterHover }}
+        style={{ ...row, justifyContent: compact() ? "center" : "flex-start", backgroundColor: channel.active() ? c.rosterSelected : "transparent", paddingHorizontal: compact() ? 2 : 10, minHeight: shortRail() ? 28 : compact() ? 36 : 42, borderRadius: 12 }}>
+        <Text style={{ color: c.muted, fontSize: 18 }}>#</Text>
+        <If when={!compact()}><Text style={{ flex: 1, color: c.text, fontSize: 15, fontWeight: "500" }}>{t("请示频道", "Requests")}</Text></If>
+        <If when={state()?.channelPending}><Text style={{ color: c.muted, fontSize: 13 }}>{state()?.channelPending}</Text></If>
+      </Button>
+    </If>;
+  }
+  const firstRegular = computed(() => others().find(a => !pins().includes(a.id))?.id);
   function AgentEntry(p: { agent: () => Agent; primary?: boolean; result?: boolean }) {
     const small = () => compact() && !p.result;
     // Keep the original layout slot so text and notification dots stay anchored.
@@ -1864,7 +1891,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
         <RunningTasks animateResize={animateResize} />
       </If>
       <If when={options().length > 0}><View testID="slash-menu" style={{ marginTop: overWelcome() ? -menuHeight() - 16 : 0, padding: 5, marginBottom: 4, borderWidth: 1, borderColor: c.line, borderRadius: 14, backgroundColor: c.card }}>
-        <Scroll ref={ref => { skillScroll = ref; }} style={{ height: menuHeight() }}>
+        <Scroll ref={ref => { skillScroll = ref; }} style={{ height: menuHeight(), marginRight: -5 }} contentStyle={{ paddingRight: 8 }}>
           <Each of={options()} key={skill => skill.reference}>{(skill, index) => {
             const active = () => selection() === skill();
             return <Button testID={`slash-${skill().name}`} selected={active()} onPress={() => choose(skill())}
@@ -2148,7 +2175,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       <If when={tab() === "routines"} else={
         <AgentLibrary client={Jelli} state={indexed() ?? p.current} query={query()} onQuery={value => query.set(value)} />
       }>
-        <Scroll testID="profile-activity" style={{ flex: 1 }} contentStyle={{ gap: 20, paddingBottom: 12 }}>
+        <Scroll testID="profile-activity" style={{ flex: 1, marginRight: -12 }} contentStyle={{ paddingRight: 12, gap: 20, paddingBottom: 12 }}>
           <View style={{ gap: 5 }}>
             <Text style={{ fontSize: 14, fontWeight: "500", color: profile.muted, paddingHorizontal: 4 }}>{t("定时任务", "Schedules")}</Text>
             <RoutinesSection client={Jelli} viewport={viewport()} snapshot={state} refresh={refresh} />
@@ -2165,33 +2192,28 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     <View style={{ flex: 1, flexDirection: "row" }}>
     <If when={!taskRecord() && (layout().left > 0 || edges().left > 0)}>
     <View style={{ width: edges().left, overflow: "hidden", backgroundColor: rosterBackground(), borderRightWidth: 1, borderColor: c.line }}>
-    <View testID="agent-roster" style={{ width: layout().left, flex: 1, opacity: .35 + .65 * edges().reveal, paddingTop: compact() ? titleBarHeight : 0, paddingHorizontal: compact() ? 9 : 10, paddingBottom: 14, borderRightWidth: 1, borderColor: c.line, backgroundColor: rosterBackground() }}>
-      <View style={{ height: compact() ? undefined : titleBarHeight, flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "flex-end", gap: compact() ? 5 : 10, marginBottom: 18 }}>
-        <SidebarIcon kind="collapse" label={compact() ? t("展开侧栏", "Expand sidebar") : t("收起侧栏", "Collapse sidebar")} onPress={toggleRosterSize} />
-        <SidebarIcon kind="search" label={t("搜索工作区", "Search workspace")} onPress={() => { openSearch(); }} />
-        <If when={state()?.setup === "ready"}><SidebarIcon kind="add" label={t("新建 Agent", "New agent")} onPress={startCreating} /></If>
-      </View>
+    <View testID="agent-roster" style={{ width: layout().left, flex: 1, opacity: .35 + .65 * edges().reveal, paddingTop: compact() ? titleBarHeight : 0, paddingBottom: shortRail() ? 4 : 14, backgroundColor: rosterBackground() }}>
+      <If when={!compact()}><View style={{ height: titleBarHeight, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 10, marginBottom: 18, paddingHorizontal: 10 }}>
+        <RosterTools />
+      </View></If>
       <View style={{ flex: 1 }}>
-        <Scroll testID="agent-roster-scroll" style={{ flex: 1 }} contentStyle={{ gap: compact() ? 6 : 5, paddingBottom: rosterFade }}>
-          <If when={primary()}>{agent => <View testID="main-agent-slot" style={{ alignItems: "center", marginBottom: 8 }}>
+        <Scroll testID="agent-roster-scroll" style={{ flex: 1 }} contentStyle={{ gap: compact() ? 6 : 5, paddingHorizontal: compact() ? 9 : 12, paddingBottom: rosterFade }}>
+          <If when={primary()}>{agent => <View testID="main-agent-slot" style={{ alignItems: "center", marginBottom: compact() ? 0 : 8 }}>
             <AgentEntry agent={agent} primary />
           </View>}</If>
-          <If when={state()?.setup === "ready" && state()?.channelEnabled}>
-            <Button testID="channel-entry" accessibilityLabel={t("请示频道", "Requests")} disabled={sending()} onPress={() => ui.press("channel", () => {
-              navigation++; panel.set("closed"); exchange.set(null); reply.set(null); rosterOpen.set(false); void channel.open();
-            })} hoverStyle={{ backgroundColor: channel.active() ? c.rosterSelected : c.rosterHover }}
-              style={{ ...row, justifyContent: compact() ? "center" : "flex-start", backgroundColor: channel.active() ? c.rosterSelected : "transparent", paddingHorizontal: 10, minHeight: 42, borderRadius: 12 }}>
-              <Text style={{ color: c.muted, fontSize: 18 }}>#</Text>
-              <If when={!compact()}><Text style={{ flex: 1, color: c.text, fontSize: 15, fontWeight: "500" }}>{t("请示频道", "Requests")}</Text></If>
-              <If when={state()?.channelPending}><Text style={{ color: c.muted, fontSize: 13 }}>{state()?.channelPending}</Text></If>
-            </Button>
-          </If>
-          <Each of={others()} key={a => a.id}>{a => <AgentEntry agent={a} />}</Each>
+          <If when={!compact()}><ChannelEntry /></If>
+          <Each of={others()} key={a => a.id}>{a => <>
+            <If when={compact() && primary() && a().id === firstRegular()}>
+              <View testID="roster-separator" style={{ marginHorizontal: 6, marginVertical: 3, height: 1, backgroundColor: c.line }} />
+            </If>
+            <AgentEntry agent={a} />
+          </>}</Each>
         </Scroll>
-        <View style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: rosterFade, pointerEvents: "none",
+        <View style={{ position: "absolute", bottom: 0, left: 0, right: 7, height: rosterFade, pointerEvents: "none",
           backgroundColor: rosterBackground(), maskImage: "linear-gradient(transparent, #ffffff20 25%, #ffffff85 50%, #ffffffe0 75%, white)" }} />
       </View>
-      <View style={{ flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "space-between", gap: compact() ? 6 : 4, paddingTop: 4 }}>
+      <View style={{ flexDirection: compact() ? "column" : "row", alignItems: "center", justifyContent: "space-between", gap: shortRail() ? 1 : 4, paddingHorizontal: 10, paddingTop: 4 }}>
+        <If when={compact()}><RosterTools /><ChannelEntry /></If>
         <SidebarIcon kind="settings" label={t("设置", "Settings")} onPress={() => { appSettings.open(); ui.record("state", "settings"); }} />
         <SidebarIcon kind="github" label={t("打开 GitHub 仓库", "Open GitHub repository")} onPress={() => { void openUrl("https://github.com/Rosemary1812/Jelli").then(result => { if (!result.opened) { appSettings.fail(t("无法打开 GitHub，请检查默认浏览器", "Could not open GitHub. Check your default browser.")); appSettings.open(); } }).catch(() => { appSettings.fail(t("无法打开 GitHub，请检查默认浏览器", "Could not open GitHub. Check your default browser.")); appSettings.open(); }); }} />
       </View>
@@ -2353,7 +2375,7 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       </View>
       <View style={{ height: searchListHeight() }}>
       <If when={results().length}><List ref={restoreSearchList} each={results()} keyExtractor={hitKey} estimatedItemSize={searchRowHeight}
-        style={{ height: Math.max(0, searchListHeight() - 24) }}>{(item, index) => <View>
+        style={{ height: Math.max(0, searchListHeight() - 24), marginRight: -9 }} contentStyle={{ paddingRight: 12 }}>{(item, index) => <View>
         <If when={!index() || results()[index() - 1]?.kind !== item().kind}>
           <Text style={{ color: c.muted, fontSize: 12, height: searchHeadingHeight, paddingHorizontal: 10, paddingVertical: 7 }}>{searchGroups().find(([kind]) => kind === item().kind)?.[1]}</Text>
         </If>
