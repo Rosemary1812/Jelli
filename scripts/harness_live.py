@@ -91,6 +91,8 @@ def project_at(folder):
 
 def selector(scene, state):
     from harness_fixtures import TASKS, creation_cards
+    if scene == "任务来源":
+        return "id:task-source-" + state["messages"][-1]["id"]
     if scene == "创建助手":
         return 'id:created-agent-' + creation_cards(state)["study"]
     if scene in ("事项记录", "事项进度"):
@@ -194,6 +196,7 @@ def run(cli, action, selected, headless, temp):
                 shutil.copyfile(ROOT / 'scripts' / test.name, test)
                 state = rpc('snapshot')
                 options = dict(scene=scene, selector=selector(scene, state),
+                               replies=[m["id"] for m in state["messages"] if m["role"] == "assistant"] if scene == "任务来源" else [],
                                creation=creation_cards(state) if scene == "创建助手" else None,
                                output='' if headless else str(Path(temp) / scene))
                 (project / 'live-options.json').write_text(json.dumps(options))

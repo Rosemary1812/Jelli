@@ -47,6 +47,8 @@ import { WaitingAvatar } from "./WaitingAvatar";
 import { firstReply, sharesWaitRow, waitingInput, type PendingSend } from "./reply-wait";
 import { Avatar } from "./Avatar";
 import { AgentEngineEditor, engineSummary } from "./AgentEngineEditor";
+import { TaskSource } from "./TaskSource";
+import { taskSources } from "./task-sources";
 import { taskCards, taskDeliveryIds, taskExcerpt, taskRecordSummary } from "./task-cards";
 import { timestamp } from "./sidebar-dates";
 import { AgentLibrary } from "./AgentLibrary";
@@ -715,6 +717,10 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   });
   const grouped = computed(() => groupExchanges(timeline().page.filter(visibleMessage), agentId()));
   const messages = () => grouped().rows;
+  const sources = computed(() => {
+    const snapshot = indexed();
+    return taskSources(messages(), snapshot?.messages ?? [], snapshot?.tasks ?? [], cards());
+  });
   const threadMessages = computed(() => {
     const prior = state()?.history?.context ?? [];
     return prior.length ? [...prior.filter(visibleMessage), ...messages()] : messages();
@@ -1575,6 +1581,9 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       </If>;
     }
     return <View testID={`message-${p.message().id}`} onLayout={motion.start} style={{ ...motion.style, pointerEvents: p.thread ? "box-none" : "auto", width: "100%", maxWidth: width(), alignSelf: "center", backgroundColor: !taskRecord() && highlightedMessage() === p.message().id ? c.card : "transparent", paddingHorizontal: narrowTable() ? 8 : 20, paddingVertical: 7, alignItems: user() ? "flex-end" : "flex-start" }}>
+      <If when={p.thread ? undefined : sources().get(p.message().id)}>{task =>
+        <TaskSource message={p.message().id} title={task().title} open={() => { void openTaskDetail(task().id, p.message().id); }} />
+      }</If>
       <If when={source()}><View style={{ alignSelf: source()?.role === "user" ? "flex-end" : "flex-start", maxWidth: "88%" }}>
         <Button ref={ref => { anchor = ref; }} testID={`quote-${p.message().id}`} accessibilityLabel={t("查看引用对话", "View thread")} onPress={() => ui.press("reply", () => { void quote(p.message(), anchor); })}
           style={{ borderWidth: 1, borderColor: c.line, borderRadius: 15, paddingHorizontal: 12, paddingVertical: 5 }} focusVisibleStyle={{ borderColor: c.accent }}>

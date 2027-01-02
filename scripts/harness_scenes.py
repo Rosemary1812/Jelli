@@ -11,7 +11,7 @@ CHAT = {"会话", "定时任务", "正在等待", "正在思考"}
 
 
 def prepare(home, scene, rpc):
-    if scene not in APPROVALS | CHAT | harness_fixtures.SCENES:
+    if scene not in APPROVALS | CHAT | harness_fixtures.SCENES | {"任务来源"}:
         raise ValueError(f"未配置真实客户端场景：{scene}")
     # Never configure an existing assistant or an endpoint in another workspace.
     if Path(rpc("status")["workspace"]).resolve() != home.resolve():
@@ -29,6 +29,26 @@ def prepare(home, scene, rpc):
     proof = rpc("connect_agent", **settings)
     rpc("complete_setup", **dict(settings, name="小满", connection=proof))
     helper = rpc("create_assistant", name="阿青", mascot="ray", tint="#36b5ffff")
+    if scene == "任务来源":
+        tasks = {}
+        config = rpc("snapshot")["settings"]
+        replies = [
+            ("汇总水温", "三个站点的平均水温为 18.6 °C。"),
+            ("汇总水温", "北岸的两条记录已核对。"),
+            ("检查附件", "表格和报告都能打开。"),
+            ("检查附件", "附件中的站点名称也一致。"),
+            ("汇总水温", "复核完成，平均水温不变。"),
+        ]
+        for count, (title, reply) in enumerate(replies, 1):
+            config["acp_args"] = [config["acp_args"][0], "来源回传", reply]
+            rpc("settings", **config)
+            if title in tasks:
+                rpc("task_continue", id=tasks[title], goal="再核对一次。")
+            else:
+                tasks[title] = rpc("task_start", target_id=helper, title=title, goal=title)["id"]
+            wait(rpc, scene, lambda s: s["main_status"] == "idle" and
+                 sum(m["role"] == "assistant" for m in s["messages"]) == count)
+        return
     if scene == "定时任务":
         rpc("routine_create", frequency="weekly", weekdays=[1, 2, 3, 4, 5], time="09:00",
             title="每日新闻", mode="standalone", original_request="工作日早上九点，独立整理 AI 新闻给我。",

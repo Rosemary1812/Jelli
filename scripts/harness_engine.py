@@ -17,6 +17,7 @@ REPLIES = {
     "委派说明": "已将汇总工作交给阿青。",
     "请示频道": "请在请示频道确认水温汇总范围。",
     "会话": SUMMARY,
+    "任务来源": SUMMARY,
     "文件": SUMMARY,
     "交互页面": SUMMARY,
     "已完成": SUMMARY,
@@ -150,7 +151,7 @@ def serve(scene):
                         "options": [{"kind": kind, "optionId": kind, "name": label}
                                     for kind, label in (("allow_once", "允许一次"), ("reject_once", "拒绝"))]})
                 continue
-            chunk(session, REPLIES.get(active, "收到，已记录你的要求。"))
+            chunk(session, sys.argv[2] if scene == "来源回传" else REPLIES.get(active, "收到，已记录你的要求。"))
             result = {"stopReason": "end_turn"}
             turn = None
         elif method == "session/cancel":
