@@ -179,6 +179,10 @@ impl Jelli {
     pub async fn remove_open_ai_key() -> Result<(), String> {
         call("remove_open_ai_key", json!({})).await
     }
+    /// Enable or pause the Telegram experiment for this workspace.
+    pub async fn telegram_set_enabled(enabled: bool) -> Result<(), String> {
+        call("telegram_set_enabled", json!({"enabled": enabled})).await
+    }
     /// Read the connection status and topic bindings without returning the token.
     pub async fn telegram_status() -> Result<String, String> {
         telegram("telegram_status", json!({})).await

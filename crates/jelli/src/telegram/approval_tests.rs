@@ -476,3 +476,87 @@ fn telegram_stop_revokes_same_turn_approvals_before_signalling_engine() {
     assert_eq!(status(&previous), "pending");
     assert_eq!(status(&current), "expired");
 }
+
+#[test]
+fn disabling_telegram_revokes_callbacks_and_keeps_desktop_approvals_and_pairing() {
+    let (dir, app, bot, main) = fixture();
+    pair(&app, &bot);
+    let rx = install(&app, &main, vec![request("first", &["accept", "decline"])]);
+    let key = stop_button(&expand(&app, &bot, 6), "允许一次");
+    app.telegram_api("telegram_set_enabled", &json!({"enabled":false}))
+        .unwrap();
+    assert_eq!(app.telegram_status()["state"], "off");
+    for op in [
+        "telegram_connect",
+        "telegram_pair",
+        "telegram_resume",
+        "telegram_disconnect",
+    ] {
+        assert!(
+            app.telegram_api(op, &json!({}))
+                .unwrap_err()
+                .contains("实验性功能")
+        );
+    }
+    receive(&app, &bot, click(7, &key));
+    receive(&app, &bot, msg(8, 0, "ignored"));
+    app.edit(|w| {
+        w.member_mut(&main)?
+            .approvals
+            .push(request("second", &["decline"]));
+        Ok(())
+    })
+    .unwrap();
+    assert!(rx.try_recv().is_err());
+    {
+        let db = app.db.lock().unwrap();
+        let a = &db.state.members[&main];
+        assert!(a.queue.is_empty());
+        assert_eq!(a.approvals.len(), 2);
+        assert!(a.approvals.iter().all(|p| p.status == "pending"));
+        let b = db.state.telegram.as_ref().unwrap();
+        assert_ne!(b.generation, "gen");
+        assert!(b.pending.is_empty() && b.cards.is_empty() && b.controls.is_empty());
+    }
+    assert!(flush(&app, &bot).is_empty());
+    drop(app);
+    let reopened = open(&dir);
+    restore(&reopened);
+    let db = reopened.db.lock().unwrap();
+    assert!(!db.state.telegram_enabled);
+    let b = db.state.telegram.as_ref().unwrap();
+    assert_eq!(b.bot_id, 95);
+    assert!(b.owner.is_some() && b.topics.contains_key(&main));
+    assert!(b.pending.is_empty() && b.cards.is_empty());
+    assert!(reopened.telegram.live.lock().unwrap().generation.is_empty());
+}
+
+#[test]
+fn reply_to_new_card_in_the_resume_second_is_not_disabled_backlog() {
+    let (_dir, app, bot, main) = fixture();
+    pair(&app, &bot);
+    let boundary = seconds() + 1;
+    app.edit(|w| {
+        let topic = w.telegram.as_mut().unwrap().topics.get_mut(&main).unwrap();
+        topic.since = boundary;
+        topic.first_message = None;
+        w.task_ask(&main, &json!({"question":"选什么？"}))
+    })
+    .unwrap();
+    let details = expand(&app, &bot, 6);
+    let title = &details
+        .iter()
+        .find(|(k, _)| k == "editMessageText")
+        .unwrap()
+        .1["text"];
+    let mut reply = msg(7, 0, "表格");
+    reply["message"]["date"] = json!(boundary + 3);
+    reply["message"]["reply_to_message"] = json!({
+        "message_id":501, "date":boundary-1, "from":{"is_bot":true,"id":95}, "text":title
+    });
+    receive(&app, &bot, reply);
+    assert_eq!(
+        app.db.lock().unwrap().state.members[&main].approvals[0].answer,
+        "表格"
+    );
+}

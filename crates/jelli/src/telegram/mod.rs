@@ -165,6 +165,11 @@ pub(crate) fn recover(w: &mut Workspace) {
         b.cards.clear();
         b.pending.clear();
     }
+    if !w.telegram_enabled {
+        b.suspend(w);
+        w.telegram = Some(b);
+        return;
+    }
     b.after_restart();
     if b.owner.is_some() {
         b.sync_progress(w);
@@ -173,7 +178,32 @@ pub(crate) fn recover(w: &mut Workspace) {
     w.telegram = Some(b);
 }
 
+impl Workspace {
+    fn active_telegram(&self) -> Option<&Bridge> {
+        self.telegram.as_ref().filter(|_| self.telegram_enabled)
+    }
+}
+
 impl Bridge {
+    // Keep the pairing and topic mapping. Fence old workers and invalidate
+    // queued messages and buttons before allowing a later restart.
+    fn suspend(&mut self, w: &mut Workspace) -> bool {
+        let prefix = format!("tg:{}:", self.generation);
+        let mut wake = false;
+        for member in w.members.values_mut() {
+            wake |= revoke_inputs(member, &prefix);
+        }
+        self.generation = id();
+        self.controls.clear();
+        self.cards.clear();
+        self.pending.clear();
+        for topic in self.topics.values_mut() {
+            topic.progress = None;
+            topic.first_message = None;
+        }
+        wake
+    }
+
     fn topic(&self, thread: i64) -> Option<(&str, &Topic)> {
         self.topics
             .iter()
@@ -211,6 +241,7 @@ impl Live {
 pub(super) struct Service {
     setup: Mutex<()>,
     delivery: Mutex<()>,
+    incoming: Mutex<()>,
     live: Mutex<Live>,
 }
 
@@ -222,7 +253,7 @@ impl App {
             "state":"off", "device":device(), "error":"", "bot":"", "link":"",
             "code":"", "expires":0, "topics":[]
         });
-        let Some(b) = db.state.telegram.as_ref() else {
+        let Some(b) = db.state.active_telegram() else {
             return status;
         };
         status["bot"] = json!(b.username);
@@ -271,6 +302,45 @@ impl App {
         }
         // Serialize desktop configuration only. Never hold a workspace lock over HTTPS.
         let _guard = self.telegram.setup.lock().unwrap();
+        if method == "telegram_set_enabled" {
+            let enabled = args["enabled"].as_bool().ok_or("enabled 必须为布尔值")?;
+            if self.db.lock().unwrap().state.telegram_enabled == enabled {
+                return Ok(json!(enabled));
+            }
+            // Drain in-flight inputs and uploads without holding the database.
+            // Long polls can finish later, but their generation is revoked.
+            let _incoming = self.telegram.incoming.lock().unwrap();
+            let _transfer = self.telegram.delivery.lock().unwrap();
+            let wake = self.edit(|w| {
+                w.telegram_enabled = enabled;
+                let Some(mut bridge) = w.telegram.take() else {
+                    return Ok(false);
+                };
+                let wake = if enabled {
+                    // Skip updates sent while disabled, including the boundary second.
+                    for topic in bridge.topics.values_mut() {
+                        topic.since = seconds() + 1;
+                    }
+                    false
+                } else {
+                    bridge.suspend(w)
+                };
+                w.telegram = Some(bridge);
+                Ok(wake)
+            })?;
+            if enabled {
+                restore(self);
+            } else {
+                *self.telegram.live.lock().unwrap() = Live::default();
+            }
+            if wake {
+                self.wake_pending();
+            }
+            return Ok(json!(enabled));
+        }
+        if !self.db.lock().unwrap().state.telegram_enabled {
+            return Err("请先在实验性功能中开启 Telegram".into());
+        }
         match method {
             "telegram_connect" => {
                 if self.db.lock().unwrap().state.telegram.is_some() {
@@ -305,7 +375,7 @@ impl App {
             }
             "telegram_pair" => {
                 let db = self.db.lock().unwrap();
-                let b = db.state.telegram.as_ref().ok_or("请先连接 Telegram")?;
+                let b = db.state.active_telegram().ok_or("请先连接 Telegram")?;
                 if b.owner.is_some() {
                     return Err("已配对，请先解绑".into());
                 }
@@ -375,8 +445,7 @@ impl App {
             .lock()
             .unwrap()
             .state
-            .telegram
-            .as_ref()
+            .active_telegram()
             .is_some_and(|b| b.generation == generation)
     }
     fn report(&self, generation: &str, outgoing: bool, error: &str) {
@@ -474,8 +543,7 @@ pub(super) fn restore(app: &App) {
         .lock()
         .unwrap()
         .state
-        .telegram
-        .as_ref()
+        .active_telegram()
         .map(|b| (b.generation.clone(), b.bot_id, b.owner.is_none()))
     else {
         return;

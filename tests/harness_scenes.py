@@ -18,6 +18,28 @@ def check(scene, daemon):
         state = rpc("snapshot")
         assert state["setup"] == "ready"
         assert {a["name"] for a in state["agents"]} >= {"小满", "阿青"}
+        if scene == "Telegram":
+            def check_switches(telegram, channel):
+                view = rpc("snapshot")
+                assert view["telegram_enabled"] is telegram
+                assert view["channel_enabled"] is channel
+                assert view["main_agent_id"] == state["main_agent_id"]
+                if channel:
+                    assert rpc("channel_read")["messages"] == []
+
+            check_switches(False, False)
+            rpc("telegram_set_enabled", enabled=True)
+            check_switches(True, False)
+            rpc("channel_set_enabled", enabled=True)
+            rpc.restart(lambda: None)
+            check_switches(True, True)
+            assert rpc("telegram_status")["state"] == "off"  # Enabled but unpaired.
+            rpc("telegram_set_enabled", enabled=False)
+            check_switches(False, True)
+            rpc.restart(lambda: None)
+            check_switches(False, True)
+            rpc("channel_set_enabled", enabled=False)
+            check_switches(False, False)
         if scene == "三个审批":
             assert len([a for a in state["attention"] if a["kind"] == "approval"]) == 3
         if scene == "跨会话审批":

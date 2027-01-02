@@ -28,6 +28,8 @@ test("bot setup and topic failures remain actionable after redaction", () => {
 
 test("a stale or unpaired topic cannot resume another session", async () => {
   const client = createSimulation("Telegram");
+  expect(await client.telegramConnect("demo").then(() => true, () => false)).toBe(false);
+  await client.telegramSetEnabled(true);
   await client.telegramConnect("demo");
   const { topics } = JSON.parse(await client.telegramStatus());
   const resume = (id: string) => client.telegramResume(topics[1].agentId, id).then(() => true, () => false);
@@ -52,6 +54,11 @@ for (const language of ["zh-CN", "en"]) {
       await app.press("Agents");
     }
     await app.press(zh ? "设置" : "Settings");
+    expect(app.shows("id:settings-tab-telegram")).toBe(false);
+    await app.press("id:settings-tab-experiments");
+    await app.waitFor(zh ? "开启 Telegram" : "Enable Telegram");
+    await app.press("id:telegram-switch");
+    await app.waitFor("id:settings-tab-telegram");
     await app.press("id:settings-tab-telegram");
     await app.waitFor("id:telegram-token");
     const checkAccessNotice = () => {
@@ -74,6 +81,18 @@ for (const language of ["zh-CN", "en"]) {
     await app.waitFor("id:telegram-resume-demo-helper");
     await app.press("id:telegram-resume-demo-helper");
     await app.waitFor(zh ? "独立话题" : "Separate topic");
+    await app.press("id:settings-tab-experiments");
+    await app.press("id:channel-switch");
+    await app.waitFor(zh ? "关闭请示频道" : "Disable requests");
+    await app.press("id:telegram-switch");
+    await app.waitFor("id:settings-tab-telegram", { state: "gone" });
+    expect(app.shows(zh ? "关闭请示频道" : "Disable requests")).toBe(true);
+    await app.press("id:telegram-switch");
+    await app.waitFor("id:settings-tab-telegram");
+    await app.press("id:channel-switch");
+    await app.waitFor(zh ? "开启请示频道" : "Enable requests");
+    await app.press("id:settings-tab-telegram");
+    await app.waitFor(zh ? "已配对" : "Paired");
     await app.press("id:telegram-disconnect");
     await app.press("id:telegram-cancel");
     expect(app.shows("id:telegram-state")).toBe(true);

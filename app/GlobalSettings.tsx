@@ -3,7 +3,7 @@ import { permissionChoices } from "./permissions";
 import { language, localizeError, t, type Language } from "./i18n";
 import type { Jelli } from "jelli/native";
 import { DeveloperSettings, type createDeveloperTools } from "./DeveloperTools";
-import { Canvas, createAnimatedValue, Easing, Path2D, reduceMotion, Scroll, setColorScheme, signal, Storage, Text, View } from "nsh";
+import { Canvas, createAnimatedValue, Easing, effect, Path2D, reduceMotion, Scroll, setColorScheme, signal, Storage, Text, View } from "nsh";
 import { Button, Dialog } from "nsh/base";
 import { About } from "./About";
 import { c, dark, row } from "./palette";
@@ -146,7 +146,14 @@ export function createGlobalSettings(simulated = false, storage: Pick<typeof Sto
   };
 }
 
-export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: string; setDefaultAgentPermission: (mode: string) => Promise<void>; channelEnabled: boolean; setChannelEnabled: (enabled: boolean) => Promise<void>; client: typeof Jelli; developer: ReturnType<typeof createDeveloperTools>; settings: ReturnType<typeof createGlobalSettings>; viewport: { width: number; height: number } }) {
+export function GlobalSettings(p: {
+  press: TracePress;
+  defaultAgentPermission: string; setDefaultAgentPermission: (mode: string) => Promise<void>;
+  channelEnabled: boolean; setChannelEnabled: (enabled: boolean) => Promise<void>;
+  telegramEnabled: boolean; setTelegramEnabled: (enabled: boolean) => Promise<void>;
+  client: typeof Jelli; developer: ReturnType<typeof createDeveloperTools>;
+  settings: ReturnType<typeof createGlobalSettings>; viewport: { width: number; height: number };
+}) {
   const s = p.settings;
   const contentOpacity = createAnimatedValue(1);
   function selectSection(next: Section) {
@@ -164,13 +171,29 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
     catch (error) { s.fail(String(error), () => choosePermission(mode), "permission"); }
     finally { savingPermission.set(false); }
   }
-  const savingChannel = signal(false);
-  async function toggleChannel(enabled: boolean) {
-    if (savingChannel()) return;
-    savingChannel.set(true);
-    try { await p.setChannelEnabled(enabled); s.resolve("channel"); }
-    catch (error) { s.fail(String(error), () => toggleChannel(enabled), "channel"); }
-    finally { savingChannel.set(false); }
+  effect(() => {
+    if (s.section() === "telegram" && !p.telegramEnabled) s.section.set("experiments");
+  });
+  function Experiment(item: {
+    id: "channel" | "telegram"; title: string; note: string; label: string;
+    enabled: boolean; save: (enabled: boolean) => Promise<void>;
+  }) {
+    const saving = signal(false);
+    async function toggle(enabled: boolean) {
+      if (saving()) return;
+      saving.set(true);
+      try { await item.save(enabled); s.resolve(item.id); }
+      catch (error) { s.fail(String(error), () => toggle(enabled), item.id); }
+      finally { saving.set(false); }
+    }
+    return <View style={{ ...row, gap: 18, paddingVertical: 8 }}>
+      <View style={{ flex: 1, gap: 6 }}>
+        <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>{item.title}</Text>
+        <Note text={item.note} />
+      </View>
+      <SettingSwitch feedback id={`${item.id}-switch`} label={item.label} checked={item.enabled} disabled={saving()}
+        change={enabled => p.press(item.id === "channel" ? "channel" : "settings", () => { void toggle(enabled); })} />
+    </View>;
   }
   const width = () => Math.min(880, p.viewport.width - 24);
   const height = () => Math.min(640, p.viewport.height - 28);
@@ -200,7 +223,7 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
       borderRightWidth: compact() ? 0 : 1, borderBottomWidth: compact() ? 1 : 0, borderColor: c.line, padding: 8 }}>
       <If when={!compact()}><Text style={{ padding: 10, marginBottom: 14, fontSize: 14, fontWeight: "600", color: c.muted }}>{t("设置", "Settings")}</Text></If>
       <View style={{ flexDirection: compact() ? "row" : "column", flexWrap: compact() ? "wrap" : "nowrap", gap: 3 }}>
-        <Each of={[...sections]}>{item => <Button accessibilityLabel={item().label()} testID={`settings-tab-${item().id}`}
+        <Each of={sections.filter(item => item.id !== "telegram" || p.telegramEnabled)} key={item => item.id}>{item => <Button accessibilityLabel={item().label()} testID={`settings-tab-${item().id}`}
           onPress={() => p.press("settings", () => selectSection(item().id))} hoverStyle={{ backgroundColor: s.section() === item().id ? c.lift : c.bubble }}
           activeStyle={{ backgroundColor: c.selected }}
           style={{ ...settingsTransition("background-color"), ...row, paddingHorizontal: compact() ? 8 : 11, paddingVertical: 7, borderRadius: 8,
@@ -222,7 +245,7 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
       </View></If>
       <View style={{ opacity: contentOpacity, flex: 1, gap: 10, paddingHorizontal: compact() ? 10 : 32, paddingVertical: 16 }}>
         <If when={s.section() === "engines"}><LocalEngines close={() => p.press("settings", s.close)} client={p.client} /></If>
-        <If when={s.section() === "telegram"}><TelegramSettings client={p.client} /></If>
+        <If when={p.telegramEnabled && s.section() === "telegram"}><TelegramSettings client={p.client} /></If>
         <If when={s.section() === "general"}><Scroll style={{ flex: 1 }} contentStyle={{ gap: 10 }}>
           <Text style={heading()}>{t("界面", "Interface")}</Text>
           <View style={group()}>
@@ -254,14 +277,12 @@ export function GlobalSettings(p: { press: TracePress; defaultAgentPermission: s
         </Scroll></If>
         <If when={s.section() === "experiments"}>
           <Scroll style={{ flex: 1 }} contentStyle={{ gap: 10 }}>
-            <View style={{ ...row, gap: 18, paddingVertical: 8 }}>
-              <View style={{ flex: 1, gap: 6 }}>
-                <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>{t("请示频道", "Requests")}</Text>
-                <Note text={t("在侧栏集中查看和回复多个 Agent 的请示。关闭后保留频道记录。", "Review and reply to agent requests in the sidebar. Turning this off keeps the history.")} />
-              </View>
-              <SettingSwitch feedback id="channel-switch" label={p.channelEnabled ? t("关闭请示频道", "Disable requests") : t("开启请示频道", "Enable requests")}
-                checked={p.channelEnabled} disabled={savingChannel()} change={enabled => p.press("channel", () => { void toggleChannel(enabled); })} />
-            </View>
+            <Experiment id="channel" title={t("请示频道", "Requests")} enabled={p.channelEnabled} save={p.setChannelEnabled}
+              label={p.channelEnabled ? t("关闭请示频道", "Disable requests") : t("开启请示频道", "Enable requests")}
+              note={t("在侧栏集中查看和回复多个 Agent 的请示。关闭后保留频道记录。", "Review and reply to agent requests in the sidebar. Turning this off keeps the history.")} />
+            <Experiment id="telegram" title="Telegram" enabled={p.telegramEnabled} save={p.setTelegramEnabled}
+              label={p.telegramEnabled ? t("关闭 Telegram", "Disable Telegram") : t("开启 Telegram", "Enable Telegram")}
+              note={t("开启后可在设置中连接 Telegram 机器人。关闭后停止收发消息和转发审批，保留连接配置。", "Enable to connect a bot in Telegram settings. Turning this off stops messages and approval forwarding but keeps your configuration.")} />
             <DeveloperSettings tools={p.developer} close={s.close} />
           </Scroll>
         </If>

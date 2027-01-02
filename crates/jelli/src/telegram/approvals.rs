@@ -485,6 +485,9 @@ impl Bridge {
             return;
         };
         if let (Ok(_), Some(message)) = (result, message) {
+            if view.message.is_none() {
+                topic.first_message.get_or_insert(message);
+            }
             card.message = Some(message);
             card.expires = seconds() + 3600;
             card.actions = view.actions;

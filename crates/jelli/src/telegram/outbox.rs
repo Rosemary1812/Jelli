@@ -223,6 +223,9 @@ impl Bridge {
 // Called inside the same transaction as desktop edits. No filesystem access
 // or Telegram requests here: a crash cannot separate the reply from its outbox.
 pub(crate) fn record(before: &Workspace, after: &mut Workspace) {
+    if !after.telegram_enabled {
+        return;
+    }
     let Some(mut b) = after.telegram.take() else {
         return;
     };
@@ -489,8 +492,7 @@ pub(super) fn deliver(app: &App, generation: &str, bot: &dyn Bot) -> Result<bool
     let Some((user, job)) = ({
         let db = app.db.lock().unwrap();
         db.state
-            .telegram
-            .as_ref()
+            .active_telegram()
             .filter(|b| b.generation == generation)
             .and_then(|b| b.job(&db.state))
     }) else {

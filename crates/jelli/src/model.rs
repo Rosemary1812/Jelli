@@ -468,6 +468,8 @@ pub struct Workspace {
     #[serde(default)]
     pub channel_enabled: bool,
     #[serde(default)]
+    pub telegram_enabled: bool,
+    #[serde(default)]
     pub channel: channel::Channel,
     // Imported once from a legacy workspace or staged by a new request.
     // Committed receipts live only in SQLite, outside the copy on each edit.
@@ -537,6 +539,7 @@ impl Workspace {
             telegram: None,
             default_agent_permission: Permission::default(),
             channel_enabled: false,
+            telegram_enabled: false,
             channel: Default::default(),
             pending_receipts: Default::default(),
             local_engines: vec![],
@@ -723,6 +726,7 @@ impl Workspace {
         Ok(Snapshot {
             default_agent_permission: self.default_agent_permission.label().into(),
             channel_enabled: self.channel_enabled,
+            telegram_enabled: self.telegram_enabled,
             channel_pending: self.channel_pending(),
             attention: Vec::new(),
             running_session_count: running,

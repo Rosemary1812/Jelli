@@ -2288,6 +2288,9 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     }} channelEnabled={state()?.channelEnabled === true} setChannelEnabled={async enabled => {
       await Jelli.channelSetEnabled(enabled);
       await readSnapshot();
+    }} telegramEnabled={state()?.telegramEnabled === true} setTelegramEnabled={async enabled => {
+      await Jelli.telegramSetEnabled(enabled);
+      await readSnapshot();
     }} client={Jelli} developer={developer} settings={appSettings} viewport={viewport()} /></If>
     <If when={reply()}><Dialog animation={reduceMotion() ? "none" : "fade"} testID="reply-panel" accessibilityLabel={t("引用回复", "Reply in thread")} closeOnEscape={!taskRecord() && !pickerActive() && !searchOpen() && !composing()} onOpen={() => replyInput?.focus()} onClose={() => mainInput?.focus()} onOpenChange={e => { if (!e.open) closeReply(); }}
       backdropStyle={{ backgroundColor: "transparent" }} style={{ position: "absolute", top: threadTop(), bottom: 0, left: chatColumn().x, width: chatColumn().width, backgroundColor: "transparent" }}>

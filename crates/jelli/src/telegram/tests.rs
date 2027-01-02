@@ -121,6 +121,7 @@ fn fixture() -> (TempDir, App, Fake, String) {
             a.settings.name = "小满".into();
             a.settings.kernel = "custom".into();
             a.permission = model::Permission::Full;
+            w.telegram_enabled = true;
             w.telegram = Some(Bridge {
                 generation: "gen".into(),
                 bot_id: 95,

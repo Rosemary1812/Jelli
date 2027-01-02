@@ -94,8 +94,7 @@ pub(super) fn poll(app: App, generation: String, bot: Arc<dyn Bot>) {
             let db = app.db.lock().unwrap();
             let Some(b) = db
                 .state
-                .telegram
-                .as_ref()
+                .active_telegram()
                 .filter(|b| b.generation == generation)
             else {
                 return;
@@ -220,6 +219,7 @@ pub(super) fn receive(
     bot: &dyn Bot,
     update: &Value,
 ) -> Result<(), ApiError> {
+    let _incoming = app.telegram.incoming.lock().unwrap();
     let uid = update["update_id"]
         .as_i64()
         .filter(|n| *n >= 0 && *n < i64::MAX)
@@ -231,8 +231,7 @@ pub(super) fn receive(
         let db = app.db.lock().unwrap();
         let Some(b) = db
             .state
-            .telegram
-            .as_ref()
+            .active_telegram()
             .filter(|b| b.generation == generation)
         else {
             return Ok(());

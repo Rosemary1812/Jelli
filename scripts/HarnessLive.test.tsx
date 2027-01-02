@@ -6,9 +6,18 @@ for (const colorScheme of ["light", "dark"] as const) {
     const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 780,
       colorScheme, reducedMotion: true, localeSettings: { languages: ["zh-CN"] } });
     await app.waitFor("id:avatar");
-    if (options.scene === "Telegram") {
+    if (options.scene === "实验性功能" || options.scene === "Telegram") {
       await app.press("设置");
-      await app.press("id:settings-tab-telegram");
+      await app.waitFor("id:settings-tab-experiments");
+      expect(app.shows("id:settings-tab-telegram")).toBe(false);
+      await app.press("id:settings-tab-experiments");
+      await app.waitFor("开启 Telegram");
+      expect(app.shows("开启请示频道")).toBe(true);
+      if (options.scene === "Telegram") {
+        await app.press("id:telegram-switch");
+        await app.waitFor("id:settings-tab-telegram");
+        await app.press("id:settings-tab-telegram");
+      }
     }
     await app.waitFor(options.selector, { timeout: 12000 });
     if (options.scene === "正在等待") {
@@ -67,6 +76,12 @@ for (const colorScheme of ["light", "dark"] as const) {
       await app.press("id:telegram-retry");
       await app.waitFor("id:telegram-retry", { state: "gone" });
       expect(app.shows("id:telegram-disconnect")).toBe(false);
+      // Both themes use the same workspace.
+      await app.press("id:settings-tab-experiments");
+      await app.waitFor("关闭 Telegram");
+      await app.press("id:telegram-switch");
+      await app.waitFor("id:settings-tab-telegram", { state: "gone" });
+      expect(app.shows("开启请示频道")).toBe(true);
     }
     if (options.scene === "审批断线") {
       await app.waitFor("id:reconnect", { state: "gone", timeout: 12000 });

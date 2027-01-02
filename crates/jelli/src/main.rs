@@ -307,7 +307,7 @@ impl App {
     fn dispatch(&self, method: &str, args: &Value, engine: Option<&str>, aid: String, approved_creation_mode: Option<model::Permission>) -> Result<Value, String> {
         let snapshot = || self.db.lock().unwrap().state.view(&aid);
         match method {
-            "telegram_status" | "telegram_connect" | "telegram_pair" | "telegram_disconnect" | "telegram_resume" if engine.is_none() => self.telegram_api(method, args),
+            "telegram_status" | "telegram_set_enabled" | "telegram_connect" | "telegram_pair" | "telegram_disconnect" | "telegram_resume" if engine.is_none() => self.telegram_api(method, args),
             "debug_events" => self.db.lock().unwrap().trace.command(&required(args,"action")?),
             "channel_set_enabled" => {
                 let enabled = args["enabled"].as_bool().ok_or("enabled 必须为布尔值")?;
@@ -1465,7 +1465,7 @@ fn needs_desktop_worker(method: &str) -> bool {
     matches!(method,
         "create_assistant" | "diagnose_local_engine" | "engine_metadata" | "local_engines" |
         "connect_agent" | "engine_models" | "agent_skills" | "switch_engine" | "recover_session" |
-        "telegram_connect" | "telegram_disconnect" | "telegram_pair" | "telegram_resume")
+        "telegram_set_enabled" | "telegram_connect" | "telegram_disconnect" | "telegram_pair" | "telegram_resume")
 }
 
 fn serve_rpc(server: Server, app: App, endpoint: Endpoint) {

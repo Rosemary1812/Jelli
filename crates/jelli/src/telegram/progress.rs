@@ -232,6 +232,9 @@ impl Bridge {
         };
         match result {
             Ok(_) if mid.is_some() => {
+                if sent.message.is_none() && topic.first_message.is_none() {
+                    topic.first_message = mid;
+                }
                 panel.message = mid;
                 panel.dirty = panel.keyboard != sent.keyboard;
             }
