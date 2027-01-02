@@ -146,29 +146,33 @@ impl Member {
             }
             false
         });
-        if pending.is_empty() {
-            return;
-        }
-        let mut next = pending.remove(0);
-        if !uncertain && next.revision == 0 {
-            next.revision = turn.revision;
-        }
-        let mut text = format!(
-            "原任务：\n{}\n上一轮可能已部分执行，请先核对当前实际进度，避免重复已完成的操作，再按以下补充继续：\n{}",
-            turn.text, next.text
-        );
-        for q in pending {
-            next.joined.push(q.id);
-            text.push_str(&format!("\n{}", q.text));
-            next.permission_cap = next.permission_cap.min(q.permission_cap);
-        }
-        next.text = text;
-        next.require_resume = outcome == "continued";
-        let mid = next.id.clone();
-        self.queue.insert(0, next);
         let safe =
             !uncertain && self.status != "stopping" && matches!(outcome, "review" | "continued");
-        self.delivery(&mid, if safe { "queued" } else { "paused" });
+        // A mobile input is revocable until dispatch. Never concatenate it with
+        // desktop guidance, or a disconnect could erase one and run the other.
+        let mut pending = pending.into_iter().peekable();
+        let mut index = 0;
+        while let Some(mut next) = pending.next() {
+            if !uncertain && next.revision == 0 {
+                next.revision = turn.revision;
+            }
+            let mut text = format!(
+                "原任务：\n{}\n上一轮可能已部分执行，请先核对当前实际进度，避免重复已完成的操作，再按以下补充继续：\n{}",
+                turn.text, next.text
+            );
+            let mobile = next.id.starts_with("tg:");
+            while let Some(q) = pending.next_if(|q| q.id.starts_with("tg:") == mobile) {
+                next.joined.push(q.id);
+                text.push_str(&format!("\n{}", q.text));
+                next.permission_cap = next.permission_cap.min(q.permission_cap);
+            }
+            next.text = text;
+            next.require_resume = outcome == "continued";
+            let mid = next.id.clone();
+            self.queue.insert(index, next);
+            self.delivery(&mid, if safe { "queued" } else { "paused" });
+            index += 1;
+        }
     }
 }
 
@@ -196,13 +200,23 @@ impl App {
         else {
             return Ok(None);
         };
-        let input = input.clone();
+        let mid = input.id.clone();
         drop(db);
         self.edit(|w| {
             let a = w.member_mut(aid)?;
-            if a.status != "running" || a.approvals.iter().any(|p| p.status == "pending") {
+            if a.status != "running" || a.approvals.iter().any(|p| p.status == "pending")
+                || a.queue.iter().any(|i| i.status == "deferred")
+                || !a.queue.iter().any(|i| i.id == turn.id && i.status == "sending")
+            {
                 return Ok(None);
             }
+            // The caller may have disconnected or withdrawn this input
+            // between the read-only fast path and the reservation.
+            let Some(input) = a.queue.iter().find(|i| {
+                i.id == mid && i.parent == turn.id && i.status == "guiding"
+            }).cloned() else {
+                return Ok(None);
+            };
             if (!direct && !resumable) || input.permission_cap < Some(mode) || a.permission < mode {
                 a.delivery(&input.id, "deferred");
                 return Ok(None);

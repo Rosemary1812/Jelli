@@ -18,7 +18,7 @@ const englishLabels: Record<string, string> = {
   会话: "Chat", 正在思考: "Thinking", 正在回复: "Responding", 正在等待: "Waiting",
   任务委派: "Delegated", 执行中: "Running", 已完成: "Completed", 执行失败: "Failed", 已停止: "Stopped",
   文件: "Files", 交互页面: "Interactive page",
-  请示频道: "Requests", 会话恢复: "Session recovery", 跨会话审批: "Multi-session approvals", 消息重试: "Retry message",
+  实验性功能: "Experiments", Telegram: "Telegram", 请示频道: "Requests", 会话恢复: "Session recovery", 跨会话审批: "Multi-session approvals", 消息重试: "Retry message",
 };
 
 export function createDeveloperTools(Jelli: JelliModule, snapshot: () => Snapshot | null, render?: RenderClient) {

@@ -182,7 +182,9 @@ pub(crate) fn chat_attachments(root: &std::path::Path, text: &str) -> (String, V
 
 pub(crate) fn restore_legacy_attachments(root: &std::path::Path, workspace: &mut Workspace) {
     for member in workspace.members.values_mut() {
-        for message in member.messages.matching_mut(|m| m.role == "user" && m.text.contains("- `")) {
+        // Remote inputs carry an explicit attachment list. Never reinterpret
+        // typed paths as local picker results when reopening the workspace.
+        for message in member.messages.matching_mut(|m| m.role == "user" && !m.id.starts_with("tg:") && m.text.contains("- `")) {
             let (text, data) = chat_attachments(root, &message.text);
             let Some(files) = data["files"].as_array().filter(|f| !f.is_empty()) else {
                 continue;
@@ -340,7 +342,7 @@ impl App {
                                 first,
                                 Some("agents" | "presentations" | "endpoint.json" | "daemon.lock" | "daemon.log")
                             )
-                            || first.is_some_and(jelli::is_database_file)
+                            || first == Some("telegram.dpapi") || first.is_some_and(jelli::is_database_file)
                         {
                             return Err("不能展示工作空间内部状态文件".into());
                         }

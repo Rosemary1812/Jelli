@@ -364,6 +364,7 @@ mod performance_tests {
             });
         }
         let app = App {
+            telegram: Default::default(),
             changes: Default::default(),
             catalogs: Default::default(),
             installs: Default::default(),
@@ -462,6 +463,7 @@ mod performance_tests {
         assert!(state.create(&aid, &json!({"name": "Created 0"})).is_err());
         assert_eq!(state.member(&aid).unwrap().messages.len(), count);
         let app = App {
+            telegram: Default::default(),
             changes: Default::default(),
             catalogs: Default::default(),
             installs: Default::default(),

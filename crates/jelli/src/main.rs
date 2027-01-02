@@ -1,6 +1,7 @@
 mod platform;
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+mod approval;
 mod attachments;
 mod awareness;
 mod collaboration;
@@ -33,6 +34,7 @@ mod lifecycle;
 mod history;
 mod search;
 mod guidance;
+mod telegram;
 use fs2::FileExt;
 use model::{Input, Member, Workspace};
 use jelli::*;
@@ -82,6 +84,7 @@ struct ConnectionCheck {
 }
 #[derive(Clone)]
 struct App {
+    telegram: Arc<telegram::Service>,
     catalogs: Arc<catalog::Catalogs>,
     installs: Arc<engine_install::Installs>,
     db: Arc<Mutex<Database>>,
@@ -89,7 +92,7 @@ struct App {
     root: PathBuf,
     address: String,
     tokens: Arc<Mutex<HashMap<String, String>>>,
-    workspace_approvals: Arc<Mutex<HashMap<String, mpsc::Sender<bool>>>>,
+    workspace_approvals: Arc<Mutex<HashMap<String, approval::WorkspaceWaiter>>>,
     controls: Arc<Mutex<HashMap<String, mpsc::Sender<runtime::Control>>>>,
     connections: Arc<Mutex<HashMap<String, HashMap<String, ConnectionCheck>>>>,
     scheduler: mpsc::SyncSender<()>,
@@ -106,6 +109,8 @@ impl App {
         let mut next = db.state.clone();
         let result = f(&mut next)?;
         next.reconcile_consultations();
+        history::track_sessions(&db.state, &mut next);
+        telegram::record(&db.state, &mut next);
         next.sequence = next.sequence.wrapping_add(1);
         let mut pending = db.trace.pending();
         let tx=db.conn.unchecked_transaction().map_err(|e|e.to_string())?;
@@ -143,21 +148,23 @@ impl App {
             return Ok(None);
         }
         let mut approved_creation_mode = None;
-        let live = || {
-            self.tokens.lock().unwrap().contains_key(token)
-                && self.db.lock().unwrap().state.member(aid).is_ok_and(|a| a.status == "running")
-        };
         let key = id();
-        let (tx, rx) = mpsc::channel();
-        self.workspace_approvals.lock().unwrap().insert(key.clone(), tx);
-        let result: Result<&str, String> = (|| {
+        let waiter = approval::WorkspaceWaiter::new(token);
+        self.workspace_approvals.lock().unwrap().insert(key.clone(), waiter.clone());
+        let result = (|| {
             self.edit(|w| {
                 let source_identity = w.member(aid)?.identity().to_owned();
-                let (task_id, turn_depth) = {
+                let (task_id, task_revision, turn_depth) = {
                     let a = w.member(aid)?;
+                    if a.status != "running" || !waiter.live(self, aid) {
+                        return Err("回合已结束".into());
+                    }
                     let turn = a.queue.iter().find(|q| q.status == "sending").ok_or("回合已结束")?;
-                    (turn.assignment.clone().unwrap_or_default(), turn.event_chain_depth)
+                    (turn.assignment.clone().unwrap_or_default(), turn.revision, turn.event_chain_depth)
                 };
+                if !w.approval_task_current(&task_id, task_revision) {
+                    return Err("任务要求已更新，旧版本不能再请求授权".into());
+                }
                 let task_depth = w
                     .tasks
                     .iter()
@@ -184,7 +191,7 @@ impl App {
                     format!("{method}（4 分钟后过期）\n{args}")
                 };
                 w.member_mut(aid)?.approvals.push(Approval {
-                    id: key.clone(), task_id: task_id.clone(),
+                    id: key.clone(), task_id: task_id.clone(), task_revision,
                     method: format!("workspace/{method}"), detail,
                     status: "pending".into(),
                     event_chain_depth: depth as u32,
@@ -202,29 +209,10 @@ impl App {
                 Ok(())
             })?;
             self.wake_pending();
-            let deadline = std::time::Instant::now() + Duration::from_secs(240);
-            loop {
-                if std::time::Instant::now() >= deadline { break Ok("expired"); }
-                if !live() { break Ok("expired"); }
-                match rx.recv_timeout(Duration::from_millis(200)) {
-                    Ok(true) => break Ok("accept"),
-                    Ok(false) => break Ok("decline"),
-                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                    Err(_) => break Ok("expired"),
-                }
-            }
+            self.wait_for_workspace_approval(aid, &key, &waiter)
         })();
         self.workspace_approvals.lock().unwrap().remove(&key);
-        let status: &str = result?;
-        self.edit(|w| {
-            if let Some(p) = w.member_mut(aid)?.approvals.iter_mut().find(|p| p.id == key) {
-                p.status = status.into();
-            }
-            Ok(())
-        })?;
-        if status != "accept" || !live() {
-            return Err("用户未授权此操作或回合已结束".into());
-        }
+        result?;
         Ok(approved_creation_mode)
     }
     fn api(&self, method: &str, args: &Value, engine: Option<&str>, approved_creation_mode: Option<model::Permission>) -> Result<Value, String> {
@@ -319,6 +307,7 @@ impl App {
     fn dispatch(&self, method: &str, args: &Value, engine: Option<&str>, aid: String, approved_creation_mode: Option<model::Permission>) -> Result<Value, String> {
         let snapshot = || self.db.lock().unwrap().state.view(&aid);
         match method {
+            "telegram_status" | "telegram_set_enabled" | "telegram_connect" | "telegram_pair" | "telegram_disconnect" | "telegram_resume" if engine.is_none() => self.telegram_api(method, args),
             "debug_events" => self.db.lock().unwrap().trace.command(&required(args,"action")?),
             "channel_set_enabled" => {
                 let enabled = args["enabled"].as_bool().ok_or("enabled 必须为布尔值")?;
@@ -577,16 +566,7 @@ impl App {
             "message_edit" => self.edit(|w| w.edit_message(&aid, args)),
             "agent_update_profile" => self.edit_profile(&aid, args),
             "task_ask" => self.edit(|w| w.task_ask(&aid, args)),
-            "approval_answer" => {
-                let is_user = engine.is_none();
-                let (ctrl, out) = self.edit(|w| w.answer_approval(&aid, args, is_user))?;
-                if let Some((target, approval_id, accept)) = ctrl {
-                    let decision = if accept { "accept" } else { "decline" }.to_owned();
-                    let _ = self.control(&target, runtime::Control::Approval(approval_id, decision));
-                }
-                self.wake_pending();
-                Ok(out)
-            }
+            "approval_answer" => self.answer_approval(&aid, args, engine.is_none(), |_| Ok(())),
             "agent_delete" => {
                 let caller = engine.ok_or("该工具仅供主 Agent 使用")?;
                 let target = required(args, "agent_id")?;
@@ -983,8 +963,11 @@ impl App {
             "main_stop" => {
                 let mid = self.mutate(method,args,&aid,engine,|w| {
                     let a = w.member_mut(&aid)?;
-                    if a.sending() {
-                        a.status = "stopping".into();
+                    let current = a.queue.iter()
+                        .find(|q| q.status == "sending" && (args.get("session_id").is_none() || q.assignment.is_none()))
+                        .map(|q| q.id.clone());
+                    if let Some(mid) = &current {
+                        a.begin_stop(mid);
                     }
                     let saved: Vec<_> = a.queue.iter().filter(|q| q.status == "queued" && !q.parent.is_empty())
                         .map(|q| q.id.clone()).collect();
@@ -999,11 +982,7 @@ impl App {
                     for q in pending {
                         w.finish(&aid, &q, "", "cancelled", "用户取消排队输入")
                     }
-                    Ok(w.member(&aid)?
-                        .queue
-                        .iter()
-                        .find(|q| q.status == "sending" && (args.get("session_id").is_none() || q.assignment.is_none()))
-                        .map(|q| q.id.clone()))
+                    Ok(current)
                 })?;
                 self.wake_pending();
                 if let Some(mid) = mid {
@@ -1177,76 +1156,7 @@ impl App {
             "memory_save" | "memory_delete" => Err(
                 "旧版记忆写入接口已停用。请用 memory_read 获取当前文档和 revision，再用 memory_update 保存修改。".into(),
             ),
-            "approval" => {
-                let mid = required(args, "id")?;
-                let decision = required(args, "decision")?;
-                if !matches!(decision.as_str(), "accept" | "decline" | "acceptForSession") {
-                    return Err("无效选择".into());
-                }
-                let (target, approval) = {
-                    let db = self.db.lock().unwrap();
-                    db.state.members.values().filter(|m| m.id == aid || m.owner_id == aid)
-                        .find_map(|m| m.approvals.iter().find(|p| p.id == mid && p.status == "pending")
-                            .map(|p| (m.id.clone(), p.clone())))
-                        .ok_or("请求已过期")?
-                };
-                if decision == "accept" && !approval.allows_once() {
-                    return Err("该请求不支持单次授权".into());
-                }
-                if decision == "acceptForSession"
-                    && (approval.method != "confirm" || !approval.options.contains(&decision))
-                {
-                    return Err("该请求不支持会话授权".into());
-                }
-                if approval.method == "task_question" {
-                    let answer_text = args
-                        .get("answer")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or(decision.as_str());
-                    self.edit(|w| {
-                        w.answer_approval(
-                            &aid,
-                            &json!({"id": mid, "decision": decision, "answer": answer_text}),
-                            true,
-                        )
-                    })?;
-                    self.wake_pending();
-                } else if approval.method.starts_with("workspace/") {
-                    let sender = self.workspace_approvals.lock().unwrap().remove(&mid).ok_or("请求已过期")?;
-                    sender.send(decision == "accept").map_err(|_| "请求已过期")?;
-                    let _ = self.edit(|w| {
-                        w.dispatch_event_internal(
-                            None,
-                            "approval_answered",
-                            "user",
-                            &approval.task_id,
-                            json!({"approval_id": mid, "method": approval.method, "decision": decision, "answered_by": "user"}),
-                            &format!("approval_answered:{mid}"),
-                            approval.event_chain_depth.min(u8::MAX as u32) as u8,
-                        );
-                        Ok(())
-                    });
-                    self.wake_pending();
-                } else {
-                    self.control(&target, runtime::Control::Approval(mid.clone(), decision.clone()))?;
-                    let _ = self.edit(|w| {
-                        w.dispatch_event_internal(
-                            None,
-                            "approval_answered",
-                            "user",
-                            &approval.task_id,
-                            json!({"approval_id": mid, "method": approval.method, "decision": decision, "answered_by": "user"}),
-                            &format!("approval_answered:{mid}"),
-                            approval.event_chain_depth.min(u8::MAX as u32) as u8,
-                        );
-                        Ok(())
-                    });
-                    self.wake_pending();
-                }
-                Ok(json!(true))
-            }
+            "approval" => self.decide_approval(&aid, args, |_| Ok(())),
             "shutdown" => {
                 let ids = self
                     .db
@@ -1520,6 +1430,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let (scheduler, jobs) = mpsc::sync_channel(1);
     let app = App {
+        telegram: Default::default(),
         changes: Default::default(),
         catalogs: Default::default(),
         installs: Default::default(),
@@ -1540,6 +1451,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     routines::start(app.clone())?;
     app.wake_pending();
 
+    telegram::restore(&app);
     serve_rpc(server, app, endpoint);
     Ok(())
 }
@@ -1548,7 +1460,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn needs_desktop_worker(method: &str) -> bool {
     matches!(method,
         "create_assistant" | "diagnose_local_engine" | "engine_metadata" | "local_engines" |
-        "connect_agent" | "engine_models" | "agent_skills" | "switch_engine" | "recover_session")
+        "connect_agent" | "engine_models" | "agent_skills" | "switch_engine" | "recover_session" |
+        "telegram_set_enabled" | "telegram_connect" | "telegram_disconnect" | "telegram_pair" | "telegram_resume")
 }
 
 fn serve_rpc(server: Server, app: App, endpoint: Endpoint) {

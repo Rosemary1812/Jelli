@@ -98,6 +98,9 @@ pub struct Input {
     pub require_resume: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub joined: Vec<String>,
+    // Outstanding questions from older, completed turns can still be answered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub question_ids: Vec<String>,
     pub id: String,
     pub text: String,
     pub assignment: Option<String>,
@@ -145,6 +148,8 @@ pub struct Member {
     pub last_active_at: String,
     pub error: String,
     pub messages: history::History,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_window: Option<history::SessionWindow>,
     #[serde(skip)]
     pub history_epoch: u32,
     // Only inputs folded into another turn need an explicit association.
@@ -214,6 +219,7 @@ impl Member {
             last_active_at: String::new(),
             error: String::new(),
             messages: Default::default(),
+            session_window: None,
             history_epoch: 0,
             agent_turns: BTreeMap::new(),
             usage: Default::default(),
@@ -228,6 +234,7 @@ impl Member {
     pub fn start_session(&mut self, outstanding: String) {
         // Engine switches continue the same conversation under a new session.
         let previous = std::mem::replace(&mut self.session, id());
+        self.session_window = Some(history::SessionWindow::new(self.messages.len()));
         for routine in &mut self.routines {
             if routine.plan.target_id == previous {
                 routine.plan.target_id.clone_from(&self.session);
@@ -245,6 +252,7 @@ impl Member {
             require_resume: false,
             parent: String::new(),
             joined: vec![],
+            question_ids: vec![],
             id: id(),
             text,
             assignment: None,
@@ -372,6 +380,52 @@ impl Member {
             }
         }
     }
+    // Stop and withdraw the corresponding prompts in the same durable edit.
+    // The engine may take some time to acknowledge an abort.
+    pub fn begin_stop(&mut self, mid: &str) {
+        let Some(turn) = self.queue.iter().find(|q| q.id == mid && q.status == "sending") else {
+            return;
+        };
+        self.status = "stopping".into();
+        for p in &mut self.approvals {
+            if p.status == "pending" && (p.method != "task_question"
+                || turn.question_ids.contains(&p.id)
+                || (turn.assignment.as_ref() == Some(&p.task_id)
+                    && (p.task_revision == 0 || p.task_revision == turn.revision)))
+            {
+                p.status = "expired".into();
+            }
+        }
+    }
+    /// A new turn inherits permissions at admission. Follow-ups also remember
+    /// the sender's current limit in case they have to run as a later turn.
+    pub fn enqueue_chat(
+        &mut self,
+        mid: String,
+        body: String,
+        text: String,
+        reply: String,
+        mode: SendMode,
+    ) {
+        let active = self.queue.iter()
+            .find(|q| {
+                matches!(q.status.as_str(), "sending" | "queued")
+                    && q.assignment.is_none()
+                    && !q.id.starts_with("routine:")
+                    && self.engine_for(Some(q)).1 == self.session
+            })
+            .filter(|q| self.exchange_sender(q).is_none())
+            .map(|q| q.id.clone());
+        self.enqueue(mid.clone(), body, text, "user", reply, None);
+        if let Some(parent) = active {
+            let input = self.queue.last_mut().unwrap();
+            input.permission_cap = Some(self.permission);
+            if mode == SendMode::Steer {
+                input.parent = parent;
+                self.delivery(&mid, "guiding");
+            }
+        }
+    }
     pub fn enqueue(
         &mut self,
         mid: String,
@@ -398,6 +452,7 @@ impl Member {
             require_resume: false,
             parent: String::new(),
             joined: vec![],
+            question_ids: vec![],
             id: mid,
             text: body,
             status: "queued".into(),
@@ -412,10 +467,14 @@ impl Member {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Workspace {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telegram: Option<telegram::Bridge>,
     #[serde(default)]
     pub default_agent_permission: Permission,
     #[serde(default)]
     pub channel_enabled: bool,
+    #[serde(default)]
+    pub telegram_enabled: bool,
     #[serde(default)]
     pub channel: channel::Channel,
     // Imported once from a legacy workspace or staged by a new request.
@@ -483,8 +542,10 @@ impl Workspace {
             ..Default::default()
         });
         Self {
+            telegram: None,
             default_agent_permission: Permission::default(),
             channel_enabled: false,
+            telegram_enabled: false,
             channel: Default::default(),
             pending_receipts: Default::default(),
             local_engines: vec![],
@@ -671,6 +732,7 @@ impl Workspace {
         Ok(Snapshot {
             default_agent_permission: self.default_agent_permission.label().into(),
             channel_enabled: self.channel_enabled,
+            telegram_enabled: self.telegram_enabled,
             channel_pending: self.channel_pending(),
             attention: Vec::new(),
             running_session_count: running,
@@ -803,7 +865,7 @@ impl Workspace {
                                 let Some(t) = self.tasks.iter().find(|t| t.id == p.task_id) else {
                                     return false;
                                 };
-                                if matches!(t.status.as_str(), "completed" | "cancelled" | "failed") {
+                                if matches!(t.status.as_str(), "completed" | "cancelled" | "failed" | "unknown") {
                                     return false;
                                 }
                                 if p.task_revision != 0 && t.revision != p.task_revision {
@@ -860,6 +922,9 @@ impl Workspace {
             )?;
             return Ok(());
         }
+        if reply.starts_with("question:") {
+            return Err("该提问已处理或已失效".into());
+        }
         let target = if let Some(tid) = explicit {
             let target = self.tasks.iter().position(|t| {
                 t.id == tid && self.visible_task(t, aid)
@@ -886,20 +951,7 @@ impl Workspace {
         if let Some(idx) = target {
             self.supplement(idx, mid, text, body, reply, "user", None)?;
         } else {
-            let a = self.member_mut(aid)?;
-            let active = a.queue.iter().find(|q| matches!(q.status.as_str(), "sending" | "queued") && q.assignment.is_none()
-                && !q.id.starts_with("routine:") && a.engine_for(Some(q)).1 == a.session)
-                .filter(|q| a.exchange_sender(q).is_none())
-                .map(|q| q.id.clone());
-            a.enqueue(mid.clone(), body, text, "user", reply, None);
-            if let Some(parent) = active {
-                let input = a.queue.last_mut().unwrap();
-                input.permission_cap = Some(a.permission);
-                if mode == SendMode::Steer {
-                    input.parent = parent;
-                    a.delivery(&mid, "guiding");
-                }
-            }
+            self.member_mut(aid)?.enqueue_chat(mid, body, text, reply, mode);
         }
         Ok(())
     }
@@ -926,7 +978,6 @@ impl Workspace {
         let member = self.member_mut(&target)?;
         for p in &mut member.approvals {
             if p.status == "pending"
-                && p.method == "task_question"
                 && p.task_id == tid
                 && p.task_revision < revision
             {
@@ -1148,7 +1199,6 @@ impl Workspace {
         if let Some(exec_member) = self.members.get_mut(&target) {
             for p in &mut exec_member.approvals {
                 if p.status == "pending"
-                    && p.method == "task_question"
                     && p.task_id == task_id_for_expire
                     && p.task_revision < new_rev
                 {
@@ -1376,6 +1426,7 @@ impl Workspace {
             if q.status == "queued" {
                 self.finish(&target, &q, "", "cancelled", "事项已取消");
             } else if q.status == "sending" {
+                self.member_mut(&target)?.begin_stop(&q.id);
                 active = Some((target.clone(), q.id));
             }
         }
@@ -1384,6 +1435,9 @@ impl Workspace {
     pub fn finish(&mut self, aid: &str, q: &Input, reply: &str, status: &str, reason: &str) {
         let a = self.members.get_mut(aid).unwrap();
         a.last_active_at = now();
+        if matches!(status, "cancelled" | "failed" | "unknown") {
+            a.begin_stop(&q.id);
+        }
         let (executed, _) = a.running_engine();
         if status == "unknown" && !matches!(executed.kernel.as_str(), "" | "pi") {
             if let Ok(dir) = fs::canonicalize(&executed.workspace) {
@@ -1525,8 +1579,6 @@ impl Workspace {
             t.error = reason.into();
             if matches!(status, "failed" | "cancelled" | "unknown") {
                 a.retire_task_inputs(tid, t.revision);
-            }
-            if matches!(status, "failed" | "cancelled") {
                 a.expire_task_questions(tid, Some(t.revision));
             }
             let assignee_id = t.assignee_id.clone();
@@ -1563,8 +1615,6 @@ impl Workspace {
         t.error = reason.into();
         if matches!(status, "failed" | "cancelled" | "unknown") {
             a.retire_task_inputs(tid, t.revision);
-        }
-        if matches!(status, "failed" | "cancelled") {
             a.expire_task_questions(tid, Some(t.revision));
         }
         let ev_assignee = t.assignee_id.clone();
@@ -1701,6 +1751,7 @@ impl Workspace {
             let target = if self.members.contains_key(&task.id) { &task.id } else { &task.assignee_id };
             if let Some(member) = self.members.get_mut(target) {
                 member.retire_task_inputs(&task.id, task.revision);
+                member.expire_task_questions(&task.id, Some(task.revision));
             }
         }
     }

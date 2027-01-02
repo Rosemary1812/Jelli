@@ -106,6 +106,16 @@ export function createSimulation(scene: string, names = { main: "小满", helper
   };
   const drafts = new Map<string, string>();
   let defaultAgentPermission = "ask";
+  let telegramEnabled = false, telegram = "off", paused = true;
+  function telegramStatus() {
+    const paired = telegram === "paired";
+    return JSON.stringify({
+      demo: true, state: telegram, bot: "@JelliDemoBot", device: "示例电脑", error: "",
+      code: telegram === "pairing" ? "demo-pairing-code" : "", link: "", expires: Math.floor(Date.now() / 1000) + 300,
+      topics: paired ? agents.map(agent => ({ agentId: agent.id, sessionId: "demo-" + agent.id,
+        name: agent.name, main: agent.id === mainAgentId, paused: agent.id === helper && paused })) : [],
+    });
+  }
   const permissions = new Map<string, string>();
   let sequence = 1, serial = 0, offline = false;
   const newId = () => "demo-" + (++serial);
@@ -126,7 +136,7 @@ export function createSimulation(scene: string, names = { main: "小满", helper
     const messages = chats[selected.id];
     const mode = permissions.get(selected.id) ?? "ask";
     return {
-      sequence, defaultAgentPermission, channelEnabled, channelPending: channelEnabled ? entries.filter(m => m.status === "pending").length : 0, setup: "ready", rosterId: main, mainAgentId, selectedAgentId: selected.id, messages,
+      sequence, defaultAgentPermission, telegramEnabled, channelEnabled, channelPending: channelEnabled ? entries.filter(m => m.status === "pending").length : 0, setup: "ready", rosterId: main, mainAgentId, selectedAgentId: selected.id, messages,
       agents: agents.map(a => ({ ...a,
         lastIncomingId: chats[a.id].findLast(m => m.role === "assistant" && m.status === "completed")?.id ?? "",
         lastMessage: chats[a.id].findLast(m => m.role === "assistant" && m.status === "completed" && m.text.trim())?.text ?? "",
@@ -252,6 +262,32 @@ export function createSimulation(scene: string, names = { main: "小满", helper
     async attachmentPreview() { return JSON.stringify({ files: [] }); },
     installEngine: unsupported, cancelEngineInstall: unsupported, async engineInstallStatus() { return "{}"; }, async engineInstallCommands() { return "{}"; },
     async hasOpenAiKey() { return false; }, saveOpenAiKey: unsupported, removeOpenAiKey: unsupported,
+    async telegramSetEnabled(enabled) { telegramEnabled = enabled; sequence++; },
+    async telegramStatus() {
+      if (!telegramEnabled) return unsupported();
+      if (telegram === "pairing") telegram = "paired";
+      return telegramStatus();
+    },
+    async telegramConnect(value) {
+      if (!telegramEnabled || value !== "demo") return unsupported();
+      telegram = "pairing";
+      return telegramStatus();
+    },
+    async telegramPair() {
+      if (!telegramEnabled) return unsupported();
+      telegram = "pairing";
+      return telegramStatus();
+    },
+    async telegramDisconnect() {
+      if (!telegramEnabled) return unsupported();
+      telegram = "off";
+      return telegramStatus();
+    },
+    async telegramResume(id, sid) {
+      if (!telegramEnabled || id !== helper || sid !== "demo-" + id || telegram !== "paired") return unsupported();
+      paused = false;
+      return telegramStatus();
+    },
     async localEngines() { return []; }, async localUsage() { return []; },
     async discoverAgents() { return []; }, async engineModels() { return []; }, async agentSkills() { return []; },
     engineMetadata: unsupported, setEngineEnabled: unsupported,

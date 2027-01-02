@@ -47,6 +47,7 @@ pub fn open(conn: &Connection, root: &Path) -> Result<Workspace> {
     state.member(&state.main)?;
     presentation::restore_legacy_attachments(root, &mut state);
     state.recover();
+    telegram::recover(&mut state);
     state.reconcile_consultations();
     state.sequence = state.sequence.wrapping_add(1);
     state.exchange_epoch = state.sequence;
@@ -325,6 +326,7 @@ mod tests {
 
     pub(crate) fn test_app(root: &Path, conn: Connection, state: Workspace) -> App {
         App {
+            telegram: Default::default(),
             changes: Default::default(),
             catalogs: Default::default(),
             installs: Default::default(),

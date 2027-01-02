@@ -392,6 +392,16 @@ fn failure_status(member: &Member, q: &Input, submitted: bool, sent: bool) -> &'
     }
 }
 
+fn approval_reply(original: Value, decision: &str) -> Value {
+    let for_session = decision == "acceptForSession";
+    let confirmed = decision == "accept" || for_session;
+    let mut response = json!({"type":"extension_ui_response","id":original,"confirmed":confirmed,"cancelled":!confirmed});
+    if for_session {
+        response["forSession"] = json!(true);
+    }
+    response
+}
+
 fn run_turn(
     app: &App,
     member: &Member,
@@ -437,31 +447,34 @@ fn run_turn(
                             return Ok(());
                         }
                         p.send(json!({"id":"stop","type":"abort"}))?;
+                        // Pi extensions can still be awaiting a UI response after
+                        // abort. Release the prompts without granting permission.
+                        for (_, original) in approval_ids.drain() {
+                            if member.settings.kernel == "pi" {
+                                // A settled engine may already have closed stdin.
+                                let _ = p.write_message(approval_reply(original, "decline"));
+                            }
+                        }
                         deadline = Some(Instant::now() + Duration::from_secs(12));
-                        app.edit(|w| {
-                            w.member_mut(aid)?.status = "stopping".into();
-                            Ok(())
-                        })?;
                     }
                     Control::Approval(key, decision) => {
-                        if let Some(original) = approval_ids.remove(&key) {
-                            let for_session = decision == "acceptForSession";
-                            let confirmed = decision == "accept" || for_session;
-                            let mut response = json!({"type":"extension_ui_response","id":original,"confirmed":confirmed,"cancelled":!confirmed});
-                            if for_session {
-                                response["forSession"] = json!(true);
-                            }
-                            p.send(response)?;
-                            app.edit(|w| {
-                                let a = w.member_mut(aid)?;
-                                if let Some(p) = a.approvals.iter_mut().find(|p| p.id == key) {
-                                    p.status = decision
-                                }
-                                Ok(())
-                            })?;
+                        // The wake-up is queued while editing. Only a committed decision
+                        // may consume the request or reach the engine.
+                        if app.approval_committed(aid, &key, &decision)
+                            && let Some(original) = approval_ids.remove(&key) {
+                            p.send(approval_reply(original, &decision))?;
                         }
                     }
                     _ => {}
+                }
+            }
+            // Superseding a task expires its approvals without a user click. Resolve
+            // every outstanding adapter request so the queued revision can run.
+            if !approval_ids.is_empty() && q.assignment.as_deref().is_some_and(|tid|
+                !app.db.lock().unwrap().state.approval_task_current(tid, q.revision))
+            {
+                for (_, original) in approval_ids.drain() {
+                    p.send(approval_reply(original, "decline"))?;
                 }
             }
             if ready && steering.is_none() && approval_ids.is_empty()
@@ -644,16 +657,18 @@ fn run_turn(
                 }
                 "extension_ui_request" => {
                     let key = id();
-                    approval_ids.insert(key.clone(), v["id"].clone());
                     let detail = v
                         .get("message")
                         .or(v.get("title"))
                         .and_then(Value::as_str)
                         .unwrap_or("引擎请求确认")
                         .to_string();
-                    app.edit(|w| {
+                    let pending = app.edit(|w| {
                         let source_identity = w.member(aid)?.identity().to_owned();
                         let task_id = q.assignment.clone().unwrap_or_default();
+                        if w.member(aid)?.status != "running" || !w.approval_task_current(&task_id, q.revision) {
+                            return Ok(false);
+                        }
                         let method_name = text(&v, "method");
                         let task_depth = w
                             .tasks
@@ -665,6 +680,7 @@ fn run_turn(
                         w.member_mut(aid)?.approvals.push(Approval {
                             id: key.clone(),
                             task_id: task_id.clone(),
+                            task_revision: q.revision,
                             method: method_name.clone(),
                             options: if member.settings.kernel == "codex" {
                                 serde_json::from_value(v["options"].clone())
@@ -686,9 +702,14 @@ fn run_turn(
                             &format!("approval_pending:{key}"),
                             depth,
                         );
-                        Ok(())
+                        Ok(true)
                     })?;
-                    app.wake_pending();
+                    if pending {
+                        approval_ids.insert(key, v["id"].clone());
+                        app.wake_pending();
+                    } else {
+                        p.send(approval_reply(v["id"].clone(), "decline"))?;
+                    }
                 }
                 "tool_execution_start" => {
                     let tool_name = text(&v, "toolName");

@@ -5,6 +5,10 @@ test("settings stay centered at the same height across sections and fit short wi
   await app.waitFor("id:agent-roster");
   await app.press("设置");
   await app.waitFor("id:app-settings");
+  expect(app.shows("id:settings-tab-telegram")).toBe(false);
+  await app.press("id:settings-tab-experiments");
+  await app.press("id:telegram-switch");
+  await app.waitFor("id:settings-tab-telegram");
   // Dialog's own testID covers the backdrop. Measure the two panels inside it.
   const dialog = () => {
     const nav = app.layout("id:settings-navigation")!;
@@ -17,7 +21,7 @@ test("settings stay centered at the same height across sections and fit short wi
     expect(initial.height).toBe(expectedHeight);
     expect(initial.y).toBe((height - expectedHeight) / 2);
     expect(initial.x).toBe((width - initial.width) / 2);
-    for (const section of ["engines", "shortcuts", "experiments", "about", "general"]) {
+    for (const section of ["engines", "telegram", "shortcuts", "experiments", "about", "general"]) {
       const tab = `id:settings-tab-${section}`;
       await app.press(tab);
       await app.waitUntil(() => app.viewStyle(tab)?.backgroundColor === "#ffffffff");
@@ -25,6 +29,9 @@ test("settings stay centered at the same height across sections and fit short wi
       expect(dialog()).toEqual(initial);
     }
   }
+  await app.press("id:settings-tab-experiments");
+  await app.press("id:telegram-switch");
+  await app.waitFor("id:settings-tab-telegram", { state: "gone" });
 });
 
 for (const scheme of ["light", "dark"] satisfies ("light" | "dark")[]) {

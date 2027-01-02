@@ -382,6 +382,8 @@ pub struct Snapshot {
     #[serde(default)]
     pub channel_enabled: bool,
     #[serde(default)]
+    pub telegram_enabled: bool,
+    #[serde(default)]
     pub attention: Vec<AttentionItem>,
     #[serde(default)]
     pub running_session_count: u32,
@@ -418,8 +420,8 @@ pub struct Endpoint {
     pub address: String,
     pub token: String,
 }
-// Earlier daemons do not mark successful agent creation in chat.
-pub const DAEMON_PROTOCOL: u64 = 24;
+// A desktop promising permission parity must not talk to an ask-only Telegram daemon.
+pub const DAEMON_PROTOCOL: u64 = 28;
 
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "native", derive(JsObject))]
@@ -515,6 +517,11 @@ pub fn call(
 fn timeout_for(method: &str) -> Duration {
     // Codex probes can take 25 seconds, including while validating a new assistant.
     let seconds = match method {
+        // Disconnect waits for an in-flight Telegram upload (up to 45 seconds).
+        "telegram_connect" | "telegram_disconnect" => 60,
+        // Disabling also drains incoming file transfers and configuration.
+        "telegram_set_enabled" => 180,
+        "telegram_pair" => 30,
         "create_assistant" | "diagnose_local_engine" | "connect_agent" | "engine_models" | "switch_engine" | "recover_session" => 30,
         _ => 10,
     };

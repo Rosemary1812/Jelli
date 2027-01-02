@@ -7,6 +7,7 @@ import type descriptions from "./scene-descriptions.json";
 const ready: Record<keyof typeof descriptions, string> = {
   定时任务: "id:avatar",
   单个审批: "id:approval-card-approval-1", 三个审批: "text:1 / 3", 超长命令: "text:/站点-48/", 审批断线: "id:reconnect",
+  实验性功能: "id:telegram-switch", Telegram: "id:telegram-token",
   会话: "id:message-answer", 创建助手: "id:created-agent-created-writing", 正在思考: "id:stop", 正在回复: "text:/已整理好/", 正在等待: "id:waiting-avatar",
   任务委派: "id:task-card-demo-task >> 需要你确认", 执行中: "id:task-card-demo-task >> 正在处理", 已完成: "id:task-card-demo-task >> 已完成", 事项进度: "id:task-card-demo-task", 事项记录: "id:task-card-demo-task >> 已完成",
   执行失败: "id:task-card-demo-task >> 执行失败", 已停止: "id:task-card-demo-task >> 已停止", 文件: "水温汇总.pdf", 交互页面: "id:ui-open-demo-page",
@@ -20,6 +21,19 @@ for (const scene of scenes) {
       const app = await open("./Harness.tsx", { platform: "macos", width: 1000, height: 780, colorScheme,
         reducedMotion: true, localeSettings: { languages: ["zh-CN"] }, storage: { "harness.scene": scene } });
       await app.waitFor("id:avatar");
+      if (scene === "实验性功能" || scene === "Telegram") {
+        await app.press("设置");
+        await app.waitFor("id:settings-tab-experiments");
+        expect(app.shows("id:settings-tab-telegram")).toBe(false);
+        await app.press("id:settings-tab-experiments");
+        await app.waitFor("开启 Telegram");
+        expect(app.shows("开启请示频道")).toBe(true);
+        if (scene === "Telegram") {
+          await app.press("id:telegram-switch");
+          await app.waitFor("id:settings-tab-telegram");
+          await app.press("id:settings-tab-telegram");
+        }
+      }
       await app.waitFor(ready[scene as keyof typeof ready]);
       if (scene === "定时任务") {
         await app.press("id:avatar");
