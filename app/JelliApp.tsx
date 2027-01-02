@@ -5,7 +5,7 @@ import { ActionTip, bindings, Keycaps, keys } from "./Shortcuts";
 import { editEnd, matchingSkills, skillQuery, type AgentSkill } from "./slash-commands";
 import { createSidePanels } from "./SidePanels";
 import { AgentConfirmation, AgentMenu, AgentActions, type AgentChange } from "./AgentMenu";
-import { manualUnread, sidebarAgents, restorePins, restoreReadState, rosterMarker, createReadTracker, type ReadState } from "./roster-read";
+import { firstUnread, manualUnread, sidebarAgents, restorePins, restoreReadState, rosterMarker, createReadTracker, type ReadState } from "./roster-read";
 import { createApprovalQueue } from "./approval";
 import { ApprovalQueue, type Decision } from "./ApprovalCard";
 import { permissionChoices } from "./permissions";
@@ -291,13 +291,13 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
     const target = appearance(id);
     if (target && read()?.[id] === manualUnread) setRead({ ...read(), [id]: target.lastIncomingId || "" });
   }
-  const { read, mark: setRead, restore: restoreRead } = createReadTracker(() => {
+  const { read, unreadAfter, mark: setRead, restore: restoreRead } = createReadTracker(() => {
     const current = state();
     if (!current?.mainAgentId || current.setup !== "ready" || owner !== (current.rosterId || current.mainAgentId)) return;
     const win = window.state();
     const visible = (simulated || (win?.focused && win.visible && !win.minimized)) && !channel.active() && !exchange() && !reply() &&
       !appSettings.section() && !editing() && !change() && panel() === "closed" && !searchOpen() && !taskRecord() ? current.selectedAgentId : "";
-    return { agents: current.agents, visible };
+    return { agents: current.agents, visible, selected: current.selectedAgentId };
   }, value => persist("roster.read.v1.", value));
   // Only reuse snapshots at the current workspace revision (including permissions).
   const recent = new Map<string, State>();
@@ -715,6 +715,15 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
   });
   const grouped = computed(() => groupExchanges(timeline().page.filter(visibleMessage), agentId()));
   const messages = () => grouped().rows;
+  const unreadId = computed(() => firstUnread(messages(), unreadAfter(), !!state()?.history?.start));
+  function UnreadDivider() {
+    const blue = () => dark() ? "#78B5FF" : "#0966D8";
+    return <View testID="unread-divider" style={{ ...row, width: "100%", maxWidth: width(), alignSelf: "center", paddingHorizontal: 20, paddingVertical: 4, gap: 10 }}>
+      <View style={{ flex: 1, height: 1, backgroundColor: blue(), opacity: .24 }} />
+      <Text style={{ fontSize: 13, fontWeight: "500", color: blue() }}>{t("未读", "Unread")}</Text>
+      <View style={{ width: 24, height: 1, backgroundColor: blue(), opacity: .24 }} />
+    </View>;
+  }
   const threadMessages = computed(() => {
     const prior = state()?.history?.context ?? [];
     return prior.length ? [...prior.filter(visibleMessage), ...messages()] : messages();
@@ -1178,9 +1187,12 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
             positions.set(owner, { id: rows[at.index].id, offset: at.offset });
         });
       }} maintainVisibleContentPosition={appending() ? undefined : { autoscrollToBottomThreshold: 60, animated: !reduceMotion() }} style={{ flex: 1, opacity: conversationOpacity, marginTop: -underlap() }} contentStyle={{ paddingTop: underlap() + 10, paddingBottom: 12 + waitInset(false) }}>{item =>
-        <If when={peerOf(item(), agentId())} else={<MessageRow message={item} />}>
-          <ExchangeLink message={item} me={agentId()} count={grouped().counts.get(item().id) ?? 1} identity={identity} open={target => exchange.set(target)} />
-        </If>
+        <View>
+          <If when={item().id === unreadId()}><UnreadDivider /></If>
+          <If when={peerOf(item(), agentId())} else={<MessageRow message={item} />}>
+            <ExchangeLink message={item} me={agentId()} count={grouped().counts.get(item().id) ?? 1} identity={identity} open={target => exchange.set(target)} />
+          </If>
+        </View>
       }</List>
     );
   }

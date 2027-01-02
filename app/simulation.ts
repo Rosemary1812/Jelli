@@ -123,6 +123,11 @@ export function createSimulation(scene: string, names = { main: "小满", helper
   }
   function snapshot(agentId: string): Snapshot {
     const selected = agent(agentId || mainAgentId);
+    if (scene === "未读消息" && selected.id === helper && sequence === 1) {
+      chats[main].push(message("north", "assistant", "北岸水温为 18.2 °C。"),
+        message("south", "assistant", "南岸水温为 19.0 °C。"));
+      sequence++;
+    }
     const messages = chats[selected.id];
     const mode = permissions.get(selected.id) ?? "ask";
     return {

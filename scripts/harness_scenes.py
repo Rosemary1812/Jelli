@@ -7,7 +7,7 @@ from harness_fixtures import QUESTION, wait
 
 
 APPROVALS = {"单个审批", "三个审批", "超长命令", "审批断线", "跨会话审批"}
-CHAT = {"会话", "定时任务", "正在等待", "正在思考"}
+CHAT = {"未读消息", "会话", "定时任务", "正在等待", "正在思考"}
 
 
 def prepare(home, scene, rpc):
@@ -59,7 +59,7 @@ def prepare(home, scene, rpc):
             if scene == "跨会话审批":
                 return any(a["agent_id"] == helper for a in s["attention"])
             return True
-        if scene == "会话":
+        if scene in ("会话", "未读消息"):
             return s["main_status"] == "idle" and any(
                 m["role"] == "assistant" and "18.6" in m["text"] for m in s["messages"])
         if scene == "正在等待":

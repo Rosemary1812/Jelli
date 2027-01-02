@@ -102,7 +102,7 @@ def selector(scene, state):
     return {
         "定时任务": "id:avatar",
         "单个审批": "允许一次", "三个审批": "text:1 / 3", "超长命令": "text:/站点-48/",
-        "审批断线": "id:reconnect", "会话": "text:/18.6/", "正在思考": "id:stop",
+        "审批断线": "id:reconnect", "会话": "text:/18.6/", "未读消息": "text:/18.6/", "正在思考": "id:stop",
         "正在回复": "text:/已整理好/", "正在等待": "id:waiting-avatar", "文件": "水温汇总.pdf",
         "交互页面": "id:ui-open-demo-page", "请示频道": "id:channel-entry", "会话恢复": "id:cancel-writer-wait",
         "跨会话审批": "id:corner-pending-" + state["main_agent_id"], "消息重试": "id:retry-question",
@@ -129,13 +129,14 @@ def sync_ui(project, previous):
     return current
 
 
-def drive(command, env, project, scene, interactive):
+def drive(command, env, project, scene, interactive, rpc):
     # Observe real native requests. After startup probe + first desktop page,
     # break only this client's RPC discovery and let its normal retry recover.
     home = Path(env['JELLI_HOME'])
     log = home / 'diagnostics/interaction.jsonl'
     endpoint = home / 'endpoint.json'
     saved = home / 'offline.json'
+    visits = 0
     disconnected = set()
     restore = 0
     previous = sync_ui(project, None) if interactive else None
@@ -148,6 +149,14 @@ def drive(command, env, project, scene, interactive):
                 except FileNotFoundError:
                     # Editors may atomically replace a source between stat and copy.
                     pass
+            if scene == '未读消息' and log.exists():
+                switches = sum('"stage":"state"' in line and '"detail":"agent"' in line
+                               for line in log.read_text().splitlines())
+                # Each theme makes two round trips. Inject only on the first departure.
+                if switches > visits * 4:
+                    visits += 1
+                    for shore in ("北岸", "南岸"):
+                        rpc("chat", id=str(uuid.uuid4()), text=shore + "呢？", sendMode="queue")
             if scene == '审批断线' and log.exists():
                 if saved.exists():
                     # A second startup refresh can follow a failed poll immediately.
@@ -190,12 +199,12 @@ def run(cli, action, selected, headless, temp):
                 env.setdefault('NSH_CACHE', str(Path.home() / 'Library/Caches/nsh'))
                 command = [ROOT / 'scripts/nsh-isolated', cli, 'run', project / 'App.tsx', '--target', 'macos', '--auto-reload']
             else:
-                test = project / 'HarnessLive.test.tsx'
+                test = project / ('Unread.test.tsx' if scene == '未读消息' else 'HarnessLive.test.tsx')
                 shutil.copyfile(ROOT / 'scripts' / test.name, test)
                 state = rpc('snapshot')
-                options = dict(scene=scene, selector=selector(scene, state),
+                options = dict(scene=scene, main=state["main_agent_id"], selector=selector(scene, state),
                                creation=creation_cards(state) if scene == "创建助手" else None,
                                output='' if headless else str(Path(temp) / scene))
                 (project / 'live-options.json').write_text(json.dumps(options))
                 command = [ROOT / 'scripts/nsh-isolated', cli, 'test', test, '--target', 'macos']
-            drive(command, env, project, scene, action == 'harness')
+            drive(command, env, project, scene, action == 'harness', rpc)

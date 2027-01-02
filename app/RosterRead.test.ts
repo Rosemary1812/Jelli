@@ -1,6 +1,6 @@
 import { signal } from "nsh";
 import { expect, test } from "nsh/test";
-import { createReadTracker, manualUnread, sidebarAgents, restorePins, restoreReadState, rosterMarker, updateReadState } from "./roster-read";
+import { firstUnread, createReadTracker, manualUnread, sidebarAgents, restorePins, restoreReadState, rosterMarker, updateReadState } from "./roster-read";
 
 test("existing history starts read, new replies survive restart until viewed", () => {
   const main = { id: "main", lastIncomingId: "a" };
@@ -62,7 +62,7 @@ test("read tracking persists once per change and resets at the workspace boundar
   let scans = 0;
   const tracker = createReadTracker(() => {
     scans++;
-    return { agents: [{ id: "a", lastIncomingId: incoming() }], visible: visible() };
+    return { agents: [{ id: "a", lastIncomingId: incoming() }], visible: visible(), selected: "a" };
   }, state => writes.push(state.a));
   tracker.restore({});
   expect(tracker.read()?.a).toBe("first");
@@ -81,4 +81,41 @@ test("read tracking persists once per change and resets at the workspace boundar
   tracker.restore({ a: "other" });
   expect(tracker.read()?.a).toBe("other");
   expect(writes).toEqual(["first", "hidden", manualUnread]);
+});
+
+test("one unread cursor survives acknowledgement, more replies and overlays until switching away", () => {
+  const selected = signal("main"), incoming = signal("A"), hidden = signal(false);
+  const tracker = createReadTracker(() => ({
+    agents: [{ id: "main", lastIncomingId: incoming() }],
+    visible: hidden() ? "" : selected(), selected: selected(),
+  }), () => {});
+  tracker.restore({});
+  expect(tracker.unreadAfter()).toBe(undefined);
+  selected.set("other");
+  incoming.set("B");
+  incoming.set("C");
+  selected.set("main");
+  expect(tracker.read()?.main).toBe("C");
+  expect(tracker.unreadAfter()).toBe("A");
+  hidden.set(true);
+  hidden.set(false);
+  incoming.set("D");
+  expect(tracker.unreadAfter()).toBe("A");
+  selected.set("other");
+  selected.set("main");
+  expect(tracker.unreadAfter()).toBe(undefined);
+  tracker.restore({ main: manualUnread });
+  expect(tracker.unreadAfter()).toBe(undefined);
+});
+
+test("wait for the actual page boundary and skip non-incoming rows", () => {
+  const reply = (id: string) => ({ id, role: "assistant", status: "sent", text: id });
+  const rows = [{ ...reply("ask"), role: "user" }, { ...reply("dm"), exchangeFrom: "peer", exchangeTo: "main" },
+    { ...reply("draft"), status: "streaming" }, reply("B"), reply("C")];
+  expect(firstUnread(rows, "A", true)).toBe(undefined);
+  expect(firstUnread([reply("A"), ...rows], "A", true)).toBe("B");
+  expect(firstUnread(rows, "", true)).toBe(undefined);
+  expect(firstUnread(rows, "", false)).toBe("B");
+  expect(firstUnread(rows, "deleted", false)).toBe(undefined);
+  expect(firstUnread([{ ...reply("file"), text: "", content: [{}] }], "", false)).toBe("file");
 });
