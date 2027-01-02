@@ -31,7 +31,6 @@ new Function('document', 'window', 'RTCPeerConnection', outer)(
 );
 assert.equal(refusedFrame.srcdoc, undefined);
 assert.equal(typeof refusal.error, 'string');
-console.log('GenUI envelope and HTML embedding checks passed');
 
 const state = { text: '</script><script>oops()</script>' };
 const offline = offlinePage('<p>Local</p>', state);
@@ -50,3 +49,4 @@ assert.deepEqual(local.jelli.state, state);
 assert.equal(local.tidepool, local.jelli);
 assert.equal(local.jelli.submit('save', {}), undefined);
 assert.ok(localFrame.srcdoc.endsWith('<p>Local</p>'));
+console.log('GenUI envelope and offline HTML checks passed');

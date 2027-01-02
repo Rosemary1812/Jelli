@@ -43,7 +43,7 @@ function pageDocument(source: string, host: string): string {
   return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'self'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<style>html,body,iframe{margin:0;width:100%;height:100%;border:0}body{overflow:hidden;display:flex;flex-direction:column}iframe{flex:1;min-height:0}header{padding:8px;text-align:center;font:14px system-ui;background:#f5f5f7;color:#444}</style></head><body>
+<style>html,body,iframe{margin:0;width:100%;height:100%;border:0}body{overflow:hidden}${host ? "" : "body{display:flex;flex-direction:column}iframe{flex:1;min-height:0}header{padding:8px;text-align:center;font:14px system-ui;background:#f5f5f7;color:#444}"} </style></head><body>
 ${host ? "" : "<header>离线副本 · 可在本地交互，无法提交到原会话</header>"}
 <iframe id="page" sandbox="allow-scripts" allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"></iframe>
 <script>(()=>{const frame=document.getElementById('page');${host}
