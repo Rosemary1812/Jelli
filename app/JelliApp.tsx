@@ -27,7 +27,7 @@ import { createMessageMotion } from "./MessageMotion";
 import { AgentMarkdown, BubbleBody, bubbleStyle } from "./ChatBubble";
 import { createDeveloperTools } from "./DeveloperTools";
 import { Storage, platform, Canvas, Path2D, batch, cleanup, openUrl, createAnimatedValue, Easing, lifecycle, reduceMotion, signal, effect, keymap, computed, List, Scroll, Text, View, type InputRef, type ListRef, type ScrollRef, type ViewRef, type ViewStyle, type JSX } from "nsh";
-import { pickSkill, restoredDoc, skillDraft, skillEditor, textOffset, type Picked } from "./skill-editor";
+import { skillCube, pickSkill, restoredDoc, skillDraft, skillEditor, textOffset, type Picked } from "./skill-editor";
 import { Button, Dialog, Input, Popover, RichEditor, RichEditorPlugin, type RichEditorSession, Scrollbar, Tooltip } from "nsh/base";
 import { Application, currentWindow, Tray } from "nsh/desktop";
 import type { JelliModule } from "jelli/native";
@@ -1813,7 +1813,6 @@ export function App({ client: Jelli, simulated = false }: { client: JelliModule;
       overWelcome() ? Math.max(32, viewport().height - welcome.gap() - welcome.footer() - transcriptTop() - 16) : 192);
     const cursor = signal(0);
     let skillScroll: ScrollRef | undefined;
-    const skillCube = new Path2D("M7 1.3 12.2 4.1v5.8L7 12.7 1.8 9.9V4.1Z M1.8 4.1 7 7l5.2-2.9 M7 7v5.7");
     const selection = () => options()[cursor()] ?? options()[0];
     const pickerKeys = new RichEditorPlugin("skillPicker").captureKeys(["ArrowUp", "ArrowDown", "Escape"], key => {
       if (key === "Escape") { slashOwner.set(""); return; }
